@@ -200,10 +200,23 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     private void OnHostChanged(object? sender, PluginHost host)
     {
-        if (host.Id != _plugin?.Id) return;
+        if (_plugin is { } provider)
+        {
+            if (host.Id != provider.Id) return;
+        }
+        else if (host.State != PluginHostState.Running)
+        {
+            // A tab restored at start-up is opened before its plugin package is loaded: wait for a running host.
+            return;
+        }
         Dispatcher.UIThread.Post(() =>
         {
             if (_closed) return;
+            if (_plugin is null
+                && (_workbench.FindView(_item.ViewId) is not var (owner, _) || owner.Id != host.Id))
+            {
+                return;
+            }
             switch (host.State)
             {
                 case PluginHostState.Crashed or PluginHostState.Stopped or PluginHostState.Failed or PluginHostState.Inactive when _open:
