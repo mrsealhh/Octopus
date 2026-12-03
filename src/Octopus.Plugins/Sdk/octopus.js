@@ -1024,6 +1024,11 @@ export const net = Object.freeze({
   },
 });
 
+/** Reads the user's own browser cookies for an allow-listed host (permission browser.cookies). */
+export const browser = Object.freeze({
+  cookies: (host, options = {}) => request('browser.cookies', { host, browser: options.browser }),
+});
+
 export const process = Object.freeze({
   run: (command, args, options = {}) => cancellable('process.run', { command, args, cwd: options.cwd, env: options.env, timeoutMs: options.timeoutMs, device: options.device }, options.signal, options.stdin ?? ''),
 });

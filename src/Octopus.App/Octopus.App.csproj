@@ -66,6 +66,7 @@
         <PackageReference Include="TKCode.Arc.Icons.Lucide" />
         <PackageReference Include="TKCode.Arc.Themes.Corners" />
         <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
         <PackageReference Include="Svg.Skia" />
         <PackageReference Include="SkiaSharp.Skottie" />
     </ItemGroup>

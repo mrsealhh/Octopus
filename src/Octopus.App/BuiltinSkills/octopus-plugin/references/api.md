@@ -213,7 +213,7 @@ ctx.subscriptions.push(
 ### 3.6 Other `agents` APIs
 
 - `await agents.list()`, `await agents.launch(agentId, options)` (`agents.launch`)
-- `await agents.launchOnSurface(agentId, { surface, model?, effort?, prompt? })` (`agents.launch`): launches a local agent explicitly on `surface: "gui"` or `surface: "terminal"` and resolves to the new item id. Detect support before use with `typeof agents.launchOnSurface === "function"`; older SDKs omit the function and `agents.launch` ignores a `surface` option. The host validates the requested surface before creating the item and returns `Unsupported` without launching for remote/SSH projects or when the GUI surface is not actually supported locally.
+- `await agents.launchOnSurface(agentId, { surface, model?, effort?, prompt?, workingDirectory? })` (`agents.launch`): launches a local agent explicitly on `surface: "gui"` or `surface: "terminal"` and resolves to the new item id. `workingDirectory` (optional) starts the session in that folder instead of the project root — e.g. a per-task git worktree; it must exist on this computer. Detect support before use with `typeof agents.launchOnSurface === "function"`; older SDKs omit the function and `agents.launch` ignores `surface` (and `workingDirectory`) there. The host validates the requested surface before creating the item and returns `Unsupported` without launching for remote/SSH projects or when the GUI surface is not actually supported locally.
 - `agents.onSignal(agentId, channel, cb)`, `agents.lastSignal(agentId, channel, itemId)`
 - `await agents.runProbe(agentId, probe, options)`, `agents.accounts(agentId)`, `await agents.discoverAccounts(agentId)`
 - `agents.registerUsageProvider(agentId)`, `agents.usage(agentId, account)`, `agents.onDidChangeUsage(cb)`
@@ -320,6 +320,9 @@ Native Skottie renders vectors without loading external images or fonts. Image-b
 - **`workspace`**: `workspace.activeItem`, `workspace.items(projectId?)`, `openFile`, `openView`, `activate`, `close`.
 - **`fs`**: `fs.data`, `fs.tmp`, `fs.project`, `fs.external`, `fs.agentData`, `fs.picked` (`readText`, `writeText`, `readDir`, `stat`, `exists`, `delete`).
 - **`net.fetch(url, init)`**, **`process.run(program, args, options)`**, **`git`**, **`secrets`**, **`config`**, **`devices`**, **`system`**, **`terminals`**, **`clipboard`**, **`notifications`**, **`shell.open`**, **`l10n`**, **`scheduler`**, **`permissions`**.
+  - `net.fetch` never sends cookies unless the manifest grants `"cookies": ["host"]` under `"net"`; then a `Cookie` header is forwarded **only** to those hosts.
+  - `process.run` may use the current project folder as `options.cwd` (allow-listed programs only), so dev tools can run `git worktree`/`git merge` inside the project.
+  - `browser.cookies(host, { browser? })` (permission `browser.cookies`) reads the user's own browser session for that host: `{ found, browser, cookie, count }` or `{ found: false, reason }`. Firefox is read from its plain SQLite store; Chromium-family cookies are decrypted with the browser's DPAPI key on Windows (App-Bound Encryption v20 is rejected with a reason).
 - **`env`**: `env.appVersion` (Octopus desktop version), `env.apiVersion` (`0`), `env.engineVersion` (independent Plugin Engine semver, currently `"2.1.0"`), `env.platform`, `env.language`, `env.isDev`, `env.onDidChangeLanguage(cb)`.
 
 ### Project groups and appearance (2.1.0+)

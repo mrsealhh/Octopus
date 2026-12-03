@@ -22,6 +22,7 @@ Every capability must be declared in `plugin.json` under `"permissions"` and gra
 | `"git": "read"` | `git` | **Medium** | Read-only Git status, branch, log, and diff. |
 | `"workspace": "write"` | `workspace` | **Medium** | Open, activate, and close workspace tabs. |
 | `"net": { "hosts": ["api.example.com"] }` | `net` | **Medium** | HTTPS requests to explicit hostnames (wildcards like `*.example.com` escalate to **High**). |
+| `"net": { "hosts": ["api.example.com"], "cookies": ["api.example.com"] }` | `net.cookies` | **High** | Lets `net.fetch` send the user's `Cookie` header, only to the hosts listed under `cookies`. |
 | `"shell": { "open": ["example.com"] }` | `shell.open` | **Medium** | Open allowlisted URLs in the default browser. |
 | `"system": ["metrics"]` | `system.metrics` | **Medium** | Read CPU, memory, disk, network, and process stats. |
 | `"mcp": { "servers": true }` | `mcp.servers` | **High** | Inject external `stdio` / `http` / `sse` MCP servers when launching agents. |
@@ -31,6 +32,7 @@ Every capability must be declared in `plugin.json` under `"permissions"` and gra
 | `"agents": { "approval": true }` | `agents.approval` | **High** | Inspect or block agent tool approval requests via guardrail hooks. |
 | `"fs": { "project": { "access": "readwrite" } }` / `external` / `agentData` | `fs.*` | **High** | Write project files or access paths outside the project. |
 | `"secrets": true` | `secrets` | **High** | Store and read plugin-scoped secrets in the OS keychain. |
+| `"browser": { "cookies": ["www.example.com"] }` | `browser.cookies` | **High** | Read the user's own browser cookies for the listed hosts (Firefox plaintext; Chromium + DPAPI on Windows). Read-only, never writes the browser store. |
 | `"process": { "run": [...] }` | `process.run` | **High** | Run allowlisted external executables. |
 | `"terminal": ["read", "write", "create"]` | `terminal.*` | **High** | Read terminal screen text, send input, or spawn terminals. |
 | `"clipboard": ["read"]` | `clipboard.read` | **High** | Read system clipboard contents. |

@@ -8,8 +8,11 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Launcher;
+using Octopus.App.Plugins;
 using Octopus.App.RunConfigs;
+using Octopus.Plugins.Runtime;
 using TKCode.Arc;
 
 namespace Octopus.App.Sidebar;
@@ -321,4 +324,32 @@ public partial class ProjectPanelView : UserControl
 
     private void OnItemsReordered(object? sender, ReorderableListReorderedEventArgs e) =>
         _model?.CommitMove(e.OldIndex, e.NewIndex);
+
+    private void OnPluginSectionAttached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        if (sender is not ContentControl { Tag: string sectionId } holder || Design.IsDesignMode) return;
+        if (holder.Content is PluginSidebarSurfaceHost existing)
+        {
+            existing.SetSurfaceVisible(true);
+            return;
+        }
+        var host = new PluginSidebarSurfaceHost(
+            "sidebarSection",
+            sectionId,
+            AppHost.Get<PluginWorkbench>(),
+            AppHost.Get<PluginSidebarService>(),
+            AppHost.Get<IPluginProjectContext>());
+        holder.Content = host;
+        host.SetSurfaceVisible(true);
+    }
+
+    private void OnPluginSectionDetached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        if (sender is ContentControl { Content: PluginSidebarSurfaceHost host } holder)
+        {
+            host.SetSurfaceVisible(false);
+            host.Dispose();
+            holder.Content = null;
+        }
+    }
 }

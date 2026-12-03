@@ -51,6 +51,8 @@ public sealed class NetModule : IPluginApiModule, IDisposable
         var grants = call.Plugin.Grants;
         grants.Require("net");
         var hosts = grants.Details("net");
+        // Cookie headers only reach the hosts the manifest explicitly opted into (net.cookies), never the others.
+        var cookieHosts = grants.Details("net.cookies");
         if (call["auth"] is not null)
         {
             throw PluginApiException.Unsupported("Sending a stored secret with net.fetch");
@@ -60,6 +62,7 @@ public sealed class NetModule : IPluginApiModule, IDisposable
         return FetchCoreAsync(
             call.Plugin.Id,
             hosts,
+            cookieHosts,
             call.RequiredString("url"),
             call.String("method"),
             call["headers"] as JsonObject,
@@ -67,9 +70,20 @@ public sealed class NetModule : IPluginApiModule, IDisposable
             cancellationToken);
     }
 
+    internal Task<PluginReply> FetchCoreAsync(
+        string pluginId,
+        IReadOnlyList<string> hosts,
+        string rawUrl,
+        string? methodName,
+        JsonObject? headers,
+        byte[]? body,
+        CancellationToken cancellationToken) =>
+        FetchCoreAsync(pluginId, hosts, [], rawUrl, methodName, headers, body, cancellationToken);
+
     internal async Task<PluginReply> FetchCoreAsync(
         string pluginId,
         IReadOnlyList<string> hosts,
+        IReadOnlyList<string> cookieHosts,
         string rawUrl,
         string? methodName,
         JsonObject? headers,
@@ -98,7 +112,12 @@ public sealed class NetModule : IPluginApiModule, IDisposable
                 foreach (var (name, value) in headers)
                 {
                     if (value is not JsonValue v || !v.TryGetValue<string>(out var text)) continue;
-                    if (name.Equals("Cookie", StringComparison.OrdinalIgnoreCase) || name.Equals("Host", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (name.Equals("Host", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (name.Equals("Cookie", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // The sandbox never sends cookies unless the manifest opted this exact host into net.cookies.
+                        if (!HostAllowed(url.Host, cookieHosts)) continue;
+                    }
                     if (!request.Headers.TryAddWithoutValidation(name, text)) request.Content?.Headers.TryAddWithoutValidation(name, text);
                 }
             }

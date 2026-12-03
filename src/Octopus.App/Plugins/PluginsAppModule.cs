@@ -48,6 +48,25 @@ internal static class PluginsAppModule
         return OperatingSystem.IsMacOS() && Directory.Exists(bundle) ? bundle : beside;
     }
 
+    /// <summary>True when <paramref name="cwd"/> is the current project folder or a folder inside it.</summary>
+    private static bool IsInsideCurrentProject(IProjectService projects, string cwd)
+    {
+        if (projects.Current?.Path is not { Length: > 0 } root) return false;
+        try
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cwd));
+            var project = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            return full.Equals(project, comparison)
+                || full.StartsWith(project + Path.DirectorySeparatorChar, comparison)
+                || full.StartsWith(project + Path.AltDirectorySeparatorChar, comparison);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
     public static void Register(IServiceCollection services)
     {
         services.AddOctopusPlugins(AppVersion(), new PluginCatalogOptions
@@ -99,7 +118,17 @@ internal static class PluginsAppModule
         services.AddSingleton<IPluginApiModule, SystemMetricsModule>();
         services.AddSingleton<IPluginApiModule, GitModule>();
         services.AddSingleton<IPluginApiModule, AgentsListModule>();
-        services.AddSingleton<IPluginApiModule, ProcessModule>();
+        services.AddSingleton<ProcessModule>(p => new ProcessModule(
+            p.GetRequiredService<IExecutableLocator>(),
+            p.GetRequiredService<ILoginEnvironment>(),
+            p.GetService<IPluginSystemService>())
+        {
+            // Plugins may run allow-listed programs in the current project (e.g. git worktrees for isolated agent
+            // runs), never in an arbitrary folder.
+            WorkingDirectoryCheck = (_, cwd) => IsInsideCurrentProject(p.GetRequiredService<IProjectService>(), cwd),
+        });
+        services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<ProcessModule>());
+        services.AddSingleton<IPluginApiModule, BrowserCookiesModule>();
         services.AddSingleton<IPluginApiModule, NetModule>();
         services.AddSingleton<FsModule>();
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<FsModule>());

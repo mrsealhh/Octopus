@@ -63,6 +63,8 @@ public sealed class ProcessModule(IExecutableLocator locator, ILoginEnvironment 
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
+            // A GUI host spawning a console tool (curl, powershell) must not flash a console window; a no-op elsewhere.
+            CreateNoWindow = true,
         };
         foreach (var arg in call.Strings("args")) start.ArgumentList.Add(arg);
         start.Environment.Clear();

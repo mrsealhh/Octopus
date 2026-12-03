@@ -862,9 +862,23 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             Effort = call.String("effort"),
             Prompt = call.String("prompt"),
         };
-        var item = services.GetRequiredService<IItemOpener>().OpenAgent(call.RequiredString("agentId"), options)
+        var item = services.GetRequiredService<IItemOpener>().OpenAgent(
+                call.RequiredString("agentId"),
+                options,
+                workspaceId: null,
+                workingDirectory: WorkingDirectoryOf(call))
             ?? throw new PluginApiException("NotFound", "The agent is not available or no project is open.");
         return PluginReply.Of(item.Id);
+    }
+
+    /// <summary>An optional folder for the session (a per-bug worktree); it must exist on this computer.</summary>
+    private static string? WorkingDirectoryOf(PluginCall call)
+    {
+        var directory = call.String("workingDirectory");
+        if (string.IsNullOrWhiteSpace(directory)) return null;
+        var full = Path.GetFullPath(directory);
+        if (!Directory.Exists(full)) throw new PluginApiException("NotFound", $"{directory} does not exist.") { Path = directory };
+        return full;
     }
 
     private static AgentSurface RequiredSurface(PluginCall call) => call.String("surface") switch
@@ -914,7 +928,11 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             Prompt = call.String("prompt"),
             Surface = surface,
         };
-        var item = services.GetRequiredService<IItemOpener>().OpenAgent(agentId, options)
+        var item = services.GetRequiredService<IItemOpener>().OpenAgent(
+                agentId,
+                options,
+                workspaceId: null,
+                workingDirectory: WorkingDirectoryOf(call))
             ?? throw new PluginApiException("NotFound", "The agent is not available or no project is open.");
         return PluginReply.Of(item.Id);
     }

@@ -19,7 +19,7 @@ internal static class PermissionReader
     private static readonly string[] Known =
     [
         "fs", "git", "projects", "devices", "system", "workspace", "clipboard", "notifications", "shell", "net", "theme", "settings",
-        "secrets", "terminal", "agents", "process", "mcp", "bots", "projectAdmin",
+        "secrets", "terminal", "agents", "process", "mcp", "bots", "projectAdmin", "browser",
     ];
 
     public static PluginPermissions Read(ManifestObject? block, bool unsafeEval)
@@ -57,6 +57,7 @@ internal static class PermissionReader
             ReadProcess(permissions, requests);
             ReadAgents(permissions, requests);
             ReadMcp(permissions, requests);
+            ReadBrowser(permissions, requests);
         }
         if (unsafeEval)
         {
@@ -138,10 +139,24 @@ internal static class PermissionReader
         requests.Add(new PermissionRequest(key ?? name, risk, obj.Bool("optional"), items));
     }
 
+    /// <summary>`"browser": {"cookies": ["host"]}`: hosts whose browser cookies a plugin may read.</summary>
+    private static void ReadBrowser(ManifestObject permissions, List<PermissionRequest> requests)
+    {
+        if (permissions.Object("browser") is not { } obj) return;
+        obj.WarnUnknown("cookies", "optional");
+        var hosts = obj.Strings("cookies").Where(s => s.Trim().Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        if (hosts.Count == 0)
+        {
+            obj.Log.Error(obj.At("cookies"), "must list at least one host");
+            return;
+        }
+        requests.Add(new PermissionRequest("browser.cookies", PermissionRisk.High, obj.Bool("optional"), hosts));
+    }
+
     private static void ReadNet(ManifestObject permissions, List<PermissionRequest> requests)
     {
         if (permissions.Object("net") is not { } obj) return;
-        obj.WarnUnknown("hosts", "optional");
+        obj.WarnUnknown("hosts", "cookies", "optional");
         var items = obj.Strings("hosts").Where(s => s.Trim().Length > 0).Distinct(StringComparer.Ordinal).ToList();
         if (items.Count == 0)
         {
@@ -150,6 +165,13 @@ internal static class PermissionReader
         }
         var risk = items.Any(IsWildcardHostPattern) ? PermissionRisk.High : PermissionRisk.Medium;
         requests.Add(new PermissionRequest("net", risk, obj.Bool("optional"), items));
+
+        // "cookies": the hosts whose requests may carry the user's Cookie header (an explicit opt-in, high risk).
+        var cookieHosts = obj.Strings("cookies").Where(s => s.Trim().Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        if (cookieHosts.Count > 0)
+        {
+            requests.Add(new PermissionRequest("net.cookies", PermissionRisk.High, obj.Bool("optional"), cookieHosts));
+        }
     }
 
     internal static bool IsWildcardHostPattern(string? pattern)
