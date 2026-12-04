@@ -301,12 +301,22 @@ public sealed class BrowserCookiesModule : IPluginApiModule
     private static string CopyForRead(string database)
     {
         var copy = Path.Combine(Path.GetTempPath(), $"octopus-cookies-{Guid.NewGuid():N}.db");
-        File.Copy(database, copy, overwrite: true);
+        CopyShared(database, copy);
         foreach (var suffix in new[] { "-wal", "-shm" })
         {
-            if (File.Exists(database + suffix)) File.Copy(database + suffix, copy + suffix, overwrite: true);
+            if (!File.Exists(database + suffix)) continue;
+            // A running browser keeps the WAL locked; the main database alone still opens.
+            try { CopyShared(database + suffix, copy + suffix); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
         return copy;
+    }
+
+    /// <summary>Copies a file another process holds open: File.Copy asks for a share mode the browsers often deny.</summary>
+    private static void CopyShared(string source, string target)
+    {
+        using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var output = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+        input.CopyTo(output);
     }
 
     private static void TryDelete(string path)
