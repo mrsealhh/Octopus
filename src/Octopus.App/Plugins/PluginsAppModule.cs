@@ -190,7 +190,14 @@ public sealed class AppProjectContext : IPluginProjectContext
     public void SelectProject(string projectId)
     {
         if (string.IsNullOrWhiteSpace(projectId)) return;
-        Dispatcher.UIThread.Post(() => _projects.SetCurrent(projectId));
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            _projects.SetCurrent(projectId);
+            return;
+        }
+        // Plugin calls expect the switch to be done when projects.select returns (e.g. before launching an agent or
+        // running a process with a project cwd); Post returns before the UI thread actually switches.
+        Dispatcher.UIThread.Invoke(() => _projects.SetCurrent(projectId));
     }
 
     public void SetProjectHidden(string projectId, bool hidden)

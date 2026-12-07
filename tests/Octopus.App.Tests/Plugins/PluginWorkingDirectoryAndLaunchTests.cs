@@ -407,4 +407,23 @@ public sealed class PluginWorkingDirectoryAndLaunchTests : IDisposable
         Assert.True(processModule.WorkingDirectoryCheck!(null!, subDir));
         Assert.True(processModule.WorkingDirectoryCheck!(null!, worktreeDir));
     }
+
+    [AvaloniaFact]
+    public async Task AppProjectContext_SelectProject_ReturnsAfterTheSwitch()
+    {
+        var firstDir = Path.Combine(_root, "first");
+        var secondDir = Path.Combine(_root, "second");
+        Directory.CreateDirectory(firstDir);
+        Directory.CreateDirectory(secondDir);
+
+        var projects = AppHost.Get<IProjectService>();
+        var context = AppHost.Get<IPluginProjectContext>();
+        var first = projects.AddProject(firstDir, "first");
+        var second = projects.AddProject(secondDir, "second");
+        projects.SetCurrent(first.Id);
+
+        await Task.Run(() => context.SelectProject(second.Id));
+
+        Assert.Equal(second.Id, context.Current?.Id);
+    }
 }
