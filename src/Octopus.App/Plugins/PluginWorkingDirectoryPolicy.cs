@@ -151,6 +151,46 @@ public static class PluginWorkingDirectoryPolicy
     }
 
     /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="candidatePath"/> is inside the local project or its
+    /// sibling <c>&lt;project&gt;-worktrees</c> root. This is the same boundary as
+    /// <c>agents.launch*.workingDirectory</c> and lets <c>process.run</c> publish from a git worktree.
+    /// </summary>
+    public static bool IsWithinLocalProjectOrWorktrees(Project? project, string? candidatePath) =>
+        project is not null
+        && ProjectLocation.IsOnThisComputer(project)
+        && IsWithinLocalProjectOrWorktrees(project.Path, candidatePath);
+
+    /// <summary>
+    /// Thread-safe overload for <see cref="IPluginProjectContext.Current"/> snapshots read from plugin threads.
+    /// </summary>
+    public static bool IsWithinLocalProjectOrWorktrees(PluginProjectInfo? project, string? candidatePath) =>
+        project is not null
+        && string.Equals(project.LocationKind, "local", StringComparison.Ordinal)
+        && project.RemoteHost is null
+        && project.SshHost is null
+        && IsWithinLocalProjectOrWorktrees(project.Path, candidatePath);
+
+    public static bool IsWithinLocalProjectOrWorktrees(string? projectPath, string? candidatePath)
+    {
+        if (string.IsNullOrWhiteSpace(projectPath)
+            || string.IsNullOrWhiteSpace(candidatePath)
+            || !Path.IsPathFullyQualified(projectPath)
+            || !Path.IsPathFullyQualified(candidatePath))
+        {
+            return false;
+        }
+
+        if (!TryResolveRealPath(projectPath, out var projectReal)
+            || !TryResolveRealPath(candidatePath, out var candidateReal))
+        {
+            return false;
+        }
+
+        return IsSameOrSubdirectory(projectReal, candidateReal)
+            || IsWithinSiblingWorktrees(projectPath, projectReal, candidateReal);
+    }
+
+    /// <summary>
     /// Validates and resolves an optional <c>workingDirectory</c> parameter for <c>agents.launch</c> and
     /// <c>agents.launchOnSurface</c>. Returns <see langword="null"/> when omitted/blank; otherwise returns the
     /// canonical real directory path.

@@ -266,6 +266,34 @@ public sealed class PluginWorkingDirectoryAndLaunchTests : IDisposable
         Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProject((PluginProjectInfo?)null, subDir));
     }
 
+    [Fact]
+    public void IsWithinLocalProjectOrWorktrees_AllowsProjectAndSiblingWorktrees_RejectsOutsideAndRemote()
+    {
+        var (projectDir, outsideDir) = CreateFixtureDirs();
+        var subDir = Path.Combine(projectDir, "src");
+        var worktreesRoot = Path.Combine(_root, "repo-worktrees");
+        var worktreeDir = Path.Combine(worktreesRoot, "_integration");
+        var prefixEvil = Path.Combine(_root, "repo-worktrees-evil");
+        Directory.CreateDirectory(subDir);
+        Directory.CreateDirectory(worktreeDir);
+        Directory.CreateDirectory(prefixEvil);
+
+        var localInfo = new PluginProjectInfo("p1", "repo", projectDir, null, "local", "local");
+        var remoteInfo = new PluginProjectInfo("r1", "repo", projectDir, null, "remote:peer-1", "remote", RemoteHost: "peer-1");
+        var sshInfo = new PluginProjectInfo("s1", "repo", projectDir, null, "ssh:prod", "ssh", SshHost: "prod");
+
+        Assert.True(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, projectDir));
+        Assert.True(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, subDir));
+        Assert.True(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, worktreesRoot));
+        Assert.True(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, worktreeDir));
+        Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, outsideDir));
+        Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, prefixEvil));
+        Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(remoteInfo, worktreeDir));
+        Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(sshInfo, worktreeDir));
+        Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees((PluginProjectInfo?)null, worktreeDir));
+        Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, "relative/worktree"));
+    }
+
     [AvaloniaFact]
     public async Task AgentsLaunchAndLaunchOnSurface_AcceptValidWorkingDirectories_AndRejectEscapesAndMissing()
     {
@@ -345,8 +373,12 @@ public sealed class PluginWorkingDirectoryAndLaunchTests : IDisposable
         var (projectDir, outsideDir) = CreateFixtureDirs();
         var subDir = Path.Combine(projectDir, "nested");
         var outsideSub = Path.Combine(outsideDir, "secret");
+        var worktreeDir = Path.Combine(_root, "repo-worktrees", "_integration");
+        var worktreesPrefixEvil = Path.Combine(_root, "repo-worktrees-evil");
         Directory.CreateDirectory(subDir);
         Directory.CreateDirectory(outsideSub);
+        Directory.CreateDirectory(worktreeDir);
+        Directory.CreateDirectory(worktreesPrefixEvil);
         var link = Path.Combine(projectDir, "escape");
         Directory.CreateSymbolicLink(link, outsideDir);
 
@@ -354,21 +386,25 @@ public sealed class PluginWorkingDirectoryAndLaunchTests : IDisposable
         var processModule = AppHost.Get<ProcessModule>();
         Assert.NotNull(processModule.WorkingDirectoryCheck);
 
-        // Local project active: root & subdir allowed, ancestor symlink & outside rejected.
+        // Local project active: root, subdir and the sibling worktrees root are allowed; escapes are rejected.
         var local = projects.AddProject(projectDir, "repo");
         Assert.True(processModule.WorkingDirectoryCheck!(null!, projectDir));
         Assert.True(processModule.WorkingDirectoryCheck!(null!, subDir));
+        Assert.True(processModule.WorkingDirectoryCheck!(null!, worktreeDir));
         Assert.False(processModule.WorkingDirectoryCheck!(null!, Path.Combine(link, "secret")));
         Assert.False(processModule.WorkingDirectoryCheck!(null!, outsideDir));
+        Assert.False(processModule.WorkingDirectoryCheck!(null!, worktreesPrefixEvil));
 
         // Switch to remote project: even a matching local path is rejected.
         var remote = projects.AddRemoteProject("peer-1", "remote-1", projectDir, "Remote");
         projects.SetCurrent(remote.Id);
         Assert.False(processModule.WorkingDirectoryCheck!(null!, projectDir));
         Assert.False(processModule.WorkingDirectoryCheck!(null!, subDir));
+        Assert.False(processModule.WorkingDirectoryCheck!(null!, worktreeDir));
 
         // Switch back to local project: allowed again.
         projects.SetCurrent(local.Id);
         Assert.True(processModule.WorkingDirectoryCheck!(null!, subDir));
+        Assert.True(processModule.WorkingDirectoryCheck!(null!, worktreeDir));
     }
 }

@@ -106,7 +106,7 @@ internal static class PluginsAppModule
             p.GetService<ManagedBinaryManager>())
         {
             WorkingDirectoryCheck = (_, cwd) =>
-                PluginWorkingDirectoryPolicy.IsWithinLocalProject(p.GetRequiredService<IPluginProjectContext>().Current, cwd),
+                PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(p.GetRequiredService<IPluginProjectContext>().Current, cwd),
         });
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<ProcessModule>());
         services.AddSingleton<IPluginApiModule, NetModule>();
