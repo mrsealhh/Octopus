@@ -521,7 +521,14 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 else if (command is not null) Workbench.ExecuteCommand(plugin, command, []);
             });
         }
-        Dispatcher.UIThread.Post(() => ShowToast(call.Plugin, message, null, kind, action));
+        // persistent toasts stay until the user activates/closes them; durationMs is an explicit timeout.
+        var duration = call.Bool("persistent")
+            ? TimeSpan.FromDays(1)
+            : call.Long("durationMs") is { } durationMs
+                ? TimeSpan.FromMilliseconds(Math.Max(0, durationMs))
+                : (TimeSpan?)null;
+        var id = call.String("id");
+        Dispatcher.UIThread.Post(() => ShowToast(call.Plugin, message, null, kind, action, duration, id));
     }
 
     private string? ShowToast(PluginHost plugin, string title, string? description, ToastKind kind, ToastAction? action, TimeSpan? duration = null, string? id = null)

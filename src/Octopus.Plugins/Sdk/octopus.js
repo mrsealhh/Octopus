@@ -501,7 +501,15 @@ export const ui = Object.freeze({
   // imperative
   toast: (message, options = {}) => {
     const actions = (options.actions ?? []).map((a, i) => ({ label: a.label, command: a.command, handler: a.onClick ? oneShot(a.onClick) : undefined }));
-    notify('ui.toast', { message: String(message), kind: options.kind ?? 'info', actions });
+    const durationMs = Number.isFinite(options.durationMs) ? Math.max(0, Number(options.durationMs)) : undefined;
+    notify('ui.toast', {
+      message: String(message),
+      kind: options.kind ?? 'info',
+      actions,
+      persistent: options.persistent === true,
+      durationMs,
+      id: options.id ? String(options.id) : undefined,
+    });
   },
   confirm: options => request('ui.confirm', options),
   async prompt(options) {
