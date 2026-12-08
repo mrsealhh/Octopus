@@ -109,7 +109,7 @@ public sealed class PluginAgentBridge(
             ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
         });
 
-    public void NotifyTurnFinished(string itemId, string agentId, string? stopReason, bool cancelled, double durationSeconds, long totalTokens) =>
+    public void NotifyTurnFinished(string itemId, string agentId, string? stopReason, bool cancelled, double durationSeconds, long totalTokens, string? error = null) =>
         TurnFinished?.Invoke(this, new JsonObject
         {
             ["itemId"] = itemId,
@@ -118,6 +118,7 @@ public sealed class PluginAgentBridge(
             ["cancelled"] = cancelled,
             ["durationSeconds"] = Math.Round(durationSeconds, 2),
             ["totalTokens"] = totalTokens,
+            ["error"] = error,
             ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
         });
 

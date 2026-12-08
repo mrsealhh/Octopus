@@ -199,7 +199,7 @@ ctx.subscriptions.push(
 - **Session Inspection & Lifecycle Events** (requires `agents.sessions.read`):
   - `await sessions.list()` / `sessions.active` (each session includes `supportsImageAttachments`, `supportsDraft`, and `lastActiveAt`)
   - `sessions.onDidStartSession(cb)`, `sessions.onDidEndSession(cb)`
-  - `sessions.onDidStartTurn(cb)`, `sessions.onDidFinishTurn(cb)`
+  - `sessions.onDidStartTurn(cb)`, `sessions.onDidFinishTurn(cb)` — the finished-turn payload includes `itemId`, `stopReason`, `cancelled`, `durationSeconds`, `totalTokens`, and `error` (the failure text when the turn ended with an API/agent error; `null` on success)
   - `sessions.onDidToolCall(cb)`
 - **Session Draft Attachments & Context** (requires `agents.sessions.draft`, **Medium** risk — never auto-sends):
   - `await sessions.appendDraft({ itemId?, targetPolicy?, text?, attachments?, focus? })` -> `{ itemId, attachmentIds, preservedExistingDraft }`
