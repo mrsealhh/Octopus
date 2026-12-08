@@ -1897,6 +1897,8 @@
     <unit id="ProvidersAutoModeServerHint"><segment><source>Disabled by default (sets CLAUDE_CODE_AUTO_MODE_SERVER=0) to avoid incompatible gateway warnings. Enable only if this provider supports Anthropic safeguards pass-through.</source><target state="translated">默认禁用（注入 CLAUDE_CODE_AUTO_MODE_SERVER=0），避免自定义网关触发兼容性警告；仅当该提供商支持 Anthropic safeguards 透传时开启。</target></segment></unit>
     <unit id="ProvidersModelsHeading"><segment><source>Managed Models</source><target state="translated">托管模型目录</target></segment></unit>
     <unit id="ProvidersFetchModels"><segment><source>Fetch /models</source><target state="translated">拉取 /models</target></segment></unit>
+    <unit id="ProvidersAutoFillEfforts"><segment><source>Auto-fill Efforts</source><target state="translated">智能填充强度</target></segment></unit>
+    <unit id="ProvidersAutoFillEffortsTip"><segment><source>Automatically infer recommended thinking intensity levels for all models in this list</source><target state="translated">根据模型名称自动推断并填充列表中所有模型的推荐思考强度</target></segment></unit>
     <unit id="ProvidersAddModel"><segment><source>Add Model</source><target state="translated">添加模型</target></segment></unit>
     <unit id="ProvidersCompatibleAgents"><segment><source>Compatible:</source><target state="translated">适用于：</target></segment></unit>
     <unit id="ProvidersEmptyHint"><segment><source>No model providers yet. Pick a preset above or click Add Provider to get started.</source><target state="translated">暂无托管的模型提供商。点击上方快速预设或右上角「新增提供商」即可开始。</target></segment></unit>
@@ -2096,6 +2098,67 @@
     <unit id="OnboardingSkip"><segment><source>Skip setup</source><target state="translated">跳过设置</target></segment></unit>
     <unit id="OnboardingOpen"><segment><source>Setup guide</source><target state="translated">设置向导</target></segment></unit>
     <unit id="OnboardingOpenHint"><segment><source>Not sure where to start? Open the setup guide</source><target state="translated">不知道从哪里开始？打开设置向导</target></segment></unit>
+    <unit id="OnboardingWelcomeBadge"><segment><source>Unified AI Coding Agent Workbench · Local-First</source><target state="translated">AI 编码智能体统一工作台 · 本地优先</target></segment></unit>
+    <unit id="OnboardingWelcomeHeadline"><segment><source>Welcome to Octopus</source><target state="translated">欢迎使用 Octopus</target></segment></unit>
+    <unit id="OnboardingWelcomeSubtitle"><segment><source>Orchestrate 60+ AI coding agents like Claude Code, Codex, and Gemini in one native desktop workbench. Switch seamlessly between ACP GUI and real terminal.</source><target state="translated">在一个原生工作台里统一编排 Claude Code、Codex、Gemini 等 60+ AI 智能体。自由切换图形对话与真终端，几步即可完成专属初始化。</target></segment></unit>
+    <unit id="OnboardingWelcomeStart"><segment><source>Start Personal Setup</source><target state="translated">开始初始化配置</target></segment></unit>
+    <unit id="OnboardingWelcomeQuickEnter"><segment><source>Skip &amp; Use Classic Layout</source><target state="translated">跳过，直接使用经典布局</target></segment></unit>
+    <unit id="OnboardingWelcomeTrust"><segment><source>Fully transparent: nothing is downloaded, installed, signed in, or saved without your confirmation.</source><target state="translated">完全透明可控：任何下载、安装、登录或配置写入都会先征得你的明确确认。</target></segment></unit>
+    <unit id="OnboardingTutorialHeader"><segment><source>30-Second Quick Tour · Getting Started Highlights</source><target state="translated">30 秒快速了解 Octopus · 初始化入门导览</target></segment></unit>
+    <unit id="OnboardingTutorialHint"><segment><source>Takes ~1 minute · Skip or resume anytime</source><target state="translated">约 1 分钟完成全部配置，随时可跳过或稍后继续</target></segment></unit>
+    <unit id="OnboardingTutorialCard1Title"><segment><source>ACP GUI ⇄ Real Terminal Dual Mode</source><target state="translated">ACP 图形界面 ⇄ 真终端双模式</target></segment></unit>
+    <unit id="OnboardingTutorialCard1Body"><segment><source>Auto-detects installed agent CLIs. Enjoy structured conversations and diff tracking via ACP, or jump straight back to the native CLI anytime.</source><target state="translated">自动发现本机已安装的 Agent CLI。支持 ACP 的智能体可享结构化图形对话与 Diff 追踪，也能一键切回原生终端继续。</target></segment></unit>
+    <unit id="OnboardingTutorialCard2Title"><segment><source>Classic Rail or Codex Tree Layout</source><target state="translated">经典双栏 &amp; Codex 双布局自由选</target></segment></unit>
+    <unit id="OnboardingTutorialCard2Body"><segment><source>Work in parallel across projects and Git Worktrees with split panes and file/Git explorers. Pick your preferred layout in the next step.</source><target state="translated">按项目与 Git Worktree 分支并行开发，内置自由分屏与代码/Git 侧栏。下一步即可挑选顺手的工作台布局。</target></segment></unit>
+    <unit id="OnboardingTutorialCard3Title"><segment><source>Essential Shortcuts from Day One</source><target state="translated">高频效率快捷键先掌握</target></segment></unit>
+    <unit id="OnboardingShortcutTerminal"><segment><source>New Terminal</source><target state="translated">新建终端</target></segment></unit>
+    <unit id="OnboardingShortcutDefaultAgent"><segment><source>Default Agent</source><target state="translated">默认智能体</target></segment></unit>
+    <unit id="OnboardingShortcutSplitRight"><segment><source>Split Right</source><target state="translated">右侧分屏</target></segment></unit>
+    <unit id="OnboardingShortcutCommandPalette"><segment><source>Command Palette</source><target state="translated">命令面板</target></segment></unit>
+    <unit id="OnboardingStepLayout"><segment><source>Layout</source><target state="translated">布局</target></segment></unit>
+    <unit id="OnboardingLayoutTitle"><segment><source>Choose your workbench layout</source><target state="translated">选择你喜欢的工作台布局</target></segment></unit>
+    <unit id="OnboardingLayoutBody"><segment><source>Classic layout is selected by default, or switch to the minimalist Codex single-column tree. You can change anytime in the layout menu.</source><target state="translated">默认使用经典双栏布局，也可以选择更极简的 Codex 单栏树布局。随时可在布局菜单中一键切换。</target></segment></unit>
+    <unit id="OnboardingLayoutClassicName"><segment><source>Classic Default Layout</source><target state="translated">经典默认布局</target></segment></unit>
+    <unit id="OnboardingLayoutClassicBadge"><segment><source>Default</source><target state="translated">默认推荐</target></segment></unit>
+    <unit id="OnboardingLayoutClassicDesc"><segment><source>54px project icon rail (device switcher, Bots, quick project chips) alongside a dedicated session sidebar for fast multi-project work.</source><target state="translated">左侧保留 54px 项目图标轨（设备切换、Bots、多项目快速切换）+ 独立会话列表栏，多项目高频切换更高效。</target></segment></unit>
+    <unit id="OnboardingLayoutClassicTag1"><segment><source>54px Icon Rail</source><target state="translated">54px 项目图标轨</target></segment></unit>
+    <unit id="OnboardingLayoutClassicTag2"><segment><source>1-Click Project Switch</source><target state="translated">多项目一键直达</target></segment></unit>
+    <unit id="OnboardingLayoutClassicTag3"><segment><source>Devices &amp; Bots Always Ready</source><target state="translated">设备 &amp; Bots 常驻</target></segment></unit>
+    <unit id="OnboardingLayoutCodexName"><segment><source>Codex Layout</source><target state="translated">Codex 布局</target></segment></unit>
+    <unit id="OnboardingLayoutCodexBadge"><segment><source>Minimal Tree</source><target state="translated">极简单栏树</target></segment></unit>
+    <unit id="OnboardingLayoutCodexDesc"><segment><source>Hides the icon rail for a clean single-column collapsible project tree with floating menus and a wider conversation stage.</source><target state="translated">收起图标轨，左侧以项目折叠树直接列出全部对话与悬浮操作菜单，视觉更纯净、主对话工作区更宽阔。</target></segment></unit>
+    <unit id="OnboardingLayoutCodexTag1"><segment><source>No Icon Rail</source><target state="translated">隐藏图标轨</target></segment></unit>
+    <unit id="OnboardingLayoutCodexTag2"><segment><source>Collapsible Project Tree</source><target state="translated">折叠项目对话树</target></segment></unit>
+    <unit id="OnboardingLayoutCodexTag3"><segment><source>Wider Focus Canvas</source><target state="translated">更大专注视野</target></segment></unit>
+    <unit id="OnboardingLayoutTip"><segment><source>Layout preferences never touch your files and can be switched anytime in Layout Customizer.</source><target state="translated">此设置不会影响你的项目文件，完成向导后也可随时在「布局自定义」中切换。</target></segment></unit>
+    <unit id="OnboardingAgentFoundCount"><segment><source>Found {0} ready-to-use AI coding agents on this computer</source><target state="translated">已在本机探测到 {0} 款可用的 AI 编码智能体</target></segment></unit>
+    <unit id="OnboardingBackendOwnBadge"><segment><source>Default · Zero Setup</source><target state="translated">默认 · 免配置</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkTitle"><segment><source>Use NextCoWork Provider</source><target state="translated">使用 NextCoWork 提供商</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkPriceBadge"><segment><source>Lower-Cost Models</source><target state="translated">更便宜的模型提供商</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkUnboundBadge"><segment><source>No Key Needed · Shared Quota</source><target state="translated">免配 Key · 共享额度</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBoundBadge"><segment><source>Linked · Auto-Synced</source><target state="translated">已绑定 · 自动同步</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkHint"><segment><source>Access Claude, OpenAI, and Gemini coding models at lower rates. Link once to share balance automatically across all agents.</source><target state="translated">更低成本调用 Claude / OpenAI / Gemini 等主流编程模型，绑定一次即可在全部智能体间自动共享余额。</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBenefit1"><segment><source>Lower pay-as-you-go rates than direct official billing</source><target state="translated">对比官方 API 成本更低，按量透明计费</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBenefit2"><segment><source>Auto-matches Anthropic &amp; OpenAI protocols with zero manual keys</source><target state="translated">自动适配 Anthropic / OpenAI 协议，免填 API Key</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBenefit3"><segment><source>Local loopback proxy rotates short-lived tokens safely</source><target state="translated">本机安全代理自动续签令牌，不暴露主凭据</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkSignInTitle"><segment><source>Sign in to your Octopus account first</source><target state="translated">请先登录 Octopus 账号</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkSignInSub"><segment><source>Sign in once to link NextCoWork and share model balance across all your agents.</source><target state="translated">登录后即可一对一绑定 NextCoWork，并在全部编码智能体间自动共享模型额度。</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkSignInAction"><segment><source>Sign in to Octopus</source><target state="translated">登录 Octopus 账号</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkUnboundTitle"><segment><source>NextCoWork account not linked yet</source><target state="translated">尚未绑定 NextCoWork 账号</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkUnboundSub"><segment><source>Authorize in your browser to automatically sync compatible endpoints for this agent.</source><target state="translated">点击右侧按钮跳转浏览器授权，完成后将自动为当前智能体同步最优模型端点。</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBindAction"><segment><source>Link NextCoWork</source><target state="translated">立即绑定 NextCoWork</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkOpenedHint"><segment><source>Browser linking page opened. Finish authorization there, then click Refresh Status.</source><target state="translated">已打开 NextCoWork 绑定页面，请在浏览器完成授权后点击「刷新状态」。</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkRefreshAction"><segment><source>Refresh status</source><target state="translated">刷新状态</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkConnectedBadge"><segment><source>Linked · Quota Ready</source><target state="translated">已绑定 · 额度就绪</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkReadySub"><segment><source>Compatible NextCoWork endpoint synced and shared across all agents.</source><target state="translated">已自动匹配并同步兼容的模型端点，所有智能体自动共享额度。</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkBalance"><segment><source>Available balance ${0:F2} · Shared automatically across all agents</source><target state="translated">当前可用余额 ${0:F2} · 所有智能体自动共享</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkSyncing"><segment><source>Syncing NextCoWork models…</source><target state="translated">正在同步 NextCoWork 模型…</target></segment></unit>
+    <unit id="OnboardingBackendCoWorkSyncAction"><segment><source>Sync models</source><target state="translated">同步模型</target></segment></unit>
+    <unit id="OnboardingLaunchBody"><segment><source>Review your choices (click any summary card to edit), pick GUI or Terminal, and launch into Octopus.</source><target state="translated">确认以下配置（点击任意摘要卡片可跳回修改），挑选交互界面后即可进入 Octopus 工作台。</target></segment></unit>
+    <unit id="OnboardingLaunchSurfaceTitle"><segment><source>Session surface</source><target state="translated">交互界面模式</target></segment></unit>
+    <unit id="OnboardingLaunchShortcutsTitle"><segment><source>Quick-Start Cheatsheet · 4 Essential Shortcuts</source><target state="translated">初始化上手小贴士 · 进入后最常用的 4 个快捷键</target></segment></unit>
+    <unit id="OnboardingLaunchCelebrateSuccess"><segment><source>Entering workbench…</source><target state="translated">正在进入工作台…</target></segment></unit>
+    <unit id="OnboardingLaunchStartButton"><segment><source>Launch Octopus</source><target state="translated">启动 Octopus</target></segment></unit>
     <unit id="RelocateProject"><segment><source>Relocate folder…</source><target state="translated">重新定位文件夹…</target></segment></unit>
     <unit id="RelocateProjectTitle"><segment><source>Relocate "{0}"</source><target state="translated">重新定位“{0}”</target></segment></unit>
     <unit id="RelocateProjectDescription"><segment><source>Point this project to its new folder on disk. Its sessions, icon, group, agent settings, and workspaces are kept.</source><target state="translated">将此项目重新指向磁盘上的新文件夹。原有会话、图标、分组、Agent 配置与工作区记录都会保留。</target></segment></unit>

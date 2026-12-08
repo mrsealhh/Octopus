@@ -74,8 +74,7 @@
                     <arc:Input x:Name="GoToLineInputBox" Size="Small" IsLabelVisible="False"
                                Label="{Binding GoToLineTooltip}"
                                Placeholder="{Binding GoToLinePlaceholder}"
-                               Text="{Binding GoToLineInput, Mode=TwoWay}"
-                               KeyDown="OnGoToLineKeyDown" />
+                               Text="{Binding GoToLineInput, Mode=TwoWay}" />
                     <arc:Button Grid.Column="1" Size="Small" Variant="Primary"
                                 Command="{Binding SubmitGoToLineCommand}"
                                 Content="{Binding GoToLineButtonLabel}" />

@@ -391,26 +391,26 @@
             </arc:Button>
         </Grid>
 
-        <!-- Always-at-top "+ New Bot" + "+ New Group" + Import from link -->
+        <!-- Always-at-top "+ New Bot" + compact icon actions (New Group, New Category, Import from link) -->
         <Border Grid.Row="1" Padding="10,6,10,4">
             <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="5">
-                <arc:Button x:Name="NewBotButton" Variant="Primary" Size="Small" HorizontalAlignment="Stretch"
+                <arc:Button x:Name="NewBotButton" Variant="Primary" Size="Small" Padding="10,0"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                             Command="{Binding NewBotCommand}"
-                            AutomationProperties.Name="{l:AppLangResource BotNewButton}">
-                    <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            AutomationProperties.Name="{l:AppLangResource BotNewButton}"
+                            arc:Tooltip.Tip="{l:AppLangResource BotNewButton}">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <lucide:LucideIcon Kind="Plus" Size="14" VerticalAlignment="Center" />
-                        <TextBlock Text="{l:AppLangResource BotNewButton}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    </StackPanel>
+                        <TextBlock Grid.Column="1" Text="{l:AppLangResource BotNewButton}" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </Grid>
                 </arc:Button>
-                <arc:Button x:Name="NewGroupButton" Grid.Column="1" Variant="Secondary" Size="Small" Padding="8,0"
+                <arc:Button x:Name="NewGroupButton" Grid.Column="1" Variant="Secondary" Size="Small" Padding="7,0" MinWidth="28"
                             IsVisible="{Binding ShowNewGroupButton}"
                             Command="{Binding NewGroupCommand}"
                             AutomationProperties.Name="{l:AppLangResource BotGroupNewButton}"
                             arc:Tooltip.Tip="{l:AppLangResource BotGroupNewButton}">
-                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <lucide:LucideIcon Kind="Users" Size="13" VerticalAlignment="Center" />
-                        <TextBlock Text="{l:AppLangResource BotGroupNewButton}" FontWeight="Medium" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <lucide:LucideIcon Kind="Users" Size="14" VerticalAlignment="Center" />
                 </arc:Button>
                 <arc:Button x:Name="NewCategoryButton" Grid.Column="2" Variant="Secondary" Size="Small" Padding="7,0" MinWidth="28"
                             IsVisible="{Binding ShowNewGroupButton}"

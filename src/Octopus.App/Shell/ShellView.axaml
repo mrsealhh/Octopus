@@ -178,14 +178,6 @@
                                 </DataTemplate>
                             </common:DeferredContent>
                         </Panel>
-                        <!-- First-run setup guide: over the workspace only, so the sidebar stays usable. Built only when it opens. -->
-                        <Panel IsVisible="{Binding Onboarding.IsOpen, FallbackValue=False}">
-                            <common:DeferredContent IsRealized="{Binding Onboarding.IsOpen, FallbackValue=False}">
-                                <DataTemplate x:DataType="vm:ShellViewModel">
-                                    <onboarding:OnboardingView DataContext="{Binding Onboarding}" />
-                                </DataTemplate>
-                            </common:DeferredContent>
-                        </Panel>
                         <appearance:ThemeGlassRimOverlay CornerRadius="{DynamicResource OctopusThemeIslandRadiusValue}" IntensityScale="0.65" />
                     </Panel>
                 </Border>
@@ -418,6 +410,17 @@
                 </DataTemplate>
             </common:DeferredContent>
         </arc:Popover>
+
+        <!-- Fullscreen first-run onboarding overlay (issue #141): covers the entire window while open,
+             stays below AccountSignInModal and Settings Overlay so sign-in and provider management open cleanly on top.
+             Built lazily on first open so steady-state users pay zero memory overhead. -->
+        <Panel x:Name="OnboardingHost" IsVisible="{Binding Onboarding.IsOpen, FallbackValue=False}">
+            <common:DeferredContent IsRealized="{Binding Onboarding.IsOpen, FallbackValue=False}">
+                <DataTemplate x:DataType="vm:ShellViewModel">
+                    <onboarding:OnboardingView DataContext="{Binding Onboarding}" />
+                </DataTemplate>
+            </common:DeferredContent>
+        </Panel>
 
         <!-- Centered account sign-in dialog (Scheme B), built the first time it opens. -->
         <common:DeferredContent IsRealized="{Binding Account.IsSignInDialogOpen}">

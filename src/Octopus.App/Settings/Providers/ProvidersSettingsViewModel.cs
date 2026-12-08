@@ -161,30 +161,48 @@ public sealed partial class ModelEffortChipViewModel(string id, bool isSelected,
 /// <summary>One editable model row inside <see cref="ProviderEditorViewModel"/>.</summary>
 public sealed partial class ManagedModelRowViewModel : ObservableObject
 {
-    private static readonly string[] AllEfforts = ["low", "medium", "high", "xhigh", "max"];
+    private static readonly IReadOnlyList<string> AllEfforts = ModelEffortInference.StandardLevels;
     private readonly Action<ManagedModelRowViewModel> _remove;
     private readonly Action _changed;
+    private readonly ProviderProtocol _protocol;
+    private readonly List<string> _extraEfforts = [];
+    private int? _contextWindow;
 
     public ManagedModelRowViewModel(
         ManagedModelSpec spec,
         bool showTier,
         Action<ManagedModelRowViewModel> remove,
-        Action changed)
+        Action changed,
+        ProviderProtocol protocol = ProviderProtocol.Anthropic)
     {
         _remove = remove;
         _changed = changed;
+        _protocol = protocol;
+        _contextWindow = spec.ContextWindow;
         Id = spec.Id;
         DisplayName = spec.DisplayName ?? "";
         IsEnabled = spec.Enabled;
         ShowTier = showTier;
         SelectedTier = spec.Tier.ToString();
 
-        var existing = spec.SupportedEfforts is { Count: > 0 }
-            ? new HashSet<string>(spec.SupportedEfforts, StringComparer.OrdinalIgnoreCase)
+        var normalizedExisting = ModelEffortInference.NormalizeEfforts(spec.SupportedEfforts);
+        var existing = normalizedExisting.Count > 0
+            ? new HashSet<string>(normalizedExisting, StringComparer.OrdinalIgnoreCase)
             : null;
+        var standardSet = new HashSet<string>(AllEfforts, StringComparer.OrdinalIgnoreCase);
+        if (normalizedExisting.Count > 0)
+        {
+            foreach (var ef in normalizedExisting)
+            {
+                if (!standardSet.Contains(ef))
+                {
+                    _extraEfforts.Add(ef);
+                }
+            }
+        }
         foreach (var ef in AllEfforts)
         {
-            Efforts.Add(new ModelEffortChipViewModel(ef, existing?.Contains(ef) ?? false, changed));
+            Efforts.Add(new ModelEffortChipViewModel(ef, existing?.Contains(ef) ?? false, OnEffortChipChanged));
         }
 
         TierOptions =
@@ -198,8 +216,23 @@ public sealed partial class ManagedModelRowViewModel : ObservableObject
 
     public string Id { get; }
     public bool ShowTier { get; }
+    public int? ContextWindow => _contextWindow;
     public ObservableCollection<ModelEffortChipViewModel> Efforts { get; } = [];
     public IReadOnlyList<SelectOption> TierOptions { get; }
+    public bool IsAutoEfforts => _extraEfforts.Count == 0 && Efforts.All(e => !e.IsSelected);
+    public string AutoEffortsLabel => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+        ? "自动"
+        : "Auto";
+    public string AutoEffortsTooltip
+    {
+        get
+        {
+            var recommended = string.Join(" / ", ModelEffortInference.InferEfforts(Id, _protocol));
+            return ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+                ? $"未手动限定，运行时按模型自动推导：{recommended}（点击立即填入）"
+                : $"Unset — auto-inferred at runtime: {recommended} (click to apply)";
+        }
+    }
 
     [ObservableProperty] public partial string DisplayName { get; set; }
     [ObservableProperty] public partial bool IsEnabled { get; set; }
@@ -209,12 +242,59 @@ public sealed partial class ManagedModelRowViewModel : ObservableObject
     partial void OnDisplayNameChanged(string value) => _changed();
     partial void OnSelectedTierChanged(string value) => _changed();
 
+    private void OnEffortChipChanged()
+    {
+        OnPropertyChanged(nameof(IsAutoEfforts));
+        _changed();
+    }
+
+    public void ApplyEfforts(IReadOnlyList<string> efforts, bool notify = true)
+    {
+        var normalized = ModelEffortInference.NormalizeEfforts(efforts);
+        var selected = new HashSet<string>(normalized, StringComparer.OrdinalIgnoreCase);
+        var standardSet = new HashSet<string>(AllEfforts, StringComparer.OrdinalIgnoreCase);
+        _extraEfforts.Clear();
+        foreach (var ef in normalized)
+        {
+            if (!standardSet.Contains(ef))
+            {
+                _extraEfforts.Add(ef);
+            }
+        }
+        foreach (var chip in Efforts)
+        {
+            chip.IsSelected = selected.Contains(chip.Id);
+        }
+        OnPropertyChanged(nameof(IsAutoEfforts));
+        if (notify)
+        {
+            _changed();
+        }
+    }
+
+    public void BackfillContextWindow(int? contextWindow)
+    {
+        if (_contextWindow is null && contextWindow is > 0)
+        {
+            _contextWindow = contextWindow;
+        }
+    }
+
+    [RelayCommand]
+    private void ApplyRecommendedEfforts() =>
+        ApplyEfforts(ModelEffortInference.InferEfforts(Id, _protocol));
+
     [RelayCommand]
     private void Remove() => _remove(this);
 
     public ManagedModelSpec ToSpec()
     {
         var chosenEfforts = Efforts.Where(e => e.IsSelected).Select(e => e.Id).ToList();
+        if (_extraEfforts.Count > 0)
+        {
+            chosenEfforts.AddRange(_extraEfforts);
+            chosenEfforts = ModelEffortInference.NormalizeEfforts(chosenEfforts);
+        }
         return new ManagedModelSpec
         {
             Id = Id,
@@ -222,6 +302,7 @@ public sealed partial class ManagedModelRowViewModel : ObservableObject
             Enabled = IsEnabled,
             Tier = Enum.TryParse<ModelSlotTier>(SelectedTier, out var tier) ? tier : ModelSlotTier.None,
             SupportedEfforts = chosenEfforts.Count > 0 ? chosenEfforts : null,
+            ContextWindow = _contextWindow,
         };
     }
 }
@@ -424,7 +505,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
         var isAnthropic = record.Protocol == ProviderProtocol.Anthropic;
         foreach (var model in record.Models)
         {
-            Models.Add(new ManagedModelRowViewModel(model, isAnthropic, RemoveModelRow, RefreshDerived));
+            Models.Add(new ManagedModelRowViewModel(model, isAnthropic, RemoveModelRow, RefreshDerived, record.Protocol));
         }
 
         _initialized = true;
@@ -498,16 +579,20 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     partial void OnStatusIsErrorChanged(bool value) => OnPropertyChanged(nameof(StatusTone));
     partial void OnStatusIsSuccessChanged(bool value) => OnPropertyChanged(nameof(StatusTone));
 
+    private ProviderProtocol CurrentProtocol() =>
+        Enum.TryParse<ProviderProtocol>(SelectedProtocol, out var p) ? p : ProviderProtocol.Anthropic;
+
     partial void OnSelectedProtocolChanged(string value)
     {
         if (!_initialized) return;
         OnPropertyChanged(nameof(IsAnthropicProtocol));
         OnPropertyChanged(nameof(IsBaseUrlEditable));
+        var proto = CurrentProtocol();
         var specs = Models.Select(m => m.ToSpec()).ToList();
         Models.Clear();
         foreach (var spec in specs)
         {
-            Models.Add(new ManagedModelRowViewModel(spec, IsAnthropicProtocol, RemoveModelRow, RefreshDerived));
+            Models.Add(new ManagedModelRowViewModel(spec, IsAnthropicProtocol, RemoveModelRow, RefreshDerived, proto));
         }
         RefreshDerived();
     }
@@ -552,15 +637,40 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
             StatusMessage = $"Model '{id}' is already in the list.";
             return;
         }
+        var proto = CurrentProtocol();
         Models.Add(new ManagedModelRowViewModel(
-            new ManagedModelSpec { Id = id, Enabled = true, SupportedEfforts = ["low", "medium", "high"] },
+            new ManagedModelSpec
+            {
+                Id = id,
+                Enabled = true,
+                SupportedEfforts = ModelEffortInference.InferEfforts(id, proto),
+            },
             IsAnthropicProtocol,
             RemoveModelRow,
-            RefreshDerived));
+            RefreshDerived,
+            proto));
         NewModelId = "";
         StatusIsError = false;
         StatusIsSuccess = false;
         StatusMessage = null;
+        RefreshDerived();
+    }
+
+    [RelayCommand]
+    private void AutoFillEfforts()
+    {
+        if (Models.Count == 0) return;
+        var proto = CurrentProtocol();
+        foreach (var row in Models)
+        {
+            row.ApplyEfforts(ModelEffortInference.InferEfforts(row.Id, proto), notify: false);
+        }
+        var isZh = ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
+        StatusIsError = false;
+        StatusIsSuccess = true;
+        StatusMessage = isZh
+            ? $"已为 {Models.Count} 个模型智能填充推荐思考强度（点击保存生效）。"
+            : $"Auto-filled recommended thinking efforts for {Models.Count} models (click Save to apply).";
         RefreshDerived();
     }
 
@@ -601,17 +711,37 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
             var overrideKey = string.IsNullOrWhiteSpace(ApiKeyInput) ? null : ApiKeyInput.Trim();
             var remote = await _providers.FetchRemoteModelsAsync(draft, overrideKey);
             var added = 0;
+            var backfilled = 0;
             foreach (var spec in remote)
             {
-                if (Models.Any(m => string.Equals(m.Id, spec.Id, StringComparison.Ordinal))) continue;
-                Models.Add(new ManagedModelRowViewModel(spec, IsAnthropicProtocol, RemoveModelRow, RefreshDerived));
+                var existing = Models.FirstOrDefault(m => string.Equals(m.Id, spec.Id, StringComparison.Ordinal));
+                if (existing is not null)
+                {
+                    existing.BackfillContextWindow(spec.ContextWindow);
+                    if (existing.IsAutoEfforts)
+                    {
+                        var efforts = spec.SupportedEfforts is { Count: > 0 }
+                            ? spec.SupportedEfforts
+                            : ModelEffortInference.InferEfforts(spec.Id, draft.Protocol);
+                        existing.ApplyEfforts(efforts, notify: false);
+                        backfilled++;
+                    }
+                    continue;
+                }
+                if (spec.SupportedEfforts is not { Count: > 0 })
+                {
+                    spec.SupportedEfforts = ModelEffortInference.InferEfforts(spec.Id, draft.Protocol);
+                }
+                Models.Add(new ManagedModelRowViewModel(spec, IsAnthropicProtocol, RemoveModelRow, RefreshDerived, draft.Protocol));
                 added++;
             }
             StatusIsError = remote.Count == 0;
             StatusIsSuccess = remote.Count > 0;
             StatusMessage = remote.Count == 0
                 ? "No models returned by endpoint."
-                : $"Fetched {remote.Count} models ({added} added).";
+                : backfilled > 0
+                    ? $"Fetched {remote.Count} models ({added} added, {backfilled} efforts updated)."
+                    : $"Fetched {remote.Count} models ({added} added).";
             RefreshDerived();
         }
         catch (Exception ex)

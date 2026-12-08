@@ -2777,10 +2777,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         Note = resolvedProvider.Name,
                     })
                     .ToList();
-                if (providerModels.Count > 0)
+                SetUi(() =>
                 {
-                    SetUi(() => Composer.MergeSupplementalModels(providerModels));
-                }
+                    Composer.ApplyManagedProviderEfforts(resolvedProvider, resolvedModelPrefix);
+                    if (providerModels.Count > 0)
+                    {
+                        Composer.MergeSupplementalModels(providerModels);
+                    }
+                });
             }
             else if (_modelDiscovery is not null
                 && _definition.Capabilities.Model?.Discover is { } discover
@@ -5628,13 +5632,30 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public void OpenToolFile(string path) => _ = TryOpenToolFile(path, out _);
 
-    internal bool TryOpenToolFile(string path, out string? errorMessage)
+    public void OpenToolFile(string path, int? line, int? column = null) => _ = TryOpenToolFile(path, out _, line, column);
+
+    internal bool TryOpenToolFile(string path, out string? errorMessage, int? line = null, int? column = null)
     {
         errorMessage = null;
         LastFileOpenError = null;
         if (string.IsNullOrWhiteSpace(path)) return false;
 
-        var normalized = AgentMarkdownLinks.NormalizeLocalPath(path);
+        var targetLine = line;
+        var targetColumn = column;
+        var rawPath = path.Trim();
+        var hashIndex = rawPath.IndexOf('#');
+        if (hashIndex > 0)
+        {
+            var (fragLine, fragCol) = AgentMarkdownLinks.ParseLocationFragment(rawPath[(hashIndex + 1)..]);
+            if (fragLine is not null)
+            {
+                targetLine ??= fragLine;
+                targetColumn ??= fragCol;
+                rawPath = rawPath[..hashIndex];
+            }
+        }
+
+        var normalized = AgentMarkdownLinks.NormalizeLocalPath(rawPath);
         string? full = null;
         if (!string.IsNullOrWhiteSpace(normalized))
         {
@@ -5658,9 +5679,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (!File.Exists(full))
         {
             // Fallback: handle line/column suffixes appended to file paths (e.g. path/to/file.cs:42 or :42:5).
-            if (TryStripLineColumnSuffix(full, out var stripped) && File.Exists(stripped))
+            if (AgentMarkdownLinks.TryExtractLineColumnSuffix(full, out var stripped, out var suffixLine, out var suffixCol)
+                && File.Exists(stripped))
             {
                 full = stripped;
+                targetLine ??= suffixLine;
+                targetColumn ??= suffixCol;
             }
             else
             {
@@ -5674,45 +5698,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
         {
-            _bots.OpenFile(ownerBot.Id, full);
+            _bots.OpenFile(ownerBot.Id, full, targetLine, targetColumn);
             return true;
         }
-        var opened = _opener.OpenFile(full);
+        var opened = _opener.OpenFile(full, targetLine, targetColumn);
         if (opened is null)
         {
             errorMessage = Plugins.PluginText.Get($"无法打开文件预览：{full}", $"Unable to open file preview: {full}");
             ReportFileOpenFailure(errorMessage, full);
             return false;
         }
-        return true;
-    }
-
-    private static bool TryStripLineColumnSuffix(string path, out string stripped)
-    {
-        stripped = path;
-        var minColonIndex = AgentMarkdownLinks.IsDrivePath(path) ? 2 : 0;
-        var candidate = path;
-        var removed = false;
-        for (var pass = 0; pass < 2; pass++)
-        {
-            var colon = candidate.LastIndexOf(':');
-            if (colon <= minColonIndex || colon >= candidate.Length - 1) break;
-            var tail = candidate[(colon + 1)..];
-            var allDigits = true;
-            for (var i = 0; i < tail.Length; i++)
-            {
-                if (!char.IsAsciiDigit(tail[i]))
-                {
-                    allDigits = false;
-                    break;
-                }
-            }
-            if (!allDigits) break;
-            candidate = candidate[..colon];
-            removed = true;
-        }
-        if (!removed) return false;
-        stripped = candidate;
         return true;
     }
 

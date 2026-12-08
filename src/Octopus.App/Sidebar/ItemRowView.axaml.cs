@@ -249,7 +249,7 @@ public partial class ItemRowView : UserControl
             entries.Add(new(model.RemoveWorkspaceLabel, model.RemoveWorkspaceCommand, SeparatorBefore: !model.CanFetchBackWorkspace, Glyph: ArcIcons.Trash2));
         }
 
-        entries.Add(new(AppLangResources.Get(AppLangResourceKind.CloseItem), model.CloseCommand, SeparatorBefore: true, Glyph: ArcIcons.X));
+        entries.Add(new(AppLangResources.Get(AppLangResourceKind.CloseItem), model.CloseCommand, IsDestructive: true, SeparatorBefore: true, Glyph: ArcIcons.X));
         return entries;
     }
 

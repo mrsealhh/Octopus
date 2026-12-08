@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Octopus.App.AgentGui;
 using Octopus.App.Composition;
 using Octopus.App.Files.Lsp;
 using Octopus.App.Services;
@@ -38,6 +39,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         Editor.LinkOpening += OnLinkOpening;
         Editor.AddHandler(KeyUpEvent, (_, _) => RefreshCursorStatus(), RoutingStrategies.Bubble, handledEventsToo: true);
         Editor.AddHandler(PointerReleasedEvent, (_, _) => RefreshCursorStatus(), RoutingStrategies.Bubble, handledEventsToo: true);
+        GoToLineInputBox.AddHandler(KeyDownEvent, OnGoToLineKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnViewerKeyDown, RoutingStrategies.Bubble);
     }
 
@@ -53,15 +55,41 @@ public partial class CodeViewerView : UserControl, IFileViewerView
 
     public void GoToLine(int line, int? column = null)
     {
-        if (_model is not { ShowCodeEditor: true } || line < 1) return;
-        CodeEditorInterop.GoToLine(Editor, line);
+        if (_model is not { ShowCodeEditor: true } model || line < 1) return;
+        var clampedLine = model.LineCount > 0 ? Math.Clamp(line, 1, model.LineCount) : line;
+        var targetCol = column is { } c and >= 1 ? c : 1;
+        CodeEditorInterop.GoToLine(Editor, clampedLine);
         if (column is { } col and >= 1)
         {
-            var clamped = new TextSelection(line, col, line, col);
+            var clamped = new TextSelection(clampedLine, col, clampedLine, col);
             CodeEditorInterop.SetSelection(Editor, clamped, "goToLine");
         }
+        RevealTarget(clampedLine, column is >= 1 ? targetCol : null);
+        // When a newly opened file tab jumps before its first layout pass, the editor viewport height may still be 0.
+        // Re-center once layout settles while the caret is still on the requested line.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!ReferenceEquals(_model, model) || !model.ShowCodeEditor) return;
+            var current = CodeEditorInterop.GetSelection(Editor);
+            if (current is { } sel && sel.PositionLineNumber == clampedLine)
+            {
+                RevealTarget(clampedLine, column is >= 1 ? targetCol : null);
+            }
+        }, DispatcherPriority.Loaded);
         RefreshCursorStatus();
         Editor.Focus();
+    }
+
+    private void RevealTarget(int line, int? column)
+    {
+        if (column is { } col and >= 1)
+        {
+            Editor.RevealPositionInCenter(new TextPosition(line, col));
+        }
+        else
+        {
+            Editor.RevealLineInCenter(line);
+        }
     }
 
     private bool RunEditorAction(string actionId)
@@ -115,6 +143,10 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         _model.GoToLineOpened += OnGoToLineOpened;
         _model.GoToLineRequested += GoToLine;
         LoadEditorIfNeeded();
+        if (_model.ShowCodeEditor && _model.LoadId > 0 && _model.TryConsumePendingNavigation(out var navLine, out var navCol))
+        {
+            GoToLine(navLine, navCol);
+        }
         SyncLanguageServer();
     }
 
@@ -144,7 +176,15 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     {
         if (e.Key == Key.Enter)
         {
-            _model?.SubmitGoToLineCommand.Execute(null);
+            if (_model is not null)
+            {
+                var liveText = GoToLineInputBox.Text;
+                if (!string.IsNullOrEmpty(liveText))
+                {
+                    _model.GoToLineInput = liveText;
+                }
+                _model.SubmitGoToLineCommand.Execute(null);
+            }
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
@@ -256,7 +296,11 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         model.EditorLoaded(Editor.Text ?? "");
         RefreshCursorStatus();
 
-        if (reloading)
+        if (model.TryConsumePendingNavigation(out var pendingLine, out var pendingCol))
+        {
+            GoToLine(pendingLine, pendingCol);
+        }
+        else if (reloading)
         {
             RestoreViewport(savedVertical, savedHorizontal);
         }
@@ -340,12 +384,14 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         }
     }
 
-    private static void OnLinkOpening(object? sender, CodeEditorLinkOpeningEventArgs e)
+    private void OnLinkOpening(object? sender, CodeEditorLinkOpeningEventArgs e)
     {
         if (e.Uri is not { IsFile: true } uri) return;
-        var path = uri.LocalPath;
+        var target = AgentMarkdownLinks.ResolveTarget(uri.AbsoluteUri, _model?.ProjectRoot);
+        var path = target?.Path ?? uri.LocalPath;
         if (!File.Exists(path)) return;
-        if (AppHost.Services.GetService(typeof(IItemOpener)) is IItemOpener opener && opener.OpenFile(path) is not null)
+        if (AppHost.Services.GetService(typeof(IItemOpener)) is IItemOpener opener
+            && opener.OpenFile(path, target?.Line, target?.Column) is not null)
         {
             e.Handled = true;
         }

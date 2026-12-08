@@ -146,6 +146,8 @@ public sealed class AcpSessionStartResult
     public AcpSessionModeState? Modes { get; set; }
     public List<AcpSessionConfigOption> ConfigOptions { get; set; } = [];
     public AcpSessionModelState? Models { get; set; }
+    /// <summary>Initial slash commands returned inline by ACP v2 <c>session/new</c>, <c>session/load</c>, <c>session/resume</c>, or <c>session/fork</c> responses (null when omitted).</summary>
+    public List<AcpAvailableCommand>? AvailableCommands { get; set; }
     /// <summary>Populated when a requested <c>session/load</c> or <c>session/resume</c> failed and fell back to <c>session/new</c>.</summary>
     public string? ResumeFallbackReason { get; set; }
 }

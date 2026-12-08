@@ -336,7 +336,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         try
                         {
                             var loaded = await _peer.RequestAsync("session/load", loadParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-                            return AcpProtocolParser.ParseSessionStart("load", resumeSessionId, loaded);
+                            return AcpProtocolParser.ParseSessionStart("load", resumeSessionId, loaded, _options.Dialect);
                         }
                         catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                         {
@@ -397,7 +397,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     try
                     {
                         var resumed = await _peer.RequestAsync("session/resume", resumeParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-                        return AcpProtocolParser.ParseSessionStart("resume", resumeSessionId, resumed);
+                        return AcpProtocolParser.ParseSessionStart("resume", resumeSessionId, resumed, _options.Dialect);
                     }
                     catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                     {
@@ -426,7 +426,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 Emit(new AcpDiagnosticEvent($"session/new failed (code {enriched.Code}, mcpServers={mcpServers.Count}): {enriched.Message}"));
                 throw enriched;
             }
-            var startedNew = AcpProtocolParser.ParseSessionStart("new", null, created);
+            var startedNew = AcpProtocolParser.ParseSessionStart("new", null, created, _options.Dialect);
             startedNew.ResumeFallbackReason = resumeFallbackReason;
             return startedNew;
         }
@@ -515,7 +515,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (!string.IsNullOrWhiteSpace(cursorId)) req["cursorId"] = cursorId;
 
         var raw = await _peer.RequestAsync("session/fork", req, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-        return AcpProtocolParser.ParseSessionStart("fork", null, raw);
+        return AcpProtocolParser.ParseSessionStart("fork", null, raw, _options.Dialect);
     }
 
     public async Task CloseSessionAsync(string? sessionId = null, CancellationToken cancellationToken = default)
@@ -1451,6 +1451,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             _models = started.Models;
             Emit(new AcpModelsUpdatedEvent(started.Models) { SessionId = started.SessionId });
         }
+        if (started.AvailableCommands is not null)
+        {
+            _commands = started.AvailableCommands;
+            Emit(new AcpCommandsUpdatedEvent(_commands) { SessionId = started.SessionId });
+        }
     }
 
     private string RequireSessionId() =>
@@ -1935,8 +1940,9 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 break;
             }
             case "available_commands_update":
+            case "commands_update":
             {
-                if (AcpProtocolParser.TryArr(upd, "availableCommands") is { } cmds)
+                if ((AcpProtocolParser.TryArr(upd, "availableCommands") ?? AcpProtocolParser.TryArr(upd, "commands")) is { } cmds)
                 {
                     _commands = AcpProtocolParser.ParseAvailableCommands(cmds, _options.Dialect);
                     Emit(new AcpCommandsUpdatedEvent(_commands) { SessionId = sessionId });

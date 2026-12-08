@@ -102,6 +102,8 @@ public sealed partial class OnboardingInstallOption(
             ? AppLangResourceKind.SettingsInstallAsAdmin
             : AppLangResourceKind.SettingsInstallAgent);
 
+    public void RefreshLocalizedText() => OnPropertyChanged(nameof(InstallButtonText));
+
     [RelayCommand]
     private Task Install() => ShowInstallButton ? install(this) : Task.CompletedTask;
 

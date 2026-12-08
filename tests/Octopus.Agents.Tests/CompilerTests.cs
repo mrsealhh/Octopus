@@ -169,6 +169,8 @@ public class CompilerTests
 
         def.Capabilities.Effort!.PerModel = new() { ["haiku"] = ["low"] };
         Assert.Equal(["--model", "sonnet", "--effort", "max"], Run("sonnet", "max").Arguments);
+        Assert.Equal(["low"], Compiler.EffortOptionsFor(def, "claude-haiku-4-5").Select(o => o.Id));
+        Assert.Equal(["low"], Compiler.EffortOptionsFor(def, "anthropic/claude-haiku-5-5").Select(o => o.Id));
     }
 
     [Fact]

@@ -49,6 +49,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     private readonly Activity.IItemActivityService? _activity;
     private readonly Octopus.Agents.IAgentCatalog? _agentCatalog;
     private string? _lastProjectId;
+    private bool _isSettingsOverlayOpen;
 
     public ShellViewModel(
         ISettingsStore settings,
@@ -162,6 +163,11 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         StarPrompt = starPrompt;
         CoWorkPrompt = coWorkPrompt;
         Onboarding = onboarding;
+        if (Onboarding is not null)
+        {
+            Onboarding.PropertyChanged += OnOnboardingPropertyChanged;
+            SyncPromptSuppression();
+        }
         QuickJump = quickJump ?? new QuickJump.QuickJumpViewModel(
             projects,
             keymap,
@@ -272,6 +278,27 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         }
     }
 
+    private void OnOnboardingPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is null or nameof(Octopus.App.Onboarding.OnboardingViewModel.IsOpen))
+        {
+            SyncPromptSuppression();
+        }
+    }
+
+    public void SetSettingsOverlayOpen(bool isOpen)
+    {
+        _isSettingsOverlayOpen = isOpen;
+        SyncPromptSuppression();
+    }
+
+    private void SyncPromptSuppression()
+    {
+        var suppressed = _isSettingsOverlayOpen || (Onboarding?.IsOpen == true);
+        StarPrompt.SetSettingsOpen(suppressed);
+        CoWorkPrompt.SetSettingsOpen(suppressed);
+    }
+
     public void Dispose()
     {
         _layout?.Changed -= OnLayoutOrSettingsChanged;
@@ -289,6 +316,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         DeviceSwitcher.Changed -= OnDeviceSwitcherChanged;
         Account.PropertyChanged -= OnAccountChanged;
         Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
+        Onboarding?.PropertyChanged -= OnOnboardingPropertyChanged;
         QuickJump.Dispose();
         WeakReferenceMessenger.Default.UnregisterAll(this);
     }
@@ -315,7 +343,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public Octopus.App.StarPrompt.StarPromptViewModel StarPrompt { get; }
     /// <summary>The non-intrusive CoWork binding reminder pill at the bottom right.</summary>
     public Octopus.App.CoWorkPrompt.CoWorkPromptViewModel CoWorkPrompt { get; }
-    /// <summary>The first-run setup guide, drawn over the workspace while open (issue #141).</summary>
+    /// <summary>The first-run setup guide, drawn fullscreen over the shell while open (issue #141).</summary>
     public Octopus.App.Onboarding.OnboardingViewModel? Onboarding { get; }
 
     [ObservableProperty]
@@ -540,6 +568,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     {
         IsFullScreen = isFullScreen;
         LeftInset = isFullScreen ? 0 : _baseLeftInset;
+        Onboarding?.SetFullScreen(isFullScreen);
     }
 
     [ObservableProperty] public partial bool IsSidebarCollapsed { get; set; }

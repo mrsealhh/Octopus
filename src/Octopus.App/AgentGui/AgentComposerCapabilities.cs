@@ -294,6 +294,9 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     private List<(string Id, string Label, string? Description, string? Meta)> _sessionModelItems = [];
     private List<(string Id, string Label, string? Description, string? Meta)> _discoveredModelItems = [];
     private readonly List<(string Id, string Label, string? Description, string? Meta)> _customModelItems = [];
+    private Dictionary<string, IReadOnlyList<string>>? _managedModelEfforts;
+    private ProviderProtocol? _managedProviderProtocol;
+    private string? _managedModelPrefix;
 
     public AgentComposerCapabilities(
         AgentDefinition definition,
@@ -867,6 +870,54 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         RebuildCapabilityBadges();
     }
 
+    /// <summary>
+    /// Supplies managed/custom provider per-model reasoning effort metadata so pre-connect and non-live-effort
+    /// composer pickers reflect the provider's configured or inferred <see cref="ManagedModelSpec.SupportedEfforts"/>.
+    /// </summary>
+    public void ApplyManagedProviderEfforts(ModelProviderRecord? provider, string? modelPrefix = null)
+    {
+        if (provider is null)
+        {
+            _managedModelEfforts = null;
+            _managedProviderProtocol = null;
+            _managedModelPrefix = null;
+        }
+        else
+        {
+            Dictionary<string, IReadOnlyList<string>> map = [with(StringComparer.OrdinalIgnoreCase)];
+            foreach (var model in provider.Models)
+            {
+                if (!model.Enabled || string.IsNullOrWhiteSpace(model.Id)) continue;
+                var effective = Octopus.Agents.Providers.ModelEffortInference.ResolveEffectiveEfforts(
+                    model.Id,
+                    model.SupportedEfforts,
+                    provider.Protocol);
+                map[model.Id] = effective;
+                if (!string.IsNullOrWhiteSpace(modelPrefix)
+                    && !model.Id.StartsWith(modelPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    map[modelPrefix + model.Id] = effective;
+                }
+            }
+            _managedModelEfforts = map;
+            _managedProviderProtocol = provider.Protocol;
+            _managedModelPrefix = string.IsNullOrWhiteSpace(modelPrefix) ? null : modelPrefix;
+        }
+
+        if (!_hasLiveEffort)
+        {
+            _syncing = true;
+            try
+            {
+                RebuildCatalogEffortsForModel(SelectedModelId);
+            }
+            finally
+            {
+                _syncing = false;
+            }
+        }
+    }
+
     private void RebuildCatalogEffortsForModel(string? modelId)
     {
         if (_hasLiveEffort || _definition.Capabilities.Effort is not { Options.Count: > 0 } catEffort)
@@ -876,13 +927,54 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         IEnumerable<AgentOption> filtered = catEffort.Options;
         if (!string.IsNullOrWhiteSpace(modelId) && catEffort.PerModel is { Count: > 0 } perModel)
         {
-            if (perModel.TryGetValue(modelId, out var allowed))
+            List<string>? allowed = null;
+            if (perModel.TryGetValue(modelId, out var exact))
+            {
+                allowed = exact;
+            }
+            else
+            {
+                foreach (var (key, values) in perModel)
+                {
+                    if (key != "*" && Octopus.Agents.AgentCommandCompiler.MatchesModelFamilyToken(modelId, key))
+                    {
+                        allowed = values;
+                        break;
+                    }
+                }
+            }
+            if (allowed is not null)
             {
                 var set = allowed.ToHashSet(StringComparer.OrdinalIgnoreCase);
                 filtered = catEffort.Options.Where(o => set.Contains(o.Id));
             }
         }
+
         var items = filtered.ToList();
+        if (_managedModelEfforts is not null && !string.IsNullOrWhiteSpace(modelId))
+        {
+            if (!_managedModelEfforts.TryGetValue(modelId, out var managedAllowed))
+            {
+                var lookupId = _managedModelPrefix is not null
+                    && modelId.StartsWith(_managedModelPrefix, StringComparison.OrdinalIgnoreCase)
+                        ? modelId[_managedModelPrefix.Length..]
+                        : modelId;
+                if (!_managedModelEfforts.TryGetValue(lookupId, out managedAllowed))
+                {
+                    managedAllowed = Octopus.Agents.Providers.ModelEffortInference.InferEfforts(lookupId, _managedProviderProtocol);
+                }
+            }
+            if (managedAllowed is { Count: > 0 })
+            {
+                var set = managedAllowed.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var narrowed = items.Where(o => set.Contains(o.Id)).ToList();
+                if (narrowed.Count > 0)
+                {
+                    items = narrowed;
+                }
+            }
+        }
+
         EffortOptions = [.. items.Select(o => new SelectOption(o.Id, o.DisplayLabel))];
         ShowEffortSelector = EffortOptions.Count > 0;
         if (ShowEffortSelector && !string.IsNullOrEmpty(SelectedEffortId)

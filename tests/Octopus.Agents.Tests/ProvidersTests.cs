@@ -918,6 +918,183 @@ public sealed class ProvidersTests : IDisposable
         Assert.Equal("oct-tunnel-grant-abc", tunnel.Environment[ProviderMaterializer.ProviderKeyEnvName]);
     }
 
+    [Fact]
+    public void ParseModels_extracts_explicit_efforts_context_and_infers_when_omitted()
+    {
+        const string gatewayJson = """
+            {
+              "data": [
+                {
+                  "id": "claude-opus-4-6",
+                  "display_name": "Claude Opus 4.6",
+                  "context_window": 200000
+                },
+                {
+                  "id": "anthropic/claude-sonnet-4.6",
+                  "context_length": 200000
+                },
+                {
+                  "id": "claude-haiku-4-5-20251001"
+                },
+                {
+                  "id": "gpt-5.4"
+                },
+                {
+                  "id": "gpt-5.4-mini"
+                },
+                {
+                  "id": "deepseek-chat"
+                },
+                {
+                  "id": "deepseek-reasoner"
+                },
+                {
+                  "id": "custom-model-explicit",
+                  "supported_efforts": ["high", "extra-high", "low"],
+                  "contextWindow": 131072
+                },
+                {
+                  "id": "openrouter/non-reasoning-model",
+                  "supported_parameters": ["temperature", "top_p"]
+                }
+              ]
+            }
+            """;
+
+        var parsed = ModelProviderService.ParseModels(ProviderProtocol.OpenAIChat, gatewayJson)
+            .ToDictionary(m => m.Id, StringComparer.Ordinal);
+
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], parsed["claude-opus-4-6"].SupportedEfforts);
+        Assert.Equal(200000, parsed["claude-opus-4-6"].ContextWindow);
+        Assert.Equal(["low", "medium", "high", "xhigh"], parsed["anthropic/claude-sonnet-4.6"].SupportedEfforts);
+        Assert.Equal(200000, parsed["anthropic/claude-sonnet-4.6"].ContextWindow);
+        Assert.Equal(["low", "medium", "high"], parsed["claude-haiku-4-5-20251001"].SupportedEfforts);
+        Assert.Equal(["low", "medium", "high", "xhigh"], parsed["gpt-5.4"].SupportedEfforts);
+        Assert.Equal(["low", "medium", "high"], parsed["gpt-5.4-mini"].SupportedEfforts);
+        Assert.Equal(["low", "medium"], parsed["deepseek-chat"].SupportedEfforts);
+        Assert.Equal(["low", "medium", "high"], parsed["deepseek-reasoner"].SupportedEfforts);
+        Assert.Equal(["low", "high", "xhigh"], parsed["custom-model-explicit"].SupportedEfforts);
+        Assert.Equal(131072, parsed["custom-model-explicit"].ContextWindow);
+        Assert.Equal(["low", "medium"], parsed["openrouter/non-reasoning-model"].SupportedEfforts);
+
+        const string codexModelsJson = """
+            {
+              "models": [
+                {
+                  "slug": "gpt-5.6-custom",
+                  "display_name": "GPT-5.6 Custom",
+                  "visibility": "list",
+                  "priority": 1,
+                  "supported_reasoning_levels": [
+                    { "effort": "low", "description": "low" },
+                    { "effort": "medium", "description": "medium" },
+                    { "effort": "high", "description": "high" },
+                    { "effort": "xhigh", "description": "xhigh" }
+                  ]
+                }
+              ]
+            }
+            """;
+        var codexParsed = Assert.Single(ModelProviderService.ParseModels(ProviderProtocol.OpenAIResponses, codexModelsJson));
+        Assert.Equal(["low", "medium", "high", "xhigh"], codexParsed.SupportedEfforts);
+
+        const string geminiJson = """
+            {
+              "models": [
+                {
+                  "name": "models/gemini-2.5-pro",
+                  "displayName": "Gemini 2.5 Pro",
+                  "inputTokenLimit": 1048576,
+                  "thinking": true,
+                  "supportedGenerationMethods": ["generateContent"]
+                },
+                {
+                  "name": "models/gemini-2.0-flash",
+                  "displayName": "Gemini 2.0 Flash",
+                  "thinking": false,
+                  "supportedGenerationMethods": ["generateContent"]
+                }
+              ]
+            }
+            """;
+        var geminiParsed = ModelProviderService.ParseModels(ProviderProtocol.Gemini, geminiJson)
+            .ToDictionary(m => m.Id, StringComparer.Ordinal);
+        Assert.Equal(["low", "medium", "high"], geminiParsed["gemini-2.5-pro"].SupportedEfforts);
+        Assert.Equal(1048576, geminiParsed["gemini-2.5-pro"].ContextWindow);
+        Assert.Equal(["low", "medium"], geminiParsed["gemini-2.0-flash"].SupportedEfforts);
+    }
+
+    [Fact]
+    public void Materialize_infers_efforts_for_legacy_unset_models_in_codex_and_minimax()
+    {
+        var provider = new ModelProviderRecord
+        {
+            Id = "legacy-custom",
+            Name = "Legacy Custom Gateway",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://legacy-gw.example/v1",
+            Models =
+            [
+                new ManagedModelSpec { Id = "gpt-5.4", Enabled = true, SupportedEfforts = null },
+                new ManagedModelSpec { Id = "gpt-6.2-astra", Enabled = true, SupportedEfforts = null },
+                new ManagedModelSpec { Id = "deepseek-chat", Enabled = true, SupportedEfforts = null },
+            ],
+        };
+
+        var codex = _catalog.Find("codex")!;
+        var codexResult = _materializer.Materialize(codex, provider, "sk-test", selectedModelId: "gpt-5.4");
+        var catalogJson = File.ReadAllText(Path.Combine(codexResult.Environment["CODEX_HOME"], "catalog.json"));
+        using var doc = JsonDocument.Parse(catalogJson);
+        var modelsBySlug = doc.RootElement.GetProperty("models").EnumerateArray()
+            .ToDictionary(m => m.GetProperty("slug").GetString()!, StringComparer.Ordinal);
+
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh"],
+            modelsBySlug["gpt-5.4"].GetProperty("supported_reasoning_levels").EnumerateArray()
+                .Select(x => x.GetProperty("effort").GetString()).ToList());
+        Assert.Equal("medium", modelsBySlug["gpt-5.4"].GetProperty("default_reasoning_level").GetString());
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh", "max"],
+            modelsBySlug["gpt-6.2-astra"].GetProperty("supported_reasoning_levels").EnumerateArray()
+                .Select(x => x.GetProperty("effort").GetString()).ToList());
+        Assert.Equal(
+            ["low", "medium"],
+            modelsBySlug["deepseek-chat"].GetProperty("supported_reasoning_levels").EnumerateArray()
+                .Select(x => x.GetProperty("effort").GetString()).ToList());
+
+        var minimax = _catalog.Find("minimax")!;
+        var minimaxResult = _materializer.Materialize(minimax, provider, "sk-test", selectedModelId: "gpt-5.4");
+        var yaml = File.ReadAllText(Path.Combine(minimaxResult.Environment["MINIMAX_DATA_DIR"], "config.yaml"));
+        Assert.Contains("effortOptions:", yaml);
+        Assert.Contains("- \"xhigh\"", yaml);
+    }
+
+    [Fact]
+    public async Task Import_planner_fills_missing_efforts_and_backfills_unset_models_on_fetch()
+    {
+        Assert.True(ProviderImportLink.TryParseString(
+            "octopus://provider/import?v=1&protocol=anthropic&baseUrl=https://gw.example.com&name=Relay&models=claude-opus-4-6,claude-haiku-4-5,deepseek-chat",
+            out var payload,
+            out var err), err);
+
+        var plan = ProviderImportPlanner.BuildPlan(payload!, _service.ListProviders());
+        var draft = ProviderImportPlanner.BuildEditorDraft(plan[0]);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], draft.Models.Single(m => m.Id == "claude-opus-4-6").SupportedEfforts);
+        Assert.Equal(["low", "medium", "high"], draft.Models.Single(m => m.Id == "claude-haiku-4-5").SupportedEfforts);
+        Assert.Equal(["low", "medium"], draft.Models.Single(m => m.Id == "deepseek-chat").SupportedEfforts);
+
+        var commit = await ProviderImportPlanner.CommitAsync(
+            plan,
+            _service,
+            _catalog,
+            fetchRemoteModels: false,
+            pinToLauncher: false);
+        var saved = Assert.Single(commit.Imported).SavedRecord;
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], saved.Models.Single(m => m.Id == "claude-opus-4-6").SupportedEfforts);
+        Assert.Equal(["low", "medium", "high"], saved.Models.Single(m => m.Id == "claude-haiku-4-5").SupportedEfforts);
+        Assert.Equal(["low", "medium"], saved.Models.Single(m => m.Id == "deepseek-chat").SupportedEfforts);
+    }
+
     private sealed class FakeCoWorkBridge(bool signedIn) : ICoWorkProviderBridge
     {
         public bool IsSignedIn => signedIn;

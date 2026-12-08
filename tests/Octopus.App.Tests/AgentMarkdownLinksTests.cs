@@ -243,21 +243,28 @@ public class AgentMarkdownLinksTests
             Assert.Equal([existingFile], opener.OpenedFiles);
             Assert.Null(vm.LastFileOpenError);
 
-            // Existing file with :line suffix also opens preview cleanly.
+            // Existing file with :line:column suffix opens preview and forwards line/column coordinates (#267).
             vm.OpenToolFile(existingFile + ":12:4");
             Assert.Equal(2, opener.OpenedFiles.Count);
             Assert.Equal(existingFile, opener.OpenedFiles[1]);
+            Assert.Equal((existingFile, 12, 4), opener.OpenedTargets[1]);
+            Assert.Null(vm.LastFileOpenError);
+
+            // Existing file with #L fragment also opens preview and forwards line coordinate (#267).
+            vm.OpenToolFile(existingFile + "#L27-L30");
+            Assert.Equal(3, opener.OpenedFiles.Count);
+            Assert.Equal((existingFile, 27, null), opener.OpenedTargets[2]);
             Assert.Null(vm.LastFileOpenError);
 
             // Missing file does not crash, does not open a broken tab, and records clear feedback.
             vm.OpenToolFile(missingFile);
-            Assert.Equal(2, opener.OpenedFiles.Count);
+            Assert.Equal(3, opener.OpenedFiles.Count);
             Assert.False(string.IsNullOrWhiteSpace(vm.LastFileOpenError));
             Assert.Contains("does-not-exist.md", vm.LastFileOpenError, StringComparison.Ordinal);
 
             // Directory path does not crash and reports feedback.
             vm.OpenToolFile(tempDir);
-            Assert.Equal(2, opener.OpenedFiles.Count);
+            Assert.Equal(3, opener.OpenedFiles.Count);
             Assert.False(string.IsNullOrWhiteSpace(vm.LastFileOpenError));
         }
         finally
@@ -266,15 +273,36 @@ public class AgentMarkdownLinksTests
         }
     }
 
+    [Theory]
+    [InlineData("src/Program.cs#L42", 42, null)]
+    [InlineData("src/Program.cs#L42-L50", 42, null)]
+    [InlineData("src/Program.cs#L42C7", 42, 7)]
+    [InlineData("src/Program.cs#42:9", 42, 9)]
+    [InlineData("src/Program.cs:42", 42, null)]
+    [InlineData("src/Program.cs:42:11", 42, 11)]
+    [InlineData("/C:/Users/Alice/app/Program.cs#L18", 18, null)]
+    [InlineData("C:/Users/Alice/app/Program.cs:25:3", 25, 3)]
+    public void ResolveTargetExtractsLineAndColumnFromFragmentsAndColonSuffixes(string url, int expectedLine, int? expectedCol)
+    {
+        var target = AgentMarkdownLinks.ResolveTarget(url, Root);
+        Assert.NotNull(target);
+        Assert.Equal(expectedLine, target.Value.Line);
+        Assert.Equal(expectedCol, target.Value.Column);
+        Assert.EndsWith("Program.cs", target.Value.Path, StringComparison.Ordinal);
+    }
+
     private sealed class RecordingFileOpener : IItemOpener
     {
         public List<string> OpenedFiles { get; } = [];
+        public List<(string Path, int? Line, int? Column)> OpenedTargets { get; } = [];
 
         public ProjectItem? OpenTerminal(string? workspaceId = null, string? workingDirectory = null) => null;
         public ProjectItem? OpenAgent(string agentId, AgentLaunchOptions? launch = null, string? workspaceId = null, string? workingDirectory = null, string? parentItemId = null) => null;
-        public ProjectItem? OpenFile(string path)
+        public ProjectItem? OpenFile(string path) => OpenFile(path, null, null);
+        public ProjectItem? OpenFile(string path, int? line, int? column = null)
         {
             OpenedFiles.Add(path);
+            OpenedTargets.Add((path, line, column));
             return new ProjectItem { Kind = ProjectItemKind.File, FilePath = path, Title = Path.GetFileName(path) };
         }
         public Task<ProjectItem?> OpenRemoteFileAsync(string remotePath) => Task.FromResult<ProjectItem?>(null);

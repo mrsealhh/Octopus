@@ -34,6 +34,26 @@
                     <SolidColorBrush x:Key="OctopusConsoleSuccess" Color="#4ADE80" />
                     <SolidColorBrush x:Key="OctopusConsoleDanger" Color="#F87171" />
                     <SolidColorBrush x:Key="OctopusConsoleDangerSoft" Color="#FCA5A5" />
+                    <SolidColorBrush x:Key="OctopusBrandAccent" Color="#FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandAccentTint" Color="#22FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandAccentHover" Color="#14FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandPurple" Color="#A78BFA" />
+                    <SolidColorBrush x:Key="OctopusBrandPurpleTint" Color="#228B5CF6" />
+                    <SolidColorBrush x:Key="OctopusTrafficRed" Color="#FF5F57" />
+                    <SolidColorBrush x:Key="OctopusTrafficYellow" Color="#FEBC2E" />
+                    <SolidColorBrush x:Key="OctopusTrafficGreen" Color="#28C840" />
+                    <RadialGradientBrush x:Key="OctopusOnboardingAuroraOrange" Center="74%,34%" GradientOrigin="74%,34%" RadiusX="42%" RadiusY="48%">
+                        <GradientStop Color="#22FF7A38" Offset="0" />
+                        <GradientStop Color="#00FF7A38" Offset="1" />
+                    </RadialGradientBrush>
+                    <RadialGradientBrush x:Key="OctopusOnboardingAuroraBlue" Center="24%,24%" GradientOrigin="24%,24%" RadiusX="40%" RadiusY="46%">
+                        <GradientStop Color="#1F6C93FF" Offset="0" />
+                        <GradientStop Color="#006C93FF" Offset="1" />
+                    </RadialGradientBrush>
+                    <LinearGradientBrush x:Key="OctopusBrandAccentGradient" StartPoint="0%,0%" EndPoint="100%,100%">
+                        <GradientStop Color="#FF7A38" Offset="0" />
+                        <GradientStop Color="#FF9F43" Offset="1" />
+                    </LinearGradientBrush>
                 </ResourceDictionary>
                 <!-- Dark theme adaptive semantic brushes -->
                 <ResourceDictionary x:Key="Dark">
@@ -62,6 +82,26 @@
                     <SolidColorBrush x:Key="OctopusConsoleSuccess" Color="#4ADE80" />
                     <SolidColorBrush x:Key="OctopusConsoleDanger" Color="#F87171" />
                     <SolidColorBrush x:Key="OctopusConsoleDangerSoft" Color="#FCA5A5" />
+                    <SolidColorBrush x:Key="OctopusBrandAccent" Color="#FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandAccentTint" Color="#22FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandAccentHover" Color="#14FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandPurple" Color="#A78BFA" />
+                    <SolidColorBrush x:Key="OctopusBrandPurpleTint" Color="#228B5CF6" />
+                    <SolidColorBrush x:Key="OctopusTrafficRed" Color="#FF5F57" />
+                    <SolidColorBrush x:Key="OctopusTrafficYellow" Color="#FEBC2E" />
+                    <SolidColorBrush x:Key="OctopusTrafficGreen" Color="#28C840" />
+                    <RadialGradientBrush x:Key="OctopusOnboardingAuroraOrange" Center="74%,34%" GradientOrigin="74%,34%" RadiusX="42%" RadiusY="48%">
+                        <GradientStop Color="#22FF7A38" Offset="0" />
+                        <GradientStop Color="#00FF7A38" Offset="1" />
+                    </RadialGradientBrush>
+                    <RadialGradientBrush x:Key="OctopusOnboardingAuroraBlue" Center="24%,24%" GradientOrigin="24%,24%" RadiusX="40%" RadiusY="46%">
+                        <GradientStop Color="#1F6C93FF" Offset="0" />
+                        <GradientStop Color="#006C93FF" Offset="1" />
+                    </RadialGradientBrush>
+                    <LinearGradientBrush x:Key="OctopusBrandAccentGradient" StartPoint="0%,0%" EndPoint="100%,100%">
+                        <GradientStop Color="#FF7A38" Offset="0" />
+                        <GradientStop Color="#FF9F43" Offset="1" />
+                    </LinearGradientBrush>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

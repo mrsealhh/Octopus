@@ -173,8 +173,13 @@ public static partial class AcpProtocolParser
         };
     }
 
-    public static AcpSessionStartResult ParseSessionStart(string kind, string? fallbackSessionId, JsonElement root)
+    public static AcpSessionStartResult ParseSessionStart(
+        string kind,
+        string? fallbackSessionId,
+        JsonElement root,
+        IAcpDialect? dialect = null)
     {
+        var cmdsArr = TryArr(root, "availableCommands") ?? TryArr(root, "commands");
         return new AcpSessionStartResult
         {
             Kind = kind,
@@ -182,6 +187,7 @@ public static partial class AcpProtocolParser
             Modes = TryObj(root, "modes") is { } m ? ParseModeState(m) : null,
             ConfigOptions = TryArr(root, "configOptions") is { } c ? ParseConfigOptions(c) : [],
             Models = TryObj(root, "models") is { } md ? ParseModelState(md) : null,
+            AvailableCommands = cmdsArr is { } cmds ? ParseAvailableCommands(cmds, dialect ?? GenericAcpDialect.Instance) : null,
         };
     }
 

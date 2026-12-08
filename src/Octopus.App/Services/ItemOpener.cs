@@ -216,7 +216,9 @@ public sealed class ItemOpener(
         return item;
     }
 
-    public ProjectItem? OpenFile(string path)
+    public ProjectItem? OpenFile(string path) => OpenFile(path, null, null);
+
+    public ProjectItem? OpenFile(string path, int? line, int? column = null)
     {
         var project = projects.Current;
         if (project is null)
@@ -227,12 +229,20 @@ public sealed class ItemOpener(
         if (existing is not null)
         {
             projects.ActivateItem(existing.Id);
+            if (line is >= 1)
+            {
+                Files.FileLineNavigation.Request(existing.Id, line.Value, column);
+            }
             return existing;
         }
         // Keep the owning git worktree on the file item so opening and closing a worktree file does not flip the
         // right-side Explorer between the worktree and main project root.
         var workspaceId = FindContainingWorkspaceId(project, path);
         var item = new ProjectItem { Kind = ProjectItemKind.File, FilePath = path, Title = Path.GetFileName(path), WorkspaceId = workspaceId };
+        if (line is >= 1)
+        {
+            Files.FileLineNavigation.Request(item.Id, line.Value, column);
+        }
         projects.AddItem(project, item);
         return item;
     }

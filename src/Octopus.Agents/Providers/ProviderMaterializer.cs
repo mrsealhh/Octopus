@@ -876,17 +876,14 @@ public sealed class ProviderMaterializer
                 sb.AppendLine("        limit:");
                 sb.AppendLine($"          context: {model.ContextWindow.Value}");
             }
-            if (model.SupportedEfforts is { Count: > 0 })
+            var efforts = ModelEffortInference.ResolveEffectiveEfforts(model.Id, model.SupportedEfforts, provider.Protocol);
+            if (efforts.Count > 0)
             {
-                var efforts = model.SupportedEfforts.Where(e => !string.IsNullOrWhiteSpace(e)).ToList();
-                if (efforts.Count > 0)
+                sb.AppendLine("        thinking:");
+                sb.AppendLine("          effortOptions:");
+                foreach (var effort in efforts)
                 {
-                    sb.AppendLine("        thinking:");
-                    sb.AppendLine("          effortOptions:");
-                    foreach (var effort in efforts)
-                    {
-                        sb.AppendLine($"            - \"{EscapeYamlDoubleQuoted(effort.Trim())}\"");
-                    }
+                    sb.AppendLine($"            - \"{EscapeYamlDoubleQuoted(effort)}\"");
                 }
             }
         }
@@ -1100,11 +1097,7 @@ public sealed class ProviderMaterializer
         foreach (var m in effectiveModels)
         {
             var levels = new JsonArray();
-            var filteredEfforts = m.SupportedEfforts?
-                .Where(e => !string.IsNullOrWhiteSpace(e))
-                .Select(e => e.Trim())
-                .ToList();
-            IReadOnlyList<string> efforts = filteredEfforts is { Count: > 0 } ? filteredEfforts : ["low", "medium", "high"];
+            var efforts = ModelEffortInference.ResolveEffectiveEfforts(m.Id, m.SupportedEfforts, ProviderProtocol.OpenAIResponses);
             foreach (var ef in efforts)
             {
                 levels.Add((JsonNode)new JsonObject { ["effort"] = ef, ["description"] = ef });
@@ -1116,7 +1109,7 @@ public sealed class ProviderMaterializer
                 ["display_name"] = m.EffectiveLabel,
                 ["visibility"] = "list",
                 ["priority"] = priority++,
-                ["default_reasoning_level"] = efforts.Contains("high", StringComparer.OrdinalIgnoreCase) ? "high" : efforts[0],
+                ["default_reasoning_level"] = ModelEffortInference.InferDefaultEffort(m.Id, efforts),
                 ["supported_reasoning_levels"] = levels,
                 // Codex >= 0.1xx deserializes ModelInfo strictly: these fields have no serde default, and a missing
                 // one fails startup with "failed to parse model_catalog_json ... missing field `shell_type`".

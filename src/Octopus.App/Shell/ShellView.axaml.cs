@@ -830,14 +830,12 @@ public partial class ShellView : UserControl
             return;
         }
         var view = _settings = new SettingsView { InitialSection = section };
-        _model?.StarPrompt.SetSettingsOpen(true);
-        _model?.CoWorkPrompt.SetSettingsOpen(true);
+        _model?.SetSettingsOverlayOpen(true);
         view.CloseRequested += (_, _) =>
         {
             Overlay.Children.Remove(view);
             _settings = null;
-            _model?.StarPrompt.SetSettingsOpen(false);
-            _model?.CoWorkPrompt.SetSettingsOpen(false);
+            _model?.SetSettingsOverlayOpen(false);
             _model?.Workspace.FocusActive();
         };
         Overlay.Children.Add(view);

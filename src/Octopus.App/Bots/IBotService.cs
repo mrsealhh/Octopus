@@ -128,6 +128,8 @@ public interface IBotService
 
     /// <summary>Opens a file from a bot's home directory as a tab inside that bot's center dock.</summary>
     ProjectItem? OpenFile(string botId, string filePath);
+    /// <summary>Opens a file inside a bot's center dock and navigates to a 1-based line (and optional column).</summary>
+    ProjectItem? OpenFile(string botId, string filePath, int? line, int? column = null) => OpenFile(botId, filePath);
 
     /// <summary>Returns the synthetic backing <see cref="Project"/> used to host a bot's tabs in <c>WorkspaceViewModel</c>.</summary>
     Project GetBackingProject(BotDefinition bot);

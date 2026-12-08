@@ -40,7 +40,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
         AgentPickerPopover.PropertyChanged += OnAgentPopoverPropertyChanged;
         SessionHistoryPopover.PropertyChanged += OnSessionHistoryPopoverPropertyChanged;
-        TimelineView.LinkOpenRequested += OnTimelineLinkOpenRequested;
+        TimelineView.LinkTargetOpenRequested += OnTimelineLinkTargetOpenRequested;
         TimelineView.PlanPreviewRequested += OnTimelinePlanPreviewRequested;
         MarkdownServices.SetServices(PlanPreviewModal, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
         PlanPreviewModal.AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnPlanModalMarkdownLinkClicked);
@@ -52,7 +52,8 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         AddHandler(DragDrop.DropEvent, OnDropAsync);
     }
 
-    private void OnTimelineLinkOpenRequested(object? sender, string path) => _model?.OpenToolFile(path);
+    private void OnTimelineLinkTargetOpenRequested(object? sender, ResolvedFileTarget target) =>
+        _model?.OpenToolFile(target.Path, target.Line, target.Column);
 
     private void OnTimelinePlanPreviewRequested(object? sender, PlanPreviewRequest request) =>
         _model?.OpenPlanPreview(request.Title, request.Markdown);
@@ -60,9 +61,9 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     private void OnPlanModalMarkdownLinkClicked(object? sender, LinkClickedEventArgs e)
     {
         if (_model is null) return;
-        if (AgentMarkdownLinks.ResolvePath(e.Url, _model.WorkingDirectory) is not { } path) return;
+        if (AgentMarkdownLinks.ResolveTarget(e.Url, _model.WorkingDirectory) is not { } target) return;
         e.Handled = true;
-        _model.OpenToolFile(path);
+        _model.OpenToolFile(target.Path, target.Line, target.Column);
     }
 
     private void OnPlanPreviewBackdropPressed(object? sender, PointerPressedEventArgs e)

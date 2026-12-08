@@ -30,6 +30,10 @@ internal static class SettingsNormalizer
             settings.StarPrompt.LastActiveDate = null;
         settings.CoWorkPrompt ??= new();
         settings.Onboarding ??= new();
+        if (string.IsNullOrWhiteSpace(settings.Onboarding.LayoutPreset))
+            settings.Onboarding.LayoutPreset = null;
+        else
+            settings.Onboarding.LayoutPreset = settings.Onboarding.LayoutPreset.Trim();
         if (string.IsNullOrWhiteSpace(settings.Onboarding.ProjectId))
             settings.Onboarding.ProjectId = null;
         if (string.IsNullOrWhiteSpace(settings.Onboarding.AgentId))

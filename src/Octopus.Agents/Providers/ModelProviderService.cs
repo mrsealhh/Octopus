@@ -389,20 +389,94 @@ public sealed class ModelProviderService : IModelProviderService
     {
         if (protocol is ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey)
         {
-            var gemini = ParseGeminiModels(json);
+            var gemini = ParseGeminiModels(json, protocol);
             if (gemini.Count > 0) return gemini;
         }
 
-        var options = ThirdPartyModelDiscovery.ParseGatewayModelsJson(json);
-        return options.Select(o => new ManagedModelSpec
-        {
-            Id = o.Id,
-            DisplayName = o.Label,
-            Enabled = true,
-        }).ToList();
+        return ParseGatewayManagedModels(protocol, json);
     }
 
-    private static IReadOnlyList<ManagedModelSpec> ParseGeminiModels(string json)
+    private static IReadOnlyList<ManagedModelSpec> ParseGatewayManagedModels(ProviderProtocol protocol, string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return [];
+
+            // 1. Codex catalog / Magpie shape: { "models": [{ "slug", "display_name", "visibility", "priority", "supported_reasoning_levels" }] }
+            if (root.TryGetProperty("models", out var modelsEl) && modelsEl.ValueKind == JsonValueKind.Array)
+            {
+                var entries = new List<(int Priority, int Order, ManagedModelSpec Spec)>();
+                HashSet<string> seen = [with(StringComparer.Ordinal)];
+                var index = 0;
+                foreach (var item in modelsEl.EnumerateArray())
+                {
+                    index++;
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    var visibility = TryJsonStr(item, "visibility");
+                    if (string.Equals(visibility, "hide", StringComparison.OrdinalIgnoreCase)) continue;
+                    var id = TryJsonStr(item, "slug") ?? TryJsonStr(item, "id") ?? TryJsonStr(item, "model");
+                    if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) continue;
+                    var label = TryJsonStr(item, "display_name") ?? TryJsonStr(item, "displayName") ?? TryJsonStr(item, "name");
+                    if (!ModelCapabilityFilter.IsChatCapable(id, label, item)) continue;
+                    var priority = item.TryGetProperty("priority", out var pEl) && pEl.TryGetInt32(out var p) ? p : int.MaxValue;
+                    entries.Add((priority, index, new ManagedModelSpec
+                    {
+                        Id = id,
+                        DisplayName = string.IsNullOrWhiteSpace(label) ? null : label,
+                        Enabled = true,
+                        SupportedEfforts = ModelEffortInference.InferEfforts(id, protocol, item),
+                        ContextWindow = ModelEffortInference.TryExtractContextWindow(item),
+                    }));
+                }
+                entries.Sort((a, b) =>
+                {
+                    var cmp = a.Priority.CompareTo(b.Priority);
+                    return cmp != 0 ? cmp : a.Order.CompareTo(b.Order);
+                });
+                return entries.Select(e => e.Spec).ToList();
+            }
+
+            // 2. OpenAI / Anthropic / OpenRouter / NewAPI standard shape: { "data": [{ "id", "display_name"|"name", ... }] }
+            if (root.TryGetProperty("data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Array)
+            {
+                var list = new List<ManagedModelSpec>();
+                HashSet<string> seen = [with(StringComparer.Ordinal)];
+                foreach (var item in dataEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    if (item.TryGetProperty("hidden", out var hiddenEl) && hiddenEl.ValueKind == JsonValueKind.True) continue;
+                    var id = TryJsonStr(item, "id") ?? TryJsonStr(item, "model") ?? TryJsonStr(item, "slug");
+                    if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) continue;
+                    var label = TryJsonStr(item, "display_name") ?? TryJsonStr(item, "displayName") ?? TryJsonStr(item, "name");
+                    if (!ModelCapabilityFilter.IsChatCapable(id, label, item)) continue;
+                    list.Add(new ManagedModelSpec
+                    {
+                        Id = id,
+                        DisplayName = string.IsNullOrWhiteSpace(label) ? null : label,
+                        Enabled = true,
+                        SupportedEfforts = ModelEffortInference.InferEfforts(id, protocol, item),
+                        ContextWindow = ModelEffortInference.TryExtractContextWindow(item),
+                    });
+                }
+                return list;
+            }
+
+            return [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static string? TryJsonStr(JsonElement obj, string prop) =>
+        obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String
+            ? el.GetString()
+            : null;
+
+    private static IReadOnlyList<ManagedModelSpec> ParseGeminiModels(string json, ProviderProtocol protocol)
     {
         try
         {
@@ -430,6 +504,8 @@ public sealed class ModelProviderService : IModelProviderService
                     Id = id,
                     DisplayName = string.IsNullOrWhiteSpace(display) ? null : display,
                     Enabled = true,
+                    SupportedEfforts = ModelEffortInference.InferEfforts(id, protocol, item),
+                    ContextWindow = ModelEffortInference.TryExtractContextWindow(item),
                 });
             }
             return list;

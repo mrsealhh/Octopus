@@ -160,6 +160,29 @@ public sealed class BotGroupUiTests
     }
 
     [AvaloniaFact]
+    public void Issue259_NarrowBotSidebar_GivesNewBotButtonEnoughWidthWithoutClipping()
+    {
+        var panelVm = AppHost.Get<BotPanelViewModel>();
+        var view = new BotPanelView { DataContext = panelVm, Width = 220 };
+        var window = new Window { Width = 220, Height = 500, Content = view };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            var newBot = view.FindControl<TKCode.Arc.Button>("NewBotButton");
+            var newGroup = view.FindControl<TKCode.Arc.Button>("NewGroupButton");
+            Assert.NotNull(newBot);
+            Assert.NotNull(newGroup);
+            Assert.True(newBot.Bounds.Width >= 85, $"Expected NewBotButton width >= 85 in a 220px sidebar, got {newBot.Bounds.Width}");
+            Assert.True(newGroup.Bounds.Width <= 44, $"Expected compact icon NewGroupButton width <= 44, got {newGroup.Bounds.Width}");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task BotGroupThread_context_menu_allows_deleting_new_threads()
     {
         var bots = AppHost.Get<IBotService>();

@@ -518,10 +518,22 @@
                                     <TextBlock Classes="name" Text="{l:AppLangResource ProvidersModelsHeading}" VerticalAlignment="Center" />
                                     <arc:Badge Size="Small" Tone="Neutral" Content="{Binding EnabledModelsCountText}" VerticalAlignment="Center" />
                                 </StackPanel>
-                                <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
-                                            IsEnabled="{Binding !IsBusy}"
-                                            Content="{l:AppLangResource ProvidersFetchModels}"
-                                            Command="{Binding FetchModelsCommand}" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <arc:Button Variant="Ghost" Size="Small"
+                                                IsVisible="{Binding !!Models.Count}"
+                                                IsEnabled="{Binding !IsBusy}"
+                                                arc:Tooltip.Tip="{l:AppLangResource ProvidersAutoFillEffortsTip}"
+                                                Command="{Binding AutoFillEffortsCommand}">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <lucide:LucideIcon Kind="Sparkles" Size="13" />
+                                            <TextBlock Text="{l:AppLangResource ProvidersAutoFillEfforts}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </arc:Button>
+                                    <arc:Button Variant="Secondary" Size="Small"
+                                                IsEnabled="{Binding !IsBusy}"
+                                                Content="{l:AppLangResource ProvidersFetchModels}"
+                                                Command="{Binding FetchModelsCommand}" />
+                                </StackPanel>
                             </Grid>
 
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -553,21 +565,29 @@
                                                                    Size="Small"
                                                                    IsLabelVisible="False" />
                                                     </StackPanel>
-                                                    <ItemsControl Grid.Column="2" ItemsSource="{Binding Efforts}" VerticalAlignment="Center">
-                                                        <ItemsControl.ItemsPanel>
-                                                            <ItemsPanelTemplate>
-                                                                <StackPanel Orientation="Horizontal" Spacing="3" />
-                                                            </ItemsPanelTemplate>
-                                                        </ItemsControl.ItemsPanel>
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="vm:ModelEffortChipViewModel">
-                                                                <arc:Button Size="Small"
-                                                                            Variant="{Binding ButtonVariant}"
-                                                                            Content="{Binding Id}"
-                                                                            Command="{Binding ToggleCommand}" />
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
+                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                        <arc:Button Size="Small"
+                                                                    Variant="Secondary"
+                                                                    IsVisible="{Binding IsAutoEfforts}"
+                                                                    Content="{Binding AutoEffortsLabel}"
+                                                                    arc:Tooltip.Tip="{Binding AutoEffortsTooltip}"
+                                                                    Command="{Binding ApplyRecommendedEffortsCommand}" />
+                                                        <ItemsControl ItemsSource="{Binding Efforts}" VerticalAlignment="Center">
+                                                            <ItemsControl.ItemsPanel>
+                                                                <ItemsPanelTemplate>
+                                                                    <StackPanel Orientation="Horizontal" Spacing="3" />
+                                                                </ItemsPanelTemplate>
+                                                            </ItemsControl.ItemsPanel>
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:ModelEffortChipViewModel">
+                                                                    <arc:Button Size="Small"
+                                                                                Variant="{Binding ButtonVariant}"
+                                                                                Content="{Binding Id}"
+                                                                                Command="{Binding ToggleCommand}" />
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
                                                     <arc:Select Grid.Column="3"
                                                                 Size="Small"
                                                                 MinWidth="128"

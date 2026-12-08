@@ -1,13 +1,17 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
+using Octopus.App.Account;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Settings;
 using Octopus.App.Shell;
+using Octopus.App.Shell.Chrome;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
@@ -15,15 +19,17 @@ using Octopus.Platform;
 using Octopus.Storage;
 using Octopus.Terminal;
 using TKCode.Arc;
+using TKCode.Arc.Localization;
 using OnboardingStep = Octopus.Core.Settings.OnboardingStep;
 
 namespace Octopus.App.Onboarding;
 
 /// <summary>
-/// The first-run setup guide (issue #141): project → agent (scan or install) → connection (optional provider) → first
-/// session. It suggests, never gates: every step can be left, the whole guide can be skipped, and it resumes where it
-/// was left. Nothing is downloaded, installed, signed in or saved without an explicit click; installs go through
-/// <see cref="InstallFlow"/>, which shows the exact command and asks first.
+/// Fullscreen first-run onboarding experience: Welcome &amp; Quick Tour → Workbench Layout (Classic Default vs. Codex) →
+/// Local Project → AI Agent (scan or install) → Model Connection (Built-in Sign-In, NextCoWork lower-cost provider, or
+/// custom BYOK API provider) → Launch &amp; Quick Shortcuts.
+/// Never downloads, installs, signs in or saves secrets without an explicit click; installs go through
+/// <see cref="InstallFlow"/>.
 /// </summary>
 public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingLauncher, IDisposable
 {
@@ -38,6 +44,10 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
     private readonly IDialogService? _dialogs;
     private readonly ITerminalLaunchPlanner? _launchPlanner;
     private readonly IModelProviderService? _providers;
+    private readonly WorkbenchLayoutService? _layout;
+    private readonly ICoWorkIntegrationState? _cowork;
+    private readonly AccountViewModel? _account;
+    private readonly double _baseLeftInset;
     private readonly Dictionary<string, (string? Error, bool NeedsAdmin)> _installState = new(StringComparer.Ordinal);
     private readonly HashSet<string> _installing = new(StringComparer.Ordinal);
     /// <summary>Install plans already found, so rebuilt rows keep their button while the plans are looked up again.</summary>
@@ -57,7 +67,11 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         IAgentInstaller? installer = null,
         IDialogService? dialogs = null,
         ITerminalLaunchPlanner? launchPlanner = null,
-        IModelProviderService? providers = null)
+        IModelProviderService? providers = null,
+        WorkbenchLayoutService? layout = null,
+        ICoWorkIntegrationState? cowork = null,
+        AccountViewModel? account = null,
+        IWindowChrome? chrome = null)
     {
         _settings = settings;
         _projects = projects;
@@ -70,48 +84,161 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         _dialogs = dialogs;
         _launchPlanner = launchPlanner;
         _providers = providers;
+        _layout = layout;
+        _cowork = cowork;
+        _account = account;
+        _baseLeftInset = chrome?.LeftInset ?? 0;
+        LeftInset = _baseLeftInset;
+        ShowsCaptionButtons = chrome?.ShowsCaptionButtons ?? false;
         IsScanning = scanner.IsScanning;
+        SelectedLanguageCode = ResolveCurrentLanguageCode();
 
         _scanner.Changed += OnScannerChanged;
         _catalog.Changed += OnCatalogChanged;
         _projects.Changed += OnProjectsChanged;
         _providers?.Changed += OnProvidersChanged;
-        RebuildSteps();
+        _cowork?.Changed += OnCoWorkChanged;
+        _account?.PropertyChanged += OnAccountPropertyChanged;
+        ArcLanguage.Changed += OnLanguageChanged;
     }
 
-    // ───────────────────────────── State ─────────────────────────────
+    /// <summary>Raised on every step change with direction (+1 forward, -1 backward, 0 initial/direct) for slide motion.</summary>
+    public event EventHandler<int>? StepTransitioned;
+
+    // ───────────────────────────── Window Chrome & Preferences ─────────────────────────────
+
+    [ObservableProperty]
+    public partial double LeftInset { get; private set; }
+
+    public bool ShowsCaptionButtons { get; }
+
+    public void SetFullScreen(bool isFullScreen) => LeftInset = isFullScreen ? 0 : _baseLeftInset;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsChineseSelected), nameof(IsEnglishSelected))]
+    public partial string SelectedLanguageCode { get; set; }
+
+    public bool IsChineseSelected => string.Equals(SelectedLanguageCode, LanguageTags.ZhCN.ToString(), StringComparison.OrdinalIgnoreCase);
+    public bool IsEnglishSelected => string.Equals(SelectedLanguageCode, LanguageTags.EnUS.ToString(), StringComparison.OrdinalIgnoreCase);
+
+    partial void OnSelectedLanguageCodeChanged(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || !LanguageTag.TryParse(value, out var tag)) return;
+        if (ArcLanguage.Current != tag)
+        {
+            ArcLanguage.Set(tag);
+        }
+        if (!string.Equals(_settings.Current.Appearance.Language, tag.ToString(), StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.Update(s => s.Appearance.Language = tag.ToString());
+        }
+    }
+
+    [RelayCommand]
+    private void SelectChinese() => SelectedLanguageCode = LanguageTags.ZhCN.ToString();
+
+    [RelayCommand]
+    private void SelectEnglish() => SelectedLanguageCode = LanguageTags.EnUS.ToString();
+
+    // Platform-aware shortcut keycap hints
+    public string ShortcutTerminalKeys => OperatingSystem.IsMacOS() ? "⌘ T" : "Ctrl+T";
+    public string ShortcutDefaultAgentKeys => OperatingSystem.IsMacOS() ? "⌘ ⌥ T" : "Ctrl+Alt+T";
+    public string ShortcutSplitRightKeys => OperatingSystem.IsMacOS() ? "⌘ \\" : "Ctrl+\\";
+    public string ShortcutCommandPaletteKeys => OperatingSystem.IsMacOS() ? "⌘ P" : "Ctrl+P";
+
+    // ───────────────────────────── State & Stepper ─────────────────────────────
 
     [ObservableProperty]
     public partial bool IsOpen { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsProjectStep), nameof(IsAgentStep), nameof(IsBackendStep), nameof(IsLaunchStep), nameof(CanGoBack), nameof(CanGoNext), nameof(ShowNextButton))]
-    public partial OnboardingStep Step { get; private set; }
+    [NotifyPropertyChangedFor(
+        nameof(IsWelcomeStep),
+        nameof(IsWizardStep),
+        nameof(IsLayoutStep),
+        nameof(IsProjectStep),
+        nameof(IsAgentStep),
+        nameof(IsBackendStep),
+        nameof(IsLaunchStep),
+        nameof(CanGoBack),
+        nameof(CanGoNext),
+        nameof(ShowNextButton),
+        nameof(StepperIndex),
+        nameof(TopDismissText))]
+    public partial OnboardingStep Step { get; private set; } = OnboardingStep.Welcome;
 
+    public bool IsWelcomeStep => Step == OnboardingStep.Welcome;
+    public bool IsWizardStep => Step != OnboardingStep.Welcome;
+    public bool IsLayoutStep => Step == OnboardingStep.Layout;
     public bool IsProjectStep => Step == OnboardingStep.Project;
     public bool IsAgentStep => Step == OnboardingStep.Agent;
     public bool IsBackendStep => Step == OnboardingStep.Backend;
     public bool IsLaunchStep => Step == OnboardingStep.Launch;
 
-    public ObservableCollection<OnboardingStepChip> Steps { get; } = [];
+    public bool CanGoBack => Step != OnboardingStep.Welcome;
+    public bool ShowNextButton => IsWizardStep && !IsLaunchStep;
 
-    public bool CanGoBack => Step != OnboardingStep.Project;
+    public string TopDismissText => AppLangResources.Get(
+        IsWelcomeStep ? AppLangResourceKind.OnboardingSkip : AppLangResourceKind.OnboardingLater);
 
-    public bool ShowNextButton => Step != OnboardingStep.Launch;
+    /// <summary>Zero-based active index for <see cref="Stepper"/> across the visible wizard steps.</summary>
+    public int StepperIndex => Step switch
+    {
+        OnboardingStep.Layout => 0,
+        OnboardingStep.Project => 1,
+        OnboardingStep.Agent => 2,
+        OnboardingStep.Backend => 3,
+        OnboardingStep.Launch => SupportsProviders ? 4 : 3,
+        _ => 0,
+    };
 
     public bool CanGoNext => Step switch
     {
+        OnboardingStep.Welcome => true,
+        OnboardingStep.Layout => true,
         OnboardingStep.Project => SelectedProject is not null,
         OnboardingStep.Agent => SelectedAgent is not null,
-        OnboardingStep.Backend => !IsAddingProvider,
+        OnboardingStep.Backend => !IsAddingProvider && (!IsNextCoWorkSelected || IsCoWorkReady),
         _ => false,
     };
+
+    // ───────────────────────────── Layout step (Classic Default vs. Codex) ─────────────────────────────
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsClassicLayoutSelected), nameof(IsCodexLayoutSelected), nameof(SelectedLayoutLabel))]
+    public partial string SelectedLayoutPreset { get; private set; } = WorkbenchLayoutPresets.Classic;
+
+    public bool IsClassicLayoutSelected => !IsCodexLayoutSelected;
+
+    public bool IsCodexLayoutSelected =>
+        string.Equals(SelectedLayoutPreset, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase);
+
+    public string SelectedLayoutLabel => AppLangResources.Get(
+        IsCodexLayoutSelected
+            ? AppLangResourceKind.OnboardingLayoutCodexName
+            : AppLangResourceKind.OnboardingLayoutClassicName);
+
+    [RelayCommand]
+    private void SelectClassicLayout() => SelectLayout(WorkbenchLayoutPresets.Classic);
+
+    [RelayCommand]
+    private void SelectCodexLayout() => SelectLayout(WorkbenchLayoutPresets.Codex);
+
+    private void SelectLayout(string preset)
+    {
+        var normalized = NormalizeLayoutPreset(preset);
+        SelectedLayoutPreset = normalized;
+        _layout?.ApplyPreset(normalized);
+        Save();
+    }
 
     // ───────────────────────────── Project step ─────────────────────────────
 
     public ObservableCollection<OnboardingProjectOption> Projects { get; } = [];
 
     public bool HasProjects => Projects.Count > 0;
+
+    public string ProjectCountText => Projects.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanGoNext), nameof(ProjectName))]
@@ -155,11 +282,40 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
     public bool HasInstallableAgents => InstallableAgents.Count > 0;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowNoAgentsFound))]
+    [NotifyPropertyChangedFor(nameof(ShowNoAgentsFound), nameof(AgentScanLoaderStatus), nameof(AgentScanStatusText))]
     public partial bool IsScanning { get; private set; }
 
+    public MorphLoaderStatus AgentScanLoaderStatus => IsScanning ? MorphLoaderStatus.Loading : MorphLoaderStatus.Success;
+
+    public string AgentScanStatusText
+    {
+        get
+        {
+            if (IsScanning) return AppLangResources.Get(AppLangResourceKind.OnboardingAgentScanning);
+            if (InstalledAgents.Count > 0) return AppLangResources.Format(AppLangResourceKind.OnboardingAgentFoundCount, InstalledAgents.Count);
+            return AppLangResources.Get(AppLangResourceKind.OnboardingAgentNoneFound);
+        }
+    }
+
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanGoNext), nameof(AgentName), nameof(CanUseGui), nameof(MakeDefaultText), nameof(BackendTitle), nameof(SupportsProviders))]
+    [NotifyPropertyChangedFor(
+        nameof(CanGoNext),
+        nameof(AgentName),
+        nameof(CanUseGui),
+        nameof(MakeDefaultText),
+        nameof(BackendTitle),
+        nameof(SupportsProviders),
+        nameof(SupportsCoWork),
+        nameof(StepperIndex),
+        nameof(CoWorkEndpointLabel),
+        nameof(IsCoWorkReady),
+        nameof(ShowCoWorkNeedsSignIn),
+        nameof(ShowCoWorkNeedsBind),
+        nameof(ShowCoWorkNeedsSync),
+        nameof(ShowCoWorkReadyBox),
+        nameof(CoWorkStatusBadgeText),
+        nameof(CoWorkStatusBadgeTone),
+        nameof(BackendLabel))]
     public partial string? SelectedAgentId { get; private set; }
 
     private AgentDefinition? SelectedAgent =>
@@ -195,8 +351,23 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
     {
         SelectedAgentId = id;
         foreach (var option in InstalledAgents) option.IsSelected = option.Id == id;
-        // A new agent: its connection and surface start from scratch.
-        if (SelectedBackendRef is not null && !IsProviderCompatible(SelectedBackendRef)) SelectedBackendRef = null;
+        if (IsNextCoWorkSelected)
+        {
+            if (!SupportsCoWork)
+            {
+                IsNextCoWorkSelected = false;
+                SelectedBackendRef = null;
+            }
+            else
+            {
+                var matched = CompatibleCoWorkProvider();
+                SelectedBackendRef = matched is not null ? AgentBackendRefs.Provider(matched.Id) : null;
+            }
+        }
+        else if (SelectedBackendRef is not null && !IsProviderCompatible(SelectedBackendRef))
+        {
+            SelectedBackendRef = null;
+        }
         Surface = DefaultSurfaceFor(SelectedAgent);
         Save();
     }
@@ -224,7 +395,6 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
             _installState.Remove(option.Id);
             SelectAgent(option.Id);
         }
-        // Rows were rebuilt; the option passed in may be stale, so update whichever row shows the agent now.
         foreach (var row in InstallableAgents.Where(r => r.Id == option.Id).Append(option))
         {
             row.IsInstalling = false;
@@ -238,7 +408,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         if (option.HasHomepage) _fileOpener.OpenUrl(option.Definition.Homepage!);
     }
 
-    // ───────────────────────────── Backend step ─────────────────────────────
+    // ───────────────────────────── Backend step (Built-in + NextCoWork + Custom BYOK) ─────────────────────────────
 
     public ObservableCollection<OnboardingProviderOption> Providers { get; } = [];
 
@@ -246,31 +416,196 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
 
     public bool SupportsProviders => SelectedAgent?.SupportsManagedProviders == true && _providers is not null;
 
+    /// <summary>True when the chosen agent supports any protocol served by NextCoWork (Anthropic / OpenAI).</summary>
+    public bool SupportsCoWork =>
+        SupportsProviders && ResolveCoWorkProtocolFor(SelectedAgent) is not null;
+
     public string BackendTitle => AppLangResources.Format(AppLangResourceKind.OnboardingBackendTitle, AgentName);
 
     /// <summary><c>provider:&lt;id&gt;</c>, or null for the agent's own sign-in.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsOwnSignInSelected), nameof(BackendLabel), nameof(ShowProjectBackendNote), nameof(ProjectBackendNote))]
+    [NotifyPropertyChangedFor(
+        nameof(IsOwnSignInSelected),
+        nameof(BackendLabel),
+        nameof(ShowProjectBackendNote),
+        nameof(ProjectBackendNote),
+        nameof(CanGoNext))]
     public partial string? SelectedBackendRef { get; private set; }
 
-    public bool IsOwnSignInSelected => SelectedBackendRef is null;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(
+        nameof(IsOwnSignInSelected),
+        nameof(IsNextCoWorkExpanded),
+        nameof(BackendLabel),
+        nameof(ShowProjectBackendNote),
+        nameof(ProjectBackendNote),
+        nameof(CanGoNext),
+        nameof(ShowCoWorkNeedsSignIn),
+        nameof(ShowCoWorkNeedsBind),
+        nameof(ShowCoWorkNeedsSync),
+        nameof(ShowCoWorkReadyBox))]
+    public partial bool IsNextCoWorkSelected { get; private set; }
 
-    public string BackendLabel => SelectedProviderRecord() is { } provider
-        ? provider.Name
-        : AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwn);
+    public bool IsNextCoWorkExpanded => IsNextCoWorkSelected && !IsAddingProvider;
+
+    public bool IsOwnSignInSelected => !IsNextCoWorkSelected && SelectedBackendRef is null;
+
+    public bool IsCoWorkSignedIn => _cowork?.IsSignedIn == true || _account?.IsSignedIn == true;
+
+    public bool IsCoWorkBound =>
+        _cowork?.IsBound == true
+        && string.Equals(_cowork.Status?.Status, "active", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when a compatible synced NextCoWork provider is ready to launch sessions right away.</summary>
+    public bool IsCoWorkReady =>
+        CompatibleCoWorkProvider() is not null && (_cowork is null || IsCoWorkBound);
+
+    public bool ShowCoWorkNeedsSignIn => IsNextCoWorkSelected && !IsCoWorkReady && !IsCoWorkSignedIn;
+    public bool ShowCoWorkNeedsBind => IsNextCoWorkSelected && !IsCoWorkReady && IsCoWorkSignedIn && !IsCoWorkBound;
+    public bool ShowCoWorkNeedsSync => IsNextCoWorkSelected && !IsCoWorkReady && IsCoWorkSignedIn && IsCoWorkBound;
+    public bool ShowCoWorkReadyBox => IsNextCoWorkSelected && IsCoWorkReady;
+
+    [ObservableProperty]
+    public partial bool IsCoWorkBusy { get; private set; }
+
+    [ObservableProperty]
+    public partial bool ShowCoWorkOpenedHint { get; private set; }
+
+    public string CoWorkStatusBadgeText => AppLangResources.Get(
+        IsCoWorkReady
+            ? AppLangResourceKind.OnboardingBackendCoWorkBoundBadge
+            : AppLangResourceKind.OnboardingBackendCoWorkUnboundBadge);
+
+    public BadgeTone CoWorkStatusBadgeTone => IsCoWorkReady ? BadgeTone.Success : BadgeTone.Neutral;
+
+    public string CoWorkEndpointLabel
+    {
+        get
+        {
+            if (CompatibleCoWorkProvider() is { } synced) return synced.Name;
+            return ResolveCoWorkProtocolFor(SelectedAgent) switch
+            {
+                ProviderProtocol.OpenAIResponses => "NextCoWork (OpenAI Responses)",
+                ProviderProtocol.OpenAIChat => "NextCoWork (OpenAI Chat)",
+                _ => "NextCoWork (Anthropic)",
+            };
+        }
+    }
+
+    public string CoWorkBalanceSummary
+    {
+        get
+        {
+            if (_cowork?.Status?.Wallet is { } wallet)
+            {
+                return AppLangResources.Format(AppLangResourceKind.OnboardingBackendCoWorkBalance, wallet.AvailableBalance);
+            }
+            return AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkReadySub);
+        }
+    }
+
+    public string BackendLabel
+    {
+        get
+        {
+            if (IsNextCoWorkSelected) return CoWorkEndpointLabel;
+            return SelectedProviderRecord() is { } provider
+                ? provider.Name
+                : AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwn);
+        }
+    }
 
     [RelayCommand]
-    private void SelectOwnSignIn() => SelectBackend(null);
+    private void SelectOwnSignIn()
+    {
+        IsNextCoWorkSelected = false;
+        SelectBackend(null);
+    }
+
+    [RelayCommand]
+    private void SelectNextCoWork()
+    {
+        if (!SupportsCoWork) return;
+        IsNextCoWorkSelected = true;
+        var matched = CompatibleCoWorkProvider();
+        SelectBackend(matched is not null ? AgentBackendRefs.Provider(matched.Id) : null);
+        if (!IsCoWorkReady && IsCoWorkSignedIn && !IsCoWorkBusy)
+        {
+            _ = RefreshCoWorkAsync();
+        }
+    }
+
+    [RelayCommand]
+    private void SignInForCoWork()
+    {
+        if (_account is not null)
+        {
+            _account.IsSignInDialogOpen = true;
+            return;
+        }
+        _navigator.OpenSettings("remote");
+    }
+
+    [RelayCommand]
+    private void OpenCoWorkBindPage()
+    {
+        if (_cowork?.GetBindPageUrl() is { } url)
+        {
+            _fileOpener.OpenUrl(url);
+            ShowCoWorkOpenedHint = true;
+            return;
+        }
+        _navigator.OpenSettings("providers");
+    }
+
+    [RelayCommand]
+    private async Task RefreshCoWorkAsync()
+    {
+        if (_cowork is null || IsCoWorkBusy) return;
+        IsCoWorkBusy = true;
+        try
+        {
+            await _cowork.RefreshStatusAsync(autoSyncProviders: true);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Keep current status on transient network failure; the user can retry.
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                IsCoWorkBusy = false;
+                RebuildProviders();
+                SyncCoWorkSelection();
+            }
+        }
+    }
+
+    /// <summary>Called when the main window regains focus so returning from browser NextCoWork linking refreshes automatically.</summary>
+    public void NotifyWindowActivated()
+    {
+        if (_disposed || !IsOpen || !IsBackendStep || !ShowCoWorkOpenedHint || IsCoWorkReady || IsCoWorkBusy || !IsCoWorkSignedIn)
+        {
+            return;
+        }
+        _ = RefreshCoWorkAsync();
+    }
 
     private void SelectBackend(string? backendRef)
     {
+        if (backendRef is not null && AgentBackendRefs.TryParseProvider(backendRef, out var providerId)
+            && !CoWorkProviderIds.IsCoWorkProvider(providerId))
+        {
+            IsNextCoWorkSelected = false;
+        }
         SelectedBackendRef = backendRef;
-        foreach (var option in Providers) option.IsSelected = option.BackendRef == backendRef;
+        foreach (var option in Providers) option.IsSelected = !IsNextCoWorkSelected && option.BackendRef == backendRef;
         Save();
     }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanGoNext))]
+    [NotifyPropertyChangedFor(nameof(CanGoNext), nameof(IsNextCoWorkExpanded))]
     public partial bool IsAddingProvider { get; private set; }
 
     [ObservableProperty]
@@ -354,6 +689,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
             IsAddingProvider = false;
             NewProviderApiKey = "";
             RebuildProviders();
+            IsNextCoWorkSelected = false;
             SelectBackend(AgentBackendRefs.Provider(saved.Id));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -366,7 +702,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         }
     }
 
-    /// <summary>The full providers page (templates, models, headers); the guide stays where it was.</summary>
+    /// <summary>The full providers page (templates, models, headers); opens above onboarding so the guide stays where it was.</summary>
     [RelayCommand]
     private void ManageProviders() => _navigator.OpenSettings("providers");
 
@@ -413,15 +749,45 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
     }
 
     [RelayCommand]
-    private void Launch()
+    private void EditLayout() => GoTo(OnboardingStep.Layout);
+
+    [RelayCommand]
+    private void EditProject() => GoTo(OnboardingStep.Project);
+
+    [RelayCommand]
+    private void EditAgent() => GoTo(OnboardingStep.Agent);
+
+    [RelayCommand]
+    private void EditBackend() => GoTo(SupportsProviders ? OnboardingStep.Backend : OnboardingStep.Agent);
+
+    [RelayCommand]
+    private void Launch() => _ = TryLaunchCore(closeImmediately: true);
+
+    /// <summary>Starts the chosen session and persists choices without immediately closing so CelebrateButton can finish its burst.</summary>
+    internal bool TryLaunchAndCommit(bool closeImmediately = false) => TryLaunchCore(closeImmediately);
+
+    /// <summary>Closes onboarding after a launch celebration completes.</summary>
+    internal void CompleteDismissAfterLaunch() => IsOpen = false;
+
+    private bool TryLaunchCore(bool closeImmediately)
     {
         LaunchError = null;
         if (SelectedProject is not { } project || SelectedAgent is not { } agent)
         {
             GoTo(ResolveStep());
-            return;
+            return false;
         }
-        var backendRef = SelectedProviderRecord() is not null ? SelectedBackendRef : null;
+        if (IsNextCoWorkSelected && !IsCoWorkReady)
+        {
+            GoTo(OnboardingStep.Backend);
+            return false;
+        }
+
+        _layout?.ApplyPreset(SelectedLayoutPreset);
+
+        var backendRef = SelectedProviderRecord() is { } chosenProvider
+            ? AgentBackendRefs.Provider(chosenProvider.Id)
+            : null;
         var surface = Surface == AgentSurface.Gui && agent.SupportsAcp ? AgentSurface.Gui : AgentSurface.Terminal;
 
         if (_projects.Current?.Id != project.Id) _projects.SetCurrent(project.Id);
@@ -429,23 +795,29 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         if (item is null)
         {
             LaunchError = AppLangResources.Get(AppLangResourceKind.OnboardingLaunchFailed);
-            return;
+            return false;
         }
 
         // Only after the session started: the choices the user just confirmed become defaults.
         if (backendRef is not null) _projects.SetProjectAgentBackend(project.Id, agent.Id, backendRef);
         var makeDefault = MakeDefault;
+        var layoutPreset = SelectedLayoutPreset;
         _settings.Update(s =>
         {
             if (makeDefault) s.Agents.DefaultAgentId = agent.Id;
             s.Onboarding ??= new();
+            s.Onboarding.LayoutPreset = layoutPreset;
             s.Onboarding.Status = OnboardingStatus.Completed;
             s.Onboarding.UpdatedUtc = DateTimeOffset.UtcNow;
         });
-        IsOpen = false;
+        if (closeImmediately) IsOpen = false;
+        return true;
     }
 
     // ───────────────────────────── Navigation ─────────────────────────────
+
+    [RelayCommand]
+    private void StartSetup() => GoTo(OnboardingStep.Layout);
 
     [RelayCommand]
     private void Next()
@@ -453,12 +825,18 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         if (!CanGoNext) return;
         var next = Step switch
         {
+            OnboardingStep.Welcome => OnboardingStep.Layout,
+            OnboardingStep.Layout => OnboardingStep.Project,
             OnboardingStep.Project => OnboardingStep.Agent,
             OnboardingStep.Agent => SupportsProviders ? OnboardingStep.Backend : OnboardingStep.Launch,
             OnboardingStep.Backend => OnboardingStep.Launch,
             _ => Step,
         };
-        if (Step == OnboardingStep.Agent && !SupportsProviders) SelectedBackendRef = null;
+        if (Step == OnboardingStep.Agent && !SupportsProviders)
+        {
+            IsNextCoWorkSelected = false;
+            SelectedBackendRef = null;
+        }
         GoTo(next);
     }
 
@@ -470,9 +848,34 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
             OnboardingStep.Launch => SupportsProviders ? OnboardingStep.Backend : OnboardingStep.Agent,
             OnboardingStep.Backend => OnboardingStep.Agent,
             OnboardingStep.Agent => OnboardingStep.Project,
+            OnboardingStep.Project => OnboardingStep.Layout,
+            OnboardingStep.Layout => OnboardingStep.Welcome,
             _ => Step,
         };
         GoTo(previous);
+    }
+
+    /// <summary>Jumps back to a completed step chosen from the top <see cref="Stepper"/>.</summary>
+    public void NavigateToCompletedStepIndex(int visibleIndex)
+    {
+        var target = visibleIndex switch
+        {
+            0 => OnboardingStep.Layout,
+            1 => OnboardingStep.Project,
+            2 => OnboardingStep.Agent,
+            3 => SupportsProviders ? OnboardingStep.Backend : OnboardingStep.Launch,
+            4 => OnboardingStep.Launch,
+            _ => Step,
+        };
+        if (target < Step) GoTo(target);
+    }
+
+    /// <summary>Top-right dismiss action: skips from Welcome, or defers ("continue later") once inside the wizard.</summary>
+    [RelayCommand]
+    private void TopDismiss()
+    {
+        if (IsWelcomeStep) Skip();
+        else Later();
     }
 
     /// <summary>Closes for now; the guide opens again at the next start, where it was.</summary>
@@ -483,7 +886,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         IsOpen = false;
     }
 
-    /// <summary>Closes for good: the guide never opens by itself again (it stays available from the welcome page and the "+" menu).</summary>
+    /// <summary>Closes for good: the guide never opens by itself again (stays available from welcome page, "+" menu, and command palette).</summary>
     [RelayCommand]
     private void Skip()
     {
@@ -496,12 +899,13 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         IsOpen = false;
     }
 
-    private void GoTo(OnboardingStep step)
+    private void GoTo(OnboardingStep step, bool notifyTransition = true)
     {
+        var previous = Step;
+        var direction = step == previous ? 0 : (step > previous ? 1 : -1);
         Step = step;
         IsAddingProvider = false;
         LaunchError = null;
-        RebuildSteps();
         switch (step)
         {
             case OnboardingStep.Project:
@@ -514,16 +918,21 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
                 break;
             case OnboardingStep.Backend:
                 RebuildProviders();
+                if (_cowork is { IsSignedIn: true } && !IsCoWorkReady && !IsCoWorkBusy)
+                {
+                    _ = RefreshCoWorkAsync();
+                }
                 break;
         }
         Save();
+        if (notifyTransition) StepTransitioned?.Invoke(this, direction);
     }
 
     // ───────────────────────────── Opening and resuming ─────────────────────────────
 
     /// <summary>
-    /// Called once the main window is up. Opens the guide on a fresh install (no project yet) or when it was left half
-    /// way; someone who already has projects from before the guide existed is never interrupted.
+    /// Called once the main window is up. Opens the fullscreen guide on a fresh install (no project yet) or when left half
+    /// way; existing users who already have projects are silently marked completed and never interrupted.
     /// </summary>
     public void Start()
     {
@@ -548,38 +957,49 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         }
     }
 
-    /// <summary>Opens the guide: where it was left when in progress, else from the start with the current project chosen.</summary>
+    /// <summary>Opens the fullscreen guide: resumes where left when in progress, else begins at the Welcome screen.</summary>
     public void Open()
     {
         if (_disposed) return;
         var state = _settings.Current.Onboarding;
         _scannedWhileOpen = false;
+        ShowCoWorkOpenedHint = false;
         if (state.Status is OnboardingStatus.InProgress)
         {
+            SelectedLayoutPreset = NormalizeLayoutPreset(state.LayoutPreset ?? CurrentLayoutPreset());
             SelectedProjectId = state.ProjectId;
             SelectedAgentId = state.AgentId;
             SelectedBackendRef = state.BackendRef;
+            IsNextCoWorkSelected = SelectedBackendRef is not null
+                && AgentBackendRefs.TryParseProvider(SelectedBackendRef, out var pid)
+                && CoWorkProviderIds.IsCoWorkProvider(pid);
             Surface = state.Surface ?? DefaultSurfaceFor(SelectedAgent);
         }
         else
         {
             var current = _projects.Current;
+            SelectedLayoutPreset = CurrentLayoutPreset();
             SelectedProjectId = current is not null && IsLocal(current) ? current.Id : null;
             SelectedAgentId = _settings.Current.Agents.DefaultAgentId;
             SelectedBackendRef = null;
+            IsNextCoWorkSelected = false;
             Surface = DefaultSurfaceFor(SelectedAgent);
-            Step = OnboardingStep.Project;
+            Step = OnboardingStep.Welcome;
         }
         MakeDefault = false;
         ShowRemoteProjectNote = false;
 
-        // Each saved choice is checked against what exists now: a removed project or an agent no longer found sends
+        // Each saved choice is verified against what exists now: a removed project or an agent no longer found sends
         // the guide back to that step.
         if (SelectedProject is null) SelectedProjectId = null;
         if (SelectedAgent is null) SelectedAgentId = null;
-        if (SelectedBackendRef is not null && SelectedProviderRecord() is null) SelectedBackendRef = null;
+        if (SelectedBackendRef is not null && SelectedProviderRecord() is null)
+        {
+            SelectedBackendRef = null;
+            IsNextCoWorkSelected = false;
+        }
 
-        var target = state.Status is OnboardingStatus.InProgress ? ResolveStep(state.Step) : OnboardingStep.Project;
+        var target = state.Status is OnboardingStatus.InProgress ? ResolveStep(state.Step) : OnboardingStep.Welcome;
         _settings.Update(s =>
         {
             s.Onboarding ??= new();
@@ -587,15 +1007,19 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         });
         IsOpen = true;
         RebuildProjects();
-        GoTo(target);
+        GoTo(target, notifyTransition: false);
+        StepTransitioned?.Invoke(this, 0);
     }
 
     /// <summary>The furthest step the saved choices still allow, no further than <paramref name="wanted"/>.</summary>
     internal OnboardingStep ResolveStep(OnboardingStep wanted = OnboardingStep.Launch)
     {
+        if (wanted == OnboardingStep.Welcome) return OnboardingStep.Welcome;
+        if (wanted == OnboardingStep.Layout) return OnboardingStep.Layout;
         if (wanted == OnboardingStep.Project || SelectedProject is null) return OnboardingStep.Project;
         if (wanted == OnboardingStep.Agent || SelectedAgent is null) return OnboardingStep.Agent;
         if (wanted == OnboardingStep.Backend) return SupportsProviders ? OnboardingStep.Backend : OnboardingStep.Launch;
+        if (IsNextCoWorkSelected && !IsCoWorkReady) return SupportsProviders ? OnboardingStep.Backend : OnboardingStep.Launch;
         return OnboardingStep.Launch;
     }
 
@@ -603,6 +1027,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
     {
         if (!IsOpen) return;
         var step = Step;
+        var layoutPreset = SelectedLayoutPreset;
         var projectId = SelectedProjectId;
         var agentId = SelectedAgentId;
         var backendRef = SelectedBackendRef;
@@ -612,6 +1037,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
             s.Onboarding ??= new();
             s.Onboarding.Status = OnboardingStatus.InProgress;
             s.Onboarding.Step = step;
+            s.Onboarding.LayoutPreset = layoutPreset;
             s.Onboarding.ProjectId = projectId;
             s.Onboarding.AgentId = agentId;
             s.Onboarding.BackendRef = backendRef;
@@ -621,23 +1047,6 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
     }
 
     // ───────────────────────────── Lists ─────────────────────────────
-
-    private void RebuildSteps()
-    {
-        Steps.Clear();
-        var order = new[]
-        {
-            (OnboardingStep.Project, AppLangResourceKind.OnboardingStepProject),
-            (OnboardingStep.Agent, AppLangResourceKind.OnboardingStepAgent),
-            (OnboardingStep.Backend, AppLangResourceKind.OnboardingStepBackend),
-            (OnboardingStep.Launch, AppLangResourceKind.OnboardingStepLaunch),
-        };
-        for (var i = 0; i < order.Length; i++)
-        {
-            var (step, title) = order[i];
-            Steps.Add(new OnboardingStepChip(step, i + 1, AppLangResources.Get(title), step == Step, step < Step));
-        }
-    }
 
     private void RebuildProjects()
     {
@@ -650,6 +1059,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
             });
         }
         OnPropertyChanged(nameof(HasProjects));
+        OnPropertyChanged(nameof(ProjectCountText));
         OnPropertyChanged(nameof(CanGoNext));
         OnPropertyChanged(nameof(ProjectName));
     }
@@ -689,9 +1099,12 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         OnPropertyChanged(nameof(HasInstalledAgents));
         OnPropertyChanged(nameof(ShowNoAgentsFound));
         OnPropertyChanged(nameof(HasInstallableAgents));
+        OnPropertyChanged(nameof(AgentScanStatusText));
         OnPropertyChanged(nameof(CanGoNext));
         OnPropertyChanged(nameof(AgentName));
         OnPropertyChanged(nameof(SupportsProviders));
+        OnPropertyChanged(nameof(SupportsCoWork));
+        OnPropertyChanged(nameof(StepperIndex));
         OnPropertyChanged(nameof(CanUseGui));
     }
 
@@ -735,17 +1148,77 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         {
             foreach (var record in _providers.ListCompatibleProviders(agent))
             {
+                if (CoWorkProviderIds.IsCoWorkProvider(record.Id)) continue;
                 var option = new OnboardingProviderOption(record, o => SelectBackend(o.BackendRef));
-                option.IsSelected = option.BackendRef == SelectedBackendRef;
+                option.IsSelected = !IsNextCoWorkSelected && option.BackendRef == SelectedBackendRef;
                 Providers.Add(option);
             }
         }
-        if (SelectedBackendRef is not null && Providers.All(p => p.BackendRef != SelectedBackendRef)) SelectedBackendRef = null;
+        if (IsNextCoWorkSelected)
+        {
+            var matched = CompatibleCoWorkProvider();
+            SelectedBackendRef = matched is not null ? AgentBackendRefs.Provider(matched.Id) : null;
+        }
+        else if (SelectedBackendRef is not null && Providers.All(p => p.BackendRef != SelectedBackendRef))
+        {
+            SelectedBackendRef = null;
+        }
         OnPropertyChanged(nameof(HasProviders));
+        NotifyCoWorkPropertiesChanged();
+    }
+
+    private void SyncCoWorkSelection()
+    {
+        if (IsNextCoWorkSelected && CompatibleCoWorkProvider() is { } matched)
+        {
+            SelectedBackendRef = AgentBackendRefs.Provider(matched.Id);
+            ShowCoWorkOpenedHint = false;
+            Save();
+        }
+        NotifyCoWorkPropertiesChanged();
+    }
+
+    private void NotifyCoWorkPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(IsCoWorkSignedIn));
+        OnPropertyChanged(nameof(IsCoWorkBound));
+        OnPropertyChanged(nameof(IsCoWorkReady));
+        OnPropertyChanged(nameof(ShowCoWorkNeedsSignIn));
+        OnPropertyChanged(nameof(ShowCoWorkNeedsBind));
+        OnPropertyChanged(nameof(ShowCoWorkNeedsSync));
+        OnPropertyChanged(nameof(ShowCoWorkReadyBox));
+        OnPropertyChanged(nameof(CoWorkStatusBadgeText));
+        OnPropertyChanged(nameof(CoWorkStatusBadgeTone));
+        OnPropertyChanged(nameof(CoWorkEndpointLabel));
+        OnPropertyChanged(nameof(CoWorkBalanceSummary));
         OnPropertyChanged(nameof(BackendLabel));
+        OnPropertyChanged(nameof(ShowProjectBackendNote));
+        OnPropertyChanged(nameof(ProjectBackendNote));
+        OnPropertyChanged(nameof(CanGoNext));
     }
 
     // ───────────────────────────── Helpers ─────────────────────────────
+
+    private string CurrentLayoutPreset()
+    {
+        if (_layout?.IsCodexSidebarMode == true
+            || string.Equals(_settings.Current.Layout.Preset, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase))
+        {
+            return WorkbenchLayoutPresets.Codex;
+        }
+        return WorkbenchLayoutPresets.Classic;
+    }
+
+    private static string NormalizeLayoutPreset(string? preset) =>
+        string.Equals(preset, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase)
+            ? WorkbenchLayoutPresets.Codex
+            : WorkbenchLayoutPresets.Classic;
+
+    private string ResolveCurrentLanguageCode()
+    {
+        var saved = _settings.Current.Appearance.Language;
+        return LanguageTag.TryParse(saved, out var tag) ? tag.ToString() : ArcLanguage.Current.ToString();
+    }
 
     private IEnumerable<Project> LocalProjects() => _projects.Projects.Where(IsLocal);
 
@@ -754,9 +1227,63 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
     private AgentSurface DefaultSurfaceFor(AgentDefinition? agent) =>
         agent?.SupportsAcp == true ? _settings.Current.Agents.DefaultSurface : AgentSurface.Terminal;
 
+    private ModelProviderRecord? CompatibleCoWorkProvider()
+    {
+        if (_providers is null || SelectedAgent is not { } agent) return null;
+        var compatible = _providers.ListCompatibleProviders(agent);
+        if (compatible.Count == 0) return null;
+
+        // Match in the agent's declared protocol order so Anthropic agents pick cowork-anthropic, Codex picks cowork-openai-responses, etc.
+        if (agent.ProviderSupport?.Protocols is { Count: > 0 } protocols)
+        {
+            foreach (var token in protocols)
+            {
+                var id = CoWorkProviderIdForToken(token);
+                if (id is null) continue;
+                var hit = compatible.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+                if (hit is not null) return hit;
+            }
+        }
+        return compatible.FirstOrDefault(p => CoWorkProviderIds.IsCoWorkProvider(p.Id));
+    }
+
+    private static string? CoWorkProviderIdForToken(string? protocolToken) =>
+        protocolToken?.Trim().ToLowerInvariant() switch
+        {
+            ProviderProtocolNames.Anthropic => CoWorkProviderIds.Anthropic,
+            ProviderProtocolNames.OpenAIResponses => CoWorkProviderIds.OpenAIResponses,
+            ProviderProtocolNames.OpenAIChat => CoWorkProviderIds.OpenAIChat,
+            _ => null,
+        };
+
+    private static ProviderProtocol? ResolveCoWorkProtocolFor(AgentDefinition? agent)
+    {
+        if (agent?.ProviderSupport is not { } cap) return null;
+        if (cap.Protocols is { Count: > 0 })
+        {
+            foreach (var token in cap.Protocols)
+            {
+                if (string.Equals(token, ProviderProtocolNames.Anthropic, StringComparison.OrdinalIgnoreCase))
+                    return ProviderProtocol.Anthropic;
+                if (string.Equals(token, ProviderProtocolNames.OpenAIResponses, StringComparison.OrdinalIgnoreCase))
+                    return ProviderProtocol.OpenAIResponses;
+                if (string.Equals(token, ProviderProtocolNames.OpenAIChat, StringComparison.OrdinalIgnoreCase))
+                    return ProviderProtocol.OpenAIChat;
+            }
+        }
+        if (cap.SupportsProtocol(ProviderProtocol.Anthropic)) return ProviderProtocol.Anthropic;
+        if (cap.SupportsProtocol(ProviderProtocol.OpenAIResponses)) return ProviderProtocol.OpenAIResponses;
+        if (cap.SupportsProtocol(ProviderProtocol.OpenAIChat)) return ProviderProtocol.OpenAIChat;
+        return null;
+    }
+
     private ModelProviderRecord? SelectedProviderRecord()
     {
         if (_providers is null || SelectedAgent is not { } agent) return null;
+        if (IsNextCoWorkSelected)
+        {
+            return IsCoWorkReady ? CompatibleCoWorkProvider() : null;
+        }
         if (!AgentBackendRefs.TryParseProvider(SelectedBackendRef, out var id)) return null;
         return _providers.ListCompatibleProviders(agent).FirstOrDefault(p => p.Id == id);
     }
@@ -793,7 +1320,46 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
 
     private void OnProvidersChanged(object? sender, EventArgs e) => UiContext.Run(() =>
     {
-        if (!_disposed && IsOpen && IsBackendStep) RebuildProviders();
+        if (_disposed || !IsOpen) return;
+        if (IsBackendStep || IsLaunchStep)
+        {
+            RebuildProviders();
+            SyncCoWorkSelection();
+        }
+    });
+
+    private void OnCoWorkChanged(object? sender, EventArgs e) => UiContext.Run(() =>
+    {
+        if (_disposed || !IsOpen) return;
+        RebuildProviders();
+        SyncCoWorkSelection();
+    });
+
+    private void OnAccountPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(AccountViewModel.IsSignedIn)) return;
+        UiContext.Run(() =>
+        {
+            if (_disposed || !IsOpen) return;
+            NotifyCoWorkPropertiesChanged();
+            if (IsCoWorkSignedIn && IsNextCoWorkSelected && !IsCoWorkReady && !IsCoWorkBusy)
+            {
+                _ = RefreshCoWorkAsync();
+            }
+        });
+    }
+
+    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
+    {
+        if (_disposed) return;
+        SelectedLanguageCode = e.NewLanguage.ToString();
+        OnPropertyChanged(nameof(TopDismissText));
+        OnPropertyChanged(nameof(SelectedLayoutLabel));
+        OnPropertyChanged(nameof(AgentScanStatusText));
+        OnPropertyChanged(nameof(BackendTitle));
+        OnPropertyChanged(nameof(MakeDefaultText));
+        NotifyCoWorkPropertiesChanged();
+        foreach (var row in InstallableAgents) row.RefreshLocalizedText();
     });
 
     public void Dispose()
@@ -804,5 +1370,8 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         _catalog.Changed -= OnCatalogChanged;
         _projects.Changed -= OnProjectsChanged;
         _providers?.Changed -= OnProvidersChanged;
+        _cowork?.Changed -= OnCoWorkChanged;
+        _account?.PropertyChanged -= OnAccountPropertyChanged;
+        ArcLanguage.Changed -= OnLanguageChanged;
     }
 }

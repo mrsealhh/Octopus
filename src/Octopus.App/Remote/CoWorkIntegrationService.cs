@@ -350,7 +350,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
                 if (string.IsNullOrWhiteSpace(id)) continue;
                 var displayName = item.TryGetProperty("display_name", out var dnEl) && dnEl.ValueKind == JsonValueKind.String ? dnEl.GetString() : null;
                 if (!Octopus.Agents.ModelCapabilityFilter.IsChatCapable(id, displayName, item)) continue;
-                int? ctxWindow = item.TryGetProperty("context_window", out var ctxEl) && ctxEl.ValueKind == JsonValueKind.Number && ctxEl.TryGetInt32(out var cw) ? cw : null;
+                var ctxWindow = ModelEffortInference.TryExtractContextWindow(item);
 
                 list.Add(new ManagedModelSpec
                 {
@@ -358,6 +358,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
                     DisplayName = displayName,
                     Enabled = true,
                     Tier = InferTier(id),
+                    SupportedEfforts = ModelEffortInference.InferEfforts(id, protocol: null, metadata: item),
                     ContextWindow = ctxWindow,
                 });
             }
@@ -488,15 +489,15 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
 
     private static List<ManagedModelSpec> DefaultAnthropicFallbackModels() =>
     [
-        new() { Id = "claude-opus-4-6", DisplayName = "Claude Opus 4.6", Enabled = true, Tier = ModelSlotTier.Flagship },
-        new() { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced },
-        new() { Id = "claude-haiku-4-5", DisplayName = "Claude Haiku 4.5", Enabled = true, Tier = ModelSlotTier.Fast },
+        new() { Id = "claude-opus-4-6", DisplayName = "Claude Opus 4.6", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ModelEffortInference.InferEfforts("claude-opus-4-6", ProviderProtocol.Anthropic) },
+        new() { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ModelEffortInference.InferEfforts("claude-sonnet-4-6", ProviderProtocol.Anthropic) },
+        new() { Id = "claude-haiku-4-5", DisplayName = "Claude Haiku 4.5", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ModelEffortInference.InferEfforts("claude-haiku-4-5", ProviderProtocol.Anthropic) },
     ];
 
     private static List<ManagedModelSpec> DefaultOpenAiFallbackModels() =>
     [
-        new() { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.Flagship },
-        new() { Id = "gpt-5.4-mini", DisplayName = "GPT-5.4 Mini", Enabled = true, Tier = ModelSlotTier.Fast },
+        new() { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ModelEffortInference.InferEfforts("gpt-5.4", ProviderProtocol.OpenAIResponses) },
+        new() { Id = "gpt-5.4-mini", DisplayName = "GPT-5.4 Mini", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ModelEffortInference.InferEfforts("gpt-5.4-mini", ProviderProtocol.OpenAIResponses) },
     ];
 
     private static List<ManagedModelSpec> DefaultChatFallbackModels() =>

@@ -6,19 +6,21 @@ using Octopus.Agents;
 using Octopus.Agents.Providers;
 using Octopus.App.Composition;
 using Octopus.App.Onboarding;
+using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Platform;
+using Octopus.Remote.Relay;
 using Octopus.Storage;
 using Xunit;
 using OnboardingStep = Octopus.Core.Settings.OnboardingStep;
 
 namespace Octopus.App.Tests;
 
-/// <summary>The first-run setup guide (issue #141): opening rules, the shortest path, skipping, failures and resuming.</summary>
+/// <summary>The fullscreen first-run setup guide (issue #141): Welcome, Layout, Project, Agent, NextCoWork/Provider connection, Launch, skipping, failures and resuming.</summary>
 public class OnboardingTests
 {
     private static readonly string ProjectPath = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "octopus-onboarding-test"));
@@ -106,6 +108,7 @@ public class OnboardingTests
         public Task<ModelProviderRecord> SaveAsync(ModelProviderRecord record, string? newApiKey = null, CancellationToken cancellationToken = default)
         {
             if (string.IsNullOrEmpty(record.Id)) record.Id = "p" + (Records.Count + 1);
+            Records.RemoveAll(r => r.Id == record.Id);
             Records.Add(record);
             if (newApiKey is not null) Keys[record.Id] = newApiKey;
             Changed?.Invoke(this, EventArgs.Empty);
@@ -122,15 +125,93 @@ public class OnboardingTests
         public void UnpinPreset(string presetId) => throw new NotSupportedException();
     }
 
+    private sealed class FakeCoWorkState(MemoryProviders providers) : ICoWorkIntegrationState
+    {
+        public event EventHandler? Changed;
+        public CoWorkIntegrationStatus? Status { get; set; }
+        public bool IsSignedIn { get; set; }
+        public string? AccountId { get; set; }
+        public bool IsBound => Status is { Bound: true };
+        public string BindPageUrl { get; set; } = "https://octoterm.si/account?view=settings";
+        public int RefreshCount { get; private set; }
+        public bool SyncProvidersOnRefresh { get; set; } = true;
+
+        public string? GetBindPageUrl() => BindPageUrl;
+
+        public void SetSignedOut()
+        {
+            IsSignedIn = false;
+            AccountId = null;
+            Status = null;
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetSignedInUnbound()
+        {
+            IsSignedIn = true;
+            AccountId = "acc-1";
+            Status = new CoWorkIntegrationStatus(
+                Enabled: true, Bound: false, Status: "unbound",
+                CoWorkUserId: null, CoWorkEmail: null, CoWorkDisplayName: null,
+                SelectedTeamId: null, SelectedTeamName: null, TeamRole: null,
+                Wallet: null, GatewayBaseUrl: "https://gateway.nextcowork.test",
+                BindUrl: BindPageUrl, BoundAt: null, Error: null);
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        public void SetBound(string teamName = "NextCoWork Dev", decimal balance = 24.50m, string currency = "USD")
+        {
+            IsSignedIn = true;
+            AccountId = "acc-1";
+            Status = new CoWorkIntegrationStatus(
+                Enabled: true, Bound: true, Status: "active",
+                CoWorkUserId: "cw-1", CoWorkEmail: "dev@example.com", CoWorkDisplayName: "Dev",
+                SelectedTeamId: "team-1", SelectedTeamName: teamName, TeamRole: "owner",
+                Wallet: new CoWorkWalletInfo(currency, balance, balance, 0m, 0m, 0m),
+                GatewayBaseUrl: "https://gateway.nextcowork.test",
+                BindUrl: BindPageUrl, BoundAt: DateTimeOffset.UtcNow, Error: null);
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
+        public async Task<CoWorkIntegrationStatus?> RefreshStatusAsync(bool autoSyncProviders = false, CancellationToken cancellationToken = default)
+        {
+            RefreshCount++;
+            if (autoSyncProviders && SyncProvidersOnRefresh && IsBound)
+            {
+                await providers.SaveAsync(new ModelProviderRecord
+                {
+                    Id = CoWorkProviderIds.Anthropic,
+                    Name = "NextCoWork Anthropic",
+                    Protocol = ProviderProtocol.Anthropic,
+                    BaseUrl = "http://127.0.0.1:0/cowork",
+                    Enabled = true,
+                }, cancellationToken: cancellationToken);
+                await providers.SaveAsync(new ModelProviderRecord
+                {
+                    Id = CoWorkProviderIds.OpenAIResponses,
+                    Name = "NextCoWork OpenAI",
+                    Protocol = ProviderProtocol.OpenAIResponses,
+                    BaseUrl = "http://127.0.0.1:0/cowork",
+                    Enabled = true,
+                }, cancellationToken: cancellationToken);
+            }
+            Changed?.Invoke(this, EventArgs.Empty);
+            return Status;
+        }
+    }
+
     private sealed record Host(
         OnboardingViewModel Vm,
         ISettingsStore Settings,
         IProjectService Projects,
+        WorkbenchLayoutService Layout,
         MutableScanner Scanner,
         RecordingOpener Opener,
         FakeAgentInstaller Installer,
         FakeDialogService Dialogs,
         MemoryProviders Providers,
+        FakeCoWorkState CoWork,
+        NoFileOpener FileOpener,
         Catalog Catalog);
 
     private static AgentDefinition Agent(string id, bool acp = false, bool providers = false) => new()
@@ -151,24 +232,31 @@ public class OnboardingTests
     {
         var settings = AppHost.Get<ISettingsStore>();
         var projects = AppHost.Get<IProjectService>();
+        var layout = new WorkbenchLayoutService(settings);
         var catalog = new Catalog(agents.Length > 0 ? agents : [Agent("alpha")]);
         var scanner = new MutableScanner(installed ?? []);
         var installer = new FakeAgentInstaller { OnInstalled = plan => scanner.Install(plan.AgentId) };
         var dialogs = new FakeDialogService();
         var opener = new RecordingOpener(projects);
         var providers = new MemoryProviders();
-        return new Host(New(settings, projects, catalog, scanner, opener, installer, dialogs, providers),
-            settings, projects, scanner, opener, installer, dialogs, providers, catalog);
+        var cowork = new FakeCoWorkState(providers);
+        var fileOpener = new NoFileOpener();
+        return new Host(
+            New(settings, projects, layout, catalog, scanner, opener, installer, dialogs, providers, cowork, fileOpener),
+            settings, projects, layout, scanner, opener, installer, dialogs, providers, cowork, fileOpener, catalog);
     }
 
     private static OnboardingViewModel New(
-        ISettingsStore settings, IProjectService projects, IAgentCatalog catalog, IAgentScanner scanner,
-        IItemOpener opener, IAgentInstaller installer, IDialogService dialogs, IModelProviderService providers) =>
-        new(settings, projects, opener, catalog, scanner, new NoFileOpener(), new SettingsNavigator(), installer, dialogs, null, providers);
+        ISettingsStore settings, IProjectService projects, WorkbenchLayoutService layout,
+        IAgentCatalog catalog, IAgentScanner scanner, IItemOpener opener, IAgentInstaller installer,
+        IDialogService dialogs, IModelProviderService providers, ICoWorkIntegrationState cowork, IFileOpener fileOpener) =>
+        new(settings, projects, opener, catalog, scanner, fileOpener, new SettingsNavigator(), installer, dialogs,
+            null, providers, layout, cowork);
 
     /// <summary>A second guide on the same stores: what the next start of the app sees.</summary>
     private static OnboardingViewModel Restart(Host host) =>
-        New(host.Settings, host.Projects, host.Catalog, host.Scanner, host.Opener, host.Installer, host.Dialogs, host.Providers);
+        New(host.Settings, host.Projects, host.Layout, host.Catalog, host.Scanner, host.Opener,
+            host.Installer, host.Dialogs, host.Providers, host.CoWork, host.FileOpener);
 
     private static async Task Settle(Func<bool> done)
     {
@@ -181,17 +269,29 @@ public class OnboardingTests
         Assert.True(done());
     }
 
+    /// <summary>Advances from Welcome → Layout → Project with default Classic layout.</summary>
+    private static void AdvanceToProject(OnboardingViewModel vm)
+    {
+        Assert.Equal(OnboardingStep.Welcome, vm.Step);
+        vm.StartSetupCommand.Execute(null);
+        Assert.Equal(OnboardingStep.Layout, vm.Step);
+        vm.NextCommand.Execute(null);
+        Assert.Equal(OnboardingStep.Project, vm.Step);
+    }
+
     // ───────────────────────────── Opening rules ─────────────────────────────
 
     [AvaloniaFact]
-    public void FreshInstallOpensTheGuideAtTheProjectStep()
+    public void FreshInstallOpensTheGuideAtTheWelcomeStep()
     {
         var host = Build();
 
         host.Vm.Start();
 
         Assert.True(host.Vm.IsOpen);
-        Assert.Equal(OnboardingStep.Project, host.Vm.Step);
+        Assert.Equal(OnboardingStep.Welcome, host.Vm.Step);
+        Assert.True(host.Vm.IsWelcomeStep);
+        Assert.False(host.Vm.IsWizardStep);
         Assert.Equal(OnboardingStatus.InProgress, host.Settings.Current.Onboarding.Status);
     }
 
@@ -220,7 +320,7 @@ public class OnboardingTests
 
         host.Vm.Open();
         Assert.True(host.Vm.IsOpen);
-        Assert.Equal(OnboardingStep.Project, host.Vm.Step);
+        Assert.Equal(OnboardingStep.Welcome, host.Vm.Step);
     }
 
     [AvaloniaFact]
@@ -244,6 +344,50 @@ public class OnboardingTests
         Assert.False(third.IsOpen);
     }
 
+    // ───────────────────────────── Layout selection ─────────────────────────────
+
+    [AvaloniaFact]
+    public void LayoutStepDefaultsToClassicAndAppliesCodexWhenSelected()
+    {
+        var host = Build();
+        var vm = host.Vm;
+        vm.Start();
+        vm.StartSetupCommand.Execute(null);
+
+        Assert.Equal(OnboardingStep.Layout, vm.Step);
+        Assert.True(vm.IsClassicLayoutSelected);
+        Assert.False(vm.IsCodexLayoutSelected);
+        Assert.Equal(WorkbenchLayoutPresets.Classic, vm.SelectedLayoutPreset);
+        Assert.True(vm.CanGoNext);
+
+        vm.SelectCodexLayoutCommand.Execute(null);
+        Assert.True(vm.IsCodexLayoutSelected);
+        Assert.False(vm.IsClassicLayoutSelected);
+        Assert.Equal(WorkbenchLayoutPresets.Codex, host.Layout.Preset);
+        Assert.True(host.Layout.IsCodexSidebarMode);
+        Assert.False(host.Layout.ShowActivityBar);
+        Assert.Equal(WorkbenchLayoutPresets.Codex, host.Settings.Current.Onboarding.LayoutPreset);
+
+        vm.SelectClassicLayoutCommand.Execute(null);
+        Assert.True(vm.IsClassicLayoutSelected);
+        Assert.Equal(WorkbenchLayoutPresets.Classic, host.Layout.Preset);
+        Assert.False(host.Layout.IsCodexSidebarMode);
+        Assert.True(host.Layout.ShowActivityBar);
+    }
+
+    [AvaloniaFact]
+    public void SkipFromWelcomeLeavesLayoutPresetUntouched()
+    {
+        var host = Build();
+        host.Layout.ApplyPreset(WorkbenchLayoutPresets.Codex);
+        host.Vm.Start();
+
+        host.Vm.SkipCommand.Execute(null);
+
+        Assert.False(host.Vm.IsOpen);
+        Assert.Equal(WorkbenchLayoutPresets.Codex, host.Layout.Preset);
+    }
+
     // ───────────────────────────── Shortest path on a clean machine ─────────────────────────────
 
     [AvaloniaFact]
@@ -252,6 +396,7 @@ public class OnboardingTests
         var host = Build();
         var vm = host.Vm;
         vm.Start();
+        AdvanceToProject(vm);
 
         Assert.False(vm.CanGoNext);
         await vm.AddProjectCommand.ExecuteAsync(null);
@@ -278,6 +423,8 @@ public class OnboardingTests
         // An agent without managed-provider support goes straight to the last step.
         vm.NextCommand.Execute(null);
         Assert.Equal(OnboardingStep.Launch, vm.Step);
+        Assert.False(vm.SupportsProviders);
+        Assert.Equal(3, vm.StepperIndex);
         vm.LaunchCommand.Execute(null);
 
         var (agentId, launch) = Assert.Single(host.Opener.Agents);
@@ -295,6 +442,7 @@ public class OnboardingTests
         var host = Build();
         host.Dialogs.Answer = false;
         host.Vm.Start();
+        AdvanceToProject(host.Vm);
         await host.Vm.AddProjectCommand.ExecuteAsync(null);
         host.Vm.NextCommand.Execute(null);
         await Settle(() => host.Vm.InstallableAgents.Any(o => o.CanInstall));
@@ -313,6 +461,7 @@ public class OnboardingTests
         var host = Build();
         host.Installer.Result = new AgentInstallResult(false, "npm ERR! EACCES: permission denied", NeedsAdmin: true);
         host.Vm.Start();
+        AdvanceToProject(host.Vm);
         await host.Vm.AddProjectCommand.ExecuteAsync(null);
         host.Vm.NextCommand.Execute(null);
         await Settle(() => host.Vm.InstallableAgents.Any(o => o.CanInstall));
@@ -333,13 +482,14 @@ public class OnboardingTests
         Assert.True(host.Vm.CanGoNext);
     }
 
-    // ───────────────────────────── Connection step ─────────────────────────────
+    // ───────────────────────────── Connection step & NextCoWork ─────────────────────────────
 
     [AvaloniaFact]
     public async Task ProviderStepCanBeSkippedWithTheAgentsOwnSignIn()
     {
         var host = Build(["claude"], Agent("claude", acp: true, providers: true));
         host.Vm.Start();
+        AdvanceToProject(host.Vm);
         await host.Vm.AddProjectCommand.ExecuteAsync(null);
         host.Vm.NextCommand.Execute(null);
         Assert.Equal("claude", host.Vm.SelectedAgentId);
@@ -347,6 +497,7 @@ public class OnboardingTests
         host.Vm.NextCommand.Execute(null);
         Assert.Equal(OnboardingStep.Backend, host.Vm.Step);
         Assert.True(host.Vm.IsOwnSignInSelected);
+        Assert.True(host.Vm.CanGoNext);
         host.Vm.NextCommand.Execute(null);
         Assert.Equal(OnboardingStep.Launch, host.Vm.Step);
         host.Vm.LaunchCommand.Execute(null);
@@ -358,11 +509,61 @@ public class OnboardingTests
     }
 
     [AvaloniaFact]
+    public async Task NextCoWorkRequiresSignInAndBindingBeforeProceedingAndLaunchesWithSyncedProvider()
+    {
+        var host = Build(["claude"], Agent("claude", acp: true, providers: true));
+        var vm = host.Vm;
+        vm.Start();
+        AdvanceToProject(vm);
+        await vm.AddProjectCommand.ExecuteAsync(null);
+        vm.NextCommand.Execute(null);
+        vm.NextCommand.Execute(null);
+
+        Assert.Equal(OnboardingStep.Backend, vm.Step);
+        Assert.True(vm.SupportsCoWork);
+
+        // Select NextCoWork while signed out -> cannot proceed yet.
+        vm.SelectNextCoWorkCommand.Execute(null);
+        Assert.True(vm.IsNextCoWorkSelected);
+        Assert.False(vm.IsCoWorkSignedIn);
+        Assert.False(vm.IsCoWorkReady);
+        Assert.False(vm.CanGoNext);
+
+        // Signed in, not bound yet -> opens bind URL and still cannot proceed.
+        host.CoWork.SetSignedInUnbound();
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(vm.IsCoWorkSignedIn);
+        Assert.False(vm.IsCoWorkBound);
+        Assert.False(vm.CanGoNext);
+        vm.OpenCoWorkBindPageCommand.Execute(null);
+        Assert.Single(host.FileOpener.Urls);
+
+        // User completes binding in browser, returns and refreshes -> syncs provider and unlocks Next!
+        host.CoWork.SetBound("NextCoWork Team", 18.75m, "USD");
+        await vm.RefreshCoWorkCommand.ExecuteAsync(null);
+        Assert.True(vm.IsCoWorkBound);
+        Assert.True(vm.IsCoWorkReady);
+        Assert.True(vm.CanGoNext);
+        Assert.Equal(AgentBackendRefs.Provider(CoWorkProviderIds.Anthropic), vm.SelectedBackendRef);
+        // Custom provider list must NOT duplicate NextCoWork providers.
+        Assert.Empty(vm.Providers);
+
+        vm.NextCommand.Execute(null);
+        Assert.Equal(OnboardingStep.Launch, vm.Step);
+        Assert.Contains("NextCoWork", vm.BackendLabel);
+        vm.LaunchCommand.Execute(null);
+
+        var (_, launch) = Assert.Single(host.Opener.Agents);
+        Assert.Equal(AgentBackendRefs.Provider(CoWorkProviderIds.Anthropic), launch!.BackendRef);
+    }
+
+    [AvaloniaFact]
     public async Task ProviderIsWrittenOnlyOnSaveAndUsedForTheSession()
     {
         var host = Build(["claude"], Agent("claude", acp: true, providers: true));
         var vm = host.Vm;
         vm.Start();
+        AdvanceToProject(vm);
         await vm.AddProjectCommand.ExecuteAsync(null);
         vm.NextCommand.Execute(null);
         vm.NextCommand.Execute(null);
@@ -400,6 +601,7 @@ public class OnboardingTests
     {
         var host = Build(["alpha"]);
         host.Vm.Start();
+        AdvanceToProject(host.Vm);
         await host.Vm.AddProjectCommand.ExecuteAsync(null);
         host.Vm.NextCommand.Execute(null);
         host.Vm.NextCommand.Execute(null);
@@ -412,6 +614,36 @@ public class OnboardingTests
         Assert.Equal(OnboardingStatus.InProgress, host.Settings.Current.Onboarding.Status);
     }
 
+    [AvaloniaFact]
+    public async Task StepperAndLaunchSummaryCanJumpBackToCompletedSteps()
+    {
+        var host = Build(["claude"], Agent("claude", acp: true, providers: true));
+        var vm = host.Vm;
+        vm.Start();
+        AdvanceToProject(vm);
+        await vm.AddProjectCommand.ExecuteAsync(null);
+        vm.NextCommand.Execute(null);
+        vm.NextCommand.Execute(null);
+        vm.NextCommand.Execute(null);
+        Assert.Equal(OnboardingStep.Launch, vm.Step);
+
+        // Clicking a completed stepper item jumps backward, never forward.
+        vm.NavigateToCompletedStepIndex(0);
+        Assert.Equal(OnboardingStep.Layout, vm.Step);
+        vm.NavigateToCompletedStepIndex(4);
+        Assert.Equal(OnboardingStep.Layout, vm.Step);
+
+        // Return to Launch and use summary edit command.
+        vm.NextCommand.Execute(null);
+        vm.NextCommand.Execute(null);
+        vm.NextCommand.Execute(null);
+        vm.NextCommand.Execute(null);
+        Assert.Equal(OnboardingStep.Launch, vm.Step);
+
+        vm.EditBackendCommand.Execute(null);
+        Assert.Equal(OnboardingStep.Backend, vm.Step);
+    }
+
     // ───────────────────────────── Resuming ─────────────────────────────
 
     [AvaloniaFact]
@@ -419,6 +651,9 @@ public class OnboardingTests
     {
         var host = Build(["claude"], Agent("claude", providers: true));
         host.Vm.Start();
+        host.Vm.StartSetupCommand.Execute(null);
+        host.Vm.SelectCodexLayoutCommand.Execute(null);
+        host.Vm.NextCommand.Execute(null);
         await host.Vm.AddProjectCommand.ExecuteAsync(null);
         host.Vm.NextCommand.Execute(null);
         host.Vm.NextCommand.Execute(null);
@@ -431,6 +666,7 @@ public class OnboardingTests
 
         Assert.True(next.IsOpen);
         Assert.Equal(OnboardingStep.Backend, next.Step);
+        Assert.Equal(WorkbenchLayoutPresets.Codex, next.SelectedLayoutPreset);
         Assert.Equal(projectId, next.SelectedProjectId);
         Assert.Equal("claude", next.SelectedAgentId);
     }
@@ -440,6 +676,7 @@ public class OnboardingTests
     {
         var host = Build(["alpha"]);
         host.Vm.Start();
+        AdvanceToProject(host.Vm);
         await host.Vm.AddProjectCommand.ExecuteAsync(null);
         host.Vm.NextCommand.Execute(null);
         host.Vm.NextCommand.Execute(null);
@@ -452,7 +689,7 @@ public class OnboardingTests
         Assert.Equal(OnboardingStep.Agent, next.Step);
         Assert.Null(next.SelectedAgentId);
 
-        // The project was removed too: back to the first step.
+        // The project was removed too: back to project step.
         host.Projects.RemoveProject(next.SelectedProjectId!);
         var third = Restart(host);
         third.Start();
@@ -468,6 +705,7 @@ public class OnboardingTests
         host.Settings.Update(s => s.Onboarding.Status = OnboardingStatus.InProgress);
 
         host.Vm.Open();
+        AdvanceToProject(host.Vm);
         Assert.False(host.Vm.HasProjects);
         Assert.Null(host.Vm.SelectedProjectId);
 
@@ -488,7 +726,7 @@ public class OnboardingTests
         var host = Build([], Agent("claude", acp: true, providers: true), Agent("codex"));
         var vm = host.Vm;
         var view = new OnboardingView { DataContext = vm };
-        var window = new Window { Width = 960, Height = 760, Content = view };
+        var window = new Window { Width = 1280, Height = 820, Content = view };
         window.Show();
         var shots = Environment.GetEnvironmentVariable("OCTOPUS_ONBOARDING_SHOTS");
 
@@ -506,37 +744,84 @@ public class OnboardingTests
         bool Shows(string text) => view.GetLogicalDescendants().OfType<TextBlock>()
             .Any(t => t.Text == text && t.IsEffectivelyVisible);
 
+        // Stage 0: Fullscreen Welcome + Quick Tour
         vm.Start();
-        Shot("1-project-empty");
+        Shot("0-welcome");
+        Assert.True(Shows(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.OnboardingWelcomeStart)));
+
+        // Step 1: Layout (Classic default + Codex preview)
+        vm.StartSetupCommand.Execute(null);
+        Shot("1-layout-classic");
+        Assert.True(Shows(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.OnboardingLayoutTitle)));
+        vm.SelectCodexLayoutCommand.Execute(null);
+        Shot("1-layout-codex");
+        vm.SelectClassicLayoutCommand.Execute(null);
+
+        // Step 2: Project
+        vm.NextCommand.Execute(null);
+        Shot("2-project-empty");
         Assert.True(Shows(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.OnboardingProjectTitle)));
         await vm.AddProjectCommand.ExecuteAsync(null);
-        Shot("1-project");
+        Shot("2-project");
 
+        // Step 3: Agent
         vm.NextCommand.Execute(null);
         await Settle(() => vm.InstallableAgents.All(o => o.CanInstall));
-        Shot("2-agent-none");
+        Shot("3-agent-none");
         Assert.True(Shows(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.OnboardingAgentNoneFound)));
 
         host.Installer.Result = new AgentInstallResult(false, "npm ERR! EACCES: permission denied", NeedsAdmin: true);
         await vm.InstallableAgents.Single(o => o.Id == "codex").InstallCommand.ExecuteAsync(null);
         host.Installer.Result = new AgentInstallResult(true, "");
-        // Rows rebuilt after the failure keep their install button (plans are cached).
         Assert.True(vm.InstallableAgents.Single(o => o.Id == "claude").CanInstall);
         Assert.True(vm.InstallableAgents.Single(o => o.Id == "codex").HasError);
-        Shot("2-agent-failed");
+        Shot("3-agent-failed");
         await vm.InstallableAgents.Single(o => o.Id == "claude").InstallCommand.ExecuteAsync(null);
-        Shot("2-agent-installed");
+        Shot("3-agent-installed");
         Assert.Equal("claude", vm.SelectedAgentId);
 
+        // Step 4: Connection (Own Sign-In, NextCoWork signed-out/unbound/ready, Custom BYOK)
         vm.NextCommand.Execute(null);
-        Shot("3-backend");
-        vm.ShowAddProviderCommand.Execute(null);
-        Shot("3-backend-add");
-        vm.CancelAddProviderCommand.Execute(null);
+        Shot("4-backend-own");
 
+        vm.SelectNextCoWorkCommand.Execute(null);
+        Shot("4-backend-cowork-signedout");
+
+        host.CoWork.SetSignedInUnbound();
+        Shot("4-backend-cowork-unbound");
+
+        host.CoWork.SetBound("NextCoWork Team", 24.50m, "USD");
+        await vm.RefreshCoWorkCommand.ExecuteAsync(null);
+        Shot("4-backend-cowork-ready");
+
+        vm.ShowAddProviderCommand.Execute(null);
+        Shot("4-backend-add");
+        vm.CancelAddProviderCommand.Execute(null);
+        vm.SelectNextCoWorkCommand.Execute(null);
+
+        // Step 5: Launch
         vm.NextCommand.Execute(null);
-        Shot("4-launch");
+        Shot("5-launch");
         Assert.True(Shows(vm.AgentName));
+
+        // Also capture dark-theme verification shots when exporting screenshots.
+        if (!string.IsNullOrEmpty(shots))
+        {
+            try
+            {
+                TKCode.Arc.ArcTheme.Apply(t => t.Appearance(TKCode.Arc.ArcAppearance.Dark));
+                vm.EditBackendCommand.Execute(null);
+                Shot("4-backend-cowork-dark");
+                vm.EditLayoutCommand.Execute(null);
+                Shot("1-layout-dark");
+                vm.BackCommand.Execute(null);
+                Shot("0-welcome-dark");
+            }
+            finally
+            {
+                TKCode.Arc.ArcTheme.Apply(t => t.Appearance(TKCode.Arc.ArcAppearance.Light));
+            }
+        }
 
         window.Close();
     }

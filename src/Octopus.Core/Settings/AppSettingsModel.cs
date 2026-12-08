@@ -25,7 +25,7 @@ public sealed class AppSettingsModel
     public CacheSettings Cache { get; set; } = new();
     public StarPromptSettings StarPrompt { get; set; } = new();
     public CoWorkPromptSettings CoWorkPrompt { get; set; } = new();
-    /// <summary>Progress of the first-run setup guide (project → agent → backend → first session).</summary>
+    /// <summary>Progress of the first-run setup guide (welcome → layout → project → agent → backend → first session).</summary>
     public OnboardingSettings Onboarding { get; set; } = new();
     public UsageBudgetSettings UsageBudget { get; set; } = new();
     /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>
@@ -62,6 +62,8 @@ public enum OnboardingStatus
 /// <summary>The steps of the first-run setup guide, in order.</summary>
 public enum OnboardingStep
 {
+    Welcome,
+    Layout,
     Project,
     Agent,
     Backend,
@@ -76,6 +78,8 @@ public sealed class OnboardingSettings
 {
     public OnboardingStatus Status { get; set; }
     public OnboardingStep Step { get; set; }
+    /// <summary>Chosen workbench layout preset (<see cref="WorkbenchLayoutPresets.Classic"/> or <see cref="WorkbenchLayoutPresets.Codex"/>).</summary>
+    public string? LayoutPreset { get; set; }
     public string? ProjectId { get; set; }
     public string? AgentId { get; set; }
     /// <summary><c>provider:&lt;id&gt;</c> when the user picked a managed provider; null for the agent's own sign-in.</summary>

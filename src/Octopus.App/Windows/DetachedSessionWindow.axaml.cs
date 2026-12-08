@@ -104,6 +104,7 @@ public partial class DetachedSessionWindow : ArcWindow
         Activated += (_, _) => ApplyWindowGlass();
         Deactivated += (_, _) => ApplyWindowGlass();
         PropertyChanged += OnWindowPropertyChanged;
+        Shell.WindowsMinimizeRestoreGuard.Attach(this);
     }
 
     public DetachedSessionWindowViewModel Model { get; }

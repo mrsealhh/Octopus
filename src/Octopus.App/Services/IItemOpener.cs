@@ -13,6 +13,8 @@ public interface IItemOpener
     /// <summary>Starts an agent tab. <paramref name="parentItemId"/> nests it under that session in the sidebar and its collab ribbon.</summary>
     ProjectItem? OpenAgent(string agentId, AgentLaunchOptions? launch = null, string? workspaceId = null, string? workingDirectory = null, string? parentItemId = null);
     ProjectItem? OpenFile(string path);
+    /// <summary>Opens a file tab and scrolls to a 1-based line (and optional column) when supported.</summary>
+    ProjectItem? OpenFile(string path, int? line, int? column = null) => OpenFile(path);
     /// <summary>A file of the project's SSH host: copied here read-only and opened (see <c>ItemOpener</c>).</summary>
     Task<ProjectItem?> OpenRemoteFileAsync(string remotePath);
     /// <summary>Opens a plugin view tab with optional initial state belonging to the package that supplied it.</summary>

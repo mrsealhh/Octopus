@@ -3,7 +3,7 @@
          packages on it, and all TKCode.Arc packages on the same Arc version. -->
     <PropertyGroup>
         <AvaloniaVersion>12.2.1</AvaloniaVersion>
-        <ArcVersion>1.3.3-preview.11</ArcVersion>
+        <ArcVersion>1.3.3-preview.13</ArcVersion>
     </PropertyGroup>
     <ItemGroup>
         <PackageVersion Include="Avalonia" Version="$(AvaloniaVersion)" />
@@ -48,13 +48,14 @@
         <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
         <!-- SQLitePCLRaw 2.1.11 embeds SQLite 3.49.1 (CVE-2025-6965 / GHSA-2m69-gcr7-jv3q). 2.1.12-2.1.13
              fixed SQLite but raised linux-gnu assets to GLIBC_2.34; 2.1.14 embeds SQLite 3.54.0 while keeping
-             linux-x64/arm64 at GLIBC_2.28. Keep Microsoft.Data.Sqlite 10.0.10 and pin only the bundle forward. -->
-        <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.10" />
+             linux-x64/arm64 at GLIBC_2.28. SQLitePCLRaw 3.x and Microsoft.Data.Sqlite 11.x use the GLIBC_2.34
+             assets, so stay on the latest Microsoft.Data.Sqlite 10.x and pin only the bundle forward. -->
+        <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.15" />
         <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
         <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.0" />
         <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
         <!-- Avalonia.Headless.XUnit 12.2.x is built against xunit.v3 3.2.2; xunit.v3 4.x breaks IXunitTestAssembly at run time. -->
         <PackageVersion Include="xunit.v3" Version="3.2.2" />
-        <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+        <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     </ItemGroup>
 </Project>

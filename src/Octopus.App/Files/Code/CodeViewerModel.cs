@@ -46,6 +46,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     private bool _fileIsUtf8;
     private byte[]? _rawNonUtf8Bytes;
     private bool _convertedToUtf8PendingSave;
+    private (int Line, int? Column)? _pendingNavigation;
 
     public CodeViewerModel(FileViewerContext context) : base(context)
     {
@@ -167,6 +168,33 @@ public sealed partial class CodeViewerModel : FileViewerModel
         IsGoToLineOpen = false;
         GoToLineInput = "";
         GoToLineRequested?.Invoke(line, column);
+    }
+
+    public override void NavigateToLine(int line, int? column = null)
+    {
+        if (Disposed || line < 1) return;
+        var col = column is >= 1 ? column : null;
+        if (ShowCodeEditor && LoadId > 0 && GoToLineRequested is not null)
+        {
+            _pendingNavigation = null;
+            GoToLineRequested.Invoke(line, col);
+            return;
+        }
+        _pendingNavigation = (line, col);
+    }
+
+    internal bool TryConsumePendingNavigation(out int line, out int? column)
+    {
+        if (_pendingNavigation is { } target)
+        {
+            _pendingNavigation = null;
+            line = target.Line;
+            column = target.Column;
+            return true;
+        }
+        line = 0;
+        column = null;
+        return false;
     }
 
     /// <summary>Converts a non-UTF-8 file in memory to UTF-8 and enables editing (writes only when the user saves).</summary>

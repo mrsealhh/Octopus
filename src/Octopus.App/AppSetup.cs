@@ -35,8 +35,16 @@ public static class AppSetup
                    .UseArcMarkdown()                                                   // Markdown rendering for AgentTimelineView, MarkdownViewerView and UpdateNotesView
                    .UseArcRichTextEditor(static rte => rte.UseRichTextEditor())        // RichTextEditor for Markdown document editing
                    .UseArcBlocksApp(static blocks => blocks.UseSettings().UseSidebar()) // trim-safe selective Blocks.App (Settings + Sidebar only)
-                   .UseArcSpecial(static special => special.UseBranchGraph())          // trim-safe selective Special (BranchGraph only)
-                   .UseArcSpecialAi(static specialAi => specialAi.UseImageReveal())    // trim-safe selective Special.Ai (ImageReveal only)
+                   .UseArcSpecial(static special => special
+                       .UseBranchGraph()
+                       .UseInkFluid()
+                       .UseDotGrid()
+                       .UseGlassCard()
+                       .UseMorphLoader()
+                       .UseCelebrateButton())                                           // trim-safe selective Special
+                   .UseArcSpecialAi(static specialAi => specialAi
+                       .UseImageReveal()
+                       .UseAiSpark())                                                   // trim-safe selective Special.Ai
                    .UseArcHighlighting() // Monarch syntax highlighting for CodeBlock, the Markdown editor and fenced code
                    .UseArcCodeEditor()   // Monaco-based code editor for editable source and config file tabs
                    .UseArcDock()         // the workspace: tab groups and splits

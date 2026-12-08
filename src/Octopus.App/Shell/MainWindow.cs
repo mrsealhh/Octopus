@@ -109,6 +109,7 @@ public class MainWindow : ArcWindow
             CrashBreadcrumbs.Record("window:activated");
             _shell.StarPrompt.SetWindowState(true, Bounds.Width);
             _shell.CoWorkPrompt.SetWindowState(true, Bounds.Width);
+            _shell.Onboarding?.NotifyWindowActivated();
             ApplyWindowGlass();
             SyncWindowSpinState();
         };
@@ -129,6 +130,7 @@ public class MainWindow : ArcWindow
         WindowPlacementTracker.Track(this, AppHost.Get<ISettingsStore>());
         _shell.SetFullScreen(WindowState == WindowState.FullScreen);
         WindowsImeGuard.Attach(this);
+        WindowsMinimizeRestoreGuard.Attach(this);
         ApplyWindowGlass();
     }
 

@@ -3,9 +3,12 @@ using System.Text;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using Octopus.Acp.Dialects;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
+using Octopus.App.AgentGui;
 using Octopus.App.Composition;
+using Octopus.App.Launcher;
 using Octopus.App.Services;
 using Octopus.App.Settings.Providers;
 using Octopus.Core.Agents;
@@ -160,6 +163,131 @@ public sealed class ProviderImportUiTests
 
         var delivered = await received.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
         Assert.Equal(uri.AbsoluteUri, delivered.AbsoluteUri);
+    }
+
+    [AvaloniaFact]
+    public async Task Provider_editor_infers_backfills_and_auto_fills_model_efforts_while_preserving_custom_ones()
+    {
+        const string remoteJson = """
+            {
+              "data": [
+                { "id": "claude-opus-4-6", "context_window": 200000 },
+                { "id": "claude-haiku-4-5" },
+                { "id": "deepseek-chat" },
+                { "id": "gpt-5.4" }
+              ]
+            }
+            """;
+        var http = new HttpClient(new StaticJsonHandler(remoteJson));
+        var service = new ModelProviderService(new InMemoryProviderStore(), new MemorySecretStore(), http);
+        var provider = await service.SaveAsync(new ModelProviderRecord
+        {
+            Name = "Custom Relay",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://relay.example.com",
+            Models =
+            [
+                // Legacy model imported before effort inference existed (SupportedEfforts == null)
+                new ManagedModelSpec { Id = "claude-opus-4-6", Enabled = true, SupportedEfforts = null },
+                // User-customized model that must not be overwritten during /models fetch
+                new ManagedModelSpec { Id = "claude-haiku-4-5", Enabled = true, SupportedEfforts = ["low"], ContextWindow = 100000 },
+            ],
+        });
+
+        var editor = new ProviderEditorViewModel(provider, false, false, service, AppHost.Get<IAgentCatalog>(), () => { });
+
+        // Legacy unset model clearly reports Auto mode before fetch/apply.
+        var opusRow = editor.Models.Single(m => m.Id == "claude-opus-4-6");
+        Assert.True(opusRow.IsAutoEfforts);
+
+        // Fetch /models adds new models with inferred efforts AND backfills the legacy unset row without overwriting custom rows.
+        await editor.FetchModelsCommand.ExecuteAsync(null);
+        Assert.False(opusRow.IsAutoEfforts);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], opusRow.ToSpec().SupportedEfforts);
+        Assert.Equal(200000, opusRow.ToSpec().ContextWindow);
+
+        var haikuRow = editor.Models.Single(m => m.Id == "claude-haiku-4-5");
+        Assert.Equal(["low"], haikuRow.ToSpec().SupportedEfforts);
+        Assert.Equal(100000, haikuRow.ToSpec().ContextWindow);
+
+        var dsRow = editor.Models.Single(m => m.Id == "deepseek-chat");
+        Assert.Equal(["low", "medium"], dsRow.ToSpec().SupportedEfforts);
+
+        var gptRow = editor.Models.Single(m => m.Id == "gpt-5.4");
+        Assert.Equal(["low", "medium", "high", "xhigh"], gptRow.ToSpec().SupportedEfforts);
+
+        // Manually adding a model infers its model-appropriate efforts instead of hardcoding 3 levels.
+        editor.NewModelId = "claude-sonnet-4-6";
+        editor.AddModelCommand.Execute(null);
+        var sonnetRow = editor.Models.Single(m => m.Id == "claude-sonnet-4-6");
+        Assert.Equal(["low", "medium", "high", "xhigh"], sonnetRow.ToSpec().SupportedEfforts);
+
+        // One-click AutoFillEfforts refreshes every row to its recommended set.
+        editor.AutoFillEffortsCommand.Execute(null);
+        Assert.Equal(["low", "medium", "high"], haikuRow.ToSpec().SupportedEfforts);
+    }
+
+    [AvaloniaFact]
+    public void Launcher_and_composer_narrow_efforts_for_legacy_custom_provider_models()
+    {
+        var catalog = AppHost.Get<IAgentCatalog>();
+        var compiler = AppHost.Get<IAgentCommandCompiler>();
+        var discovery = AppHost.Get<IModelDiscovery>();
+        var claude = catalog.Find("claude")!;
+
+        var customAnthropic = new ModelProviderRecord
+        {
+            Id = "custom-anth",
+            Name = "Custom Anthropic",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://gw.example.com",
+            Models =
+            [
+                new ManagedModelSpec { Id = "claude-opus-4-6", Enabled = true, SupportedEfforts = null },
+                new ManagedModelSpec { Id = "claude-haiku-4-5", Enabled = true, SupportedEfforts = null },
+                new ManagedModelSpec { Id = "deepseek-chat", Enabled = true, SupportedEfforts = null },
+            ],
+        };
+
+        using var launch = new AgentLaunchViewModel(
+            claude,
+            new AgentProfile(),
+            PermissionModes.Default,
+            compiler,
+            discovery,
+            executable: null,
+            launch: _ => { },
+            compatibleProviders: [customAnthropic],
+            preferredBackendRef: AgentBackendRefs.Provider(customAnthropic.Id));
+
+        launch.SelectedModelId = "deepseek-chat";
+        Assert.Equal(["", "low", "medium"], launch.Efforts.Select(e => e.Id).ToList());
+
+        launch.SelectedModelId = "claude-haiku-4-5";
+        Assert.Equal(["", "low", "medium", "high"], launch.Efforts.Select(e => e.Id).ToList());
+
+        launch.SelectedModelId = "claude-opus-4-6";
+        Assert.Equal(["", "low", "medium", "high", "xhigh", "max"], launch.Efforts.Select(e => e.Id).ToList());
+
+        // Pre-connect composer also respects managed provider efforts when switching models.
+        var composer = new AgentComposerCapabilities(
+            claude,
+            AppHost.Get<AcpDialectRegistry>().Resolve(claude.Acp?.Dialect),
+            PermissionModes.Default,
+            initialModelId: "deepseek-chat",
+            initialEffortId: "max",
+            initialFast: false);
+        composer.ApplyManagedProviderEfforts(customAnthropic);
+        Assert.Equal(["low", "medium"], composer.EffortChoices.Select(e => e.Id).ToList());
+    }
+
+    private sealed class StaticJsonHandler(string json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            });
     }
 
     private sealed class CountingHandler(Action onSend) : HttpMessageHandler

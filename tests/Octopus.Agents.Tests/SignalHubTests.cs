@@ -151,6 +151,20 @@ public sealed class SignalHubTests : IDisposable
     }
 
     [Fact]
+    public void Latest_across_items_follows_arrival_order_even_when_timestamps_tie()
+    {
+        // Published back-to-back signals routinely share the same Unix-millisecond ReceivedAt; the latest
+        // across items must still be the one that arrived last, not whichever the dictionary enumerates first.
+        const long stamp = 1_700_000_000_000;
+        _hub.Publish(new AgentSignal("claude", "statusline", "item-a", "", stamp, stamp, "a1"));
+        _hub.Publish(new AgentSignal("claude", "statusline", "item-b", "", stamp, stamp, "b1"));
+        Assert.Equal("b1", _hub.LastSignal("claude", "statusline")!.Payload);
+
+        _hub.Publish(new AgentSignal("claude", "statusline", "item-a", "", stamp, stamp, "a2"));
+        Assert.Equal("a2", _hub.LastSignal("claude", "statusline")!.Payload);
+    }
+
+    [Fact]
     public async Task Last_signal_is_kept_per_item_and_channel_and_forgotten_with_the_item()
     {
         var endpoint = Start();

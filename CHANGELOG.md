@@ -2,6 +2,20 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3030 — 2026-12-08
+
+### 新功能与改进
+
+- **ACP v2 行内斜杠命令**：会话启动（`session/new` / `load` / `resume` / `fork`）响应中内联返回的 `availableCommands` 现在按各方言正确解析，斜杠命令无需等待后续通知即可用。
+- **文件行号跳转**：新增 `FileLineNavigation`，支持 deep-link 直接定位到代码查看器指定行。
+- **新手引导轨道动画**：Onboarding 新增 `AgentOrbitShowcase` 智能体轨道展示，引导项全面刷新。
+- **依赖升级**：Arc 组件库升级至 1.3.3-preview.13，Microsoft.Data.Sqlite 升级至 10.0.15。
+
+### 修复
+
+- **侧边栏右键菜单**：去掉人为的 300px 滚动高度上限，菜单条目完整展示无需滚动；「关闭」条目标记为危险样式。
+- **Windows 窗口恢复**：新增 `WindowsMinimizeRestoreGuard`，修复 Windows 下最小化 / 恢复的异常行为；改进 Windows 文件打开器与分离进程处理。
+
 ## 1.0.3029 — 2026-12-07
 
 ### 修复
