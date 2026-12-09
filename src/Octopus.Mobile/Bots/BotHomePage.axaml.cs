@@ -88,6 +88,7 @@ public partial class BotHomePage : Page, IClosablePage
 
     internal BotHomeViewModel ViewModel => _viewModel;
     internal ConversationPage? EmbeddedConversation => _embeddedConversation;
+    internal void ShowNotice(string message) => OnNoticeRequested(message);
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {

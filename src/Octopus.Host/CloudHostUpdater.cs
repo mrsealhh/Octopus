@@ -51,7 +51,8 @@ internal sealed partial class CloudHostUpdater : IDisposable
         HttpClient? httpClient = null,
         string? currentVersionOverride = null,
         bool? hotUpdateSupportedOverride = null,
-        string? baseImageVersionOverride = null)
+        string? baseImageVersionOverride = null,
+        string? hostArchOverride = null)
     {
         _runtimeDir = Path.GetFullPath(runtimeDir);
         _relayOrigin = Uri.TryCreate(relayUrl, UriKind.Absolute, out var parsed) ? parsed : null;
@@ -66,6 +67,7 @@ internal sealed partial class CloudHostUpdater : IDisposable
         CurrentVersion = currentVersionOverride ?? ResolveCurrentVersion();
         HotUpdateSupported = hotUpdateSupportedOverride ?? !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OCTOPUS_SUPERVISOR_VERSION"));
         BaseImageVersion = baseImageVersionOverride ?? ResolveBaseImageVersion();
+        HostArch = NormalizeHostArch(hostArchOverride) ?? ResolveCurrentHostArch();
     }
 
     private readonly bool _ownsHttp;
@@ -73,6 +75,7 @@ internal sealed partial class CloudHostUpdater : IDisposable
     public string CurrentVersion { get; }
     public bool HotUpdateSupported { get; }
     public string? BaseImageVersion { get; }
+    public string HostArch { get; }
     public bool HotReloadRequested => _hotReloadRequested;
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", RegexOptions.CultureInvariant)]
@@ -183,6 +186,12 @@ internal sealed partial class CloudHostUpdater : IDisposable
             if (!File.Exists(hostBinary))
             {
                 await ReportFailedAsync(version, "missing_host_binary", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            if (!IsCompatibleElfArchitecture(hostBinary, HostArch, out var detectedArch))
+            {
+                await ReportFailedAsync(version, $"arch_mismatch:expected_{HostArch}_got_{detectedArch}", cancellationToken).ConfigureAwait(false);
                 return;
             }
 
@@ -518,6 +527,58 @@ internal sealed partial class CloudHostUpdater : IDisposable
 
         var plus = trimmed.IndexOf('+');
         return plus >= 0 ? trimmed[..plus] : trimmed;
+    }
+
+    internal static string ResolveCurrentHostArch() =>
+        RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.Arm64 => "arm64",
+            _ => "x64",
+        };
+
+    internal static string? NormalizeHostArch(string? arch) =>
+        arch?.Trim().ToLowerInvariant() switch
+        {
+            "x64" or "amd64" or "x86_64" => "x64",
+            "arm64" or "aarch64" => "arm64",
+            _ => null,
+        };
+
+    /// <summary>
+    /// Guards against applying a mismatched-architecture ELF binary (e.g. an x64 hot-update archive pushed to an arm64
+    /// container). Non-ELF files (e.g. shell-script stubs in unit tests) are allowed through unchanged.
+    /// </summary>
+    internal static bool IsCompatibleElfArchitecture(string binaryPath, string expectedHostArch, out string detectedArch)
+    {
+        detectedArch = expectedHostArch;
+        Span<byte> header = stackalloc byte[20];
+        using (var fs = File.OpenRead(binaryPath))
+        {
+            var read = fs.Read(header);
+            if (read < 20)
+            {
+                return true;
+            }
+        }
+
+        // Check ELF magic: 0x7F 'E' 'L' 'F'
+        if (header[0] != 0x7F || header[1] != (byte)'E' || header[2] != (byte)'L' || header[3] != (byte)'F')
+        {
+            return true;
+        }
+
+        // ELFDATA2LSB (1) = little-endian, ELFDATA2MSB (2) = big-endian; e_machine is at offset 18..19.
+        var machine = header[5] == 2
+            ? (ushort)((header[18] << 8) | header[19])
+            : (ushort)(header[18] | (header[19] << 8));
+
+        detectedArch = machine switch
+        {
+            0x003E => "x64",   // EM_X86_64
+            0x00B7 => "arm64", // EM_AARCH64
+            _ => $"elf_{machine:x4}",
+        };
+        return string.Equals(detectedArch, expectedHostArch, StringComparison.Ordinal);
     }
 
     private static string? ResolveBaseImageVersion()

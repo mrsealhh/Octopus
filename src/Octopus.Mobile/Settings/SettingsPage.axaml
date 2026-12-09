@@ -100,7 +100,54 @@
             </arcm:ListCell>
         </arcm:ListGroup>
 
-        <!-- 3. Background & Connection Recovery -->
+        <!-- 3. Notifications -->
+        <arcm:ListGroup Header="{l:MobileLangResource SettingsSectionNotifications}">
+            <arcm:ListCell Name="BackgroundNotificationsRow">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="{l:MobileLangResource SettingsBackgroundNotifications}" TextWrapping="Wrap" />
+                        <TextBlock Classes="secondary" Text="{l:MobileLangResource SettingsBackgroundNotificationsHint}" TextWrapping="Wrap" TextTrimming="None" />
+                    </StackPanel>
+                    <arcm:Switch Name="BackgroundNotificationsSwitch" Grid.Column="1" IsChecked="{Binding BackgroundNotificationsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+            <arcm:ListCell Name="NotificationPermissionDeniedRow" IsVisible="{Binding IsNotificationPermissionDenied}">
+                <TextBlock Text="{l:MobileLangResource SettingsNotificationPermissionDenied}"
+                           Foreground="{arc:ArcDesignTokenResource Warning}"
+                           FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                           TextWrapping="Wrap"
+                           TextTrimming="None" />
+            </arcm:ListCell>
+            <arcm:ListCell Name="NotifyApprovalsRow" IsVisible="{Binding BackgroundNotificationsEnabled}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="{l:MobileLangResource SettingsNotifyApprovals}" TextWrapping="Wrap" />
+                        <TextBlock Classes="secondary" Text="{l:MobileLangResource SettingsNotifyApprovalsHint}" TextWrapping="Wrap" TextTrimming="None" />
+                    </StackPanel>
+                    <arcm:Switch Name="NotifyApprovalsSwitch" Grid.Column="1" IsChecked="{Binding NotifyApprovals, Mode=TwoWay}" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+            <arcm:ListCell Name="NotifyCompletedRow" IsVisible="{Binding BackgroundNotificationsEnabled}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="{l:MobileLangResource SettingsNotifyCompleted}" TextWrapping="Wrap" />
+                        <TextBlock Classes="secondary" Text="{l:MobileLangResource SettingsNotifyCompletedHint}" TextWrapping="Wrap" TextTrimming="None" />
+                    </StackPanel>
+                    <arcm:Switch Name="NotifyCompletedSwitch" Grid.Column="1" IsChecked="{Binding NotifyCompleted, Mode=TwoWay}" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+            <arcm:ListCell Name="NotifyFailedRow" IsVisible="{Binding BackgroundNotificationsEnabled}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="{l:MobileLangResource SettingsNotifyFailed}" TextWrapping="Wrap" />
+                        <TextBlock Classes="secondary" Text="{l:MobileLangResource SettingsNotifyFailedHint}" TextWrapping="Wrap" TextTrimming="None" />
+                    </StackPanel>
+                    <arcm:Switch Name="NotifyFailedSwitch" Grid.Column="1" IsChecked="{Binding NotifyFailed, Mode=TwoWay}" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+        </arcm:ListGroup>
+
+        <!-- 4. Background & Connection Recovery -->
         <arcm:ListGroup Header="{l:MobileLangResource SettingsSectionPerformance}">
             <arcm:ListCell Name="BackgroundAntiFreezeRow">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
@@ -155,6 +202,35 @@
                     <arc:ArcSpinner IsVisible="{Binding IsClearingCache}" VerticalAlignment="Center" />
                 </arcm:ListItem.Trailing>
             </arcm:ListItem>
+        </arcm:ListGroup>
+
+        <!-- 5. App Updates (Android self-updater) -->
+        <arcm:ListGroup Name="SettingsUpdatesGroup"
+                        Header="{l:MobileLangResource SettingsSectionUpdates}"
+                        IsVisible="{Binding IsUpdateSupported}">
+            <arcm:ListCell Name="SettingsUpdateDeferRow">
+                <StackPanel Spacing="10">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="{l:MobileLangResource SettingsUpdateDefer}"
+                                   FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                   FontWeight="SemiBold" />
+                        <TextBlock Classes="secondary"
+                                   Text="{l:MobileLangResource SettingsUpdateDeferHint}"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="None" />
+                    </StackPanel>
+                    <arcm:Segmented Name="UpdateDeferSegmented"
+                                    ItemsSource="{Binding UpdateDeferLabels}"
+                                    SelectedIndex="{Binding SelectedUpdateDeferIndex, Mode=TwoWay}" />
+                    <TextBlock Name="UpdateDeferStatusHint"
+                               Classes="secondary"
+                               Foreground="{arc:ArcDesignTokenResource Accent}"
+                               Text="{Binding UpdateDeferHintText}"
+                               IsVisible="{Binding HasUpdateDeferHint}"
+                               TextWrapping="Wrap"
+                               TextTrimming="None" />
+                </StackPanel>
+            </arcm:ListCell>
         </arcm:ListGroup>
 
         <!-- Quiet footer: Reset preferences + Version -->

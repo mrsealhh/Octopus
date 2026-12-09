@@ -17,7 +17,9 @@ using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
+using Octopus.Terminal.Avalonia;
 using TKCode.Arc.Icons.Lucide;
+using TKCode.Arc.Localization;
 
 namespace Octopus.App.AgentGui;
 
@@ -40,6 +42,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private readonly ICollabCoordinator? _collab;
     private readonly IProjectService? _projects;
     private readonly Services.Workspaces.IWorkspaceManager? _workspaces;
+    private readonly Func<RemoteHostClient, LlmTunnelProviderMessage?>? _tunnelProviderFactory;
     private readonly string _hostId;
     private readonly bool _isCloudHost;
 
@@ -76,6 +79,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private string _historyDraft = "";
     private bool _applyingHistory;
     private CancellationTokenSource? _mentionCts;
+    private readonly SemaphoreSlim _attachGate = new(1, 1);
+    private CancellationTokenSource? _uploadCts;
 
     // Pending uploaded attachments (remote host paths + display labels).
     private readonly List<(string RemotePath, AttachmentChipViewModel Chip)> _pendingAttachments = [];
@@ -92,7 +97,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         string? hostId = null,
         ICollabCoordinator? collab = null,
         IProjectService? projects = null,
-        Services.Workspaces.IWorkspaceManager? workspaces = null)
+        Services.Workspaces.IWorkspaceManager? workspaces = null,
+        Func<RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null)
     {
         _project = project;
         _item = item;
@@ -102,6 +108,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _collab = collab;
         _projects = projects;
         _workspaces = workspaces;
+        _tunnelProviderFactory = tunnelProviderFactory;
         // The host the conversation runs on: the project's, or (a workspace of a local project on another computer,
         // design/27) the workspace's.
         _hostId = hostId ?? project.RemoteHost ?? "";
@@ -150,6 +157,40 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
         _runtime.StateChanged += OnHostStateChanged;
         _projects?.Changed += OnProjectsChanged;
+        ArcLanguage.Changed += OnLanguageChanged;
+        IsTeamReadOnlyViewer = _runtime.IsTeamReadOnlyViewer(_hostId);
+    }
+
+    [ObservableProperty] public partial bool IsTeamReadOnlyViewer { get; private set; }
+
+    public string TeamReadOnlyBadgeText => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+        ? "只读 · Viewer"
+        : "Read-only · Viewer";
+
+    public string TeamReadOnlyBadgeTip => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+        ? "当前以团队只读观察者（Viewer）角色连接，发送消息与审批操作已由宿主机禁用。"
+        : "Connected as a read-only team Viewer. Sending prompts and approving tool actions are disabled by the host.";
+
+    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)
+    {
+        if (_disposed) return;
+        Ui(() =>
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(TeamReadOnlyBadgeText));
+            OnPropertyChanged(nameof(TeamReadOnlyBadgeTip));
+        });
+    }
+
+    private void OnClientTeamAuthChanged(TeamAuthenticateResultMessage _)
+    {
+        if (_disposed) return;
+        Ui(() =>
+        {
+            if (_disposed) return;
+            var live = _runtime.ClientOf(_hostId) ?? _client;
+            IsTeamReadOnlyViewer = live?.IsTeamReadOnlyViewer == true || _runtime.IsTeamReadOnlyViewer(_hostId);
+        });
     }
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
@@ -171,6 +212,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         OnPropertyChanged(nameof(HasSyncStatus));
         OnPropertyChanged(nameof(CanFetchBackWorkspace));
         OnPropertyChanged(nameof(CanRemoveWorkspace));
+        OnPropertyChanged(nameof(TunnelBadgeText));
+        OnPropertyChanged(nameof(HasTunnelBadge));
+        OnPropertyChanged(nameof(ModelSourceDetail));
     }
 
     private ProjectWorkspace? ResolvedWorkspace =>
@@ -210,7 +254,15 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     {
         get
         {
-            if (_item.Launch?.BackendRef is { Length: > 0 } bref && Octopus.Core.Agents.AgentBackendRefs.TryParseTunnel(bref, out _))
+            var effectiveRef = _item.Launch?.BackendRef;
+            if (effectiveRef is null
+                && !string.IsNullOrWhiteSpace(_item.AgentId)
+                && _project.AgentBackends is not null
+                && _project.AgentBackends.TryGetValue(_item.AgentId, out var projectRef))
+            {
+                effectiveRef = projectRef;
+            }
+            if (effectiveRef is { Length: > 0 } bref && Octopus.Core.Agents.AgentBackendRefs.TryParseTunnel(bref, out _))
             {
                 return AppLangResources.Get(AppLangResourceKind.RemoteLocalTunnelBadge);
             }
@@ -255,6 +307,11 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     {
         if (ResolvedParentItem is { } parent && _projects is not null)
         {
+            if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is Windows.IDetachedWindowService detached
+                && detached.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(parent.Id)))
+            {
+                return;
+            }
             _projects.ActivateItem(parent.Id);
         }
     }
@@ -292,7 +349,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public ObservableCollection<FileMentionSuggestion> MentionSuggestions { get; } = [];
     public ObservableCollection<AgentSwitchChoiceViewModel> SwitchableAgents { get; } = [];
 
-    [ObservableProperty] public partial bool IsAgentPickerOpen { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsEngineCapsuleOpen))]
+    public partial bool IsAgentPickerOpen { get; set; }
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SwitchContextHint))]
     public partial bool SwitchCarryContext { get; set; } = true;
@@ -306,6 +365,15 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private bool _hasRemoteSwitchedAgents;
     public bool HasPendingHandoff => !string.IsNullOrWhiteSpace(PendingHandoffBannerText);
     public bool CanSwitchAgent => SwitchableAgents.Count > 1;
+    /// <summary>Unified engine capsule is visible whenever either the agent switcher or the model picker is available.</summary>
+    public bool ShowEngineCapsule => CanSwitchAgent || Composer.ShowModelSelector;
+    /// <summary>Vertical separator inside the engine capsule between the agent logo and model selector.</summary>
+    public bool ShowAgentCapsuleDivider => CanSwitchAgent && Composer.ShowModelSelector;
+    /// <summary>When the agent has no model picker, show the agent name + chevron inside the capsule.</summary>
+    public bool ShowAgentNameInCapsule => CanSwitchAgent && !Composer.ShowModelSelector;
+    /// <summary>Highlights the unified engine capsule while either its agent or model popover is open.</summary>
+    public bool IsEngineCapsuleOpen => IsAgentPickerOpen || Composer.IsModelPickerOpen;
+    public string AgentSwitcherTooltip => AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchAgentTip, AgentName);
     public bool CanSelectSwitchTarget => !IsTurnActive && !IsSwitchingAgent;
     public string SwitchContextHint => SwitchCarryContext
         ? AppLangResources.Get(AppLangResourceKind.AgentGuiSwitchCarryContextHint)
@@ -454,6 +522,14 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             case nameof(AgentComposerCapabilities.SelectedPermissionId):
             case nameof(AgentComposerCapabilities.SelectedEffortId):
             case nameof(AgentComposerCapabilities.ShowModelSelector):
+                OnPropertyChanged(e.PropertyName);
+                OnPropertyChanged(nameof(ShowEngineCapsule));
+                OnPropertyChanged(nameof(ShowAgentCapsuleDivider));
+                OnPropertyChanged(nameof(ShowAgentNameInCapsule));
+                break;
+            case nameof(AgentComposerCapabilities.IsModelPickerOpen):
+                OnPropertyChanged(nameof(IsEngineCapsuleOpen));
+                break;
             case nameof(AgentComposerCapabilities.ShowModelSearch):
             case nameof(AgentComposerCapabilities.ShowNoModelMatches):
             case nameof(AgentComposerCapabilities.ShowModeSelector):
@@ -584,7 +660,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public Task ReloadAsync()
     {
         _hasLocalInterruptionNotice = false;
-        return AttachOrConnectAsync(forceReset: true);
+        return AttachOrConnectAsync(forceReset: true, reconnect: true);
     }
 
     /// <summary>Quote reply: stages the selected text as a card above the composer and focuses it for the follow-up.</summary>
@@ -764,31 +840,134 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     public async Task AttachFilePathsAsync(IReadOnlyList<string> paths)
     {
-        if (paths.Count == 0 || !SupportsUpload) return;
-        var client = await EnsureClientAsync();
-        if (client is null) return;
+        if (paths.Count == 0 || _disposed || !SupportsUpload) return;
+        if (!_attachGate.Wait(0)) return;
 
+        using var uploadCts = new CancellationTokenSource();
+        _uploadCts = uploadCts;
         IsUploading = true;
         try
         {
-            foreach (var localPath in paths)
+            var client = await EnsureClientAsync();
+            if (client is null || _disposed || uploadCts.IsCancellationRequested) return;
+
+            var (smallFiles, workspaceItems) = await Task.Run(() =>
             {
-                if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath)) continue;
-                var info = new FileInfo(localPath);
-                if (info.Length > RemoteMethods.UploadMaxBytes) continue;
-                var bytes = await File.ReadAllBytesAsync(localPath).ConfigureAwait(false);
+                var small = new List<string>();
+                var workspace = new List<string>();
+                foreach (var localPath in paths)
+                {
+                    uploadCts.Token.ThrowIfCancellationRequested();
+                    if (string.IsNullOrWhiteSpace(localPath)) continue;
+                    if (Directory.Exists(localPath))
+                    {
+                        workspace.Add(localPath);
+                    }
+                    else if (File.Exists(localPath))
+                    {
+                        var info = new FileInfo(localPath);
+                        if (info.Length > RemoteMethods.UploadMaxBytes)
+                        {
+                            workspace.Add(localPath);
+                        }
+                        else
+                        {
+                            small.Add(localPath);
+                        }
+                    }
+                }
+                return (small, workspace);
+            }, uploadCts.Token).ConfigureAwait(false);
+
+            foreach (var localPath in smallFiles)
+            {
+                uploadCts.Token.ThrowIfCancellationRequested();
                 var fileName = Path.GetFileName(localPath);
-                var remotePath = await client.UploadAsync(_item.Id, fileName, bytes).ConfigureAwait(false);
-                Ui(() => AddPendingAttachment(remotePath, fileName, imageBytes: bytes));
+                var ext = Path.GetExtension(fileName).ToLowerInvariant();
+                var isImage = ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp";
+                if (isImage)
+                {
+                    var bytes = await File.ReadAllBytesAsync(localPath, uploadCts.Token).ConfigureAwait(false);
+                    var remotePath = await client.UploadAsync(_item.Id, fileName, bytes, cancellationToken: uploadCts.Token).ConfigureAwait(false);
+                    Ui(() => AddPendingAttachment(remotePath, fileName, imageBytes: bytes));
+                }
+                else
+                {
+                    await using var stream = new FileStream(
+                        localPath,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.ReadWrite,
+                        128 * 1024,
+                        FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    var remotePath = await client.UploadAsync(_item.Id, fileName, stream, stream.Length, cancellationToken: uploadCts.Token).ConfigureAwait(false);
+                    Ui(() => AddPendingAttachment(remotePath, fileName, imageBytes: null));
+                }
+            }
+
+            if (workspaceItems.Count > 0)
+            {
+                if (string.IsNullOrWhiteSpace(WorkingDirectory) || string.IsNullOrWhiteSpace(_hostId))
+                {
+                    Ui(() => ErrorBanner = AppLangResources.Get(AppLangResourceKind.TerminalRemoteDropUnavailable));
+                }
+                else
+                {
+                    var dialogs = Composition.AppHost.Get<IDialogService>();
+                    var confirmed = await dialogs.ConfirmAsync(
+                        AppLangResources.Get(AppLangResourceKind.RemoteAgentDropLargeConfirmTitle),
+                        AppLangResources.Format(AppLangResourceKind.RemoteAgentDropLargeConfirmBody, workspaceItems.Count, WorkingDirectory),
+                        AppLangResources.Get(AppLangResourceKind.TerminalRemoteDropConfirm)).ConfigureAwait(false);
+                    if (confirmed && !_disposed && !uploadCts.IsCancellationRequested)
+                    {
+                        var tree = Composition.AppHost.Get<RemoteProjectAccess>().TreeOfHost(_hostId);
+                        var uploader = Composition.AppHost.Get<Explorer.Files.FileUploadService>();
+                        var result = await uploader.UploadAsync(
+                            workspaceItems,
+                            WorkingDirectory,
+                            tree,
+                            isRemote: true,
+                            (fileName, folder, hasMore) => dialogs.AskFileConflictAsync(fileName, folder, hasMore),
+                            progress: null,
+                            uploadCts.Token).ConfigureAwait(false);
+                        if (result.Failures.Count > 0)
+                        {
+                            Ui(() => ErrorBanner = result.Failures[0].Message);
+                        }
+                        if (result.TopLevelTargetPaths.Count > 0 && (result.UploadedCount > 0 || result.CreatedDirectoryCount > 0))
+                        {
+                            var isWindowsRemote = Explorer.Files.FileUploadService.IsWindowsPath(WorkingDirectory);
+                            var insertedPaths = TerminalFileDrop.FormatPaths(result.TopLevelTargetPaths, isWindowsRemote);
+                            if (!string.IsNullOrEmpty(insertedPaths))
+                            {
+                                Ui(() =>
+                                {
+                                    var text = InputText;
+                                    var caret = Math.Clamp(ComposerCaretIndex, 0, text.Length);
+                                    var prefix = caret > 0 && !char.IsWhiteSpace(text[caret - 1]) ? " " : "";
+                                    var suffix = caret < text.Length && !char.IsWhiteSpace(text[caret]) ? " " : "";
+                                    var piece = prefix + insertedPaths + suffix;
+                                    InputText = text.Insert(caret, piece);
+                                    ComposerCaretIndex = caret + piece.Length;
+                                });
+                            }
+                        }
+                    }
+                }
             }
         }
-        catch (Exception e) when (e is IOException or RemoteException or InvalidDataException or UnauthorizedAccessException)
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception e) when (e is IOException or RemoteException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
         {
             Ui(() => ErrorBanner = e.Message);
         }
         finally
         {
+            Interlocked.CompareExchange(ref _uploadCts, null, uploadCts);
             Ui(() => IsUploading = false);
+            _attachGate.Release();
         }
     }
 
@@ -925,9 +1104,10 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private void InsertMention(FileMentionSuggestion? suggestion)
     {
         if (suggestion is null) return;
-        var query = MentionText.FindQuery(InputText, ComposerCaretIndex, _mentionSpans);
-        var start = query?.Start ?? ComposerCaretIndex;
-        var end = query?.End ?? ComposerCaretIndex;
+        var caret = Math.Clamp(_caretForPickers, 0, InputText.Length);
+        var query = MentionText.FindQuery(InputText, caret, _mentionSpans);
+        var start = query?.Start ?? caret;
+        var end = query?.End ?? caret;
 
         var label = MentionText.BuildLabel(suggestion.RelativePath, suggestion.Subtitle, suggestion.Kind, suggestion.TargetId, _draftMentions);
         var token = new MentionToken(suggestion.Kind, suggestion.TargetId, label, suggestion.AgentId);
@@ -1069,7 +1249,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             IsMentionPopupOpen = false;
             return;
         }
-        var query = MentionText.FindQuery(InputText, ComposerCaretIndex, _mentionSpans);
+        var caret = Math.Clamp(_caretForPickers, 0, InputText.Length);
+        var query = MentionText.FindQuery(InputText, caret, _mentionSpans);
         if (query is null)
         {
             _mentionCts?.Cancel();
@@ -1219,7 +1400,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         }
     }
 
-    private async Task AttachOrConnectAsync(bool forceReset = false)
+    private async Task AttachOrConnectAsync(bool forceReset = false, bool reconnect = false)
     {
         if (_disposed) return;
         Ui(() =>
@@ -1268,7 +1449,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             await UiAsync(() => AttachListener(client)).ConfigureAwait(false);
 
             using var cts = new CancellationTokenSource(CallTimeout);
-            var snapshot = await client.AttachConversationAsync(_item.Id, cts.Token).ConfigureAwait(false);
+            var tunnelProvider = _tunnelProviderFactory?.Invoke(client);
+            var snapshot = await client.AttachConversationAsync(_item.Id, tunnelProvider, reconnect, cts.Token).ConfigureAwait(false);
             if (_disposed) return;
 
             var needReattach = false;
@@ -1324,6 +1506,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         };
         _acpListener = listener;
         client.AcpUpdated += listener;
+        client.TeamAuthChanged += OnClientTeamAuthChanged;
+        IsTeamReadOnlyViewer = client.IsTeamReadOnlyViewer || _runtime.IsTeamReadOnlyViewer(_hostId);
         Composer.SetRemoteUploadSupported(SupportsUpload);
         OnPropertyChanged(nameof(SupportsUpload));
         OnPropertyChanged(nameof(SupportsMentions));
@@ -1335,6 +1519,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         {
             _client.AcpUpdated -= _acpListener;
         }
+        _client?.TeamAuthChanged -= OnClientTeamAuthChanged;
         _acpListener = null;
         _client = null;
         while (_pendingUpdates.TryDequeue(out _)) { }
@@ -1379,11 +1564,13 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     private void OnHostStateChanged(string hostId)
     {
-        if (!string.Equals(hostId, _hostId, StringComparison.Ordinal) || _disposed || !_started) return;
+        if (!string.Equals(hostId, _hostId, StringComparison.Ordinal) || _disposed) return;
         Ui(() =>
         {
             if (_disposed) return;
             var live = _runtime.ClientOf(_hostId);
+            IsTeamReadOnlyViewer = live?.IsTeamReadOnlyViewer == true || _runtime.IsTeamReadOnlyViewer(_hostId);
+            if (!_started) return;
             if (live is null)
             {
                 HandleHostDisconnected();
@@ -1427,6 +1614,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             AgentName = snapshot.AgentName;
             OnPropertyChanged(nameof(ComposerPlaceholder));
             OnPropertyChanged(nameof(EmptyTitle));
+            OnPropertyChanged(nameof(AgentSwitcherTooltip));
         }
         ApplySwitchableAgents(snapshot.SwitchableAgents);
         PendingHandoffBannerText = snapshot.PendingHandoffBanner ?? "";
@@ -1959,6 +2147,10 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             }
         }
         OnPropertyChanged(nameof(CanSwitchAgent));
+        OnPropertyChanged(nameof(ShowEngineCapsule));
+        OnPropertyChanged(nameof(ShowAgentCapsuleDivider));
+        OnPropertyChanged(nameof(ShowAgentNameInCapsule));
+        OnPropertyChanged(nameof(IsEngineCapsuleOpen));
     }
 
     private void SyncMultiAgentAttribution()
@@ -2339,10 +2531,13 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _disposed = true;
         _runtime.StateChanged -= OnHostStateChanged;
         _projects?.Changed -= OnProjectsChanged;
+        ArcLanguage.Changed -= OnLanguageChanged;
         Composer.PropertyChanged -= OnComposerPropertyChanged;
         Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
         _mentionCts?.Cancel();
         _mentionCts?.Dispose();
+        try { _uploadCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
         var client = _client;
         DetachListener();
         if (client is not null)

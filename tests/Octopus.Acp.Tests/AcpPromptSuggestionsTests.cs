@@ -490,6 +490,242 @@ public class AcpPromptSuggestionsTests
         Assert.DoesNotContain(absentMetaQuestion.Options, o => o.Id == "None of the above");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Claude_initialize_advertises_prompt_suggestions_only_when_enabled(bool enabled)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = new ClaudeAdapterDialect(),
+                EnablePromptSuggestions = enabled,
+                PreferredProtocolVersion = 1,
+            });
+
+        JsonElement? observedInit = null;
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+
+            var line = await reader.ReadLineAsync(ct);
+            using var doc = JsonDocument.Parse(line!);
+            observedInit = doc.RootElement.GetProperty("params").Clone();
+            await writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = doc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentInfo"] = new JsonObject { ["name"] = "claude-agent-acp", ["version"] = "0.115.1" },
+                },
+            }.ToJsonString());
+        }, ct);
+
+        await runtime.InitializeAsync(ct);
+        await serverTask;
+
+        Assert.True(new ClaudeAdapterDialect().AdvertisePromptSuggestions);
+        var caps = observedInit!.Value.GetProperty("clientCapabilities");
+        if (enabled)
+        {
+            Assert.Equal(JsonValueKind.Object, caps.GetProperty("session").GetProperty("promptSuggestions").ValueKind);
+        }
+        else
+        {
+            Assert.False(caps.TryGetProperty("session", out var session) && session.TryGetProperty("promptSuggestions", out _));
+        }
+    }
+
+    [Fact]
+    public async Task Codex_disabled_prompt_suggestions_omits_capability_and_sets_env_disable()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        var dialect = new CodexAdapterDialect();
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = dialect,
+                EnablePromptSuggestions = false,
+                PreferredProtocolVersion = 2,
+            });
+
+        JsonElement? observedInit = null;
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            var line = await reader.ReadLineAsync(ct);
+            using var doc = JsonDocument.Parse(line!);
+            observedInit = doc.RootElement.GetProperty("params").Clone();
+            await writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = doc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 2,
+                    ["info"] = new JsonObject { ["name"] = "codex-acp", ["version"] = "2.13.0" },
+                    ["capabilities"] = new JsonObject(),
+                },
+            }.ToJsonString());
+        }, ct);
+
+        await runtime.InitializeAsync(ct);
+        await serverTask;
+
+        var caps = observedInit!.Value.GetProperty("capabilities");
+        Assert.False(caps.TryGetProperty("session", out var session) && session.TryGetProperty("promptSuggestions", out _));
+
+        var disabledEnv = new Dictionary<string, string>(StringComparer.Ordinal);
+        dialect.ApplyPromptSuggestionPreference(disabledEnv, enabled: false);
+        Assert.Equal("false", disabledEnv["CODEX_ACP_PROMPT_SUGGESTIONS"]);
+
+        var explicitEnv = new Dictionary<string, string>(StringComparer.Ordinal) { ["CODEX_ACP_PROMPT_SUGGESTIONS"] = "true" };
+        dialect.ApplyPromptSuggestionPreference(explicitEnv, enabled: false);
+        Assert.Equal("true", explicitEnv["CODEX_ACP_PROMPT_SUGGESTIONS"]);
+
+        var enabledEnv = new Dictionary<string, string>(StringComparer.Ordinal);
+        dialect.ApplyPromptSuggestionPreference(enabledEnv, enabled: true);
+        Assert.False(enabledEnv.ContainsKey("CODEX_ACP_PROMPT_SUGGESTIONS"));
+    }
+
+    [Fact]
+    public async Task Claude_v1_prompt_suggestions_marks_AfterV1PromptResponse_only_after_prompt_reply()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = new ClaudeAdapterDialect(),
+                PreferredProtocolVersion = 1,
+            });
+
+        var suggestionEvents = new ConcurrentQueue<AcpPromptSuggestionsUpdatedEvent>();
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpPromptSuggestionsUpdatedEvent s) suggestionEvents.Enqueue(s);
+        };
+
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+
+            async Task ReplyAsync(string expectedMethod, JsonNode result)
+            {
+                using var req = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+                Assert.Equal(expectedMethod, req.RootElement.GetProperty("method").GetString());
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = req.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = result,
+                }.ToJsonString());
+            }
+
+            await ReplyAsync("initialize", new JsonObject
+            {
+                ["protocolVersion"] = 1,
+                ["agentInfo"] = new JsonObject { ["name"] = "claude-agent-acp", ["version"] = "0.115.1" },
+            });
+            await ReplyAsync("session/new", new JsonObject { ["sessionId"] = "claude-sess-1" });
+
+            using var promptReq = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            Assert.Equal("session/prompt", promptReq.RootElement.GetProperty("method").GetString());
+
+            // Mid-turn suggestion before session/prompt responds: AfterV1PromptResponse must be false.
+            await writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "session/update",
+                ["params"] = new JsonObject
+                {
+                    ["sessionId"] = "claude-sess-1",
+                    ["update"] = new JsonObject
+                    {
+                        ["sessionUpdate"] = "prompt_suggestions_update",
+                        ["suggestions"] = new JsonArray
+                        {
+                            new JsonObject
+                            {
+                                ["prompt"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = "mid-turn suggestion" } },
+                            },
+                        },
+                    },
+                },
+            }.ToJsonString());
+
+            // Reply to session/prompt, immediately followed by post-turn suggestion (Claude Code stream order).
+            await writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = promptReq.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject { ["stopReason"] = "end_turn" },
+            }.ToJsonString());
+
+            await writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "session/update",
+                ["params"] = new JsonObject
+                {
+                    ["sessionId"] = "claude-sess-1",
+                    ["update"] = new JsonObject
+                    {
+                        ["sessionUpdate"] = "prompt_suggestions_update",
+                        ["suggestions"] = new JsonArray
+                        {
+                            new JsonObject
+                            {
+                                ["prompt"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = "Run the unit tests" } },
+                            },
+                        },
+                    },
+                },
+            }.ToJsonString());
+        }, ct);
+
+        await runtime.StartSessionAsync(Path.GetTempPath(), cancellationToken: ct);
+        var result = await runtime.PromptAsync("add tests", cancellationToken: ct);
+        Assert.Equal("end_turn", result.StopReason);
+        await WaitUntilAsync(() => suggestionEvents.Count == 2, ct);
+        await serverTask;
+
+        var list = suggestionEvents.ToArray();
+        Assert.Equal(["mid-turn suggestion"], list[0].Suggestions);
+        Assert.False(list[0].AfterV1PromptResponse);
+        Assert.False(list[0].AfterTurnSettled);
+
+        Assert.Equal(["Run the unit tests"], list[1].Suggestions);
+        Assert.True(list[1].AfterV1PromptResponse);
+        Assert.True(list[1].AfterTurnSettled);
+    }
+
     private static AcpQuestionRequest ParseCodexUserInputForm(bool? isOther, bool includeNoneOfTheAbove)
     {
         var isOtherLiteral = isOther == true ? "true" : "false";

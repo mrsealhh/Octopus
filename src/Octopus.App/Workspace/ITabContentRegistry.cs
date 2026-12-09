@@ -10,6 +10,9 @@ namespace Octopus.App.Workspace;
 /// </summary>
 public interface ITabContentRegistry
 {
+    /// <summary>Raised after a heavy tab view is detached or fully released so hosts can compact now-dead visual trees.</summary>
+    event Action? ViewReleased { add { } remove { } }
+
     Control GetOrCreate(Project project, ProjectItem item);
     /// <summary>
     /// The control of a diff tab, created once per <see cref="DiffTabRequest.Key"/>. A diff tab is not a project item:

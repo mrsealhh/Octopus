@@ -173,8 +173,20 @@ public interface IDialogService
         Octopus.Git.IGitService git,
         IItemOpener? opener = null,
         Action<Octopus.App.Files.DiffTabRequest>? openDiff = null,
-        Action<string>? switchToWorkspace = null) =>
+        Action<string>? switchToWorkspace = null,
+        Octopus.App.Collab.ICollabCoordinator? collab = null,
+        Octopus.App.Activity.ISessionTelemetryService? telemetry = null,
+        Octopus.Storage.ISessionStatsStore? sessionStats = null) =>
         Task.FromResult<Octopus.App.Services.Workspaces.ConvergenceResult?>(null);
+
+    /// <summary>Shows the human-initiated multi-agent Fan-out Dispatch modal; returns the dispatch request or null when dismissed.</summary>
+    Task<Octopus.App.Collab.HumanFanOutRequest?> AskFanOutDispatchAsync(
+        IReadOnlyList<Octopus.App.Dialogs.FanOutAgentOption> availableAgents,
+        Func<string, IReadOnlyList<Octopus.App.Dialogs.FanOutAccountOption>>? accountsForAgent = null,
+        string? initialPrompt = null,
+        Octopus.App.Collab.HumanFanOutRequest? previous = null,
+        string? error = null) =>
+        Task.FromResult<Octopus.App.Collab.HumanFanOutRequest?>(null);
 
     /// <summary>Prompts for Pull Request metadata (title, Markdown body, base branch, draft, reviewers) before creating a PR.</summary>
     Task<Octopus.App.Services.Forge.CreatePullRequestRequest?> AskCreatePullRequestAsync(
@@ -194,7 +206,29 @@ public interface IDialogService
         string existingId,
         string existingName) =>
         Task.FromResult(AcpRegistryConflictResolution.Cancel);
+
+    /// <summary>
+    /// Prompts how to handle a destination file that already exists during upload/copy:
+    /// overwrite, skip, keep both (auto-rename), or cancel, with an optional "apply to all" checkbox.
+    /// </summary>
+    Task<FileConflictDecision> AskFileConflictAsync(
+        string fileName,
+        string targetFolderDisplay,
+        bool allowApplyToAll) =>
+        Task.FromResult(new FileConflictDecision(FileConflictAction.Cancel, false));
 }
+
+/// <summary>User's choice when an uploaded/copied file collides with an existing destination file.</summary>
+public enum FileConflictAction
+{
+    Cancel,
+    Skip,
+    Rename,
+    Overwrite,
+}
+
+/// <summary>Result of <see cref="IDialogService.AskFileConflictAsync"/>.</summary>
+public sealed record FileConflictDecision(FileConflictAction Action, bool ApplyToAll);
 
 /// <summary>User's choice when an ACP Registry entry collides with an existing agent definition.</summary>
 public enum AcpRegistryConflictResolution

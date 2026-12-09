@@ -958,6 +958,50 @@ public class ProtocolTests
         Assert.False(decoded!.Rescan);
     }
 
+    [Fact]
+    public void ItemMessage_completion_metadata_is_wire_compatible_and_omits_nulls()
+    {
+        var created = new DateTimeOffset(2026, 6, 1, 9, 0, 0, TimeSpan.Zero);
+        var completed = new DateTimeOffset(2026, 6, 1, 9, 15, 0, TimeSpan.Zero);
+        var full = new ItemMessage
+        {
+            Id = "item-1",
+            ProjectId = "proj-1",
+            Kind = ItemKinds.Agent,
+            Title = "Agent",
+            CreatedAt = created,
+            LastActivityAt = completed,
+            LastCompletedAt = completed,
+            LastOutcome = ItemOutcomes.Completed,
+        };
+
+        var fullJson = JsonSerializer.Serialize(full, RemoteJsonContext.Default.ItemMessage);
+        Assert.Contains("\"createdAt\"", fullJson, StringComparison.Ordinal);
+        Assert.Contains("\"lastCompletedAt\"", fullJson, StringComparison.Ordinal);
+        Assert.Contains("\"lastOutcome\":\"completed\"", fullJson, StringComparison.Ordinal);
+
+        var roundTripped = JsonSerializer.Deserialize(fullJson, RemoteJsonContext.Default.ItemMessage);
+        Assert.NotNull(roundTripped);
+        Assert.Equal(created, roundTripped!.CreatedAt);
+        Assert.Equal(completed, roundTripped.LastCompletedAt);
+        Assert.Equal(ItemOutcomes.Completed, roundTripped.LastOutcome);
+
+        // Fresh item with null completion fields keeps wire payload clean.
+        var fresh = new ItemMessage { Id = "item-2", ProjectId = "proj-1", Title = "Shell" };
+        var freshJson = JsonSerializer.Serialize(fresh, RemoteJsonContext.Default.ItemMessage);
+        Assert.DoesNotContain("lastCompletedAt", freshJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("lastOutcome", freshJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("createdAt", freshJson, StringComparison.Ordinal);
+
+        // Legacy payload without new fields deserializes cleanly.
+        const string legacyJson = """{"id":"legacy-1","projectId":"proj-1","kind":"agent","title":"Old Host","activity":"idle","isRunning":true}""";
+        var legacy = JsonSerializer.Deserialize(legacyJson, RemoteJsonContext.Default.ItemMessage);
+        Assert.NotNull(legacy);
+        Assert.Null(legacy!.CreatedAt);
+        Assert.Null(legacy.LastCompletedAt);
+        Assert.Null(legacy.LastOutcome);
+    }
+
     private sealed class PausedWriteTransport(IMessageTransport inner) : IMessageTransport
     {
         private int _writes;

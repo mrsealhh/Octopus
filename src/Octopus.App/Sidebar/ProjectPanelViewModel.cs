@@ -20,6 +20,7 @@ using Octopus.App.Shell;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Core.Settings;
 using Octopus.Git;
 using Octopus.Platform;
 using Octopus.Sandbox;
@@ -83,6 +84,9 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly Windows.IDetachedWindowService? _detachedWindows;
     private readonly PluginSidebarService? _pluginSidebar;
     private readonly WorkbenchLayoutService? _layout;
+    private readonly ICollabFanOutLauncher? _fanOut;
+    private readonly Activity.ISessionTelemetryService? _telemetry;
+    private readonly ISessionStatsStore? _sessionStats;
     /// <summary>Per item, outliving the rows: a rebuild (a filter, a new tab) keeps what the user opened.</summary>
     private readonly Dictionary<string, SubagentListViewModel> _subagentLists = [];
     private readonly Dictionary<string, bool> _childrenCollapsed = [];
@@ -95,6 +99,10 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private Dictionary<string, WorkspacePathIssue> _workspacePathIssues = new(StringComparer.Ordinal);
     private bool _updatingName;
     private bool _moving;
+    private bool _loadingStatusFilter;
+    private readonly Dictionary<string, SessionStatusFilter> _rootBuckets = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _rootHasWaiting = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTimeOffset?> _rootCompletedAt = new(StringComparer.Ordinal);
     private bool _isActive = true;
     private bool _dirty;
     private bool _pluginSectionsDirty;
@@ -152,7 +160,10 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         Remote.RemoteProjects? remoteProjects = null,
         Windows.IDetachedWindowService? detachedWindows = null,
         PluginSidebarService? pluginSidebar = null,
-        WorkbenchLayoutService? layout = null)
+        WorkbenchLayoutService? layout = null,
+        ICollabFanOutLauncher? fanOut = null,
+        Activity.ISessionTelemetryService? telemetry = null,
+        ISessionStatsStore? sessionStats = null)
     {
         _subagents = subagents;
         _accounts = accounts;
@@ -173,6 +184,9 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _detachedWindows = detachedWindows;
         _pluginSidebar = pluginSidebar;
         _layout = layout;
+        _fanOut = fanOut;
+        _telemetry = telemetry;
+        _sessionStats = sessionStats;
         _detachedWindows?.Changed += OnDetachedWindowChanged;
         _sandboxes?.BindingChanged += OnSandboxBindingChanged;
         _collab?.Changed += OnCollabChanged;
@@ -261,7 +275,16 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             list.Tick(now);
         }
     }
-    private void OnActivityChanged(object? sender, string id) => UpdateActivityRecursive(id);
+    private void OnActivityChanged(object? sender, string id)
+    {
+        if (!_isActive)
+        {
+            _dirty = true;
+            return;
+        }
+        UpdateActivityRecursive(id);
+        RefreshStatusCountsAndMaybeRebuild();
+    }
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
     {
         RequestRebuild();
@@ -482,13 +505,22 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
     }
     [ObservableProperty] public partial string Filter { get; set; } = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsStatusFilterAll), nameof(IsStatusFilterWorking), nameof(IsStatusFilterCompleted), nameof(HasActiveStatusFilter), nameof(ShowFilteredEmptyState), nameof(FilteredEmptyMessage), nameof(NoItems))]
+    public partial SessionStatusFilter StatusFilter { get; set; } = SessionStatusFilter.All;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowStatusFilter), nameof(ShowFilteredEmptyState), nameof(NoItems))]
+    public partial int AllCount { get; private set; }
+    [ObservableProperty] public partial int WorkingCount { get; private set; }
+    [ObservableProperty] public partial int CompletedCount { get; private set; }
+    [ObservableProperty] public partial bool HasWaiting { get; private set; }
     /// <summary>The name of the group the project is in; empty when it is in none.</summary>
     [ObservableProperty] public partial string GroupName { get; private set; } = "";
     /// <summary>True when the project is local and shares working directories with at least one other local project in its group.</summary>
     [ObservableProperty] public partial bool IsGroupMerged { get; private set; }
     /// <summary>True when the current project is a local git repository (shows the "+ New branch" button).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanCreateWorkspace))]
+    [NotifyPropertyChangedFor(nameof(CanCreateWorkspace), nameof(CanDispatchFanOut))]
     public partial bool IsGitProject { get; private set; }
     /// <summary>Current branch checked out in the project's default directory; null when unknown or not git.</summary>
     [ObservableProperty] public partial string? DefaultBranchName { get; private set; }
@@ -510,7 +542,17 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     public bool HasNoProject => !HasProject;
     /// <summary>The group line is shown only when it adds information, i.e. its name differs from the project's own.</summary>
     public bool HasGroup => GroupName.Length > 0 && !string.Equals(GroupName, ProjectName, StringComparison.Ordinal);
-    public bool NoItems => !HasWorkspaces && Items.Count == 0;
+    public bool ShowStatusFilter => AllCount > 0;
+    public bool IsStatusFilterAll => StatusFilter == SessionStatusFilter.All;
+    public bool IsStatusFilterWorking => StatusFilter == SessionStatusFilter.Working;
+    public bool IsStatusFilterCompleted => StatusFilter == SessionStatusFilter.Completed;
+    public bool HasActiveStatusFilter => StatusFilter != SessionStatusFilter.All;
+    public bool ShowFilteredEmptyState => HasProject && AllCount > 0 && HasActiveStatusFilter && Items.Count == 0;
+    public string FilteredEmptyMessage => AppLangResources.Get(
+        StatusFilter == SessionStatusFilter.Working
+            ? AppLangResourceKind.SidebarFilterEmptyWorking
+            : AppLangResourceKind.SidebarFilterEmptyCompleted);
+    public bool NoItems => !ShowFilteredEmptyState && !HasWorkspaces && Items.Count == 0;
     public bool ShowFlatList => !HasWorkspaces;
     public bool IsManualOrder => _projects.Current?.ItemSortMode == ProjectItemSortMode.Manual;
     public bool CanCreateWorkspace => HasProject && IsGitProject && _workspaces is not null;
@@ -532,6 +574,42 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     partial void OnGroupNameChanged(string value) => OnPropertyChanged(nameof(HasGroup));
 
     partial void OnFilterChanged(string value) => Rebuild();
+
+    partial void OnStatusFilterChanged(SessionStatusFilter value)
+    {
+        if (_loadingStatusFilter)
+        {
+            return;
+        }
+        if (_projects.Current is { } project && _settings is not null)
+        {
+            _settings.UpdateQuiet(s =>
+            {
+                s.Sidebar.ProjectStatusFilters ??= [];
+                if (value == SessionStatusFilter.All)
+                {
+                    s.Sidebar.ProjectStatusFilters.Remove(project.Id);
+                }
+                else
+                {
+                    s.Sidebar.ProjectStatusFilters[project.Id] = value;
+                }
+            });
+        }
+        RequestRebuild();
+    }
+
+    [RelayCommand]
+    private void SelectAllFilter() => StatusFilter = SessionStatusFilter.All;
+
+    [RelayCommand]
+    private void SelectWorkingFilter() => StatusFilter = SessionStatusFilter.Working;
+
+    [RelayCommand]
+    private void SelectCompletedFilter() => StatusFilter = SessionStatusFilter.Completed;
+
+    [RelayCommand]
+    private void ResetStatusFilter() => StatusFilter = SessionStatusFilter.All;
 
     partial void OnProjectNameChanged(string value)
     {
@@ -675,6 +753,15 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private void OpenWorkspaceCleanup() => _settingsNavigator?.OpenSettings("workspace-cleanup");
 
     public string ConvergenceTooltip => AppLangResources.Get(AppLangResourceKind.WorktreeConvergenceTip);
+    public string FanOutTooltip => AppLangResources.Get(AppLangResourceKind.CollabFanOutTip);
+    public bool CanDispatchFanOut => CanCreateWorkspace && _fanOut is not null;
+
+    [RelayCommand]
+    private async Task OpenFanOutDispatchAsync()
+    {
+        if (_fanOut is null || _projects.Current is not { } project) return;
+        await _fanOut.PromptAndDispatchAsync(project);
+    }
 
     [RelayCommand]
     private async Task OpenWorktreeConvergenceAsync()
@@ -691,9 +778,12 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 var target = project.Items.FirstOrDefault(i => string.Equals(i.WorkspaceId, wsId, StringComparison.Ordinal));
                 if (target is not null)
                 {
-                    _projects.ActivateItem(target.Id);
+                    ActivateOrFocusItem(target.Id);
                 }
-            });
+            },
+            collab: _collab,
+            telemetry: _telemetry,
+            sessionStats: _sessionStats);
     }
 
     /// <summary>
@@ -716,6 +806,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             : _items[down ? newIndex - 1 : newIndex + 1];
 
         if (project is null
+            || StatusFilter != SessionStatusFilter.All
             || ProjectLocation.IsOnRemoteHost(project)
             || !movingRow.CanReorder
             || !anchorCandidate.IsTopLevel
@@ -748,7 +839,10 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     /// <summary>Moves top-level item <paramref name="itemId"/> (with its children) right before or after <paramref name="anchorItemId"/>.</summary>
     public void MoveItemRelative(string itemId, string anchorItemId, bool after)
     {
-        if (string.IsNullOrEmpty(itemId) || string.IsNullOrEmpty(anchorItemId) || string.Equals(itemId, anchorItemId, StringComparison.Ordinal))
+        if (StatusFilter != SessionStatusFilter.All
+            || string.IsNullOrEmpty(itemId)
+            || string.IsNullOrEmpty(anchorItemId)
+            || string.Equals(itemId, anchorItemId, StringComparison.Ordinal))
         {
             return;
         }
@@ -769,12 +863,12 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     {
         var project = _projects.Current;
         if (project is null) return;
-        ApplyTopLevelOrderFlags(project, Items);
+        ApplyTopLevelOrderFlags(project, Items, StatusFilter);
     }
 
-    private static void ApplyTopLevelOrderFlags(Project project, IReadOnlyList<ItemRowViewModel> topLevelRows)
+    private static void ApplyTopLevelOrderFlags(Project project, IReadOnlyList<ItemRowViewModel> topLevelRows, SessionStatusFilter statusFilter)
     {
-        var canReorder = !ProjectLocation.IsOnRemoteHost(project);
+        var canReorder = !ProjectLocation.IsOnRemoteHost(project) && statusFilter == SessionStatusFilter.All;
         var isManual = project.ItemSortMode == ProjectItemSortMode.Manual;
         var tierGroups = new Dictionary<(string WorkspaceKey, bool IsPinned), List<ItemRowViewModel>>();
 
@@ -843,6 +937,20 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         {
             LastProjectSwitchDirection = ProjectSwitchMotion.ResolveDirection(_projects, previousProjectId, project?.Id);
             _workspacePathIssues.Clear();
+            var savedFilter = project is not null
+                && _settings?.Current.Sidebar.ProjectStatusFilters is { } savedFilters
+                && savedFilters.TryGetValue(project.Id, out var storedFilter)
+                ? storedFilter
+                : SessionStatusFilter.All;
+            _loadingStatusFilter = true;
+            try
+            {
+                StatusFilter = savedFilter;
+            }
+            finally
+            {
+                _loadingStatusFilter = false;
+            }
             if (project is not null && ProjectLocation.IsOnThisComputer(project)
                 && _gitProbeCache.TryGetValue(project.Path, out var cachedGit))
             {
@@ -893,6 +1001,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         var nextWorkspaceGroups = new List<WorkspaceGroupViewModel>();
         // Restore worktree grouping on remote hosts too (design/29 D6) while keeping local behavior intact.
         HasWorkspaces = project is not null && project.Workspaces.Count > 0;
+        _rootBuckets.Clear();
+        _rootHasWaiting.Clear();
+        _rootCompletedAt.Clear();
+        var allCount = 0;
+        var workingCount = 0;
+        var completedCount = 0;
+        var hasWaiting = false;
         if (project is not null)
         {
             var filter = Filter.Trim();
@@ -905,26 +1020,12 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             foreach (var item in sessionItems)
             {
                 var itemWs = item.WorkspaceId is { } wid ? _projects.FindWorkspace(project, wid) : null;
-                var wsBranch = itemWs?.Branch;
-                if (filter.Length > 0
-                    && !item.DisplayTitle.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                    && (wsBranch is null || !wsBranch.Contains(filter, StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
                 var isDelegatedDeviceWs = itemWs is not null && itemWs.IsOnOtherDevice();
                 var row = new ItemRowViewModel(
                     item,
                     SubtitleOf(project, item),
                     item.Id == project.ActiveItemId,
-                    r =>
-                    {
-                        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(r.Id)) == true)
-                        {
-                            return;
-                        }
-                        _projects.ActivateItem(r.Id);
-                    },
+                    r => ActivateOrFocusItem(r.Id),
                     (r, title) => _projects.RenameItem(r.Id, title),
                     r => _workspace.RestartItemAsync(r.Id),
                     r => _workspace.MoveToNewGroup(r.Id),
@@ -961,11 +1062,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                         child,
                         SubtitleOf(other, child),
                         false,
-                        r => _projects.ActivateItem(r.Id),
+                        r => ActivateOrFocusItem(r.Id),
                         (r, title) => _projects.RenameItem(r.Id, title),
                         r => _workspace.RestartItemAsync(r.Id),
                         r => _workspace.MoveToNewGroup(r.Id),
-                        r => _workspace.CloseItemAsync(r.Id));
+                        r => _workspace.CloseItemAsync(r.Id),
+                        openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenProjectItem(r.Id) : null);
+                    ghost.IsDetachedWindow = _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForItem(child.Id)) == true;
                     var host = _collab?.HostNameOf(child.Id) ?? other.Name;
                     var isCloud = other.RemoteHost is { Length: > 0 } rh && IsCloudHost(rh);
                     ghost.HostBadge = host;
@@ -981,8 +1084,9 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 }
             }
 
-            // Nest spawned child agents directly underneath the parent agent that created them (Scheme C).
+            // Build the full parent-child tree BEFORE applying StatusFilter so hierarchies are never orphaned.
             HashSet<string> nestedWorkspaceIds = [with(StringComparer.Ordinal)];
+            var allTopLevel = new List<ItemRowViewModel>();
             foreach (var row in orderedRows)
             {
                 var nested = !string.IsNullOrEmpty(row.Item.ParentItemId)
@@ -1001,17 +1105,82 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 }
                 else
                 {
-                    nextItems.Add(row);
+                    allTopLevel.Add(row);
                 }
             }
 
             // Running delegates first; the rest keep the order they were started in.
-            foreach (var top in nextItems)
+            foreach (var top in allTopLevel)
             {
                 top.SortChildrenRunningFirst();
             }
 
-            ApplyTopLevelOrderFlags(project, nextItems);
+            // Classify each top-level tree into All / Working / Completed and compute counts.
+            allCount = allTopLevel.Count;
+            var statusFiltered = new List<(ItemRowViewModel Row, int Index, bool Waiting, DateTimeOffset? CompletedAt)>(allTopLevel.Count);
+            for (var i = 0; i < allTopLevel.Count; i++)
+            {
+                var top = allTopLevel[i];
+                var (bucket, treeWaiting, maxCompletedAt) = ClassifyTree(top);
+                _rootBuckets[top.Id] = bucket;
+                if (treeWaiting)
+                {
+                    _rootHasWaiting.Add(top.Id);
+                    hasWaiting = true;
+                }
+                _rootCompletedAt[top.Id] = maxCompletedAt;
+
+                if (bucket == SessionStatusFilter.Working) workingCount++;
+                else if (bucket == SessionStatusFilter.Completed) completedCount++;
+
+                var include = StatusFilter switch
+                {
+                    SessionStatusFilter.Working => bucket == SessionStatusFilter.Working,
+                    SessionStatusFilter.Completed => bucket == SessionStatusFilter.Completed,
+                    _ => true,
+                };
+                if (!include) continue;
+
+                statusFiltered.Add((top, i, treeWaiting, maxCompletedAt));
+            }
+
+            if (StatusFilter == SessionStatusFilter.Working)
+            {
+                statusFiltered.Sort((a, b) =>
+                {
+                    var waitCmp = b.Waiting.CompareTo(a.Waiting);
+                    return waitCmp != 0 ? waitCmp : a.Index.CompareTo(b.Index);
+                });
+            }
+            else if (StatusFilter == SessionStatusFilter.Completed)
+            {
+                statusFiltered.Sort((a, b) =>
+                {
+                    var hasA = a.CompletedAt.HasValue;
+                    var hasB = b.CompletedAt.HasValue;
+                    if (hasA != hasB) return hasA ? -1 : 1;
+                    if (hasA && hasB)
+                    {
+                        var cmp = b.CompletedAt!.Value.CompareTo(a.CompletedAt!.Value);
+                        if (cmp != 0) return cmp;
+                    }
+                    return a.Index.CompareTo(b.Index);
+                });
+            }
+
+            foreach (var entry in statusFiltered)
+            {
+                if (filter.Length == 0)
+                {
+                    nextItems.Add(entry.Row);
+                }
+                else
+                {
+                    EmitTextFilteredRows(project, entry.Row, filter, nextItems);
+                }
+            }
+
+            ApplyTopLevelOrderFlags(project, nextItems, StatusFilter);
 
             if (_collab is not null)
             {
@@ -1026,6 +1195,10 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 BuildWorkspaceGroups(project, filter, nextItems, nestedWorkspaceIds, nextWorkspaceGroups);
             }
         }
+        AllCount = allCount;
+        WorkingCount = workingCount;
+        CompletedCount = completedCount;
+        HasWaiting = hasWaiting;
         if (_items.Count > 0 || nextItems.Count > 0)
         {
             _items.ReplaceAll(nextItems);
@@ -1040,8 +1213,11 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             _workspaceGroups.ReplaceAll(nextWorkspaceGroups);
         }
         OnPropertyChanged(nameof(NoItems));
+        OnPropertyChanged(nameof(ShowFilteredEmptyState));
+        OnPropertyChanged(nameof(FilteredEmptyMessage));
         OnPropertyChanged(nameof(IsManualOrder));
         OnPropertyChanged(nameof(CanCreateWorkspace));
+        OnPropertyChanged(nameof(CanDispatchFanOut));
         OnPropertyChanged(nameof(SectionHeaderText));
         NotifyDeviceState();
         // Lists of items that are gone (closed, or another project's) go with them; a project switch builds them anew.
@@ -1066,6 +1242,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         HashSet<string> nestedWorkspaceIds,
         List<WorkspaceGroupViewModel> target)
     {
+        var hideEmptyGroups = StatusFilter != SessionStatusFilter.All;
         var isLocalProject = ProjectLocation.IsOnThisComputer(project);
         var home = _workspaces?.HomeDirectory;
         var defaultTitle = string.IsNullOrWhiteSpace(DefaultBranchName)
@@ -1073,25 +1250,28 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             : AppLangResources.Format(AppLangResourceKind.WorkspaceDefaultWithBranch, DefaultBranchName);
         var defaultItems = items.Where(r => string.IsNullOrEmpty(r.Item.WorkspaceId)).ToList();
         var defaultExpanded = !_defaultCollapsed.GetValueOrDefault(project.Id, false);
-        target.Add(new WorkspaceGroupViewModel(
-            workspace: null,
-            displayName: defaultTitle,
-            fullPath: project.Path,
-            shortPath: isLocalProject ? WorkspacePaths.FormatHomePath(project.Path, home) : project.Path,
-            isExpanded: defaultExpanded,
-            items: defaultItems,
-            onCollapsedChanged: (_, collapsed) => _defaultCollapsed[project.Id] = collapsed,
-            reveal: g => _fileOpener?.Reveal(g.FullPath),
-            hasSandbox: isLocalProject && _sandboxes?.IsSandboxed(project, null) == true,
-            startSandbox: isLocalProject && _sandboxes is not null ? _ => _sandboxes.EnsureRunningAsync(project, null) : null,
-            stopSandbox: isLocalProject && _sandboxes is not null ? _ => _sandboxes.StopAsync(project, null) : null,
-            resetSandbox: isLocalProject && _sandboxes is not null ? _ => _sandboxes.ResetAsync(project, null) : null,
-            openUrl: url => _fileOpener?.OpenUrl(url),
-            viewSandboxLogs: isLocalProject && _sandboxes is not null ? _ => ShowSandboxLogsAsync(project, null) : null,
-            sandboxStateOverride: isLocalProject ? project.Sandbox?.SharedState : null,
-            sandboxPortsOverride: isLocalProject ? project.Sandbox?.SharedPortMappings : null,
-            pushBranch: isLocalProject && _git is not null ? _ => PushSandboxBranchAsync(project, null) : null,
-            isPathMissing: isLocalProject && IsProjectPathMissing));
+        if (!hideEmptyGroups || defaultItems.Count > 0)
+        {
+            target.Add(new WorkspaceGroupViewModel(
+                workspace: null,
+                displayName: defaultTitle,
+                fullPath: project.Path,
+                shortPath: isLocalProject ? WorkspacePaths.FormatHomePath(project.Path, home) : project.Path,
+                isExpanded: defaultExpanded,
+                items: defaultItems,
+                onCollapsedChanged: (_, collapsed) => _defaultCollapsed[project.Id] = collapsed,
+                reveal: g => _fileOpener?.Reveal(g.FullPath),
+                hasSandbox: isLocalProject && _sandboxes?.IsSandboxed(project, null) == true,
+                startSandbox: isLocalProject && _sandboxes is not null ? _ => _sandboxes.EnsureRunningAsync(project, null) : null,
+                stopSandbox: isLocalProject && _sandboxes is not null ? _ => _sandboxes.StopAsync(project, null) : null,
+                resetSandbox: isLocalProject && _sandboxes is not null ? _ => _sandboxes.ResetAsync(project, null) : null,
+                openUrl: url => _fileOpener?.OpenUrl(url),
+                viewSandboxLogs: isLocalProject && _sandboxes is not null ? _ => ShowSandboxLogsAsync(project, null) : null,
+                sandboxStateOverride: isLocalProject ? project.Sandbox?.SharedState : null,
+                sandboxPortsOverride: isLocalProject ? project.Sandbox?.SharedPortMappings : null,
+                pushBranch: isLocalProject && _git is not null ? _ => PushSandboxBranchAsync(project, null) : null,
+                isPathMissing: isLocalProject && IsProjectPathMissing));
+        }
 
         var archivedDelegatedItems = new List<ItemRowViewModel>();
         var archivedDelegatedCount = 0;
@@ -1114,6 +1294,11 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                     archivedDelegatedCount++;
                     continue;
                 }
+            }
+
+            if (hideEmptyGroups && groupItems.Count == 0)
+            {
+                continue;
             }
 
             if (filter.Length > 0
@@ -1236,7 +1421,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         var targetItem = localProject.Items.FirstOrDefault(i => i.WorkspaceId == localWorkspace.Id && ProjectItemOrder.IsSession(i));
         if (targetItem is not null)
         {
-            _projects.ActivateItem(targetItem.Id);
+            ActivateOrFocusItem(targetItem.Id);
         }
     }
 
@@ -1512,7 +1697,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 return;
             }
             list = new SubagentListViewModel(
-                () => _projects.ActivateItem(itemId),
+                () => ActivateOrFocusItem(itemId),
                 subId => WeakReferenceMessenger.Default.Send(new FocusSubagentRequested(itemId, subId)));
             _subagentLists[itemId] = list;
         }
@@ -1521,6 +1706,15 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         {
             row.Subagents = list;
         }
+    }
+
+    private void ActivateOrFocusItem(string itemId)
+    {
+        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(itemId)) == true)
+        {
+            return;
+        }
+        _projects.ActivateItem(itemId);
     }
 
     private ItemRowViewModel? FindRowRecursive(string itemId)
@@ -1545,6 +1739,204 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 }
                 return;
             }
+        }
+    }
+
+    private static (SessionStatusFilter Bucket, bool HasWaiting, DateTimeOffset? MaxCompletedAt) ClassifyTree(ItemRowViewModel root)
+    {
+        var working = false;
+        var waiting = false;
+        var completed = false;
+        DateTimeOffset? maxCompletedAt = null;
+
+        void Visit(ItemRowViewModel node)
+        {
+            if (node.IsWaiting)
+            {
+                waiting = true;
+                working = true;
+            }
+            else if (node.IsWorking)
+            {
+                working = true;
+            }
+
+            if (node.Item.LastCompletedAt is { } ts)
+            {
+                completed = true;
+                if (maxCompletedAt is null || ts > maxCompletedAt.Value)
+                {
+                    maxCompletedAt = ts;
+                }
+            }
+            if (node.IsDone || node.HasError)
+            {
+                completed = true;
+            }
+
+            foreach (var child in node.SpawnedChildren)
+            {
+                Visit(child);
+            }
+        }
+
+        Visit(root);
+        var bucket = working
+            ? SessionStatusFilter.Working
+            : completed
+                ? SessionStatusFilter.Completed
+                : SessionStatusFilter.All;
+        return (bucket, waiting, maxCompletedAt);
+    }
+
+    private bool MatchesTextFilter(Project project, ProjectItem item, string filter)
+    {
+        var itemWs = item.WorkspaceId is { } wid ? _projects.FindWorkspace(project, wid) : null;
+        return item.DisplayTitle.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || (itemWs?.Branch is { } branch && branch.Contains(filter, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void EmitTextFilteredRows(Project project, ItemRowViewModel row, string filter, List<ItemRowViewModel> target)
+    {
+        if (MatchesTextFilter(project, row.Item, filter))
+        {
+            target.Add(row);
+            return;
+        }
+        foreach (var child in row.SpawnedChildren)
+        {
+            EmitTextFilteredRows(project, child, filter, target);
+        }
+    }
+
+    private void RefreshStatusCountsAndMaybeRebuild()
+    {
+        var project = _projects.Current;
+        if (project is null) return;
+
+        // Reconstruct top-level root groups from project.Items + cross-project children to compute exact buckets
+        // even for rows currently hidden by an active StatusFilter.
+        var sessions = project.Items.Where(ProjectItemOrder.IsSession).ToList();
+        var sessionsById = new Dictionary<string, ProjectItem>(sessions.Count, StringComparer.Ordinal);
+        foreach (var s in sessions) sessionsById.TryAdd(s.Id, s);
+
+        var childrenByParent = new Dictionary<string, List<ProjectItem>>(StringComparer.Ordinal);
+        var roots = new List<ProjectItem>();
+        foreach (var s in sessions)
+        {
+            if (!string.IsNullOrEmpty(s.ParentItemId)
+                && !string.Equals(s.ParentItemId, s.Id, StringComparison.Ordinal)
+                && sessionsById.ContainsKey(s.ParentItemId))
+            {
+                if (!childrenByParent.TryGetValue(s.ParentItemId, out var list))
+                {
+                    list = [];
+                    childrenByParent[s.ParentItemId] = list;
+                }
+                list.Add(s);
+            }
+            else
+            {
+                roots.Add(s);
+            }
+        }
+        foreach (var other in _projects.Projects)
+        {
+            if (ReferenceEquals(other, project)) continue;
+            foreach (var child in other.Items)
+            {
+                if (child.Kind != ProjectItemKind.Agent || child.ParentItemId is not { } pid || !sessionsById.ContainsKey(pid)) continue;
+                if (!childrenByParent.TryGetValue(pid, out var list))
+                {
+                    list = [];
+                    childrenByParent[pid] = list;
+                }
+                list.Add(child);
+            }
+        }
+
+        var workingCount = 0;
+        var completedCount = 0;
+        var hasWaiting = false;
+        var needsRebuild = false;
+
+        foreach (var root in roots)
+        {
+            var treeWorking = false;
+            var treeWaiting = false;
+            var treeCompleted = false;
+            DateTimeOffset? maxCompletedAt = null;
+            HashSet<string> visited = [with(StringComparer.Ordinal)];
+
+            void Walk(ProjectItem node)
+            {
+                if (!visited.Add(node.Id)) return;
+                var act = _activity.Of(node.Id);
+                if (act == Activity.ItemActivity.Waiting)
+                {
+                    treeWaiting = true;
+                    treeWorking = true;
+                }
+                else if (act == Activity.ItemActivity.Working)
+                {
+                    treeWorking = true;
+                }
+
+                if (node.LastCompletedAt is { } ts)
+                {
+                    treeCompleted = true;
+                    if (maxCompletedAt is null || ts > maxCompletedAt.Value) maxCompletedAt = ts;
+                }
+                if (act is Activity.ItemActivity.Done or Activity.ItemActivity.Error)
+                {
+                    treeCompleted = true;
+                }
+
+                if (childrenByParent.TryGetValue(node.Id, out var children))
+                {
+                    foreach (var child in children) Walk(child);
+                }
+            }
+
+            Walk(root);
+            var bucket = treeWorking
+                ? SessionStatusFilter.Working
+                : treeCompleted
+                    ? SessionStatusFilter.Completed
+                    : SessionStatusFilter.All;
+            if (bucket == SessionStatusFilter.Working) workingCount++;
+            else if (bucket == SessionStatusFilter.Completed) completedCount++;
+            if (treeWaiting) hasWaiting = true;
+
+            var prevBucket = _rootBuckets.TryGetValue(root.Id, out var b) ? b : SessionStatusFilter.All;
+            var prevWaiting = _rootHasWaiting.Contains(root.Id);
+            var prevCompletedAt = _rootCompletedAt.GetValueOrDefault(root.Id);
+
+            if (StatusFilter == SessionStatusFilter.Working
+                && (prevBucket != bucket || (bucket == SessionStatusFilter.Working && prevWaiting != treeWaiting)))
+            {
+                needsRebuild = true;
+            }
+            else if (StatusFilter == SessionStatusFilter.Completed
+                && (prevBucket != bucket || (bucket == SessionStatusFilter.Completed && prevCompletedAt != maxCompletedAt)))
+            {
+                needsRebuild = true;
+            }
+
+            _rootBuckets[root.Id] = bucket;
+            if (treeWaiting) _rootHasWaiting.Add(root.Id);
+            else _rootHasWaiting.Remove(root.Id);
+            _rootCompletedAt[root.Id] = maxCompletedAt;
+        }
+
+        AllCount = roots.Count;
+        WorkingCount = workingCount;
+        CompletedCount = completedCount;
+        HasWaiting = hasWaiting;
+
+        if (needsRebuild)
+        {
+            Rebuild();
         }
     }
 

@@ -33,6 +33,7 @@ public sealed partial class LauncherViewModel : ObservableObject
     private readonly IModelProviderService? _providers;
     private readonly IAgentBackendResolver? _backends;
     private readonly Remote.RemoteClientRuntime? _remoteRuntime;
+    private readonly ITeamConfigService? _teamConfig;
     private readonly Dictionary<string, AgentLaunchViewModel> _panels = [];
     private readonly Plugins.PluginWorkbench? _plugins;
     private string? _targetWorkspaceId;
@@ -90,7 +91,8 @@ public sealed partial class LauncherViewModel : ObservableObject
         IModelProviderService? providers = null,
         IAgentBackendResolver? backends = null,
         Onboarding.IOnboardingLauncher? onboarding = null,
-        Remote.RemoteClientRuntime? remoteRuntime = null)
+        Remote.RemoteClientRuntime? remoteRuntime = null,
+        ITeamConfigService? teamConfig = null)
     {
         _onboarding = onboarding;
         _plugins = plugins;
@@ -99,6 +101,7 @@ public sealed partial class LauncherViewModel : ObservableObject
         _providers = providers;
         _backends = backends;
         _remoteRuntime = remoteRuntime;
+        _teamConfig = teamConfig;
         _scanner = scanner;
         _catalog = catalog;
         _settings = settings;
@@ -126,6 +129,7 @@ public sealed partial class LauncherViewModel : ObservableObject
         _settings.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
         _accounts?.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
         _providers?.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
+        _teamConfig?.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
         if (_remoteRuntime is { } remoteConnections)
         {
             remoteConnections.StateChanged += OnRemoteHostStateChanged;
@@ -369,6 +373,12 @@ public sealed partial class LauncherViewModel : ObservableObject
                     isTunnel));
             }
         }
+        var activeWorkspacePath = currentProject is not null && ProjectLocation.IsOnThisComputer(currentProject)
+            ? RunConfigurationPaths.ResolveTargetWorkspace(currentProject, _targetWorkspaceId)?.Path ?? currentProject.Path
+            : null;
+        var effectiveDefaultAgentId = _teamConfig is not null && currentProject is not null && targetHost is null
+            ? _teamConfig.ResolveEffectiveDefaultAgentId(currentProject, activeWorkspacePath)
+            : agents.DefaultAgentId;
         foreach (var installation in installed)
         {
             var definition = _catalog.Find(installation.AgentId);
@@ -380,7 +390,7 @@ public sealed partial class LauncherViewModel : ObservableObject
             rows.Add(new AgentRowSpec(
                 definition.Id,
                 definition.Name,
-                definition.Id == agents.DefaultAgentId,
+                string.Equals(definition.Id, effectiveDefaultAgentId, StringComparison.OrdinalIgnoreCase),
                 definition.SupportsAcp,
                 badge,
                 isTunnel));
@@ -701,6 +711,13 @@ public sealed partial class LauncherViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void NewWebPreview()
+    {
+        _opener.OpenWebPreview("");
+        Close();
+    }
+
+    [RelayCommand]
     private async Task NewBranchWorkspaceAsync()
     {
         Close();
@@ -744,7 +761,21 @@ public sealed partial class LauncherViewModel : ObservableObject
             return;
         }
         var profile = _settings.Current.Agents.ProfileOf(agent.Id);
-        _opener.OpenAgent(agent.Id, new AgentLaunchOptions { Model = profile.Model, Effort = profile.Effort, Fast = profile.Fast }, _targetWorkspaceId);
+        var activeWsPath = _projects.Current is { } lp && ProjectLocation.IsOnThisComputer(lp)
+            ? RunConfigurationPaths.ResolveTargetWorkspace(lp, _targetWorkspaceId)?.Path ?? lp.Path
+            : null;
+        var effectiveDefaults = _teamConfig?.ResolveEffectiveAgentDefaults(_projects.Current, agent.Id, activeWsPath);
+        _opener.OpenAgent(
+            agent.Id,
+            new AgentLaunchOptions
+            {
+                Model = effectiveDefaults is not null ? effectiveDefaults.Model : profile.Model,
+                Effort = effectiveDefaults is not null ? effectiveDefaults.Effort : profile.Effort,
+                Fast = effectiveDefaults is not null ? effectiveDefaults.Fast : profile.Fast,
+                Permission = effectiveDefaults?.Permission,
+                Surface = effectiveDefaults?.Surface,
+            },
+            _targetWorkspaceId);
         Close();
     }
 
@@ -873,8 +904,12 @@ public sealed partial class LauncherViewModel : ObservableObject
         AgentSurface defaultSurface;
         if (isLocal)
         {
+            var panelWsPath = currentProject is not null
+                ? RunConfigurationPaths.ResolveTargetWorkspace(currentProject, _targetWorkspaceId)?.Path ?? currentProject.Path
+                : null;
+            var teamSurface = _teamConfig?.ResolveEffectiveAgentDefaults(currentProject, definition.Id, panelWsPath).Surface;
             allowGui = definition.SupportsAcp;
-            defaultSurface = AgentSurfaceResolver.Resolve(definition, current);
+            defaultSurface = AgentSurfaceResolver.Resolve(definition, current, teamSurface);
         }
         else if (panelTargetHost is { } panelHostId)
         {

@@ -45,8 +45,12 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     [ObservableProperty]
     private bool _hasCustomFontSize;
 
-    public AppearanceSettingsViewModel(ThemeService? themeService = null, ISystemFontCatalog? fontCatalog = null)
+    public AppearanceSettingsViewModel(
+        ThemeService? themeService = null,
+        ISystemFontCatalog? fontCatalog = null,
+        Shell.LayoutCustomizerViewModel? layoutCustomizer = null)
     {
+        LayoutCustomizer = layoutCustomizer;
         _themeService = themeService ?? AppHost.Get<ThemeService>();
         var catalog = fontCatalog ?? AppHost.Get<ISystemFontCatalog>();
         _installedFonts = catalog.GetInstalledFontFamilies();
@@ -72,6 +76,11 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         });
 
     public IReadOnlyList<AccentChoiceViewModel> Accents { get; }
+
+    /// <summary>The workbench layout customizer embedded at the bottom of this page; null in tests that build the page by hand.</summary>
+    public Shell.LayoutCustomizerViewModel? LayoutCustomizer { get; }
+
+    public bool HasLayoutCustomizer => LayoutCustomizer is not null;
 
     partial void OnThemeChanged(string value)
     {
@@ -274,5 +283,6 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         _themeService.DensityChanged -= OnDensityServiceChanged;
         _themeService.TypographyChanged -= OnTypographyServiceChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
+        LayoutCustomizer?.Dispose();
     }
 }

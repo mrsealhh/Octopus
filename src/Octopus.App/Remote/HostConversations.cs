@@ -46,9 +46,15 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         _conversations.Values.Any(static c => c.IsTurnActive)
         || tabs.GetOpenAgentGuis().Any(static m => m.IsTurnActive || m.IsBusy);
 
-    public IAcpAttachment Attach(Project project, ProjectItem item, Action<AcpUpdateMessage> updated)
+    public IAcpAttachment Attach(Project project, ProjectItem item, Action<AcpUpdateMessage> updated, bool reconnect = false, bool tunnelUpdated = false)
     {
-        var model = ModelOf(project, item);
+        var tab = tabs.GetOrCreate(project, item);
+        if (tab.DataContext is not AgentGuiTabViewModel model)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "This agent cannot run as a GUI conversation on the host.");
+        }
+        var wasStarted = model.HasStarted;
+        if (tab is AgentGuiTabView view) view.EnsureStarted();
         if (_conversations.TryGetValue(item.Id, out var conversation) && !ReferenceEquals(conversation.Model, model))
         {
             // The tab was closed and built again: the old view model says nothing any more.
@@ -60,7 +66,31 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             conversation = new Conversation(this, item.Id, model);
             _conversations[item.Id] = conversation;
         }
-        return conversation.Add(updated);
+        var attachment = conversation.Add(updated);
+        if (wasStarted
+            && !model.IsTurnActive
+            && (tunnelUpdated
+                || (reconnect && (model.State is AgentGuiState.Disconnected or AgentGuiState.Error || model.IsAuthRequired))))
+        {
+            _ = model.ReconnectAsync();
+        }
+        return attachment;
+    }
+
+    /// <summary>Notifies all attached remote conversations to recompute and push <c>SwitchableAgents</c> after agent scan or settings changes.</summary>
+    public void NotifyAgentsChanged()
+    {
+        if (_conversations.IsEmpty) return;
+        if (Dispatcher.UIThread.CheckAccess()) MarkAllSwitchableAgentsDirty();
+        else Dispatcher.UIThread.Post(MarkAllSwitchableAgentsDirty);
+    }
+
+    private void MarkAllSwitchableAgentsDirty()
+    {
+        foreach (var conversation in _conversations.Values.ToList())
+        {
+            conversation.MarkSwitchableAgentsDirty();
+        }
     }
 
     public async Task PromptAsync(Project project, ProjectItem item, string text, IReadOnlyList<string> attachments,
@@ -127,6 +157,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 Detail = suggestion.IsSession ? suggestion.RelativePath : null,
                 AgentId = suggestion.AgentId,
                 Subtitle = suggestion.Subtitle,
+                Aliases = suggestion.Aliases is { Count: > 0 } ? [.. suggestion.Aliases] : null,
             });
         }
         return result;
@@ -497,6 +528,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         private ulong _sentQueuedHash;
         private int _sentQueuedLength;
         private bool _structureChanged;
+        private bool _switchableAgentsDirty;
         private bool _scheduled;
         private int _generation;
 
@@ -518,6 +550,13 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             var attachment = new Attachment(this, updated, BuildSnapshot());
             _attachments.Add(attachment);
             return attachment;
+        }
+
+        public void MarkSwitchableAgentsDirty()
+        {
+            if (_attachments.Count == 0) return;
+            _switchableAgentsDirty = true;
+            Schedule();
         }
 
         private void Remove(Attachment attachment)
@@ -957,6 +996,12 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 _sentAgentName = Model.AgentName;
                 update.AgentId = Model.AgentId;
                 update.AgentName = Model.AgentName;
+                _switchableAgentsDirty = true;
+                changed = true;
+            }
+            if (_switchableAgentsDirty)
+            {
+                _switchableAgentsDirty = false;
                 var switchable = SwitchableAgentsNow();
                 var (swLen, swHash) = FingerprintSwitchable(switchable);
                 if (swLen != _sentSwitchableAgentsLength || swHash != _sentSwitchableAgentsHash)
@@ -964,8 +1009,8 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                     update.SwitchableAgents = switchable;
                     _sentSwitchableAgentsLength = swLen;
                     _sentSwitchableAgentsHash = swHash;
+                    changed = true;
                 }
-                changed = true;
             }
             var pendingBannerNow = Model.HasPendingHandoff ? Model.PendingHandoffBannerText : "";
             if (!string.Equals(pendingBannerNow, _sentPendingHandoffBanner, StringComparison.Ordinal))

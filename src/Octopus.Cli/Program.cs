@@ -54,6 +54,7 @@ try
         "config" => await AccessCommands.RunConfigAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "hosts" => await RemoteCommands.RunHostsAsync(ctx, cts.Token).ConfigureAwait(false),
         "cloud" => await RemoteCommands.RunCloudAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
+        "team" => await TeamCommands.RunTeamAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "attach" => await RemoteCommands.RunAttachAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "exec" => await RemoteCommands.RunExecAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "projects" => await WorkspaceCommands.RunProjectsAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
@@ -127,6 +128,12 @@ static void PrintHelp()
           attach <host> [project]                         Attach local TTY to a remote/cloud host
           exec <host> -- <command...>                     Run a command on a remote/cloud host
           cloud list|status|start|stop [machine]          Manage Octopus Cloud machines
+
+        TEAM
+          team list                                       List teams and your role
+          team machines <team-id>                         List shared team cloud machines & access levels
+          team usage <team-id> [--days 7]                 Show team and member usage summary
+          team audit <team-id> [--limit 20]               Show recent team audit events
 
         LOCAL WORKSPACE & MAINTENANCE
           projects list|add <path>|remove <id>            Manage local projects

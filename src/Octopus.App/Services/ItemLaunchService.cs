@@ -39,7 +39,8 @@ public sealed class ItemLaunchService(
     Octopus.Agents.Mcp.McpConfigInjector? mcpInjector = null,
     IAppPaths? appPaths = null,
     Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null,
-    Octopus.App.Plugins.PluginMcpServer? pluginMcp = null) : IItemLaunchService
+    Octopus.App.Plugins.PluginMcpServer? pluginMcp = null,
+    ITeamConfigService? teamConfig = null) : IItemLaunchService
 {
     /// <summary>Points at an <c>octopus-signal</c> build when it is not next to the app (development).</summary>
     public const string ForwarderVariable = "OCTOPUS_SIGNAL_FORWARDER";
@@ -185,15 +186,25 @@ public sealed class ItemLaunchService(
             && sessionId is null
             && definition.Capabilities.Resume?.ContinueLatest is { Count: > 0 }
             && (item.Launch?.Resume == true || (restored && IsContinueLatestOwner(project, item, definition)));
+        var profile = current.Agents.ProfileOf(definition.Id);
+        var teamDefaults = teamConfig?.ResolveEffectiveAgentDefaults(project, definition.Id, cwd, item.Launch);
+        var effectiveModel = !string.IsNullOrWhiteSpace(budgetModelOverride)
+            ? budgetModelOverride
+            : teamDefaults is not null
+                ? teamDefaults.Model
+                : item.Launch?.Model;
+        var effectiveEffort = teamDefaults is not null ? teamDefaults.Effort : item.Launch?.Effort;
+        var effectiveFast = teamDefaults is not null ? teamDefaults.Fast : item.Launch?.Fast;
+        var effectivePermission = teamDefaults is not null ? teamDefaults.Permission : item.Launch?.Permission;
         var launch = new AgentLaunchOptions
         {
-            Model = !string.IsNullOrWhiteSpace(budgetModelOverride) ? budgetModelOverride : item.Launch?.Model,
-            Effort = item.Launch?.Effort,
-            ModelPinned = item.Launch?.ModelPinned == true,
-            EffortPinned = item.Launch?.EffortPinned == true,
+            Model = effectiveModel,
+            Effort = effectiveEffort,
+            ModelPinned = teamDefaults is not null || item.Launch?.ModelPinned == true,
+            EffortPinned = teamDefaults is not null || item.Launch?.EffortPinned == true,
             BackendPinned = item.Launch?.BackendPinned == true,
-            Fast = item.Launch?.Fast,
-            Permission = item.Launch?.Permission,
+            Fast = effectiveFast,
+            Permission = effectivePermission,
             AccountId = item.Launch?.AccountId,
             BackendRef = item.Launch?.BackendRef,
             Prompt = restored ? null : item.Launch?.Prompt,
@@ -201,7 +212,6 @@ public sealed class ItemLaunchService(
             SessionId = sessionId,
             Env = item.Launch?.Env,
         };
-        var profile = current.Agents.ProfileOf(definition.Id);
         IReadOnlyDictionary<string, string>? backendEnv = null;
         IReadOnlyList<string>? unsetEnv = null;
         string? modelPrefix = null;
@@ -210,7 +220,16 @@ public sealed class ItemLaunchService(
         string? resolvedAccountDirectory = null;
         AgentAccountRecord? resolvedAccountRecord = null;
         IReadOnlyList<string>? backendArgs = null;
-        if (item.Launch?.TunnelProvider is { } tunnelSpec
+        var enforcedPolicy = teamConfig?.ResolveEnforcedPolicy(project);
+        var enforceTeamProvider = enforcedPolicy?.EnforceTeamProvider == true && !string.IsNullOrWhiteSpace(project.TeamId);
+        var hasHostTeamLoopback = enforceTeamProvider
+            && item.Launch?.Env is { } launchEnv
+            && launchEnv.TryGetValue("OCTOPUS_TEAM_ID", out var envTeamId)
+            && string.Equals(envTeamId?.Trim(), project.TeamId!.Trim(), StringComparison.Ordinal)
+            && (launchEnv.ContainsKey("ANTHROPIC_BASE_URL") || launchEnv.ContainsKey("OPENAI_BASE_URL"));
+
+        if (!enforceTeamProvider
+            && item.Launch?.TunnelProvider is { } tunnelSpec
             && !string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
             && materializer is not null)
         {
@@ -226,6 +245,10 @@ public sealed class ItemLaunchService(
         {
             // Run on the thread pool so any inner await without ConfigureAwait(false) cannot deadlock on Avalonia's UI SynchronizationContext.
             var resolved = Task.Run(() => backends.ResolveAsync(definition, profile, project, launch, defaultModel: current.Agents.DefaultModel)).GetAwaiter().GetResult();
+            if (enforceTeamProvider && !hasHostTeamLoopback && !resolved.IsProvider)
+            {
+                throw new InvalidOperationException("Team policy requires using an enabled team AI provider, and personal/BYOK fallback is disabled.");
+            }
             backendEnv = resolved.Environment;
             unsetEnv = resolved.UnsetEnvironment;
             modelPrefix = resolved.ModelPrefix;
@@ -234,6 +257,10 @@ public sealed class ItemLaunchService(
             resolvedAccountDirectory = resolved.Account?.Directory;
             resolvedAccountRecord = resolved.Account;
             backendArgs = resolved.ExtraArgs;
+        }
+        else if (enforceTeamProvider && !hasHostTeamLoopback)
+        {
+            throw new InvalidOperationException("Team policy requires using the team AI provider, which is unavailable.");
         }
         else if (accounts is not null)
         {
@@ -279,7 +306,7 @@ public sealed class ItemLaunchService(
             definition,
             profile,
             launch,
-            current.Agents.DefaultPermission,
+            effectivePermission ?? current.Agents.DefaultPermission,
             sandboxProfile is not null ? null : scanner.Find(definition.Id)?.Path,
             AdditionalDirectories: sandboxProfile is not null ? null : ResolveAdditionalDirectories(project, cwd),
             AccountEnvironment: backendEnv,
@@ -360,10 +387,13 @@ public sealed class ItemLaunchService(
                 }
             }
         }
-        var userMcp = current.Agents.McpServers.Count > 0 && appPaths is not null
+        var effectiveMcpServers = teamConfig is not null
+            ? teamConfig.ResolveEffectiveMcpServers(project, cwd)
+            : current.Agents.McpServers;
+        var userMcp = effectiveMcpServers.Count > 0 && appPaths is not null
             ? (mcpInjector ?? new Octopus.Agents.Mcp.McpConfigInjector()).PlanCliAttachment(
                 definition.Id,
-                current.Agents.McpServers,
+                effectiveMcpServers,
                 cwd,
                 appPaths.CacheDirectory)
             : null;

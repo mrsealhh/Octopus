@@ -395,8 +395,23 @@
     <unit id="UpdateActionInstallNow"><segment><source>Install now</source><target state="translated">立即安装</target></segment></unit>
     <unit id="UpdateActionRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
     <unit id="UpdateLater"><segment><source>Later</source><target state="translated">稍后</target></segment></unit>
+    <unit id="UpdateDefer"><segment><source>Defer</source><target state="translated">推迟</target></segment></unit>
+    <unit id="UpdateDeferTitle"><segment><source>Defer update</source><target state="translated">推迟更新提醒</target></segment></unit>
+    <unit id="UpdateDefer1Day"><segment><source>Remind in 1 day</source><target state="translated">推迟 1 天</target></segment></unit>
+    <unit id="UpdateDefer3Days"><segment><source>Remind in 3 days</source><target state="translated">推迟 3 天</target></segment></unit>
+    <unit id="UpdateDefer7Days"><segment><source>Remind in 7 days</source><target state="translated">推迟 7 天</target></segment></unit>
+    <unit id="UpdateDeferredUntil"><segment><source>Current version {0} · deferred until {1}</source><target state="translated">当前版本 {0} · 已推迟至 {1}</target></segment></unit>
     <unit id="UpdateDismiss"><segment><source>Dismiss</source><target state="translated">忽略</target></segment></unit>
     <unit id="UpdateProgressSize"><segment><source>{0} / {1} MB</source><target state="translated">{0} / {1} MB</target></segment></unit>
+    <unit id="SettingsSectionUpdates"><segment><source>Updates</source><target state="translated">应用更新</target></segment></unit>
+    <unit id="SettingsUpdateDefer"><segment><source>Update delay</source><target state="translated">延迟更新</target></segment></unit>
+    <unit id="SettingsUpdateDeferHint"><segment><source>Reduce how often automatic update checks prompt you. You can still tap Check for updates anytime.</source><target state="translated">拉长自动检查更新的间隔，避免频繁打扰。仍可在“我的”页面随时手动检查更新。</target></segment></unit>
+    <unit id="SettingsUpdateDeferImmediate"><segment><source>Now</source><target state="translated">立即</target></segment></unit>
+    <unit id="SettingsUpdateDefer3Days"><segment><source>3d</source><target state="translated">3天</target></segment></unit>
+    <unit id="SettingsUpdateDefer7Days"><segment><source>7d</source><target state="translated">7天</target></segment></unit>
+    <unit id="SettingsUpdateDefer14Days"><segment><source>14d</source><target state="translated">14天</target></segment></unit>
+    <unit id="SettingsUpdateDefer30Days"><segment><source>30d</source><target state="translated">30天</target></segment></unit>
+    <unit id="SettingsUpdateDeferredHint"><segment><source>Automatic checks paused until {0}</source><target state="translated">已推迟自动检查至 {0}</target></segment></unit>
     <unit id="FileImageInvalid"><segment><source>This image could not be decoded.</source><target state="translated">无法解析这张图片。</target></segment></unit>
     <unit id="FileImageZoomIn"><segment><source>Zoom in</source><target state="translated">放大</target></segment></unit>
     <unit id="FileImageZoomOut"><segment><source>Zoom out</source><target state="translated">缩小</target></segment></unit>
@@ -1360,5 +1375,41 @@
     <unit id="MentionDispatchNoProject"><segment><source>{0} has no project yet</source><target state="translated">{0} 尚未添加项目，请先在设备上添加项目</target></segment></unit>
     <unit id="MentionDirectDispatchBanner"><segment><source>Will dispatch directly to selected devices</source><target state="translated">发送时将直接派发到所选设备</target></segment></unit>
     <unit id="MentionDirectDispatchMixedBanner"><segment><source>Will dispatch to remote devices and coordinate here</source><target state="translated">将同步派发到其他设备并在当前会话协作</target></segment></unit>
+    <unit id="SessionSortNewest"><segment><source>Newest</source><target state="translated">最新优先</target></segment></unit>
+    <unit id="SessionSortOldest"><segment><source>Oldest</source><target state="translated">最早优先</target></segment></unit>
+    <unit id="SessionSortToggleTip"><segment><source>Toggle session sort order</source><target state="translated">切换会话排序</target></segment></unit>
+    <unit id="RecentActivityTitle"><segment><source>Activity</source><target state="translated">会话动态</target></segment></unit>
+    <unit id="RecentActivityWorkingTab"><segment><source>In Progress</source><target state="translated">进行中</target></segment></unit>
+    <unit id="RecentActivityCompletedTab"><segment><source>Recently Completed</source><target state="translated">近期完成</target></segment></unit>
+    <unit id="RecentActivityMarkAllRead"><segment><source>Mark all read</source><target state="translated">全部已读</target></segment></unit>
+    <unit id="RecentActivityUnreadBadge"><segment><source>{0} new</source><target state="translated">{0} 条未读</target></segment></unit>
+    <unit id="RecentActivityEmptyWorking"><segment><source>No sessions currently in progress.</source><target state="translated">当前没有进行中的会话。</target></segment></unit>
+    <unit id="RecentActivityEmptyCompleted"><segment><source>No completed sessions in the last 7 days.</source><target state="translated">近 7 天暂无已完成会话。</target></segment></unit>
+    <unit id="RecentActivityShowMore"><segment><source>Show all ({0})</source><target state="translated">展开全部（{0}）</target></segment></unit>
+    <unit id="RecentActivityShowLess"><segment><source>Show less</source><target state="translated">收起</target></segment></unit>
+    <unit id="RecentActivityOutcomeCompleted"><segment><source>Completed</source><target state="translated">已完成</target></segment></unit>
+    <unit id="RecentActivityTimeJustNow"><segment><source>Just now</source><target state="translated">刚刚</target></segment></unit>
+    <unit id="RecentActivityTimeMinutes"><segment><source>{0}m ago</source><target state="translated">{0} 分钟前</target></segment></unit>
+    <unit id="RecentActivityTimeHours"><segment><source>{0}h ago</source><target state="translated">{0} 小时前</target></segment></unit>
+    <unit id="RecentActivityTimeDays"><segment><source>{0}d ago</source><target state="translated">{0} 天前</target></segment></unit>
+    <unit id="SettingsSectionNotifications"><segment><source>Notifications</source><target state="translated">通知</target></segment></unit>
+    <unit id="SettingsBackgroundNotifications"><segment><source>Background notifications</source><target state="translated">后台系统通知</target></segment></unit>
+    <unit id="SettingsBackgroundNotificationsHint"><segment><source>Alert when remote agents need approval, finish, or fail while Octopus is in the background.</source><target state="translated">App 处于后台时，远程智能体需要审批、任务完成或出错时发送本地系统通知。</target></segment></unit>
+    <unit id="SettingsNotificationPermissionDenied"><segment><source>System notification permission is off. Enable notifications for Octopus in system settings.</source><target state="translated">系统通知权限已关闭，请在系统设置中为 Octopus 开启通知。</target></segment></unit>
+    <unit id="SettingsNotifyApprovals"><segment><source>Approval requests</source><target state="translated">审批请求</target></segment></unit>
+    <unit id="SettingsNotifyApprovalsHint"><segment><source>Notify when an agent pauses and waits for your decision.</source><target state="translated">智能体暂停并等待你的审批或决策时通知。</target></segment></unit>
+    <unit id="SettingsNotifyCompleted"><segment><source>Task completed</source><target state="translated">任务完成</target></segment></unit>
+    <unit id="SettingsNotifyCompletedHint"><segment><source>Notify when a running agent finishes its task.</source><target state="translated">运行中的智能体完成任务时通知。</target></segment></unit>
+    <unit id="SettingsNotifyFailed"><segment><source>Task failed</source><target state="translated">任务出错</target></segment></unit>
+    <unit id="SettingsNotifyFailedHint"><segment><source>Notify when an agent stops with an error.</source><target state="translated">智能体执行遇到错误停止时通知。</target></segment></unit>
+    <unit id="NotificationApprovalTitle"><segment><source>{0} · Approval needed</source><target state="translated">{0} · 需要审批</target></segment></unit>
+    <unit id="NotificationApprovalTitleGeneric"><segment><source>Approval needed</source><target state="translated">需要审批</target></segment></unit>
+    <unit id="NotificationCompletedTitle"><segment><source>{0} · Task completed</source><target state="translated">{0} · 任务已完成</target></segment></unit>
+    <unit id="NotificationCompletedTitleGeneric"><segment><source>Task completed</source><target state="translated">任务已完成</target></segment></unit>
+    <unit id="NotificationFailedTitle"><segment><source>{0} · Task failed</source><target state="translated">{0} · 任务出错</target></segment></unit>
+    <unit id="NotificationFailedTitleGeneric"><segment><source>Task failed</source><target state="translated">任务出错</target></segment></unit>
+    <unit id="NotificationApprovalExpired"><segment><source>Approval already handled or expired</source><target state="translated">该审批已处理或已过期</target></segment></unit>
+    <unit id="NotificationSessionClosed"><segment><source>Session is no longer open</source><target state="translated">该会话已关闭</target></segment></unit>
+    <unit id="NotificationHostOffline"><segment><source>{0} is currently offline</source><target state="translated">{0} 当前不在线</target></segment></unit>
   </file>
 </xliff>

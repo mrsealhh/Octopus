@@ -7,6 +7,9 @@
         <ProjectReference Include="../Octopus.Terminal/Octopus.Terminal.csproj" />
     </ItemGroup>
     <ItemGroup>
+        <!-- MiniPty 1.7.1's transitive MiniPty.ConPty.targets automatically stages conpty.dll and
+             the matching OpenConsole.exe on Windows (portable and RID-specific) while staying a no-op on Unix. -->
+        <PackageReference Include="Microsoft.Windows.Console.ConPTY" />
         <PackageReference Include="MiniPty" />
     </ItemGroup>
 </Project>

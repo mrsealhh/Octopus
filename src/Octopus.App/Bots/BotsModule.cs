@@ -47,6 +47,7 @@ internal static class BotsModule
         services.AddSingleton<BotPanelViewModel>();
         services.AddSingleton<Remote.SharedBotsViewModel>();
         services.AddSingleton<BotRightPanelViewModel>();
+        services.AddSingleton<Calendar.BotCalendarViewModel>();
         services.AddSingleton<Groups.BotGroupRoomViewModel>();
         services.AddSingleton<Groups.BotGroupRightPanelViewModel>();
     }

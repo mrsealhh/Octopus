@@ -48,9 +48,9 @@ public partial class AccountLoginTerminalView : UserControl
         Terminal.FontSize = terminalSettings.FontSize;
         Terminal.ScrollbackLines = Math.Max(500, terminalSettings.ScrollbackLines);
         Terminal.ExitedMessageFormat = AppLangResources.Get(AppLangResourceKind.TerminalExited);
-        if (!string.IsNullOrWhiteSpace(terminalSettings.FontFamily))
+        if (TryParseFontFamily(terminalSettings.FontFamily) is { } font)
         {
-            Terminal.FontFamily = new FontFamily(terminalSettings.FontFamily);
+            Terminal.FontFamily = font;
         }
 
         Terminal.LinkActivated += (_, url) => _openUrl(url);
@@ -97,6 +97,23 @@ public partial class AccountLoginTerminalView : UserControl
             httpFallback ??= url;
         }
         return httpFallback;
+    }
+
+    internal static FontFamily? TryParseFontFamily(string? family)
+    {
+        if (string.IsNullOrWhiteSpace(family))
+        {
+            return null;
+        }
+        try
+        {
+            var parsed = new FontFamily(family.Trim());
+            return !string.IsNullOrWhiteSpace(parsed.Name) && parsed.FamilyNames.Count > 0 ? parsed : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or UriFormatException)
+        {
+            return null;
+        }
     }
 
     private static bool IsLoopbackHost(Uri uri) =>

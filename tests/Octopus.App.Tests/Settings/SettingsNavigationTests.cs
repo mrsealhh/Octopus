@@ -31,8 +31,10 @@ public class SettingsNavigationTests
         var (window, _, nav, model) = Open();
 
         Assert.Equal(model.Groups.Count, nav.Sections.Count);
-        Assert.Equal(model.All.Select(s => s.Key), nav.Sections.SelectMany(s => s.Items).Select(i => i.Key));
-        Assert.Equal(model.All.Select(s => s.Title), nav.Sections.SelectMany(s => s.Items).Select(i => i.Label));
+        Assert.Equal(model.Groups.SelectMany(g => g.Sections).Select(s => s.Key), nav.Sections.SelectMany(s => s.Items).Select(i => i.Key));
+        Assert.Equal(model.Groups.SelectMany(g => g.Sections).Select(s => s.Title), nav.Sections.SelectMany(s => s.Items).Select(i => i.Label));
+        // Local plugin management lives in the marketplace workspace, so the plugins page is the one section hidden from the local nav.
+        Assert.Equal(model.All.Where(s => s.Key != "plugins").Select(s => s.Key), nav.Sections.SelectMany(s => s.Items).Select(i => i.Key));
         Assert.All(nav.Sections, s => Assert.False(string.IsNullOrEmpty(s.Header)));
         window.Close();
     }

@@ -20,12 +20,12 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
 
     private const string Instructions =
         "Octopus bot tools. " +
-        "Scheduling: use schedule_create to run a prompt in this bot at a later time or on a recurring cron schedule " +
-        "(reminders, daily reports, periodic checks). Octopus saves schedules with the bot and delivers each run into this chat, " +
-        "so they survive closing the chat and restarting. Prefer these over any built-in, session-only cron tool. " +
-        "Use schedule_list to see schedules and schedule_delete to cancel one. " +
-        "Work items: use work_item_create, work_item_list, work_item_update, work_item_set_status, and work_item_delete " +
-        "to track tasks, progress, and decisions needing the owner on this bot's Home panel. All work item tools are strictly scoped to this bot.";
+        "Scheduling & Calendar: use schedule_create / schedule_update to run a prompt in this bot later or on a recurring cron schedule " +
+        "(reminders, daily reports, periodic checks), optionally bound to a work item (`work_item_id`) with `starts_at`, `ends_at`, `max_runs`, and automatic stop when the work item closes. " +
+        "Octopus saves schedules with the bot and delivers each run into this chat, so they survive closing the chat and restarting. Prefer these over any built-in, session-only cron tool. " +
+        "Use schedule_list to see schedules, schedule_delete to cancel one, and calendar_list to inspect scheduled tasks and upcoming/past checkpoints. " +
+        "Work items: use work_item_create (supports `start_at`, `due_at`, `all_day`, `priority`, `progress`, and inline `follow_up` to create a task + linked schedule atomically), " +
+        "work_item_list, work_item_update, work_item_set_status, and work_item_delete to track tasks, progress, schedules, and decisions needing the owner on this bot's Home panel and Calendar. All tools are strictly scoped to this bot.";
 
     private readonly object _gate = new();
     private Dictionary<string, string> _openChatOwners = new(StringComparer.Ordinal);
@@ -356,8 +356,10 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
             return toolName switch
             {
                 "schedule_create" => Task.FromResult(Create(bot, callerItemId, args)),
+                "schedule_update" => Task.FromResult(UpdateSchedule(bot, args)),
                 "schedule_list" => Task.FromResult(List(bot.Id)),
                 "schedule_delete" => Task.FromResult(Delete(bot.Id, Str(args, "id"))),
+                "calendar_list" => Task.FromResult(ListCalendar(bot, args)),
                 "work_item_create" => Task.FromResult(CreateWorkItem(bot, callerItemId, args)),
                 "work_item_list" => Task.FromResult(ListWorkItems(bot.Id, args)),
                 "work_item_update" => Task.FromResult(UpdateWorkItem(bot.Id, args)),
@@ -416,20 +418,88 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
     {
         var prompt = Str(args, "prompt") ?? "";
         var cron = Str(args, "cron");
-        var runAtText = Str(args, "run_at");
-        DateTimeOffset? runAt = null;
-        if (!string.IsNullOrWhiteSpace(runAtText))
-        {
-            runAt = ParseLocalTime(runAtText)
-                ?? throw new ArgumentException($"run_at '{runAtText}' is not an ISO 8601 date-time such as 2026-11-27T09:00.");
-        }
+        var runAt = ParseOptionalTimeArg(args, "run_at");
+        var startsAt = ParseOptionalTimeArg(args, "starts_at");
+        var endsAt = ParseOptionalTimeArg(args, "ends_at", isEndBoundary: true);
+        var maxRuns = Int(args, "max_runs");
+        var stopWhenClosed = Bool(args, "stop_when_closed", defaultValue: true);
+        var workItemId = ResolveWorkItemRef(bot, Str(args, "work_item_id"));
 
         var deliverTo = Str(args, "deliver_to");
-        var schedule = _scheduler.Create(bot.Id, prompt, cron, runAt, Str(args, "title"), chatId, createdBy: "agent", deliverToChannel: deliverTo);
+        var schedule = _scheduler.Create(
+            bot.Id,
+            prompt,
+            cron,
+            runAt,
+            Str(args, "title"),
+            chatId,
+            createdBy: "agent",
+            deliverToChannel: deliverTo,
+            workItemId: workItemId,
+            startsAt: startsAt,
+            endsAt: endsAt,
+            maxRuns: maxRuns,
+            stopWhenWorkItemClosed: stopWhenClosed);
         var next = schedule.NextRunAt is { } n ? FormatLocal(n) : "unknown";
         var kind = schedule.IsRecurring ? $"recurring ({schedule.Cron})" : "one-shot";
         var deliverNote = string.IsNullOrWhiteSpace(schedule.DeliverToChannel) ? "" : $" Results will also be pushed to channel conversation \"{schedule.DeliverToChannel}\".";
-        return Text($"Scheduled {kind} run {schedule.Id}. Next run: {next} (local time). Octopus will send the prompt into this chat; it is saved with the bot and shown in the bot panel.{deliverNote} Cancel with schedule_delete id={schedule.Id}.");
+        var endNote = schedule.EndsAt is { } end ? $" Ends at {FormatLocal(end)}." : "";
+        var linkNote = !string.IsNullOrWhiteSpace(schedule.WorkItemId)
+            && bot.Items.FirstOrDefault(i => i.Id == schedule.WorkItemId) is { } linked
+            ? $" Linked to work item #{linked.Number} \"{linked.Title}\"."
+            : "";
+        return Text($"Scheduled {kind} run {schedule.Id}. Next run: {next} (local time).{endNote}{linkNote} Octopus will send the prompt into this chat; it is saved with the bot and shown in the bot panel and calendar.{deliverNote} Cancel with schedule_delete id={schedule.Id}.");
+    }
+
+    private JsonObject UpdateSchedule(BotDefinition bot, JsonObject? args)
+    {
+        var id = Str(args, "id")?.Trim();
+        if (string.IsNullOrWhiteSpace(id)) return Error("id is required.");
+
+        var hasTitle = HasArg(args, "title");
+        var hasPrompt = HasArg(args, "prompt");
+        var hasCron = HasArg(args, "cron");
+        var hasRunAt = HasArg(args, "run_at");
+        var hasStartsAt = HasArg(args, "starts_at");
+        var hasEndsAt = HasArg(args, "ends_at");
+        var hasMaxRuns = HasArg(args, "max_runs");
+        var hasEnabled = HasArg(args, "enabled");
+        var hasWorkItem = HasArg(args, "work_item_id");
+        var hasStopWhenClosed = HasArg(args, "stop_when_closed");
+        var hasDeliverTo = HasArg(args, "deliver_to");
+
+        if (!hasTitle && !hasPrompt && !hasCron && !hasRunAt && !hasStartsAt && !hasEndsAt
+            && !hasMaxRuns && !hasEnabled && !hasWorkItem && !hasStopWhenClosed && !hasDeliverTo)
+        {
+            return Error("Provide at least one field to update.");
+        }
+
+        var workItemId = hasWorkItem ? ResolveWorkItemRef(bot, Str(args, "work_item_id"), allowEmpty: true) : null;
+        var updated = _scheduler.Update(
+            bot.Id,
+            id,
+            title: hasTitle ? Str(args, "title") : null,
+            updateTitle: hasTitle,
+            prompt: hasPrompt ? Str(args, "prompt") : null,
+            cron: hasCron ? Str(args, "cron") : null,
+            updateCron: hasCron,
+            runAt: hasRunAt ? ParseOptionalTimeArg(args, "run_at") : null,
+            updateRunAt: hasRunAt,
+            startsAt: hasStartsAt ? ParseOptionalTimeArg(args, "starts_at") : null,
+            updateStartsAt: hasStartsAt,
+            endsAt: hasEndsAt ? ParseOptionalTimeArg(args, "ends_at", isEndBoundary: true) : null,
+            updateEndsAt: hasEndsAt,
+            maxRuns: hasMaxRuns ? Int(args, "max_runs") : null,
+            updateMaxRuns: hasMaxRuns,
+            enabled: hasEnabled ? Bool(args, "enabled", true) : null,
+            workItemId: workItemId,
+            updateWorkItemId: hasWorkItem,
+            stopWhenWorkItemClosed: hasStopWhenClosed ? Bool(args, "stop_when_closed", true) : null,
+            deliverToChannel: hasDeliverTo ? Str(args, "deliver_to") : null,
+            updateDeliverToChannel: hasDeliverTo);
+
+        var nextText = updated.NextRunAt is { } n ? $"next {FormatLocal(n)}" : (updated.IsCompleted ? "completed" : "off");
+        return Text($"Updated schedule {updated.Id} ({nextText}).");
     }
 
     private JsonObject List(string botId)
@@ -438,17 +508,113 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         var schedules = bot?.Schedules ?? [];
         if (schedules.Count == 0) return Text("No schedules.");
 
+        var itemNumbers = bot?.Items.ToDictionary(i => i.Id, i => i.Number, StringComparer.Ordinal)
+            ?? new Dictionary<string, int>(StringComparer.Ordinal);
         var sb = new StringBuilder();
-        foreach (var s in schedules.OrderBy(s => s.IsBuiltIn).ThenBy(s => s.NextRunAt ?? DateTimeOffset.MaxValue))
+        foreach (var s in schedules.OrderBy(s => s.IsCompleted).ThenBy(s => s.IsBuiltIn).ThenBy(s => s.NextRunAt ?? DateTimeOffset.MaxValue))
         {
             sb.Append("- ").Append(s.Id);
             if (s.IsBuiltIn) sb.Append(" [built-in, owner controls it]");
+            if (s.IsCompleted) sb.Append(" [completed]");
             sb.Append(s.IsRecurring ? $" cron \"{s.Cron}\"" : $" once at {(s.RunAt is { } at ? FormatLocal(at) : "?")}");
+            if (s.StartsAt is { } start) sb.Append($", starts {FormatLocal(start)}");
+            if (s.EndsAt is { } end) sb.Append($", ends {FormatLocal(end)}");
+            if (s.MaxRuns is { } max) sb.Append($", runs {s.RunCount}/{max}");
             sb.Append(s.Enabled ? (s.NextRunAt is { } n ? $", next {FormatLocal(n)}" : "") : ", off");
+            if (!string.IsNullOrWhiteSpace(s.WorkItemId) && itemNumbers.TryGetValue(s.WorkItemId, out var num))
+            {
+                sb.Append($", work_item #{num}");
+            }
             if (s.LastRunStatus is { } status) sb.Append($", last run {status}");
             if (!string.IsNullOrWhiteSpace(s.Title)) sb.Append($", title \"{s.Title}\"");
             sb.Append(": ").AppendLine(Shorten(s.Prompt, 160));
         }
+        return Text(sb.ToString().TrimEnd());
+    }
+
+    private JsonObject ListCalendar(BotDefinition bot, JsonObject? args)
+    {
+        var now = _time.GetUtcNow();
+        var tz = _time.LocalTimeZone;
+        var localToday = TimeZoneInfo.ConvertTime(now, tz).Date;
+        var defaultStart = new DateTimeOffset(localToday, tz.GetUtcOffset(localToday));
+        var from = ParseOptionalTimeArg(args, "from") ?? defaultStart;
+        var to = ParseOptionalTimeArg(args, "to", isEndBoundary: true) ?? from.AddDays(14).AddMinutes(-1);
+        if (to < from) return Error("to must be on or after from.");
+
+        var includeCompleted = Bool(args, "include_completed", defaultValue: false);
+        var includeBuiltIn = Bool(args, "include_built_in", defaultValue: false);
+        var snapshot = BotCalendarProjector.Project(
+            [bot],
+            new BotCalendarQuery(from, to, tz, bot.Id, includeCompleted, includeBuiltIn),
+            now);
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"Calendar for {bot.Name} ({FormatLocal(from)} to {FormatLocal(to)}):");
+
+        if (snapshot.ScheduledTasks.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("[Scheduled Tasks]");
+            foreach (var bar in snapshot.ScheduledTasks)
+            {
+                sb.Append("- #").Append(bar.Item.Number)
+                    .Append(" [").Append(FormatWorkItemStatus(bar.Item.Status)).Append("] ")
+                    .Append(bar.Item.Title)
+                    .Append(" | ").Append(FormatLocal(bar.EffectiveStart))
+                    .Append(" -> ").Append(FormatLocal(bar.EffectiveEnd));
+                if (bar.IsOverdue) sb.Append(" [OVERDUE]");
+                if (bar.Item.Progress is { } p) sb.Append($" | progress {p}%");
+                sb.AppendLine();
+
+                foreach (var sch in bar.LinkedSchedules)
+                {
+                    if (!includeBuiltIn && sch.IsBuiltIn) continue;
+                    var timing = sch.IsRecurring ? $"cron \"{sch.Cron}\"" : $"once {(sch.RunAt is { } r ? FormatLocal(r) : "?")}";
+                    var state = sch.IsCompleted ? "completed" : (sch.Enabled ? (sch.NextRunAt is { } n ? $"next {FormatLocal(n)}" : "on") : "paused");
+                    sb.Append("  - schedule ").Append(sch.Id).Append(": ").Append(timing).Append(" (").Append(state).Append(')');
+                    if (sch.EndsAt is { } end) sb.Append($" until {FormatLocal(end)}");
+                    sb.AppendLine();
+                }
+            }
+        }
+
+        if (snapshot.StandaloneCheckpoints.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("[Standalone Scheduled Runs]");
+            foreach (var cp in snapshot.StandaloneCheckpoints.Take(40))
+            {
+                var tag = cp.IsPast ? $"past:{cp.RunStatus ?? "sent"}" : "upcoming";
+                sb.Append("- ").Append(FormatLocal(cp.At))
+                    .Append(" [").Append(tag).Append("] ")
+                    .Append(cp.Title)
+                    .Append(" (schedule=").Append(cp.ScheduleId).Append(')');
+                if (!string.IsNullOrWhiteSpace(cp.Summary))
+                {
+                    sb.Append(" | ").Append(Shorten(cp.Summary, 100));
+                }
+                sb.AppendLine();
+            }
+        }
+
+        if (snapshot.UnscheduledTasks.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("[Unscheduled Tasks]");
+            foreach (var u in snapshot.UnscheduledTasks)
+            {
+                sb.Append("- #").Append(u.Item.Number)
+                    .Append(" [").Append(FormatWorkItemStatus(u.Item.Status)).Append("] ")
+                    .AppendLine(u.Item.Title);
+            }
+        }
+
+        if (snapshot.ScheduledTasks.Count == 0 && snapshot.StandaloneCheckpoints.Count == 0 && snapshot.UnscheduledTasks.Count == 0)
+        {
+            sb.AppendLine("No scheduled tasks or runs in this window.");
+        }
+
         return Text(sb.ToString().TrimEnd());
     }
 
@@ -474,11 +640,86 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         var question = Str(args, "question");
         var options = ParseStringArray(args, "options");
         var meta = Str(args, "meta");
+        var startAt = ParseOptionalTimeArg(args, "start_at");
+        var dueAt = ParseOptionalTimeArg(args, "due_at", isEndBoundary: true);
+        var isAllDay = Bool(args, "all_day", defaultValue: false);
+        var priorityText = Str(args, "priority");
+        var priority = string.IsNullOrWhiteSpace(priorityText)
+            ? BotWorkItemPriority.Normal
+            : ParseWorkItemPriority(priorityText);
+        var progress = Int(args, "progress");
+        if (progress is < 0 or > 100)
+        {
+            throw new ArgumentException("progress must be an integer between 0 and 100.");
+        }
 
-        var item = _bots.AddWorkItem(bot.Id, title, status, question, options, chatId, meta);
+        JsonObject? followUpObj = null;
+        if (args?["follow_up"] is JsonNode followNode)
+        {
+            followUpObj = followNode as JsonObject
+                ?? throw new ArgumentException("follow_up must be an object with prompt and cron or run_at.");
+        }
+
+        var item = _bots.AddWorkItem(
+            bot.Id,
+            title,
+            status,
+            question,
+            options,
+            chatId,
+            meta,
+            startAt: startAt,
+            dueAt: dueAt,
+            isAllDay: isAllDay,
+            priority: priority,
+            progress: progress);
         if (item is null) return Error("Could not create work item.");
 
-        return Text($"Created work item #{item.Number} (id={item.Id}, status={FormatWorkItemStatus(item.Status)}): {item.Title}");
+        string? followNote = null;
+        if (followUpObj is not null)
+        {
+            try
+            {
+                var fuPrompt = Str(followUpObj, "prompt");
+                if (string.IsNullOrWhiteSpace(fuPrompt))
+                {
+                    fuPrompt = $"Follow up on work item #{item.Number} \"{item.Title}\": check latest progress, update status/progress, and report blockers.";
+                }
+                var fuCron = Str(followUpObj, "cron");
+                var fuRunAt = ParseOptionalTimeArg(followUpObj, "run_at");
+                var fuStartsAt = ParseOptionalTimeArg(followUpObj, "starts_at") ?? startAt;
+                var fuEndsAt = ParseOptionalTimeArg(followUpObj, "ends_at", isEndBoundary: true) ?? (dueAt is { } d && d > _time.GetUtcNow() ? d : null);
+                var fuMaxRuns = Int(followUpObj, "max_runs");
+                var fuStopWhenClosed = Bool(followUpObj, "stop_when_closed", defaultValue: true);
+                var fuTitle = Str(followUpObj, "title") ?? $"Follow up: {item.Title}";
+                var fuDeliverTo = Str(followUpObj, "deliver_to");
+
+                var sch = _scheduler.Create(
+                    bot.Id,
+                    fuPrompt,
+                    fuCron,
+                    fuRunAt,
+                    fuTitle,
+                    chatId,
+                    createdBy: "agent",
+                    deliverToChannel: fuDeliverTo,
+                    workItemId: item.Id,
+                    startsAt: fuStartsAt,
+                    endsAt: fuEndsAt,
+                    maxRuns: fuMaxRuns,
+                    stopWhenWorkItemClosed: fuStopWhenClosed);
+                var nextStr = sch.NextRunAt is { } n ? FormatLocal(n) : "unknown";
+                followNote = $" Linked follow-up schedule {sch.Id} (next: {nextStr}).";
+            }
+            catch (ArgumentException)
+            {
+                _bots.DeleteWorkItem(bot.Id, item.Id);
+                throw;
+            }
+        }
+
+        var rangeNote = FormatWorkItemRange(item);
+        return Text($"Created work item #{item.Number} (id={item.Id}, status={FormatWorkItemStatus(item.Status)}{rangeNote}): {item.Title}.{followNote}");
     }
 
     private JsonObject ListWorkItems(string botId, JsonObject? args)
@@ -507,6 +748,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         var list = filtered.ToList();
         if (list.Count == 0) return Text("No work items.");
 
+        var now = _time.GetUtcNow();
         var sb = new StringBuilder();
         foreach (var item in list)
         {
@@ -514,6 +756,26 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                 .Append(" [").Append(FormatWorkItemStatus(item.Status)).Append("] ")
                 .Append(item.Title)
                 .Append(" (id=").Append(item.Id).Append(')');
+            if (item.StartAt is not null || item.DueAt is not null)
+            {
+                sb.Append(" | schedule: ");
+                sb.Append(item.StartAt is { } s ? FormatLocal(s) : "?");
+                sb.Append(" -> ");
+                sb.Append(item.DueAt is { } d ? FormatLocal(d) : "?");
+                if (BotCalendarProjector.IsOverdue(item, now)) sb.Append(" [OVERDUE]");
+            }
+            if (item.Progress is { } prog)
+            {
+                sb.Append($" | progress: {prog}%");
+            }
+            var linkedIds = bot?.Schedules
+                .Where(s => !s.IsBuiltIn && string.Equals(s.WorkItemId, item.Id, StringComparison.Ordinal))
+                .Select(s => s.Id)
+                .ToList();
+            if (linkedIds is { Count: > 0 })
+            {
+                sb.Append(" | schedules: [").Append(string.Join(", ", linkedIds)).Append(']');
+            }
             if (!string.IsNullOrWhiteSpace(item.Question))
             {
                 sb.Append(" | details: ").Append(Shorten(item.Question, 200));
@@ -541,9 +803,15 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         var hasQuestion = HasArg(args, "question");
         var hasOptions = HasArg(args, "options");
         var hasMeta = HasArg(args, "meta");
-        if (!hasTitle && !hasStatus && !hasQuestion && !hasOptions && !hasMeta)
+        var hasStartAt = HasArg(args, "start_at");
+        var hasDueAt = HasArg(args, "due_at");
+        var hasAllDay = HasArg(args, "all_day");
+        var hasPriority = HasArg(args, "priority");
+        var hasProgress = HasArg(args, "progress");
+        if (!hasTitle && !hasStatus && !hasQuestion && !hasOptions && !hasMeta
+            && !hasStartAt && !hasDueAt && !hasAllDay && !hasPriority && !hasProgress)
         {
-            return Error("Provide at least one field to update: title, status, question, options, or meta.");
+            return Error("Provide at least one field to update: title, status, question, options, meta, start_at, due_at, all_day, priority, or progress.");
         }
 
         string? title = null;
@@ -561,9 +829,30 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
             status = ParseWorkItemStatus(statusText);
         }
 
+        BotWorkItemPriority? priority = null;
+        if (hasPriority)
+        {
+            var priorityText = Str(args, "priority");
+            if (string.IsNullOrWhiteSpace(priorityText)) return Error("priority cannot be empty.");
+            priority = ParseWorkItemPriority(priorityText);
+        }
+
+        int? progress = null;
+        if (hasProgress)
+        {
+            progress = Int(args, "progress");
+            if (progress is < 0 or > 100)
+            {
+                return Error("progress must be between 0 and 100.");
+            }
+        }
+
         var question = hasQuestion ? Str(args, "question") : null;
         var options = hasOptions ? ParseStringArray(args, "options") : null;
         var meta = hasMeta ? Str(args, "meta") : null;
+        var startAt = hasStartAt ? ParseOptionalTimeArg(args, "start_at") : null;
+        var dueAt = hasDueAt ? ParseOptionalTimeArg(args, "due_at", isEndBoundary: true) : null;
+        bool? allDay = hasAllDay ? Bool(args, "all_day", defaultValue: false) : null;
 
         var updated = _bots.UpdateWorkItem(
             botId,
@@ -575,10 +864,19 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
             options: options,
             updateOptions: hasOptions,
             meta: meta,
-            updateMeta: hasMeta);
+            updateMeta: hasMeta,
+            startAt: startAt,
+            updateStartAt: hasStartAt,
+            dueAt: dueAt,
+            updateDueAt: hasDueAt,
+            isAllDay: allDay,
+            priority: priority,
+            progress: progress,
+            updateProgress: hasProgress);
         if (updated is null) return Error($"Could not update work item {existing.Id}.");
 
-        return Text($"Updated work item #{updated.Number} (id={updated.Id}, status={FormatWorkItemStatus(updated.Status)}): {updated.Title}");
+        var rangeNote = FormatWorkItemRange(updated);
+        return Text($"Updated work item #{updated.Number} (id={updated.Id}, status={FormatWorkItemStatus(updated.Status)}{rangeNote}): {updated.Title}");
     }
 
     private JsonObject SetWorkItemStatus(string botId, JsonObject? args)
@@ -650,6 +948,51 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
             }
         }
         return match;
+    }
+
+    private static BotWorkItemPriority ParseWorkItemPriority(string value) => value.Trim().ToLowerInvariant() switch
+    {
+        "low" => BotWorkItemPriority.Low,
+        "normal" or "medium" => BotWorkItemPriority.Normal,
+        "high" or "urgent" => BotWorkItemPriority.High,
+        _ => throw new ArgumentException($"Unknown priority '{value}'. Valid values: low, normal, high."),
+    };
+
+    private string? ResolveWorkItemRef(BotDefinition bot, string? rawRef, bool allowEmpty = false)
+    {
+        if (string.IsNullOrWhiteSpace(rawRef)) return allowEmpty ? null : null;
+        var trimmed = rawRef.Trim();
+        var byId = bot.Items.FirstOrDefault(i => string.Equals(i.Id, trimmed, StringComparison.Ordinal));
+        if (byId is not null) return byId.Id;
+        if (int.TryParse(trimmed.TrimStart('#'), NumberStyles.Integer, CultureInfo.InvariantCulture, out var num))
+        {
+            var byNum = bot.Items.FirstOrDefault(i => i.Number == num);
+            if (byNum is not null) return byNum.Id;
+        }
+        throw new ArgumentException($"No work item matching '{rawRef}' in this bot.");
+    }
+
+    private DateTimeOffset? ParseOptionalTimeArg(JsonObject? args, string name, bool isEndBoundary = false)
+    {
+        var text = Str(args, name);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var trimmed = text.Trim();
+        if (isEndBoundary && DateOnly.TryParseExact(trimmed, ["yyyy-MM-dd", "yyyy/MM/dd"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var dateOnly))
+        {
+            var endOfDay = dateOnly.ToDateTime(new TimeOnly(23, 59, 59));
+            var unspecified = DateTime.SpecifyKind(endOfDay, DateTimeKind.Unspecified);
+            return new DateTimeOffset(unspecified, _time.LocalTimeZone.GetUtcOffset(unspecified));
+        }
+        return ParseLocalTime(trimmed)
+            ?? throw new ArgumentException($"{name} '{text}' is not an ISO 8601 date-time such as 2026-12-10T09:00 or 2026-12-10.");
+    }
+
+    private string FormatWorkItemRange(BotWorkItem item)
+    {
+        if (!item.StartAt.HasValue && !item.DueAt.HasValue) return "";
+        var s = item.StartAt is { } start ? FormatLocal(start) : "?";
+        var d = item.DueAt is { } due ? FormatLocal(due) : "?";
+        return $", schedule={s} -> {d}";
     }
 
     private static BotWorkItemStatus ParseWorkItemStatus(string value) => value.Trim().ToLowerInvariant() switch
@@ -762,7 +1105,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
     public static JsonArray BuildToolSchemas() => new(
         Tool(
             "schedule_create",
-            "Schedule a prompt to run in this bot later. Give `cron` for a recurring run (standard 5-field cron in the owner's local time, e.g. \"3 9 * * *\" every day at 09:03, \"0 9 * * 1-5\" weekdays at 09:00) or `run_at` for a single run (ISO 8601 local date-time, e.g. \"2026-11-27T15:30\"). At each run Octopus sends the prompt into this chat as a new message, so write it as an instruction to yourself (e.g. \"Remind the owner to tidy up their documents.\"). Saved with the bot; runs while Octopus is open.",
+            "Schedule a prompt to run in this bot later. Give `cron` for a recurring run (standard 5-field cron in the owner's local time, e.g. \"3 9 * * *\" every day at 09:03, \"0 9 * * 1-5\" weekdays at 09:00) or `run_at` for a single run (ISO 8601 local date-time, e.g. \"2026-12-10T15:30\"). Optionally bind to a work item (`work_item_id`) and set `starts_at`, `ends_at`, `max_runs`, and `stop_when_closed` (default true) so follow-ups appear on the Bot calendar and stop automatically when done.",
             new JsonObject
             {
                 ["type"] = "object",
@@ -771,14 +1114,42 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                     ["prompt"] = new JsonObject { ["type"] = "string", ["description"] = "What to do at each run." },
                     ["cron"] = new JsonObject { ["type"] = "string", ["description"] = "Recurring: 5-field cron in local time." },
                     ["run_at"] = new JsonObject { ["type"] = "string", ["description"] = "One-shot: ISO 8601 local date-time." },
-                    ["title"] = new JsonObject { ["type"] = "string", ["description"] = "Short label for the owner's panel (optional)." },
+                    ["title"] = new JsonObject { ["type"] = "string", ["description"] = "Short label for the owner's panel and calendar (optional)." },
+                    ["work_item_id"] = new JsonObject { ["type"] = "string", ["description"] = "Optional work item id or #number to bind this follow-up schedule to." },
+                    ["starts_at"] = new JsonObject { ["type"] = "string", ["description"] = "Optional recurring start boundary (ISO 8601 local date or date-time)." },
+                    ["ends_at"] = new JsonObject { ["type"] = "string", ["description"] = "Optional recurring end boundary (ISO 8601 local date or date-time). Schedule completes automatically afterwards." },
+                    ["max_runs"] = new JsonObject { ["type"] = "integer", ["description"] = "Optional maximum number of runs before automatically completing." },
+                    ["stop_when_closed"] = new JsonObject { ["type"] = "boolean", ["description"] = "Auto-stop when linked work item becomes done or canceled (default: true)." },
                     ["deliver_to"] = new JsonObject { ["type"] = "string", ["description"] = "Optional channel conversation key or title (from channel_list_conversations) to push each run's final reply to." },
                 },
                 ["required"] = new JsonArray("prompt"),
             }),
         Tool(
+            "schedule_update",
+            "Update an existing custom schedule in place (reschedule, extend ends_at, pause/resume, or rebind work_item_id) without losing its execution history.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["id"] = new JsonObject { ["type"] = "string", ["description"] = "Schedule id from schedule_create or schedule_list." },
+                    ["title"] = new JsonObject { ["type"] = "string", ["description"] = "New short label (pass empty string to clear)." },
+                    ["prompt"] = new JsonObject { ["type"] = "string", ["description"] = "New prompt text." },
+                    ["cron"] = new JsonObject { ["type"] = "string", ["description"] = "New 5-field cron expression." },
+                    ["run_at"] = new JsonObject { ["type"] = "string", ["description"] = "New one-shot ISO 8601 local date-time." },
+                    ["starts_at"] = new JsonObject { ["type"] = "string", ["description"] = "New start boundary (pass empty string to clear)." },
+                    ["ends_at"] = new JsonObject { ["type"] = "string", ["description"] = "New end boundary (pass empty string to clear)." },
+                    ["max_runs"] = new JsonObject { ["type"] = "integer", ["description"] = "New max runs limit." },
+                    ["enabled"] = new JsonObject { ["type"] = "boolean", ["description"] = "Enable or pause the schedule." },
+                    ["work_item_id"] = new JsonObject { ["type"] = "string", ["description"] = "Bind to work item id or #number (pass empty string to unlink)." },
+                    ["stop_when_closed"] = new JsonObject { ["type"] = "boolean", ["description"] = "Auto-stop when linked work item closes." },
+                    ["deliver_to"] = new JsonObject { ["type"] = "string", ["description"] = "Channel conversation target (pass empty string to clear)." },
+                },
+                ["required"] = new JsonArray("id"),
+            }),
+        Tool(
             "schedule_list",
-            "List this bot's schedules with their ids, timing, next run and last result.",
+            "List this bot's schedules with their ids, timing, boundaries, linked work items, next run and last result.",
             new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }),
         Tool(
             "schedule_delete",
@@ -793,8 +1164,22 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                 ["required"] = new JsonArray("id"),
             }),
         Tool(
+            "calendar_list",
+            "Inspect this bot's calendar: scheduled work items (with start/due dates, overdue status, and linked follow-ups), standalone scheduled runs, and unscheduled active tasks within a date range.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["from"] = new JsonObject { ["type"] = "string", ["description"] = "Range start (ISO 8601 local date or date-time; defaults to start of today)." },
+                    ["to"] = new JsonObject { ["type"] = "string", ["description"] = "Range end (ISO 8601 local date or date-time; defaults to 14 days after from)." },
+                    ["include_completed"] = new JsonObject { ["type"] = "boolean", ["description"] = "Include completed work items and finished runs (default: false)." },
+                    ["include_built_in"] = new JsonObject { ["type"] = "boolean", ["description"] = "Include built-in look-around and memory maintenance schedules (default: false)." },
+                },
+            }),
+        Tool(
             "work_item_create",
-            "Create a work item (to-do, active task, or decision request) on this bot's Home panel. Saved with the bot and shown immediately in the right panel.",
+            "Create a work item (to-do, active tracked task, or decision request) on this bot's Home panel and Calendar. Pass `start_at`/`due_at` to schedule it on the calendar, and optionally `follow_up` to atomically attach a linked recurring/one-shot follow-up schedule.",
             new JsonObject
             {
                 ["type"] = "object",
@@ -815,12 +1200,34 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                         ["description"] = "Optional quick-action choice buttons shown when status is needsYou (e.g. [\"Merge\", \"Hold\"]).",
                     },
                     ["meta"] = new JsonObject { ["type"] = "string", ["description"] = "Optional short note or resolution metadata." },
+                    ["start_at"] = new JsonObject { ["type"] = "string", ["description"] = "Optional start date/time (ISO 8601 local, e.g. \"2026-12-10\" or \"2026-12-10T09:00\")." },
+                    ["due_at"] = new JsonObject { ["type"] = "string", ["description"] = "Optional end/due date/time (ISO 8601 local, e.g. \"2026-12-15T18:00\")." },
+                    ["all_day"] = new JsonObject { ["type"] = "boolean", ["description"] = "True when start_at/due_at are whole calendar days (default: false)." },
+                    ["priority"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("low", "normal", "high"), ["description"] = "Task priority (default: normal)." },
+                    ["progress"] = new JsonObject { ["type"] = "integer", ["description"] = "Optional progress percentage 0..100." },
+                    ["follow_up"] = new JsonObject
+                    {
+                        ["type"] = "object",
+                        ["description"] = "Optional linked follow-up schedule created atomically with this work item (defaults starts_at=start_at, ends_at=due_at, stop_when_closed=true).",
+                        ["properties"] = new JsonObject
+                        {
+                            ["prompt"] = new JsonObject { ["type"] = "string", ["description"] = "Prompt executed at each follow-up (defaults to checking this work item)." },
+                            ["cron"] = new JsonObject { ["type"] = "string", ["description"] = "Recurring 5-field cron in local time." },
+                            ["run_at"] = new JsonObject { ["type"] = "string", ["description"] = "One-shot ISO 8601 local date-time." },
+                            ["title"] = new JsonObject { ["type"] = "string", ["description"] = "Short label for the follow-up." },
+                            ["starts_at"] = new JsonObject { ["type"] = "string", ["description"] = "Override follow-up start boundary." },
+                            ["ends_at"] = new JsonObject { ["type"] = "string", ["description"] = "Override follow-up end boundary." },
+                            ["max_runs"] = new JsonObject { ["type"] = "integer", ["description"] = "Optional max follow-up runs." },
+                            ["stop_when_closed"] = new JsonObject { ["type"] = "boolean", ["description"] = "Auto-stop when work item closes (default: true)." },
+                            ["deliver_to"] = new JsonObject { ["type"] = "string", ["description"] = "Optional channel target for results." },
+                        },
+                    },
                 },
                 ["required"] = new JsonArray("title"),
             }),
         Tool(
             "work_item_list",
-            "List this bot's work items with their ids, numbers, statuses, titles, details, and options.",
+            "List this bot's work items with their ids, numbers, statuses, schedules, progress, linked schedules, details, and options.",
             new JsonObject
             {
                 ["type"] = "object",
@@ -841,7 +1248,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
             }),
         Tool(
             "work_item_update",
-            "Update an existing work item of this bot (title, status, details/question, options, or note/meta). Identify the item by id or number.",
+            "Update an existing work item of this bot (title, status, details/question, options, note/meta, start_at, due_at, all_day, priority, or progress). Identify the item by id or number.",
             new JsonObject
             {
                 ["type"] = "object",
@@ -864,6 +1271,11 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                         ["description"] = "Replace quick-action choice buttons (pass [] to clear).",
                     },
                     ["meta"] = new JsonObject { ["type"] = "string", ["description"] = "New note or resolution metadata (pass empty string to clear)." },
+                    ["start_at"] = new JsonObject { ["type"] = "string", ["description"] = "New start date/time (pass empty string to clear)." },
+                    ["due_at"] = new JsonObject { ["type"] = "string", ["description"] = "New due/end date/time (pass empty string to clear)." },
+                    ["all_day"] = new JsonObject { ["type"] = "boolean", ["description"] = "Toggle all-day mode." },
+                    ["priority"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("low", "normal", "high"), ["description"] = "New priority." },
+                    ["progress"] = new JsonObject { ["type"] = "integer", ["description"] = "New progress 0..100." },
                 },
             }),
         Tool(

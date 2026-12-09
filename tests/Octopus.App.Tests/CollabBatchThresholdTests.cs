@@ -575,7 +575,10 @@ public sealed class CollabBatchThresholdTests
                 Assert.NotEqual(peer.Id, durable.OwnerItemId);
                 Assert.Contains(check.ReadEventsAfter(f.Parent.Id, 0, 20), e => e.EventId == eventId);
                 Assert.DoesNotContain(check.ReadEventsAfter(peer.Id, 0, 20), e => e.EventId == eventId);
-                Assert.Empty(check.ReadEventsAfter(f.Parent.Id, seq, 20));
+                var afterReportCursor = check.ReadEventsAfter(f.Parent.Id, seq, 20);
+                Assert.DoesNotContain(afterReportCursor, e => e.EventId == eventId);
+                var interrupted = Assert.Single(afterReportCursor);
+                Assert.Equal("task_interrupted", interrupted.Kind);
             }
         }
 
@@ -620,7 +623,10 @@ public sealed class CollabBatchThresholdTests
             lock (restored.Gate)
             {
                 Assert.Contains(restored.ReadEventsAfter(f.Parent.Id, 0, 20), e => e.EventId == eventId);
-                Assert.Empty(restored.ReadEventsAfter(f.Parent.Id, seq, 20));
+                var afterReportCursor = restored.ReadEventsAfter(f.Parent.Id, seq, 20);
+                Assert.DoesNotContain(afterReportCursor, e => e.EventId == eventId);
+                var interrupted = Assert.Single(afterReportCursor);
+                Assert.Equal("task_interrupted", interrupted.Kind);
                 Assert.DoesNotContain(restored.ReadEventsAfter(peer.Id, 0, 20), e => e.EventId == eventId);
             }
         }

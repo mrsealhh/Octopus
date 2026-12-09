@@ -1,0 +1,311 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:dbg="using:Octopus.App.Debug"
+             x:Class="Octopus.App.Debug.DebugPanelView"
+             x:DataType="dbg:DebugPanelViewModel"
+             Focusable="True">
+    <UserControl.Styles>
+        <Style Selector="Button.dbg-section-header">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+        </Style>
+        <Style Selector="Button.dbg-section-header:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+        </Style>
+
+        <Style Selector="Button.dbg-row">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="6,3" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+        </Style>
+        <Style Selector="Button.dbg-row:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+        </Style>
+        <Style Selector="Button.dbg-row.selected /template/ ContentPresenter">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        </Style>
+
+        <Style Selector="TextBlock.dbg-console-line">
+            <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.dbg-console-line.error">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
+        </Style>
+        <Style Selector="TextBlock.dbg-console-line.input">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,Auto,*">
+        <!-- Header & status pill -->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" Margin="{DynamicResource OctopusExplorerHeaderMargin}" Height="{DynamicResource OctopusExplorerHeaderHeight}">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <TextBlock Classes="ex-caption" Text="{l:AppLangResource ExplorerTabDebug}" VerticalAlignment="Center" />
+                <arc:Badge Size="Small" Tone="Neutral" Content="{Binding StatusText}" IsVisible="{Binding !IsActive}" />
+                <arc:Badge Size="Small" Tone="Success" Content="{Binding StatusText}" IsVisible="{Binding IsRunning}" />
+                <arc:Badge Size="Small" Tone="Warning" Content="{Binding StatusText}" IsVisible="{Binding IsPaused}" />
+                <arc:Badge Size="Small" Tone="Info" Content="{Binding StatusText}" IsVisible="{Binding IsStarting}" />
+            </StackPanel>
+            <arc:Button Grid.Column="1" Classes="ex-icon" Variant="Ghost"
+                        Command="{Binding RefreshAdapterStatusCommand}"
+                        IsEnabled="{Binding !IsScanningAdapter}"
+                        AutomationProperties.Name="{l:AppLangResource DebugRescanAdapter}"
+                        arc:Tooltip.Tip="{l:AppLangResource DebugRescanAdapter}">
+                <lucide:LucideIcon Kind="RefreshCw" Size="13" />
+            </arc:Button>
+        </Grid>
+
+        <!-- Launch bar + stepping toolbar -->
+        <StackPanel Grid.Row="1" Margin="8,2,8,6" Spacing="6">
+            <!-- Adapter missing hint -->
+            <arc:Alert Tone="Warning"
+                       Title="{l:AppLangResource DebugAdapterMissingTitle}"
+                       Content="{Binding AdapterMissingMessage}"
+                       IsVisible="{Binding IsAdapterMissing}" />
+
+            <!-- Session error banner -->
+            <arc:Alert Tone="Danger"
+                       Content="{Binding ErrorMessage}"
+                       IsVisible="{Binding HasError}" />
+
+            <!-- Optional Run Configuration selector -->
+            <ComboBox IsVisible="{Binding HasRunConfigurations}"
+                      ItemsSource="{Binding RunConfigurations}"
+                      SelectedItem="{Binding SelectedRunConfig, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch"
+                      AutomationProperties.Name="{l:AppLangResource DebugRunConfigPicker}">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="dbg:DebugRunConfigChoice">
+                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+
+            <!-- Target program/dll, args, cwd -->
+            <arc:Input Size="Small"
+                       Label="{l:AppLangResource DebugLaunchTargetLabel}"
+                       Placeholder="{l:AppLangResource DebugLaunchTargetPlaceholder}"
+                       Text="{Binding ProgramPath, Mode=TwoWay}" />
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                <arc:Input Grid.Column="0" Size="Small"
+                           Label="{l:AppLangResource DebugLaunchArgsLabel}"
+                           Placeholder="{l:AppLangResource DebugLaunchArgsPlaceholder}"
+                           Text="{Binding ArgumentsText, Mode=TwoWay}" />
+                <arc:Input Grid.Column="1" Size="Small"
+                           Label="{l:AppLangResource DebugLaunchCwdLabel}"
+                           Placeholder="{l:AppLangResource DebugLaunchCwdPlaceholder}"
+                           Text="{Binding WorkingDirectory, Mode=TwoWay}" />
+            </Grid>
+
+            <CheckBox IsChecked="{Binding BuildBeforeLaunch, Mode=TwoWay}"
+                      Content="{l:AppLangResource DebugBuildBeforeLaunch}"
+                      FontSize="{arc:ArcDesignTokenResource TypeXS}" />
+
+            <!-- Stepping & lifecycle toolbar -->
+            <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Padding="4,3">
+                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <arc:Button x:Name="StartButton" Classes="ex-icon" Variant="Primary"
+                                Command="{Binding StartCommand}"
+                                IsVisible="{Binding !IsActive}"
+                                AutomationProperties.Name="{l:AppLangResource DebugStart}"
+                                arc:Tooltip.Tip="{l:AppLangResource DebugStart}">
+                        <lucide:LucideIcon Kind="Play" Size="13" />
+                    </arc:Button>
+                    <arc:Button x:Name="ContinueButton" Classes="ex-icon" Variant="Primary"
+                                Command="{Binding ContinueCommand}"
+                                IsVisible="{Binding IsActive}"
+                                AutomationProperties.Name="{l:AppLangResource DebugContinue}"
+                                arc:Tooltip.Tip="{l:AppLangResource DebugContinue}">
+                        <lucide:LucideIcon Kind="Play" Size="13" />
+                    </arc:Button>
+                    <arc:Button x:Name="PauseButton" Classes="ex-icon" Variant="Ghost"
+                                Command="{Binding PauseCommand}"
+                                AutomationProperties.Name="{l:AppLangResource DebugPause}"
+                                arc:Tooltip.Tip="{l:AppLangResource DebugPause}">
+                        <lucide:LucideIcon Kind="Pause" Size="13" />
+                    </arc:Button>
+                    <arc:Button x:Name="StepOverButton" Classes="ex-icon" Variant="Ghost"
+                                Command="{Binding StepOverCommand}"
+                                AutomationProperties.Name="{l:AppLangResource DebugStepOver}"
+                                arc:Tooltip.Tip="{l:AppLangResource DebugStepOver}">
+                        <lucide:LucideIcon Kind="ArrowRight" Size="13" />
+                    </arc:Button>
+                    <arc:Button x:Name="StepInButton" Classes="ex-icon" Variant="Ghost"
+                                Command="{Binding StepInCommand}"
+                                AutomationProperties.Name="{l:AppLangResource DebugStepIn}"
+                                arc:Tooltip.Tip="{l:AppLangResource DebugStepIn}">
+                        <lucide:LucideIcon Kind="ArrowDownToLine" Size="13" />
+                    </arc:Button>
+                    <arc:Button x:Name="StepOutButton" Classes="ex-icon" Variant="Ghost"
+                                Command="{Binding StepOutCommand}"
+                                AutomationProperties.Name="{l:AppLangResource DebugStepOut}"
+                                arc:Tooltip.Tip="{l:AppLangResource DebugStepOut}">
+                        <lucide:LucideIcon Kind="ArrowUpToLine" Size="13" />
+                    </arc:Button>
+                    <arc:Button x:Name="StopButton" Classes="ex-icon" Variant="Ghost"
+                                Command="{Binding StopCommand}"
+                                AutomationProperties.Name="{l:AppLangResource DebugStop}"
+                                arc:Tooltip.Tip="{l:AppLangResource DebugStop}">
+                        <lucide:LucideIcon Kind="Square" Size="12" Foreground="{arc:ArcDesignTokenResource Danger}" />
+                    </arc:Button>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- 3 compact collapsible sections: Call Stack, Variables, Debug Console -->
+        <arc:ScrollArea Grid.Row="2" FadeLength="0" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="6,0,6,10" Spacing="6">
+                <!-- Section 1: Call Stack -->
+                <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,4,0,0">
+                    <StackPanel Spacing="2">
+                        <Button Classes="dbg-section-header" Command="{Binding ToggleCallStackSectionCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <lucide:LucideIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsCallStackExpanded}" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                <lucide:LucideIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsCallStackExpanded}" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                <TextBlock Classes="ex-caption" Text="{l:AppLangResource DebugSectionCallStack}" />
+                            </StackPanel>
+                        </Button>
+                        <StackPanel IsVisible="{Binding IsCallStackExpanded}" Margin="4,0,4,2" Spacing="1">
+                            <TextBlock Classes="ex-hint" Margin="6,2" IsVisible="{Binding !HasCallStack}" Text="{l:AppLangResource DebugCallStackEmpty}" />
+                            <ItemsControl ItemsSource="{Binding CallStack}" IsVisible="{Binding HasCallStack}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="dbg:DebugFrameItemViewModel">
+                                        <Button Classes="dbg-row" Classes.selected="{Binding IsSelected}"
+                                                Command="{Binding $parent[dbg:DebugPanelView].((dbg:DebugPanelViewModel)DataContext).SelectFrameCommand}"
+                                                CommandParameter="{Binding}">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                <TextBlock Classes="ex-body" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Column="1" Classes="ex-hint" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Text="{Binding Location}" />
+                                            </Grid>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Section 2: Variables / Locals -->
+                <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,4,0,0">
+                    <StackPanel Spacing="2">
+                        <Button Classes="dbg-section-header" Command="{Binding ToggleVariablesSectionCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <lucide:LucideIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsVariablesExpanded}" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                <lucide:LucideIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsVariablesExpanded}" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                <TextBlock Classes="ex-caption" Text="{l:AppLangResource DebugSectionVariables}" />
+                            </StackPanel>
+                        </Button>
+                        <StackPanel IsVisible="{Binding IsVariablesExpanded}" Margin="4,0,4,2" Spacing="1">
+                            <TextBlock Classes="ex-hint" Margin="6,2" IsVisible="{Binding !HasVariables}" Text="{l:AppLangResource DebugVariablesEmpty}" />
+                            <ItemsControl ItemsSource="{Binding Variables}" IsVisible="{Binding HasVariables}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="dbg:DebugVariableItemViewModel">
+                                        <Button Classes="dbg-row"
+                                                Command="{Binding $parent[dbg:DebugPanelView].((dbg:DebugPanelViewModel)DataContext).ToggleVariableExpandCommand}"
+                                                CommandParameter="{Binding}">
+                                            <Grid Margin="{Binding IndentMargin}" ColumnDefinitions="14,Auto,*" ColumnSpacing="4">
+                                                <Panel Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center" IsVisible="{Binding CanExpand}">
+                                                    <lucide:LucideIcon Kind="ChevronDown" Size="11" IsVisible="{Binding IsExpanded}" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                                    <lucide:LucideIcon Kind="ChevronRight" Size="11" IsVisible="{Binding !IsExpanded}" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                                </Panel>
+                                                <TextBlock Grid.Column="1" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                           FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                           Text="{Binding Name}" />
+                                                <TextBlock Grid.Column="2" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                           FontSize="11.5" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                           Text="{Binding Value}" TextTrimming="CharacterEllipsis"
+                                                           arc:Tooltip.Tip="{Binding Type}" />
+                                            </Grid>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Section 3: Debug Console -->
+                <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,4,0,0">
+                    <StackPanel Spacing="4">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Button Classes="dbg-section-header" Command="{Binding ToggleConsoleSectionCommand}">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <lucide:LucideIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsConsoleExpanded}" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                    <lucide:LucideIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsConsoleExpanded}" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                    <TextBlock Classes="ex-caption" Text="{l:AppLangResource DebugSectionConsole}" />
+                                </StackPanel>
+                            </Button>
+                            <arc:Button Grid.Column="1" Classes="ex-icon" Variant="Ghost"
+                                        Command="{Binding ClearConsoleCommand}"
+                                        IsVisible="{Binding HasConsoleEntries}"
+                                        AutomationProperties.Name="{l:AppLangResource DebugConsoleClear}"
+                                        arc:Tooltip.Tip="{l:AppLangResource DebugConsoleClear}">
+                                <lucide:LucideIcon Kind="Trash2" Size="12" />
+                            </arc:Button>
+                        </Grid>
+                        <StackPanel IsVisible="{Binding IsConsoleExpanded}" Margin="4,0,4,2" Spacing="4">
+                            <Border Background="{arc:ArcDesignTokenResource Surface}"
+                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                    BorderThickness="1"
+                                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                    Padding="6"
+                                    MinHeight="64"
+                                    MaxHeight="180">
+                                <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Classes="ex-hint" IsVisible="{Binding !HasConsoleEntries}" Text="{l:AppLangResource DebugConsoleEmpty}" />
+                                        <ItemsControl ItemsSource="{Binding ConsoleEntries}" IsVisible="{Binding HasConsoleEntries}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="dbg:DebugConsoleEntry">
+                                                    <TextBlock Classes="dbg-console-line"
+                                                               Classes.error="{Binding IsError}"
+                                                               Classes.input="{Binding IsInput}"
+                                                               Text="{Binding Text}" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Border>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                                <arc:Input x:Name="ConsoleInputBox" Size="Small" IsLabelVisible="False"
+                                           Label="{l:AppLangResource DebugConsolePlaceholder}"
+                                           Placeholder="{l:AppLangResource DebugConsolePlaceholder}"
+                                           IsEnabled="{Binding CanEvaluate}"
+                                           Text="{Binding ConsoleInput, Mode=TwoWay}" />
+                                <arc:Button Grid.Column="1" Classes="ex-icon" Variant="Secondary"
+                                            Command="{Binding EvaluateConsoleCommand}"
+                                            IsEnabled="{Binding CanEvaluate}"
+                                            AutomationProperties.Name="{l:AppLangResource DebugConsolePlaceholder}">
+                                    <lucide:LucideIcon Kind="CornerDownRight" Size="13" />
+                                </arc:Button>
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </arc:ScrollArea>
+    </Grid>
+</UserControl>

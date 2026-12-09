@@ -576,6 +576,11 @@ public sealed partial class SessionsPanelViewModel : ObservableObject, IDisposab
     {
         if (row.LiveItemId is { } itemId && _projects.FindItem(itemId) is not null)
         {
+            if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is Windows.IDetachedWindowService detached
+                && detached.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(itemId)))
+            {
+                return;
+            }
             _projects.ActivateItem(itemId);
             return;
         }

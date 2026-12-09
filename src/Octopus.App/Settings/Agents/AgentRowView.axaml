@@ -242,6 +242,19 @@
                         <TextBlock Classes="mono" Text="{Binding AcpCommandPreview}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     </agents:FieldRow>
 
+                    <agents:FieldRow Label="{l:AppLangResource SettingsAcpPromptSuggestions}"
+                                     Description="{l:AppLangResource SettingsAcpPromptSuggestionsHint}"
+                                     IsVisible="{Binding SupportsPromptSuggestions}">
+                        <arc:SegmentedControl AutoScrollToSelectedItem="False"
+                                              HorizontalAlignment="Left"
+                                              SelectedValue="{Binding PromptSuggestionsKey, Mode=TwoWay}"
+                                              AutomationProperties.Name="{l:AppLangResource SettingsAcpPromptSuggestions}">
+                            <arc:SegmentedOption Value="follow" Label="{l:AppLangResource SettingsSurfaceFollow}" />
+                            <arc:SegmentedOption Value="on" Label="{l:AppLangResource SettingsPromptSuggestionsOn}" />
+                            <arc:SegmentedOption Value="off" Label="{l:AppLangResource SettingsPromptSuggestionsOff}" />
+                        </arc:SegmentedControl>
+                    </agents:FieldRow>
+
                     <agents:FieldRow Label="{l:AppLangResource BackendSourceLabel}"
                                      IsVisible="{Binding HasProviderSupport}">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">

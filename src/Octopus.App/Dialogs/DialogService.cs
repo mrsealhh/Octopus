@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Threading;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Preview;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Settings.Sandboxes;
@@ -32,7 +33,8 @@ public sealed class DialogService(
     RemoteFiles? remoteFiles = null,
     IProjectService? projects = null,
     PathComparer? pathComparer = null,
-    ISandboxStore? sandboxStore = null) : IDialogService
+    ISandboxStore? sandboxStore = null,
+    WebViewAirspaceCoordinator? airspace = null) : IDialogService
 {
     public async Task<Octopus.Core.Projects.TunnelSpec?> AskTunnelAsync(Octopus.Core.Projects.TunnelSpec? initial, string host)
     {
@@ -40,6 +42,7 @@ public sealed class DialogService(
         {
             return null;
         }
+        using var airspaceLease = airspace?.Suppress("dialog-tunnel");
         var typed = initial;
         IReadOnlyList<TunnelIssue> issues = [];
         while (true)
@@ -130,6 +133,36 @@ public sealed class DialogService(
                 new DialogAction(AppLangResources.Get(AppLangResourceKind.ClosePromptMinimize), CloseWindowDecision.MinimizeToTray, ButtonVariant.Primary));
             var decision = result is CloseWindowDecision chosen ? chosen : CloseWindowDecision.Cancel;
             return new CloseWindowPromptResult(decision, remember.IsChecked == true);
+        });
+
+    public Task<FileConflictDecision> AskFileConflictAsync(
+        string fileName,
+        string targetFolderDisplay,
+        bool allowApplyToAll) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null)
+            {
+                return new FileConflictDecision(FileConflictAction.Cancel, false);
+            }
+            var applyAll = allowApplyToAll
+                ? new TKCode.Arc.Checkbox
+                {
+                    Content = AppLangResources.Get(AppLangResourceKind.ExplorerConflictApplyAll),
+                    IsChecked = false,
+                }
+                : null;
+            var result = await Dialog.ShowAsync(
+                windows.Window,
+                AppLangResources.Format(AppLangResourceKind.ExplorerConflictTitle, fileName),
+                applyAll,
+                AppLangResources.Format(AppLangResourceKind.ExplorerConflictBody, targetFolderDisplay),
+                new DialogAction(AppLangResources.Get(AppLangResourceKind.Cancel), FileConflictAction.Cancel),
+                new DialogAction(AppLangResources.Get(AppLangResourceKind.ExplorerConflictSkip), FileConflictAction.Skip),
+                new DialogAction(AppLangResources.Get(AppLangResourceKind.ExplorerConflictRename), FileConflictAction.Rename),
+                new DialogAction(AppLangResources.Get(AppLangResourceKind.ExplorerConflictOverwrite), FileConflictAction.Overwrite, ButtonVariant.Primary));
+            var action = result is FileConflictAction chosen ? chosen : FileConflictAction.Cancel;
+            return new FileConflictDecision(action, applyAll?.IsChecked == true);
         });
 
     public async Task<string?> AskNameAsync(string title, string label, string? initial, string confirmText)
@@ -1287,7 +1320,10 @@ public sealed class DialogService(
         Octopus.Git.IGitService git,
         IItemOpener? opener = null,
         Action<Octopus.App.Files.DiffTabRequest>? openDiff = null,
-        Action<string>? switchToWorkspace = null) =>
+        Action<string>? switchToWorkspace = null,
+        Octopus.App.Collab.ICollabCoordinator? collab = null,
+        Octopus.App.Activity.ISessionTelemetryService? telemetry = null,
+        Octopus.Storage.ISessionStatsStore? sessionStats = null) =>
         OnUiAsync(async () =>
         {
             if (windows.Window is null)
@@ -1295,7 +1331,17 @@ public sealed class DialogService(
                 return null;
             }
 
-            var model = new WorktreeConvergenceViewModel(project, convergence, git, this, opener, openDiff, switchToWorkspace);
+            var model = new WorktreeConvergenceViewModel(
+                project,
+                convergence,
+                git,
+                this,
+                opener,
+                openDiff,
+                switchToWorkspace,
+                collab,
+                telemetry,
+                sessionStats);
             var view = new WorktreeConvergenceView(model);
             Octopus.App.Services.Workspaces.ConvergenceResult? lastResult = null;
 
@@ -1358,6 +1404,68 @@ public sealed class DialogService(
 
             await dialog.ShowAsync(windows.Window);
             return lastResult;
+        });
+
+    public Task<Octopus.App.Collab.HumanFanOutRequest?> AskFanOutDispatchAsync(
+        IReadOnlyList<FanOutAgentOption> availableAgents,
+        Func<string, IReadOnlyList<FanOutAccountOption>>? accountsForAgent = null,
+        string? initialPrompt = null,
+        Octopus.App.Collab.HumanFanOutRequest? previous = null,
+        string? error = null) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null)
+            {
+                return null;
+            }
+
+            var model = new FanOutDispatchViewModel(availableAgents, accountsForAgent, initialPrompt, previous, error);
+            var view = new FanOutDispatchDialog(model);
+
+            var cancelButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(AppLangResourceKind.Cancel),
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+            };
+            var confirmButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(AppLangResourceKind.CollabFanOutLaunch),
+                Variant = ButtonVariant.Primary,
+                Size = ControlSize.Small,
+                IsEnabled = model.CanConfirm,
+            };
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 8,
+            };
+            actions.Children.Add(cancelButton);
+            actions.Children.Add(confirmButton);
+
+            var dialog = new Dialog
+            {
+                Size = ControlSize.Medium,
+                Title = AppLangResources.Get(AppLangResourceKind.CollabFanOutTitle),
+                Description = AppLangResources.Get(AppLangResourceKind.CollabFanOutDescription),
+                Content = view,
+                Actions = actions,
+            };
+            dialog.Resources[DialogSurfaceTokens.Key(DialogSurfaceTokenKind.PanelWidthMD)] = 600.0;
+
+            model.ValidationChanged += (_, _) => Dispatcher.UIThread.Post(() => confirmButton.IsEnabled = model.CanConfirm);
+            cancelButton.Click += (_, _) => dialog.Close(false);
+            confirmButton.Click += (_, _) =>
+            {
+                if (model.CanConfirm)
+                {
+                    dialog.Close(true);
+                }
+            };
+
+            var result = await dialog.ShowAsync(windows.Window);
+            return result is true ? model.BuildRequest() : null;
         });
 
     public Task<Octopus.App.Services.Forge.CreatePullRequestRequest?> AskCreatePullRequestAsync(
@@ -1423,9 +1531,23 @@ public sealed class DialogService(
             return confirmed is true ? model.BuildRequest() : null;
         });
 
-    private static Task<T> OnUiAsync<T>(Func<Task<T>> action) =>
-        Dispatcher.UIThread.CheckAccess() ? action() : Dispatcher.UIThread.InvokeAsync(action);
+    private Task<T> OnUiAsync<T>(Func<Task<T>> action)
+    {
+        async Task<T> RunSuppressedAsync()
+        {
+            using var lease = airspace?.Suppress("dialog");
+            return await action();
+        }
+        return Dispatcher.UIThread.CheckAccess() ? RunSuppressedAsync() : Dispatcher.UIThread.InvokeAsync(RunSuppressedAsync);
+    }
 
-    private static Task OnUiAsync(Func<Task> action) =>
-        Dispatcher.UIThread.CheckAccess() ? action() : Dispatcher.UIThread.InvokeAsync(action);
+    private Task OnUiAsync(Func<Task> action)
+    {
+        async Task RunSuppressedAsync()
+        {
+            using var lease = airspace?.Suppress("dialog");
+            await action();
+        }
+        return Dispatcher.UIThread.CheckAccess() ? RunSuppressedAsync() : Dispatcher.UIThread.InvokeAsync(RunSuppressedAsync);
+    }
 }

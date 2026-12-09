@@ -89,6 +89,13 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
         EnsureStarted();
         PruneExpiredGrants();
 
+        if (_grants.TryGetValue(grantToken, out var existing)
+            && string.Equals(existing.DeviceId, deviceId, StringComparison.Ordinal)
+            && existing.TryRebind(connection))
+        {
+            return $"http://127.0.0.1:{Port}/t/{grantToken}";
+        }
+
         var entry = new GrantEntry(grantToken, deviceId, connection);
         _grants[grantToken] = entry;
         return $"http://127.0.0.1:{Port}/t/{grantToken}";
@@ -639,18 +646,21 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
             }
         }
 
-        public void Rebind(RemoteConnection newConnection)
+        public void Rebind(RemoteConnection newConnection) => TryRebind(newConnection);
+
+        public bool TryRebind(RemoteConnection newConnection)
         {
             TaskCompletionSource<RemoteConnection?>? waiter;
             lock (_gate)
             {
-                if (_revoked) return;
+                if (_revoked) return false;
                 _connection = newConnection;
                 _disconnectedAt = null;
                 waiter = _waiter;
                 _waiter = null;
             }
             waiter?.TrySetResult(newConnection);
+            return true;
         }
 
         public void DetachIf(RemoteConnection closed, DateTimeOffset now)

@@ -69,6 +69,7 @@ public sealed partial class ItemRowViewModel : ObservableObject
     public bool IsTerminal => Item.Kind == ProjectItemKind.Terminal;
     public bool IsFile => Item.Kind == ProjectItemKind.File;
     public bool IsPlugin => Item.Kind == ProjectItemKind.Plugin;
+    public bool IsWebPreview => Item.Kind == ProjectItemKind.WebPreview;
     public bool CanRestart => Item.Kind != ProjectItemKind.File;
     public string? ModelName { get; }
     public bool HasModel => !string.IsNullOrEmpty(ModelName);

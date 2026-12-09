@@ -189,6 +189,14 @@ public sealed class ProjectDockController : IDisposable
         }
     }
 
+    public void MoveToNewGroupIfShared(string itemId)
+    {
+        if (_panes.TryGetValue(itemId, out var pane) && pane.Group is { Panes.Count: > 1 } group)
+        {
+            Layout.Move(pane, DockTarget.Split(group, DockPosition.Right));
+        }
+    }
+
     /// <summary>
     /// Puts the tab in a new group on the right of its own. A tab that is alone in its group has nowhere to go: a new
     /// terminal is started in the new group instead, so the result is the same split (design 03 section 3.2).
@@ -662,6 +670,27 @@ public sealed class ProjectDockController : IDisposable
         return trimmed;
     }
 
+    /// <summary>Detaches every hidden/inactive agent view while preserving the visible front pane of the active project.</summary>
+    public int TrimInactiveForIdle()
+    {
+        if (_disposed) return 0;
+        StopInactiveDetachTimer();
+        _warmHiddenAgentIds.Clear();
+        var trimmed = 0;
+        foreach (var id in _panes.Keys.ToList())
+        {
+            if (_detachedPlaceholders.ContainsKey(id)) continue;
+            if (!_panes.TryGetValue(id, out var pane) || !IsDetachableAgentView(pane.Content)) continue;
+            if (_active && (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane)))
+            {
+                continue;
+            }
+            DetachAgentView(id, allowActive: true);
+            trimmed++;
+        }
+        return trimmed;
+    }
+
     private void ScheduleInactiveProjectDetach()
     {
         if (_disposed) return;
@@ -740,6 +769,10 @@ public sealed class ProjectDockController : IDisposable
     {
         if (IsWorking(item.Id)) return TabSpinnerMotion.Icon;
         if (IsDone(item.Id)) return ArcIcons.Check;
+        if (item.Kind == ProjectItemKind.WebPreview)
+        {
+            return TKCode.Arc.Icons.Lucide.Lucide.Geometry(TKCode.Arc.Icons.Lucide.LucideIconKind.Globe);
+        }
         if (!string.IsNullOrEmpty(item.WorkspaceId)
             && _project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId)?.Device is { } device)
         {
@@ -876,7 +909,7 @@ public sealed class ProjectDockController : IDisposable
         finally { _syncing = false; }
         Dispatcher.UIThread.Post(() =>
         {
-            if (_active && !_disposed && ReferenceEquals(Layout.ActivePane, pane))
+            if (_active && !_disposed && ReferenceEquals(Layout.ActivePane, pane) && !_detachedPlaceholders.ContainsKey(pane.Id))
             {
                 _registry.Find(pane.Id)?.FocusContent();
             }
@@ -905,6 +938,7 @@ public sealed class ProjectDockController : IDisposable
         {
             FileTabView fileView => fileView.Model?.HasUnsavedChanges == true,
             DiffTabView => false,
+            Preview.WebPreviewTabView => false,
             null => false,
             _ => true,
         };

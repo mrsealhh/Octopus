@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -41,6 +43,8 @@ public sealed record AcpSessionInfoUpdatedEvent(AcpSessionInfoUpdate Info) : Acp
 public sealed record AcpPromptSuggestionsUpdatedEvent(IReadOnlyList<string> Suggestions) : AcpRuntimeEvent
 {
     public bool AfterV2Idle { get; init; }
+    public bool AfterV1PromptResponse { get; init; }
+    public bool AfterTurnSettled => AfterV2Idle || AfterV1PromptResponse;
 }
 public sealed record AcpElicitationCompletedEvent(string ElicitationId) : AcpRuntimeEvent;
 public sealed record AcpCompactionEvent(AcpCompactionUpdate Update) : AcpRuntimeEvent;
@@ -58,6 +62,7 @@ public sealed class AcpSessionRuntimeOptions
     public int PreferredProtocolVersion { get; init; } = AcpProtocolConstants.DefaultPreferredProtocolVersion;
     public bool EnableFormElicitation { get; init; } = true;
     public bool EnableUrlElicitation { get; init; } = true;
+    public bool EnablePromptSuggestions { get; init; } = true;
     public bool EnableClientFileSystem { get; init; }
     public bool EnableClientTerminal { get; init; }
     public bool EnableTerminalAuth { get; init; } = true;
@@ -67,6 +72,8 @@ public sealed class AcpSessionRuntimeOptions
     public Action<string>? OnWireLog { get; init; }
     public string? AgentVersion { get; init; }
     public TimeSpan InitializeTimeout { get; init; } = TimeSpan.FromSeconds(60);
+    public TimeSpan CancelDeliveryTimeout { get; init; } = TimeSpan.FromSeconds(5);
+    public Func<CancellationToken, Task<string?>>? DescribeEofCloseAsync { get; init; }
     /// <summary>Retry delays when <c>session/load</c> fails because another client/process still holds an active writer lock.</summary>
     public IReadOnlyList<TimeSpan>? SessionBusyRetryDelays { get; init; }
     /// <summary>Maximum time a new prompt waits for a locally-aborted prior prompt's server response before sending anyway.</summary>
@@ -120,6 +127,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private readonly HashSet<string> _terminalCancelRequests = [];
     private readonly Dictionary<string, (string? Kind, string? Name)> _knownToolCalls = new(StringComparer.Ordinal);
     private int _nextTurnEpoch;
+    private int _cancelScope;
     private Task? _previousPromptServerSettled;
     private long _lastCancelTimestamp;
     private CancellationTokenSource? _activeTurnCancelSignal;
@@ -127,6 +135,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private long _v2PromptSeq;
     private long _v2IdleSeq;
     private string? _v2IdleSessionId;
+    private long _v1PromptSeq;
+    private long _v1SettledSeq;
+    private string? _v1SettledSessionId;
+    private readonly CancelDeliveryTracker _cancelDeliveryTracker;
     private int _activeTurnOutputCount;
     private volatile bool _suppressingPriorTurnEvents;
 
@@ -156,18 +168,31 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     public AcpSessionRuntime(IAcpTransport transport, AcpSessionRuntimeOptions? options = null)
     {
         _options = options ?? new AcpSessionRuntimeOptions();
+        _cancelDeliveryTracker = new CancelDeliveryTracker(_options.CancelDeliveryTimeout);
         var wireEnabled = _options.EnableWireLogging || IsWireLoggingEnvEnabled();
         var wireFile = wireEnabled ? Environment.GetEnvironmentVariable("OCTOPUS_ACP_WIRE_LOG_FILE") : null;
         _peer = new AcpJsonRpcPeer(transport, new AcpPeerHandlers
         {
             OnRequest = HandleIncomingRequestAsync,
             OnNotification = HandleNotification,
+            // Close the replay window in read order so updates after the session/load or session/resume reply are treated as live.
             OnResponse = method =>
             {
                 if (method is "session/load" or "session/resume") _isLoadingHistory = false;
-                if (method == "session/prompt" && Volatile.Read(ref _v2PromptTurn) is { } turn) turn.Started = true;
+                if (method == "session/prompt")
+                {
+                    if (Volatile.Read(ref _v2PromptTurn) is { } turn)
+                    {
+                        turn.Started = true;
+                    }
+                    else if (_initialized?.UsesV2WireFormat != true)
+                    {
+                        Volatile.Write(ref _v1SettledSessionId, _started?.SessionId);
+                        Volatile.Write(ref _v1SettledSeq, Volatile.Read(ref _v1PromptSeq));
+                    }
+                }
             },
-            OnOtherLine = line => Emit(new AcpDiagnosticEvent(line)),
+            OnOtherLine = HandleNonJsonStdoutLine,
             OnDiagnostic = msg => Emit(new AcpDiagnosticEvent(msg)),
             OnWireTrace = wireEnabled
                 ? (direction, json) => EmitWireTrace(direction, json, wireFile)
@@ -175,14 +200,25 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             OnClose = err =>
             {
                 Volatile.Read(ref _v2PromptTurn)?.Idle.TrySetResult(null);
+                Volatile.Write(ref _v1SettledSessionId, null);
+                Volatile.Write(ref _v1SettledSeq, 0);
+                _cancelDeliveryTracker.CancelPending();
                 Emit(new AcpClosedEvent(err));
             },
+            DescribeEofCloseAsync = _options.DescribeEofCloseAsync,
         });
+        _cancelDeliveryTracker.Expired += error =>
+        {
+            try { _peer.Close(error); }
+            catch { }
+        };
     }
 
     public event Action<AcpRuntimeEvent>? EventReceived;
 
     public bool IsClosed => _peer.IsClosed;
+    public Exception? ClosedError => _peer.ClosedError;
+    internal bool IsClosingOrClosed => _peer.IsClosed || _peer.HasObservedEof;
     public AcpInitializeResult? Initialized => _initialized;
     public string? SessionId => _started?.SessionId;
     public AcpSessionModeState? Modes => _modes;
@@ -191,8 +227,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     public IReadOnlyList<AcpAvailableCommand> AvailableCommands => _commands;
     public IAcpDialect Dialect => _options.Dialect;
 
+    public void Start() => _peer.Start();
+
     public async Task<AcpInitializeResult> InitializeAsync(CancellationToken cancellationToken = default)
     {
+        _peer.Start();
         if (_initialized is not null) return _initialized;
 
         var fsEnabled = _options.EnableClientFileSystem && _options.FileSystemHandler is not null;
@@ -242,9 +281,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     capabilities["auth"] = new JsonObject { ["terminal"] = new JsonObject() };
                 }
             }
-            if (_options.Dialect.AdvertisePromptSuggestions)
+            if (_options.EnablePromptSuggestions && _options.Dialect.AdvertisePromptSuggestions)
             {
-                capabilities["session"] = new JsonObject { ["promptSuggestions"] = new JsonObject() };
+                var sessionCaps = capabilities["session"] as JsonObject ?? new JsonObject();
+                sessionCaps["promptSuggestions"] = new JsonObject();
+                capabilities["session"] = sessionCaps;
             }
             if (_options.Dialect.ExtraClientCapabilitiesMeta is { Count: > 0 } extraMeta)
             {
@@ -336,7 +377,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         try
                         {
                             var loaded = await _peer.RequestAsync("session/load", loadParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-                            return AcpProtocolParser.ParseSessionStart("load", resumeSessionId, loaded);
+                            return AcpProtocolParser.ParseSessionStart("load", resumeSessionId, loaded, _options.Dialect);
                         }
                         catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                         {
@@ -397,7 +438,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     try
                     {
                         var resumed = await _peer.RequestAsync("session/resume", resumeParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-                        return AcpProtocolParser.ParseSessionStart("resume", resumeSessionId, resumed);
+                        return AcpProtocolParser.ParseSessionStart("resume", resumeSessionId, resumed, _options.Dialect);
                     }
                     catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                     {
@@ -426,7 +467,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 Emit(new AcpDiagnosticEvent($"session/new failed (code {enriched.Code}, mcpServers={mcpServers.Count}): {enriched.Message}"));
                 throw enriched;
             }
-            var startedNew = AcpProtocolParser.ParseSessionStart("new", null, created);
+            var startedNew = AcpProtocolParser.ParseSessionStart("new", null, created, _options.Dialect);
             startedNew.ResumeFallbackReason = resumeFallbackReason;
             return startedNew;
         }
@@ -515,7 +556,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (!string.IsNullOrWhiteSpace(cursorId)) req["cursorId"] = cursorId;
 
         var raw = await _peer.RequestAsync("session/fork", req, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-        return AcpProtocolParser.ParseSessionStart("fork", null, raw);
+        return AcpProtocolParser.ParseSessionStart("fork", null, raw, _options.Dialect);
     }
 
     public async Task CloseSessionAsync(string? sessionId = null, CancellationToken cancellationToken = default)
@@ -654,6 +695,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     }
                     else
                     {
+                        Interlocked.Increment(ref _v1PromptSeq);
                         var (responseTask, serverSettled) = _peer.SendRequestWithSettlement(
                             "session/prompt", req, timeout: null, cancellationToken, onWritten: written);
                         SetCurrentPromptServerSettled(serverSettled);
@@ -687,6 +729,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 {
                     if (attempt < retryDelays.Count && !_peer.IsClosed)
                     {
+                        Volatile.Write(ref _v1SettledSessionId, null);
+                        Volatile.Write(ref _v1SettledSeq, 0);
                         var delay = retryDelays[attempt++];
                         var reason = parsed is not null
                             ? $"stopReason={parsed.StopReason}"
@@ -804,13 +848,19 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     public Task CancelAsync()
     {
         if (_started is null) return Task.CompletedTask;
+        Volatile.Write(ref _v1SettledSessionId, null);
+        Volatile.Write(ref _v1SettledSeq, 0);
         List<string> cancellableNow;
         bool hasActiveTurn;
         bool hasUnsettledPriorPrompt;
+        int cancelScope;
+        V2PromptTurn? v2Turn;
         CancellationTokenSource? activeTurnCancelSignal;
         lock (_terminalTrackingGate)
         {
             hasActiveTurn = _activeTurnEpochs.Count > 0;
+            cancelScope = _cancelScope;
+            v2Turn = Volatile.Read(ref _v2PromptTurn);
             hasUnsettledPriorPrompt = _previousPromptServerSettled is { IsCompleted: false };
             foreach (var epoch in _activeTurnEpochs)
             {
@@ -838,11 +888,52 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             return Task.CompletedTask;
         }
-        if (Volatile.Read(ref _v2PromptTurn) is { } v2Turn && Interlocked.Exchange(ref v2Turn.CancelSent, 1) != 0)
+        lock (_terminalTrackingGate)
+        {
+            if (_cancelScope != cancelScope)
+            {
+                return Task.CompletedTask;
+            }
+            v2Turn ??= Volatile.Read(ref _v2PromptTurn);
+        }
+        if (v2Turn is not null && Interlocked.CompareExchange(ref v2Turn.CancelSent, 1, 0) != 0)
         {
             return Task.CompletedTask;
         }
-        return _peer.NotifyAsync("session/cancel", new JsonObject { ["sessionId"] = _started.SessionId });
+        if (!_cancelDeliveryTracker.TryBegin(cancelScope, out var releaseDeliveryDeadline))
+        {
+            if (v2Turn is not null)
+            {
+                Volatile.Write(ref v2Turn.CancelSent, 0);
+            }
+            return Task.CompletedTask;
+        }
+        Task notifyTask;
+        try
+        {
+            notifyTask = _peer.NotifyAsync(
+                "session/cancel",
+                new JsonObject { ["sessionId"] = _started.SessionId },
+                releaseDeliveryDeadline);
+        }
+        catch
+        {
+            if (v2Turn is not null)
+            {
+                Volatile.Write(ref v2Turn.CancelSent, 0);
+            }
+            _cancelDeliveryTracker.CancelScope(cancelScope);
+            throw;
+        }
+        if (notifyTask.IsFaulted)
+        {
+            if (v2Turn is not null)
+            {
+                Volatile.Write(ref v2Turn.CancelSent, 0);
+            }
+            _cancelDeliveryTracker.CancelScope(cancelScope);
+        }
+        return notifyTask;
     }
 
     private (int Epoch, Task? PriorServerSettled, bool HadRecentCancel) BeginTurnTracking(CancellationTokenSource turnCancelSignal)
@@ -855,6 +946,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     && System.Diagnostics.Stopwatch.GetElapsedTime(_lastCancelTimestamp) <= PostCancelGuardWindow)
                 || priorSettled is { IsCompleted: false };
             _activeTurnEpochs.Add(epoch);
+            _cancelScope = epoch;
             _activeTurnCancelSignal = turnCancelSignal;
             _turnTerminalIds[epoch] = [];
             foreach (var staleEpoch in _turnTerminalIds.Keys.Where(epochKey =>
@@ -1414,11 +1506,17 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         AvailableModes = source is not null ? [.. source.AvailableModes] : [],
     };
 
-    public ValueTask DisposeAsync() => _peer.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        _cancelDeliveryTracker.Dispose();
+        await _peer.DisposeAsync().ConfigureAwait(false);
+    }
 
     private void ApplyStartedState(AcpSessionStartResult started)
     {
         _started = started;
+        Volatile.Write(ref _v1SettledSessionId, null);
+        Volatile.Write(ref _v1SettledSeq, 0);
         if (started.Modes is not null)
         {
             long emitSeq;
@@ -1450,6 +1548,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             _models = started.Models;
             Emit(new AcpModelsUpdatedEvent(started.Models) { SessionId = started.SessionId });
+        }
+        if (started.AvailableCommands is not null)
+        {
+            _commands = started.AvailableCommands;
+            Emit(new AcpCommandsUpdatedEvent(_commands) { SessionId = started.SessionId });
         }
     }
 
@@ -1935,8 +2038,9 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 break;
             }
             case "available_commands_update":
+            case "commands_update":
             {
-                if (AcpProtocolParser.TryArr(upd, "availableCommands") is { } cmds)
+                if ((AcpProtocolParser.TryArr(upd, "availableCommands") ?? AcpProtocolParser.TryArr(upd, "commands")) is { } cmds)
                 {
                     _commands = AcpProtocolParser.ParseAvailableCommands(cmds, _options.Dialect);
                     Emit(new AcpCommandsUpdatedEvent(_commands) { SessionId = sessionId });
@@ -2058,11 +2162,18 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             && sessionId is not null && sessionId == _started?.SessionId
             && activeSeq > 0 && idleSeq == activeSeq
             && string.Equals(Volatile.Read(ref _v2IdleSessionId), sessionId, StringComparison.Ordinal);
+        var v1ActiveSeq = Volatile.Read(ref _v1PromptSeq);
+        var v1SettledSeq = Volatile.Read(ref _v1SettledSeq);
+        var afterV1PromptResponse = !isReplay && _initialized?.UsesV2WireFormat != true
+            && sessionId is not null && sessionId == _started?.SessionId
+            && v1ActiveSeq > 0 && v1SettledSeq == v1ActiveSeq
+            && string.Equals(Volatile.Read(ref _v1SettledSessionId), sessionId, StringComparison.Ordinal);
         Emit(new AcpPromptSuggestionsUpdatedEvent(suggestions)
         {
             SessionId = sessionId,
             IsReplay = isReplay,
             AfterV2Idle = afterV2Idle,
+            AfterV1PromptResponse = afterV1PromptResponse,
         });
     }
 
@@ -2299,7 +2410,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             }
             catch { /* Opt-in file logging cannot break protocol traffic. */ }
         }
-        Emit(new AcpDiagnosticEvent(line));
+        Emit(new AcpDiagnosticEvent(AcpSignInUrlRedactor.Redact(line)));
     }
 
     internal static string SanitizeWireMessage(string rawJson, int maxLength = 2048)
@@ -2308,20 +2419,12 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         string sanitized;
         try
         {
-            var node = JsonNode.Parse(rawJson);
-            if (node is not null)
-            {
-                RedactSensitiveJson(node);
-                sanitized = node.ToJsonString();
-            }
-            else
-            {
-                sanitized = rawJson;
-            }
+            using var document = JsonDocument.Parse(rawJson);
+            sanitized = SerializeSanitizedJson(document.RootElement);
         }
         catch
         {
-            sanitized = rawJson;
+            sanitized = AcpSignInUrlRedactor.Redact(rawJson);
         }
         if (sanitized.Length > maxLength)
         {
@@ -2330,41 +2433,63 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         return sanitized;
     }
 
-    private static void RedactSensitiveJson(JsonNode node)
+    private static string SerializeSanitizedJson(JsonElement root)
     {
-        if (node is JsonObject obj)
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
         {
-            // Redact ACP EnvVariable / HttpHeader entries: { "name": "Authorization", "value": "Bearer ..." }
-            if (obj["name"] is JsonValue nameVal
-                && nameVal.TryGetValue<string>(out var entryName)
-                && IsSensitiveKey(entryName)
-                && obj.ContainsKey("value"))
-            {
-                obj["value"] = "[REDACTED]";
-            }
-
-            foreach (var key in obj.Select(kv => kv.Key).ToList())
-            {
-                if (IsSensitiveKey(key))
-                {
-                    obj[key] = "[REDACTED]";
-                    continue;
-                }
-                if (obj[key] is { } child)
-                {
-                    RedactSensitiveJson(child);
-                }
-            }
+            WriteSanitizedJsonElement(root, writer);
+            writer.Flush();
         }
-        else if (node is JsonArray arr)
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    private static void WriteSanitizedJsonElement(JsonElement element, Utf8JsonWriter writer)
+    {
+        switch (element.ValueKind)
         {
-            foreach (var item in arr)
-            {
-                if (item is not null)
+            case JsonValueKind.Object:
+                var redactNamedValue = false;
+                foreach (var property in element.EnumerateObject())
                 {
-                    RedactSensitiveJson(item);
+                    if (property.NameEquals("name")
+                        && property.Value.ValueKind == JsonValueKind.String
+                        && IsSensitiveKey(property.Value.GetString() ?? ""))
+                    {
+                        redactNamedValue = true;
+                        break;
+                    }
                 }
-            }
+
+                writer.WriteStartObject();
+                foreach (var property in element.EnumerateObject())
+                {
+                    writer.WritePropertyName(AcpSignInUrlRedactor.Redact(property.Name));
+                    if ((redactNamedValue && property.NameEquals("value")) || IsSensitiveKey(property.Name))
+                    {
+                        writer.WriteStringValue("[REDACTED]");
+                    }
+                    else
+                    {
+                        WriteSanitizedJsonElement(property.Value, writer);
+                    }
+                }
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                {
+                    WriteSanitizedJsonElement(item, writer);
+                }
+                writer.WriteEndArray();
+                break;
+            case JsonValueKind.String:
+                writer.WriteStringValue(AcpSignInUrlRedactor.Redact(element.GetString()));
+                break;
+            default:
+                element.WriteTo(writer);
+                break;
         }
     }
 
@@ -2378,9 +2503,218 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         || key.Contains("password", StringComparison.OrdinalIgnoreCase)
         || key.Contains("cookie", StringComparison.OrdinalIgnoreCase);
 
+    private void HandleNonJsonStdoutLine(string line)
+    {
+        var handling = _options.Dialect.ClassifyNonJsonStdoutLine(line);
+        if (handling?.FatalErrorMessage is { Length: > 0 } fatal)
+        {
+            if (!string.IsNullOrWhiteSpace(handling.DiagnosticReplacement))
+            {
+                Emit(new AcpDiagnosticEvent(handling.DiagnosticReplacement));
+            }
+            _peer.Close(new AcpConnectionClosedException(fatal));
+            return;
+        }
+        if (handling?.RedactFromDiagnostics == true)
+        {
+            if (!string.IsNullOrWhiteSpace(handling.DiagnosticReplacement))
+            {
+                Emit(new AcpDiagnosticEvent(handling.DiagnosticReplacement));
+            }
+            return;
+        }
+        Emit(new AcpDiagnosticEvent(AcpSignInUrlRedactor.Redact(line)));
+    }
+
     private void Emit(AcpRuntimeEvent evt)
     {
         try { EventReceived?.Invoke(evt); }
         catch { /* Listeners cannot break notification dispatch. */ }
+    }
+
+    private sealed class CancelDeliveryTracker : IDisposable
+    {
+        private const int MaxTimerDelayMilliseconds = int.MaxValue - 1;
+
+        private sealed class PendingCancel(int scope, long dueAtTimestamp)
+        {
+            public int Scope { get; } = scope;
+            public long DueAtTimestamp { get; } = dueAtTimestamp;
+        }
+
+        private readonly object _gate = new();
+        private readonly Dictionary<int, PendingCancel> _pending = [];
+        private readonly TimeSpan _timeout;
+        private readonly bool _trackingTime;
+        private readonly long _timeoutTimestampDelta;
+        private Timer? _timer;
+        private bool _stopped;
+        private bool _disposed;
+
+        public CancelDeliveryTracker(TimeSpan timeout)
+        {
+            _timeout = timeout;
+            _trackingTime = timeout > TimeSpan.Zero;
+            if (_trackingTime)
+            {
+                var clampedMs = ClampDelayMilliseconds(timeout.TotalMilliseconds);
+                _timeoutTimestampDelta = (long)Math.Ceiling(clampedMs * (Stopwatch.Frequency / 1000.0));
+            }
+        }
+
+        public event Action<Exception>? Expired;
+
+        public bool TryBegin(int scope, out Action? onWritten)
+        {
+            onWritten = null;
+            PendingCancel pending;
+            lock (_gate)
+            {
+                if (_stopped || _disposed || _pending.ContainsKey(scope)) return false;
+                var dueAt = 0L;
+                if (_trackingTime)
+                {
+                    var now = Stopwatch.GetTimestamp();
+                    dueAt = now <= long.MaxValue - _timeoutTimestampDelta ? now + _timeoutTimestampDelta : long.MaxValue;
+                }
+                pending = new PendingCancel(scope, dueAt);
+                _pending.Add(scope, pending);
+                if (_trackingTime)
+                {
+                    _timer ??= new Timer(
+                        static state => ((CancelDeliveryTracker)state!).OnTimer(),
+                        this,
+                        Timeout.Infinite,
+                        Timeout.Infinite);
+                    RescheduleTimerLocked();
+                }
+            }
+            onWritten = () => Complete(pending);
+            return true;
+        }
+
+        public void CancelScope(int scope)
+        {
+            lock (_gate)
+            {
+                if (!_pending.Remove(scope)) return;
+                RescheduleTimerLocked();
+            }
+        }
+
+        public void CancelPending()
+        {
+            lock (_gate)
+            {
+                _pending.Clear();
+                _stopped = true;
+                TryChangeTimerLocked(Timeout.Infinite);
+            }
+        }
+
+        public void Dispose()
+        {
+            Timer? timer;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _stopped = true;
+                _pending.Clear();
+                timer = _timer;
+                _timer = null;
+            }
+            timer?.Dispose();
+        }
+
+        private void Complete(PendingCancel pending)
+        {
+            lock (_gate)
+            {
+                if (!_pending.Remove(pending.Scope, out var current) || !ReferenceEquals(current, pending)) return;
+                RescheduleTimerLocked();
+            }
+        }
+
+        private void RescheduleTimerLocked()
+        {
+            if (_timer is null) return;
+            if (_stopped || _disposed || _pending.Count == 0)
+            {
+                TryChangeTimerLocked(Timeout.Infinite);
+                return;
+            }
+            var now = Stopwatch.GetTimestamp();
+            var earliest = _pending.Values.MinBy(item => item.DueAtTimestamp);
+            if (earliest is null)
+            {
+                TryChangeTimerLocked(Timeout.Infinite);
+                return;
+            }
+            var remainingMs = earliest.DueAtTimestamp <= now
+                ? 0
+                : Math.Max(1, ClampDelayMilliseconds((earliest.DueAtTimestamp - now) * 1000.0 / Stopwatch.Frequency));
+            TryChangeTimerLocked(remainingMs);
+        }
+
+        private void TryChangeTimerLocked(int dueTimeMs)
+        {
+            if (_timer is null) return;
+            try
+            {
+                _ = _timer.Change(dueTimeMs, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private void OnTimer()
+        {
+            List<PendingCancel>? expired = null;
+            lock (_gate)
+            {
+                if (_stopped || _disposed) return;
+                var now = Stopwatch.GetTimestamp();
+                foreach (var item in _pending.Values)
+                {
+                    if (item.DueAtTimestamp <= now)
+                    {
+                        expired ??= [];
+                        expired.Add(item);
+                    }
+                }
+                if (expired is not null)
+                {
+                    foreach (var item in expired)
+                    {
+                        _pending.Remove(item.Scope);
+                    }
+                }
+                RescheduleTimerLocked();
+            }
+
+            if (expired is null) return;
+            foreach (var _ in expired)
+            {
+                try
+                {
+                    Expired?.Invoke(new AcpConnectionClosedException(
+                        $"Cancel request could not be delivered to the ACP transport within {_timeout.TotalSeconds:0.#} seconds; closing the session process."));
+                }
+                catch { }
+            }
+        }
+
+        private static int ClampDelayMilliseconds(double milliseconds)
+        {
+            if (double.IsNaN(milliseconds) || milliseconds <= 0) return 0;
+            if (double.IsPositiveInfinity(milliseconds) || milliseconds >= MaxTimerDelayMilliseconds)
+            {
+                return MaxTimerDelayMilliseconds;
+            }
+            var ceiled = Math.Ceiling(milliseconds);
+            return ceiled >= MaxTimerDelayMilliseconds ? MaxTimerDelayMilliseconds : (int)ceiled;
+        }
     }
 }

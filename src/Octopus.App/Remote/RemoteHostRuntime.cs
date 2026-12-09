@@ -61,9 +61,10 @@ public sealed class RemoteHostRuntime : IDisposable
         CancellationToken cancellationToken = default,
         string? hostVersion = null,
         bool? hotUpdateSupported = null,
-        string? baseImageVersion = null) =>
+        string? baseImageVersion = null,
+        string? hostArch = null) =>
         _relayLink is { } link
-            ? link.ReportActivityAsync(busy, lastInputAt, cancellationToken, hostVersion, hotUpdateSupported, baseImageVersion)
+            ? link.ReportActivityAsync(busy, lastInputAt, cancellationToken, hostVersion, hotUpdateSupported, baseImageVersion, hostArch)
             : Task.CompletedTask;
 
     /// <summary>Reports isolated hot-update status to the relay when online.</summary>
@@ -93,6 +94,44 @@ public sealed class RemoteHostRuntime : IDisposable
         }
     }
     private Func<DevicePublicKey, DeviceDescription, CancellationToken, Task<bool>>? _autoTrustPeer;
+    private HostTeamAuthenticator? _teamAuthenticator;
+    private TeamGatewayLoopbackProxy? _teamGatewayProxy;
+
+    /// <summary>Optional Team Mode ECDSA P-256 authenticator (set by <c>Octopus.Host</c> when running a team shared cloud machine).</summary>
+    public HostTeamAuthenticator? TeamAuthenticator
+    {
+        get { lock (_autoTrustGate) return _teamAuthenticator; }
+        set
+        {
+            lock (_autoTrustGate)
+            {
+                _teamAuthenticator = value;
+                if (_service is { } service) service.TeamAuthenticator = value;
+                if (!string.IsNullOrWhiteSpace(value?.ExpectedTeamId))
+                {
+                    _workspace.HostTeamId = value.ExpectedTeamId;
+                }
+            }
+        }
+    }
+
+    /// <summary>Optional Team Mode host-side loopback inference proxy.</summary>
+    public TeamGatewayLoopbackProxy? TeamGatewayProxy
+    {
+        get { lock (_autoTrustGate) return _teamGatewayProxy; }
+        set
+        {
+            lock (_autoTrustGate)
+            {
+                _teamGatewayProxy = value;
+                if (_service is { } service) service.TeamGatewayProxy = value;
+                if (!string.IsNullOrWhiteSpace(value?.TeamId))
+                {
+                    _workspace.HostTeamId = value.TeamId;
+                }
+            }
+        }
+    }
 
     /// <summary>Why listening did not start, as the system said it; null when it did or was not asked to.</summary>
     public string? ListenError { get; private set; }
@@ -110,6 +149,10 @@ public sealed class RemoteHostRuntime : IDisposable
     public event Action? Changed;
     /// <summary>Raised when the relay reports that an account device was removed and should be disconnected immediately.</summary>
     public event Action<string>? RelayDeviceRemoved;
+    /// <summary>Raised when the relay reports that a team member was offboarded (<c>(teamId, accountId)</c>).</summary>
+    public event Action<string, string>? RelayTeamMemberRevoked;
+    /// <summary>Raised when an authenticated team member presents a ticket with an <c>enforcedPolicyHash</c> (<c>(teamId, enforcedPolicyHash)</c>).</summary>
+    public event Action<string, string?>? TeamPolicyHashObserved;
     /// <summary>Raised when the relay warns that this cloud host is approaching idle auto-hibernation.</summary>
     public event Action<int>? RelayIdleWarning;
     /// <summary>Raised when the relay instructs this cloud host to apply an isolated in-place hot update.</summary>
@@ -139,7 +182,7 @@ public sealed class RemoteHostRuntime : IDisposable
             RemoteMethods.CapabilityTransportMigrate, RemoteMethods.CapabilityProjectIcons, RemoteMethods.CapabilityProjectGroups,
             RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups, RemoteMethods.CapabilityLlmTunnel,
             RemoteMethods.CapabilityAcpInbox, RemoteMethods.CapabilityUsageSummary,
-            RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings,
+            RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings, RemoteMethods.CapabilityHostConfigSync,
             RemoteMethods.CapabilityBotCreateModel, RemoteMethods.CapabilityAgentModelDiscovery, RemoteMethods.CapabilityBotAvatars, RemoteMethods.CapabilityConditionalBotFileWrite, RemoteMethods.CapabilityBotWorkItems, RemoteMethods.CapabilityCrossHostBotGroups,
         ],
         TerminalBuild = typeof(TKCode.Terminal.Core.TerminalCore).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
@@ -158,11 +201,14 @@ public sealed class RemoteHostRuntime : IDisposable
             var devices = new PairedPeerStore(Path.Combine(_identity.Folder, "devices.json"));
             var service = new RemoteHostService(identity, () => new DeviceDescription(DeviceName, DeviceKind.Desktop), devices, _workspace, Hello);
             service.PasswordAccessSuspendedChanged += OnPasswordAccessChanged;
+            service.TeamPolicyHashObserved += OnTeamPolicyHashObserved;
             var password = await LoadAccessPasswordAsync().ConfigureAwait(false);
             if (_settings.Current.Remote.PasswordAccessEnabled) service.SetAccessPassword(password);
             lock (_autoTrustGate)
             {
                 service.AutoTrustPeer = _autoTrustPeer;
+                service.TeamAuthenticator = _teamAuthenticator;
+                service.TeamGatewayProxy = _teamGatewayProxy;
                 _service = service;
             }
             return service;
@@ -230,6 +276,7 @@ public sealed class RemoteHostRuntime : IDisposable
             (_relayLink, _relayLinkFor) = (null, null);
             current.Changed -= OnRelayChanged;
             current.DeviceRemoved -= OnRelayDeviceRemoved;
+            current.TeamMemberRevoked -= OnRelayTeamMemberRevoked;
             current.IdleWarning -= OnRelayIdleWarning;
             current.HostUpdateRequested -= OnRelayHostUpdateRequested;
             await current.DisposeAsync().ConfigureAwait(false);
@@ -243,6 +290,7 @@ public sealed class RemoteHostRuntime : IDisposable
         };
         link.Changed += OnRelayChanged;
         link.DeviceRemoved += OnRelayDeviceRemoved;
+        link.TeamMemberRevoked += OnRelayTeamMemberRevoked;
         link.IdleWarning += OnRelayIdleWarning;
         link.HostUpdateRequested += OnRelayHostUpdateRequested;
         (_relayLink, _relayLinkFor) = (link, wanted);
@@ -261,6 +309,22 @@ public sealed class RemoteHostRuntime : IDisposable
         }
         RelayDeviceRemoved?.Invoke(deviceId);
     }
+
+    private void OnRelayTeamMemberRevoked(string teamId, string accountId)
+    {
+        if (_service is { } service)
+        {
+            _ = Task.Run(async () =>
+            {
+                try { await service.RevokeTeamMemberAsync(teamId, accountId).ConfigureAwait(false); }
+                catch { }
+            });
+        }
+        RelayTeamMemberRevoked?.Invoke(teamId, accountId);
+    }
+
+    private void OnTeamPolicyHashObserved(string teamId, string? policyHash) =>
+        TeamPolicyHashObserved?.Invoke(teamId, policyHash);
     private void OnRelayIdleWarning(int secondsRemaining) => RelayIdleWarning?.Invoke(secondsRemaining);
     private void OnRelayHostUpdateRequested(RelayHostUpdateRequest request) => RelayHostUpdateRequested?.Invoke(request);
 
@@ -495,7 +559,11 @@ public sealed class RemoteHostRuntime : IDisposable
     {
         // At exit: devices are cut off and the port is given back; nothing waits for them.
         _relay?.Changed -= OnRelayAccessChanged;
-        if (_service is { } running) running.PasswordAccessSuspendedChanged -= OnPasswordAccessChanged;
+        if (_service is { } running)
+        {
+            running.PasswordAccessSuspendedChanged -= OnPasswordAccessChanged;
+            running.TeamPolicyHashObserved -= OnTeamPolicyHashObserved;
+        }
         if (_relayLink is { } link) _ = link.DisposeAsync().AsTask();
         if (_service is { } service) _ = service.DisposeAsync().AsTask();
         _workspace.Dispose();

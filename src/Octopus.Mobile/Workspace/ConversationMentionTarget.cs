@@ -52,7 +52,8 @@ public sealed record ConversationMentionTarget(
     RemoteProject? TargetProject = null,
     RemoteSession? TargetSession = null,
     ConversationSlashCommand? SkillCommand = null,
-    string? FileRemotePath = null)
+    string? FileRemotePath = null,
+    IReadOnlyList<string>? Aliases = null)
 {
     public bool IsSession => Kind is CollabMentionKinds.Session or MobileMentionKinds.RemoteSession;
     public bool IsHostSession => Kind == CollabMentionKinds.Session;

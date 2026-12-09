@@ -108,6 +108,8 @@ internal sealed class RelayControlMessage
     public bool? HotUpdateSupported { get; set; }
     /// <summary>Container base OS/toolchain version (<c>type == "activity"</c>).</summary>
     public string? BaseImageVersion { get; set; }
+    /// <summary>Process CPU architecture of octopus-host (<c>x64</c> or <c>arm64</c>, <c>type == "activity"</c>).</summary>
+    public string? HostArch { get; set; }
     /// <summary>Seconds remaining before auto-hibernation (<c>type == "idle-warning"</c>).</summary>
     public int? SecondsRemaining { get; set; }
     /// <summary>Target host version (<c>type == "host-update"</c> or <c>type == "host-update-status"</c>).</summary>
@@ -122,6 +124,10 @@ internal sealed class RelayControlMessage
     public string? UpdateState { get; set; }
     /// <summary>Optional error detail when <see cref="UpdateState"/> is <c>failed</c>.</summary>
     public string? UpdateError { get; set; }
+    /// <summary>Team id for <c>type == "team-member-revoked"</c>.</summary>
+    public string? TeamId { get; set; }
+    /// <summary>Account id for <c>type == "team-member-revoked"</c>.</summary>
+    public string? AccountId { get; set; }
 }
 
 /// <summary>Names of what a host tells the relay it offers, for the account's device list.</summary>
@@ -821,6 +827,8 @@ public sealed class RelayHostLink : IAsyncDisposable
     public event Action? Changed;
     /// <summary>Raised when the relay notifies this cloud host that an account device was removed (design/cloud/01 §7.2).</summary>
     public event Action<string>? DeviceRemoved;
+    /// <summary>Raised when the relay notifies this team host that a member was offboarded (<c>(teamId, accountId)</c>).</summary>
+    public event Action<string, string>? TeamMemberRevoked;
     /// <summary>Raised when the relay warns this cloud host that auto-hibernation is imminent (design/cloud/01 §8.2).</summary>
     public event Action<int>? IdleWarning;
     /// <summary>Raised when the relay instructs this cloud host to perform an isolated in-place hot update.</summary>
@@ -867,7 +875,8 @@ public sealed class RelayHostLink : IAsyncDisposable
         CancellationToken cancellationToken = default,
         string? hostVersion = null,
         bool? hotUpdateSupported = null,
-        string? baseImageVersion = null)
+        string? baseImageVersion = null,
+        string? hostArch = null)
     {
         if (Volatile.Read(ref _socket) is not { State: WebSocketState.Open } socket) return;
         var message = new RelayControlMessage
@@ -878,6 +887,7 @@ public sealed class RelayHostLink : IAsyncDisposable
             HostVersion = hostVersion,
             HotUpdateSupported = hotUpdateSupported,
             BaseImageVersion = baseImageVersion,
+            HostArch = hostArch,
         };
         await SendControlBestEffortAsync(socket, message, cancellationToken).ConfigureAwait(false);
     }
@@ -954,6 +964,12 @@ public sealed class RelayHostLink : IAsyncDisposable
                         else if (message.Type == "device-removed" && !string.IsNullOrWhiteSpace(message.DeviceId))
                         {
                             DeviceRemoved?.Invoke(message.DeviceId);
+                        }
+                        else if (message.Type == "team-member-revoked"
+                            && !string.IsNullOrWhiteSpace(message.TeamId)
+                            && !string.IsNullOrWhiteSpace(message.AccountId))
+                        {
+                            TeamMemberRevoked?.Invoke(message.TeamId.Trim(), message.AccountId.Trim());
                         }
                         else if (message.Type == "idle-warning" && message.SecondsRemaining is { } seconds)
                         {

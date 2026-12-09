@@ -42,34 +42,42 @@ public sealed partial class DemoWorkspace : IRemoteWorkspace, IMobileMarkdownSer
         var server = Add(mac, "OctopusServer", "~/code/OctopusServer", "#1F9D74", coreGroup.Id);
         var arc = Add(mac, "TKCode.Arc", "~/code/TKCode.Arc", "#D97757");
 
-        var handshake = Add(octopus, "远程协议握手实现", Claude, "Fable 5.2 · 极高", SessionActivity.Waiting, "要运行 dotnet test 吗？");
+        var now = DateTimeOffset.UtcNow;
+        var handshake = Add(octopus, "远程协议握手实现", Claude, "Fable 5.2 · 极高", SessionActivity.Waiting, "要运行 dotnet test 吗？",
+            createdAt: now.AddMinutes(-20), lastActivityAt: now.AddMinutes(-1));
         _screens[handshake.Id] = () => new DemoTerminalConnection(
             DemoScreens.Asking("Octopus", "握手和记录加密写完了，先跑一遍测试向量。", "dotnet test Octopus.Remote.Tests"),
             input => AnswerPermission(handshake, input));
 
-        var resize = Add(octopus, "修复终端尺寸同步", Claude, "Fable 5.2 · 高", SessionActivity.Working, "正在改 TerminalSession.cs");
+        var resize = Add(octopus, "修复终端尺寸同步", Claude, "Fable 5.2 · 高", SessionActivity.Working, "正在改 TerminalSession.cs",
+            createdAt: now.AddMinutes(-35), lastActivityAt: now.AddMinutes(-3));
         _screens[resize.Id] = () => new DemoTerminalConnection(
             DemoScreens.Working("Octopus", "正在把尺寸变化排进输出序列", "src/Octopus.Terminal.Avalonia/TerminalSession.cs"), Echo);
 
-        var watch = Add(octopus, "dotnet watch", null, "zsh", SessionActivity.Idle, null);
+        var watch = Add(octopus, "dotnet watch", null, "zsh", SessionActivity.Idle, null,
+            createdAt: now.AddHours(-2));
         _screens[watch.Id] = () => new DemoTerminalConnection(DemoScreens.Shell("Octopus"), input => Shell("Octopus", input));
 
-        var relay = Add(server, "中转隧道对接", Codex, "GPT-6 · 高", SessionActivity.Working, "运行 dotnet build");
+        var relay = Add(server, "中转隧道对接", Codex, "GPT-6 · 高", SessionActivity.Working, "运行 dotnet build",
+            createdAt: now.AddMinutes(-45), lastActivityAt: now.AddMinutes(-2));
         _screens[relay.Id] = () => new DemoTerminalConnection(
             DemoScreens.Working("OctopusServer", "控制连接和数据连接已经分开", "运行 dotnet build OctopusServer.slnx"), Echo);
 
-        var ghostty = Add(arc, "ghostty 的 iOS 构建", Claude, "Fable 5.2 · 高", SessionActivity.Error, "zig build 失败：找不到 iOS SDK");
+        var ghostty = Add(arc, "ghostty 的 iOS 构建", Claude, "Fable 5.2 · 高", SessionActivity.Error, "zig build 失败：找不到 iOS SDK",
+            createdAt: now.AddMinutes(-50), lastActivityAt: now.AddMinutes(-8), lastCompletedAt: now.AddMinutes(-8), lastOutcome: SessionOutcome.Error);
         _screens[ghostty.Id] = () => new DemoTerminalConnection(
             DemoScreens.Failed("TKCode.Arc", "运行 tools/terminal/build-ghostty.sh ios-arm64", "zig build 失败：找不到 iOS SDK"), Echo);
 
         var station = new RemoteHost("station", "工作站", HostLink.Relay, isPaired: true) { Agents = [Codex] };
         var console = Add(station, "web-console", "~/srv/web-console", "#3B82D6");
-        var migrate = Add(console, "升级数据库迁移", Codex, "GPT-6 · 中", SessionActivity.Idle, null);
+        var migrate = Add(console, "升级数据库迁移", Codex, "GPT-6 · 中", SessionActivity.Idle, null,
+            createdAt: now.AddMinutes(-40), lastActivityAt: now.AddMinutes(-6), lastCompletedAt: now.AddMinutes(-6), lastOutcome: SessionOutcome.Completed);
         // Delegated here by an agent on another computer (multi-agent collaboration across devices).
         migrate.OriginDevice = "MacBook Pro";
         migrate.OriginSession = "Claude Code · 登录重构";
         // Runs as a GUI conversation on the computer: the phone shows its details, not a terminal.
-        Add(console, "接口文档整理", Codex, "GPT-6 · 高", SessionActivity.Idle, "上一轮写好了 docs/api.md", gui: true);
+        Add(console, "接口文档整理", Codex, "GPT-6 · 高", SessionActivity.Idle, "上一轮写好了 docs/api.md", gui: true,
+            createdAt: now.AddHours(-1), lastActivityAt: now.AddMinutes(-24), lastCompletedAt: now.AddMinutes(-24), lastOutcome: SessionOutcome.Completed);
         _screens[migrate.Id] = () => new DemoTerminalConnection(
             DemoScreens.Lines("\u001b[35m●\u001b[0m 迁移已经生成并应用，测试全部通过。", "", "> "), Echo);
 
@@ -442,9 +450,23 @@ public sealed partial class DemoWorkspace : IRemoteWorkspace, IMobileMarkdownSer
         return project;
     }
 
-    private RemoteSession Add(RemoteProject project, string title, AgentOption? agent, string detail, SessionActivity activity, string? preview, RemoteBranchWorkspace? workspace = null, bool gui = false)
+    private RemoteSession Add(
+        RemoteProject project,
+        string title,
+        AgentOption? agent,
+        string detail,
+        SessionActivity activity,
+        string? preview,
+        RemoteBranchWorkspace? workspace = null,
+        bool gui = false,
+        DateTimeOffset? createdAt = null,
+        DateTimeOffset? lastActivityAt = null,
+        DateTimeOffset? lastCompletedAt = null,
+        SessionOutcome? lastOutcome = null,
+        bool isPinned = false)
     {
         var parts = agent is null ? [] : detail.Split(" · ");
+        var now = DateTimeOffset.UtcNow;
         var session = new RemoteSession(project, "s" + _nextId++, agent is null ? SessionKind.Terminal : SessionKind.Agent, title)
         {
             AgentId = agent?.Id,
@@ -460,6 +482,12 @@ public sealed partial class DemoWorkspace : IRemoteWorkspace, IMobileMarkdownSer
             Columns = 132,
             Rows = 40,
             SizeOwner = project.Host.Name,
+            CreatedAt = createdAt ?? now,
+            LastActivityAt = lastActivityAt,
+            LastCompletedAt = lastCompletedAt,
+            LastOutcome = lastOutcome,
+            IsPinned = isPinned,
+            HostOrderIndex = project.Sessions.Count,
         };
         project.Sessions.Add(session);
         return session;

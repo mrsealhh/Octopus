@@ -35,7 +35,7 @@ on:
         type: boolean
         default: true
       publish_bundle_only:
-        description: 'Only build & upload the hot-update runtime bundle (skip full Docker image)'
+        description: 'Only build & upload the hot-update runtime bundles (skip full Docker image)'
         type: boolean
         default: false
 
@@ -51,12 +51,15 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
-  build-and-push:
-    name: Build & Push Cloud Host Image
+  meta:
+    name: Resolve Cloud Host Metadata
     runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      push: ${{ steps.meta.outputs.push }}
+      app_version: ${{ steps.meta.outputs.app_version }}
+      tags: ${{ steps.meta.outputs.tags }}
     steps:
-      - uses: actions/checkout@v4
-
       - name: Resolve image metadata
         id: meta
         shell: bash
@@ -103,81 +106,120 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+  build-arch:
+    name: Build Cloud Host (${{ matrix.rid }})
+    needs: [meta]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            rid: linux-x64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            rid: linux-arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: docker/setup-buildx-action@v3
+        if: inputs.publish_bundle_only != true
 
       - name: Log in to GHCR
-        if: steps.meta.outputs.push == 'true' && inputs.publish_bundle_only != true
+        if: needs.meta.outputs.push == 'true' && inputs.publish_bundle_only != true
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build and push image digest (${{ matrix.platform }})
+        id: build
         if: inputs.publish_bundle_only != true
         uses: docker/build-push-action@v6
         with:
           context: .
           file: deploy/cloud-host/Dockerfile
-          platforms: linux/amd64
-          push: ${{ steps.meta.outputs.push == 'true' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: ${{ matrix.platform }}
+          outputs: ${{ needs.meta.outputs.push == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', needs.meta.outputs.image) || '' }}
           build-args: |
-            APP_VERSION=${{ steps.meta.outputs.app_version }}
+            APP_VERSION=${{ needs.meta.outputs.app_version }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.version=${{ steps.meta.outputs.app_version }}
+            org.opencontainers.image.version=${{ needs.meta.outputs.app_version }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=cloud-host-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=cloud-host-${{ matrix.arch }}
+
+      - name: Export image digest (${{ matrix.arch }})
+        if: needs.meta.outputs.push == 'true' && inputs.publish_bundle_only != true
+        shell: bash
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          [ -n "${digest}" ] || { echo "Missing build digest for ${{ matrix.arch }}" >&2; exit 1; }
+          printf '%s\n' "${digest}" > "/tmp/digests/${{ matrix.arch }}"
+
+      - name: Upload image digest (${{ matrix.arch }})
+        if: needs.meta.outputs.push == 'true' && inputs.publish_bundle_only != true
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-host-digest-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Setup .NET for runtime bundle
-        if: steps.meta.outputs.push == 'true'
+        if: needs.meta.outputs.push == 'true'
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
 
-      - name: Package isolated octopus-host hot-update bundle
-        if: steps.meta.outputs.push == 'true'
+      - name: Package isolated octopus-host hot-update bundle (${{ matrix.rid }})
+        if: needs.meta.outputs.push == 'true'
+        id: bundle
         shell: bash
         env:
-          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          APP_VERSION: ${{ needs.meta.outputs.app_version }}
+          RID: ${{ matrix.rid }}
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang binutils zlib1g-dev
           dotnet publish src/Octopus.Host/Octopus.Host.csproj \
-            -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=false \
+            -c Release -r "${RID}" --self-contained true -p:PublishSingleFile=false \
             -p:Version="${APP_VERSION}" -o /tmp/octo-host-bundle
           dotnet publish src/Octopus.SignalForwarder/Octopus.SignalForwarder.csproj \
-            -c Release -r linux-x64 --self-contained true -o /tmp/octo-signal-bundle
+            -c Release -r "${RID}" --self-contained true -o /tmp/octo-signal-bundle
           cp /tmp/octo-signal-bundle/octopus-signal /tmp/octo-host-bundle/octopus-signal
           chmod +x /tmp/octo-host-bundle/octopus-host /tmp/octo-host-bundle/octopus-signal
           printf '%s\n' "${APP_VERSION}" > /tmp/octo-host-bundle/version.txt
           mkdir -p dist-cloud-host
-          ARCHIVE="dist-cloud-host/Octopus-Host-${APP_VERSION}-linux-x64.tar.gz"
+          ARCHIVE="dist-cloud-host/Octopus-Host-${APP_VERSION}-${RID}.tar.gz"
           tar -czf "${ARCHIVE}" -C /tmp/octo-host-bundle .
           sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
           echo "bundle_path=${ARCHIVE}" >> "$GITHUB_OUTPUT"
           echo "bundle_name=$(basename "${ARCHIVE}")" >> "$GITHUB_OUTPUT"
           echo "bundle_sha=$(awk '{print $1}' "${ARCHIVE}.sha256")" >> "$GITHUB_OUTPUT"
-        id: bundle
 
-      - name: Upload hot-update bundle artifact
-        if: steps.meta.outputs.push == 'true'
+      - name: Upload hot-update bundle artifact (${{ matrix.rid }})
+        if: needs.meta.outputs.push == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: octopus-host-linux-x64-${{ steps.meta.outputs.app_version }}
+          name: octopus-host-${{ matrix.rid }}-${{ needs.meta.outputs.app_version }}
           path: dist-cloud-host/*
           retention-days: 14
 
-      - name: Publish hot-update bundle to Octopus Releases
-        if: steps.meta.outputs.push == 'true' && env.OCTOPUS_RELEASE_TOKEN != ''
+      - name: Publish hot-update bundle to Octopus Releases (${{ matrix.rid }})
+        if: needs.meta.outputs.push == 'true' && env.OCTOPUS_RELEASE_TOKEN != ''
         shell: bash
         env:
           OCTOPUS_RELEASE_TOKEN: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
           OCTOPUS_RELEASE_SERVER: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
-          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          APP_VERSION: ${{ needs.meta.outputs.app_version }}
           BUNDLE_PATH: ${{ steps.bundle.outputs.bundle_path }}
           BUNDLE_NAME: ${{ steps.bundle.outputs.bundle_name }}
           BUNDLE_SHA: ${{ steps.bundle.outputs.bundle_sha }}
@@ -190,20 +232,20 @@ jobs:
           TAG="v${APP_VERSION}"
           SERVER="${OCTOPUS_RELEASE_SERVER%/}"
           # Ensure release record exists (idempotent whether draft or already published).
-          curl -fsS --retry 3 --retry-all-errors -X PUT \
+          curl -fsS --retry 5 --retry-all-errors -X PUT \
             -H "Authorization: Bearer ${OCTOPUS_RELEASE_TOKEN}" \
             -H "Content-Type: application/json" \
             -d "{\"notes\":\"Octopus Cloud Host ${TAG}\"}" \
             "${SERVER}/v1/ci/releases/${TAG}" >/dev/null
           # Upload the isolated runtime bundle with SHA-256 verification.
-          curl -fsS --retry 3 --retry-all-errors -X PUT \
+          curl -fsS --retry 5 --retry-all-errors -X PUT \
             -H "Authorization: Bearer ${OCTOPUS_RELEASE_TOKEN}" \
             -H "Content-Type: application/octet-stream" \
             -H "X-Content-Sha256: ${BUNDLE_SHA}" \
             --data-binary "@${BUNDLE_PATH}" \
             "${SERVER}/v1/ci/releases/${TAG}/assets/${BUNDLE_NAME}" >/dev/null
-          # Publish if still a draft (returns 409 if already published by desktop release, which is fine).
-          HTTP_CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+          # Publish if still a draft (returns 409 if already published by desktop release or sibling arch, which is fine).
+          HTTP_CODE="$(curl -sS --retry 3 --retry-all-errors -o /dev/null -w '%{http_code}' -X POST \
             -H "Authorization: Bearer ${OCTOPUS_RELEASE_TOKEN}" \
             -H "Content-Type: application/json" \
             -d '{}' \
@@ -213,3 +255,50 @@ jobs:
             exit 1
           fi
           echo "Published ${BUNDLE_NAME} (${BUNDLE_SHA}) to ${SERVER} under ${TAG}"
+
+  merge-manifest:
+    name: Merge Multi-Arch Cloud Host Manifest
+    needs: [meta, build-arch]
+    if: needs.meta.outputs.push == 'true' && inputs.publish_bundle_only != true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download per-arch digests
+        uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: cloud-host-digest-*
+          merge-multiple: true
+
+      - name: Create and push multi-arch manifest list
+        shell: bash
+        env:
+          IMAGE: ${{ needs.meta.outputs.image }}
+          TAGS: ${{ needs.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          SOURCES=()
+          for f in /tmp/digests/*; do
+            [ -f "$f" ] || continue
+            d="$(tr -d '[:space:]' < "$f")"
+            [ -n "$d" ] && SOURCES+=("${IMAGE}@${d}")
+          done
+          [ "${#SOURCES[@]}" -ge 2 ] || { echo "Expected both amd64 and arm64 digests, got ${#SOURCES[@]}" >&2; exit 1; }
+
+          TAG_ARGS=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && TAG_ARGS+=(-t "$tag")
+          done <<< "${TAGS}"
+          [ "${#TAG_ARGS[@]}" -gt 0 ] || { echo "No destination tags resolved" >&2; exit 1; }
+
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${SOURCES[@]}"
+          FIRST_TAG="$(printf '%s\n' "${TAGS}" | head -n 1)"
+          docker buildx imagetools inspect "${FIRST_TAG}"

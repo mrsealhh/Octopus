@@ -62,6 +62,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
     private readonly IBotGroupService? _botGroups;
     private readonly WorkbenchLayoutService? _layout;
     private readonly PluginMarketplaceViewModel? _marketplace;
+    private readonly ITeamConfigService? _teamConfig;
     /// <summary>The open group as the rail last showed it; null before the first build and when all are closed.</summary>
     private string? _shownExpanded;
     private bool _built;
@@ -84,7 +85,8 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         IBotGroupService? botGroups = null,
         IModelProviderService? providers = null,
         PluginMarketplaceViewModel? marketplace = null,
-        WorkbenchLayoutService? layout = null)
+        WorkbenchLayoutService? layout = null,
+        ITeamConfigService? teamConfig = null)
     {
         _icons = icons;
         _activity = activity;
@@ -98,6 +100,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         _botGroups = botGroups;
         _marketplace = marketplace;
         _layout = layout;
+        _teamConfig = teamConfig;
         _projects = projects;
         _opener = opener;
         _dialogs = dialogs;
@@ -596,7 +599,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
             var chip = new ProjectChipViewModel(
                 project, project.Id == current, Select, Rename, Reveal, RemoveAsync, ChangeIconAsync, _icons?.Load(project.Image),
                 choices, MoveToGroup, NewGroupAsync, BuildAgentAccountMenus(project), SetProjectAgentAccount, ConfigureSandboxAsync, SetProjectHidden,
-                MoveProjectUp, MoveProjectDown, relocate: RelocateAsync)
+                MoveProjectUp, MoveProjectDown, relocate: RelocateAsync, exportTeamConfig: _teamConfig is null ? null : ExportTeamConfigAsync)
             {
                 IsWorking = IsWorking(project),
                 NeedsInput = NeedsInput(project),
@@ -696,6 +699,37 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
     }
 
     private Task RelocateAsync(ProjectChipViewModel chip) => _opener.PickAndRelocateProjectAsync(chip.Id);
+
+    private async Task ExportTeamConfigAsync(ProjectChipViewModel chip)
+    {
+        if (_teamConfig is null) return;
+        var project = _projects.Projects.FirstOrDefault(p => p.Id == chip.Id);
+        if (project is null || !ProjectLocation.IsOnThisComputer(project)) return;
+
+        var preview = await _teamConfig.PreviewExportAsync(project);
+        var summary = AppLangResources.Format(
+            AppLangResourceKind.TeamConfigExportCountsSummary,
+            preview.AgentDefaultCount,
+            preview.McpServerCount,
+            preview.RunConfigCount);
+        var details = $"{preview.TargetPath}\n\n{summary}";
+        if (preview.StrippedSecretCount > 0)
+        {
+            details += "\n" + AppLangResources.Format(AppLangResourceKind.TeamConfigExportStrippedSecrets, preview.StrippedSecretCount);
+        }
+        if (preview.StrippedPathCount > 0)
+        {
+            details += "\n" + AppLangResources.Format(AppLangResourceKind.TeamConfigExportStrippedPaths, preview.StrippedPathCount);
+        }
+
+        var confirmed = await _dialogs.ConfirmAsync(
+            AppLangResources.Get(AppLangResourceKind.TeamConfigExportPreviewTitle),
+            details,
+            AppLangResources.Get(AppLangResourceKind.TeamConfigExportConfirm));
+        if (!confirmed) return;
+
+        await _teamConfig.ExportAsync(project);
+    }
 
     private void Reveal(ProjectChipViewModel chip) => _files.Reveal(chip.Path);
 

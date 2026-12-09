@@ -383,7 +383,7 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
     /// <summary>The thought is shown in full; folded otherwise.</summary>
     [ObservableProperty] public partial bool IsThoughtExpanded { get; set; }
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasMeta), nameof(HasWorkArea), nameof(ShowStandaloneDuration), nameof(ShowLiveStatus))]
+    [NotifyPropertyChangedFor(nameof(HasMeta), nameof(HasWorkArea), nameof(ShowLegacyWorkArea), nameof(ShowStandaloneDuration), nameof(ShowLiveStatus))]
     public partial bool IsStreaming { get; set; }
     /// <summary>True when the user manually tapped the unified work area header to inspect individual pure-text steps.</summary>
     [ObservableProperty] public partial bool IsWorkExpanded { get; set; }
@@ -708,7 +708,7 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
             OnPropertyChanged(nameof(ShowLegacyText));
         }
         if (prevCount != _workSteps.Count) OnPropertyChanged(nameof(WorkStepCount));
-        if (hadWork != HasWorkArea)
+        if (hadWork != HasWorkArea || justFinished)
         {
             OnPropertyChanged(nameof(HasWorkArea));
             OnPropertyChanged(nameof(ShowLegacyWorkArea));
@@ -851,7 +851,8 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
         var prevCount = _workSteps.Count;
 
         // Auto-collapse once a streaming turn finishes so only 1 summary line + clean reply text remain.
-        if (_wasStreaming && !IsStreaming && IsWorkExpanded)
+        var justFinished = _wasStreaming && !IsStreaming;
+        if (justFinished && IsWorkExpanded)
         {
             IsWorkExpanded = false;
         }
@@ -965,7 +966,7 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
         SyncLiveTicker();
 
         if (prevCount != _workSteps.Count) OnPropertyChanged(nameof(WorkStepCount));
-        if (hadWork != HasWorkArea)
+        if (hadWork != HasWorkArea || justFinished)
         {
             OnPropertyChanged(nameof(HasWorkArea));
             OnPropertyChanged(nameof(ShowLegacyWorkArea));

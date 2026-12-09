@@ -204,6 +204,8 @@ public class App : Application
             }
             // Automatically prewarm/start the user's Octopus Cloud machine when signed in (default on).
             AppHost.Get<Remote.CloudAutoStartService>().Start();
+            // Synchronize Octopus Team membership, cloud config, enforced policy, and read-only Team Providers.
+            AppHost.Get<Remote.TeamSyncService>().Start();
             // Plugins start once the window/tray is up.
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {

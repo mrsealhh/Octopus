@@ -1,0 +1,277 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:gui="using:Octopus.App.AgentGui"
+             xmlns:collab="using:Octopus.App.Explorer.Collab"
+             x:Class="Octopus.App.Explorer.Collab.CollabDiagnosticsView"
+             x:DataType="collab:CollabDiagnosticsViewModel">
+    <Grid RowDefinitions="Auto,Auto,*" Margin="8,4,8,8" RowSpacing="8">
+        <!-- Header & quick actions -->
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+            <TextBlock Classes="ex-caption" VerticalAlignment="Center"
+                       Text="{l:AppLangResource CollabDiagHeader}" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                <arc:Button Variant="Ghost" Size="Small" Padding="6,2" MinHeight="22"
+                            IsVisible="{Binding CanOpenFanOut}"
+                            Command="{Binding OpenFanOutCommand}"
+                            arc:Tooltip.Tip="{l:AppLangResource CollabFanOutTip}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <lucide:LucideIcon Kind="GitFork" Size="12" VerticalAlignment="Center" />
+                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                   Text="{l:AppLangResource CollabDiagOpenFanOut}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+                <arc:Button Variant="Ghost" Size="Small" Padding="6,2" MinHeight="22"
+                            IsVisible="{Binding CanOpenConvergence}"
+                            Command="{Binding OpenConvergenceCommand}"
+                            arc:Tooltip.Tip="{l:AppLangResource WorktreeConvergenceTip}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <lucide:LucideIcon Kind="GitMerge" Size="12" VerticalAlignment="Center" />
+                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                   Text="{l:AppLangResource CollabDiagOpenConvergence}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+                <arc:Button Classes="ex-icon" Variant="Ghost" Size="Small"
+                            Command="{Binding RefreshCommand}"
+                            AutomationProperties.Name="{l:AppLangResource CollabDiagRefreshTip}"
+                            arc:Tooltip.Tip="{l:AppLangResource CollabDiagRefreshTip}">
+                    <lucide:LucideIcon Kind="RefreshCw" Size="13" />
+                </arc:Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- Runtime counters strip -->
+        <Border Grid.Row="1"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                BorderThickness="1"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                Padding="8,6">
+            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                <StackPanel Spacing="1">
+                    <TextBlock Classes="ex-hint" Text="{l:AppLangResource CollabDiagActiveTasks}" />
+                    <TextBlock Classes="ex-body" FontWeight="SemiBold" Text="{Binding ActiveTaskCount}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="1">
+                    <TextBlock Classes="ex-hint" Text="{l:AppLangResource CollabDiagPendingDeliveries}" />
+                    <TextBlock Classes="ex-body" FontWeight="SemiBold" Text="{Binding PendingExpectationCount}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="1">
+                    <TextBlock Classes="ex-hint" Text="{l:AppLangResource CollabDiagActiveWakeups}" />
+                    <TextBlock Classes="ex-body" FontWeight="SemiBold" Text="{Binding ActiveWakeupCount}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Content -->
+        <Panel Grid.Row="2">
+            <arc:EmptyState IsVisible="{Binding ShowEmpty}"
+                            VerticalAlignment="Top"
+                            Margin="6,18"
+                            Title="{l:AppLangResource CollabDiagEmptyTitle}"
+                            Description="{l:AppLangResource CollabDiagEmptyDesc}"
+                            Icon="{x:Static arc:ArcIcons.Layers}" />
+
+            <arc:ScrollArea FadeLength="0" HorizontalScrollBarVisibility="Disabled"
+                            IsVisible="{Binding !ShowEmpty}">
+                <StackPanel Spacing="12" Margin="0,0,0,8">
+                    <!-- Pending bubbled approvals -->
+                    <StackPanel Spacing="6" IsVisible="{Binding HasApprovals}">
+                        <TextBlock Classes="ex-caption" Text="{l:AppLangResource CollabDiagApprovalsSection}" />
+                        <ItemsControl ItemsSource="{Binding PendingApprovals}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="6" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="gui:CollabBubbledApprovalViewModel">
+                                    <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                            BorderThickness="1"
+                                            BorderBrush="{arc:ArcDesignTokenResource Warning}"
+                                            Background="{arc:ArcDesignTokenResource Surface}"
+                                            Padding="8,7">
+                                        <StackPanel Spacing="5">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                <TextBlock Classes="ex-body" FontWeight="SemiBold"
+                                                           Text="{Binding ChildTitle}" TextTrimming="CharacterEllipsis" />
+                                                <arc:Badge Grid.Column="1" Size="Small" Tone="Warning"
+                                                           Content="{Binding ChildAgentId}" />
+                                            </Grid>
+                                            <TextBlock Classes="ex-hint" TextWrapping="Wrap" Text="{Binding Detail}" />
+                                            <TextBlock Classes="ex-hint" Foreground="{arc:ArcDesignTokenResource Warning}"
+                                                       TextWrapping="Wrap" IsVisible="{Binding HasWarning}"
+                                                       Text="{Binding WarningMessage}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <arc:Button Size="Small" Variant="Primary"
+                                                            Command="{Binding AllowOnceCommand}"
+                                                            Content="{l:AppLangResource CollabDiagAllow}" />
+                                                <arc:Button Size="Small" Variant="Secondary"
+                                                            Command="{Binding DenyCommand}"
+                                                            Content="{l:AppLangResource CollabDiagDeny}" />
+                                                <arc:Button Size="Small" Variant="Ghost"
+                                                            Command="{Binding InspectChildCommand}"
+                                                            Content="{l:AppLangResource CollabDiagInspect}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <!-- Batches tree -->
+                    <StackPanel Spacing="6" IsVisible="{Binding HasBatches}">
+                        <TextBlock Classes="ex-caption" Text="{l:AppLangResource CollabDiagBatchesSection}" />
+                        <ItemsControl ItemsSource="{Binding Batches}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="8" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="collab:CollabDiagnosticBatchRowViewModel">
+                                    <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                            BorderThickness="1"
+                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                            Background="{arc:ArcDesignTokenResource Surface}"
+                                            Padding="8,7">
+                                        <StackPanel Spacing="6">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                <TextBlock Classes="ex-body" FontWeight="SemiBold"
+                                                           Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                <arc:Badge Grid.Column="1" Size="Small" Tone="{Binding StateTone}"
+                                                           Content="{Binding StateLabel}" />
+                                            </Grid>
+
+                                            <WrapPanel Orientation="Horizontal" ItemSpacing="5" LineSpacing="4">
+                                                <arc:Badge Size="Small" Tone="Info" IsVisible="{Binding IsHumanOwned}"
+                                                           Content="{l:AppLangResource CollabDiagBatchHumanTag}" />
+                                                <arc:Badge Size="Small" Tone="Neutral" Content="{Binding ProgressText}" />
+                                                <arc:Badge Size="Small" Tone="Neutral" Content="{Binding JoinPolicyText}" />
+                                                <TextBlock Classes="mono" FontSize="11" VerticalAlignment="Center"
+                                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                           IsVisible="{Binding HasMetrics}" Text="{Binding MetricsText}" />
+                                            </WrapPanel>
+
+                                            <StackPanel Orientation="Horizontal" Spacing="6"
+                                                        IsVisible="{Binding CanResume}">
+                                                <arc:Button Size="Small" Variant="Primary"
+                                                            Command="{Binding ResumeCommand}"
+                                                            Content="{l:AppLangResource CollabDiagResumeBatch}" />
+                                            </StackPanel>
+
+                                            <StackPanel Orientation="Horizontal" Spacing="6"
+                                                        IsVisible="{Binding CanCancel}">
+                                                <arc:Button Size="Small" Variant="Ghost"
+                                                            Command="{Binding CancelBatchCommand}"
+                                                            Content="{l:AppLangResource CollabDiagCancelBatch}" />
+                                            </StackPanel>
+
+                                            <!-- Member tasks -->
+                                            <ItemsControl ItemsSource="{Binding Members}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <StackPanel Spacing="4" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="collab:CollabDiagnosticTaskRowViewModel">
+                                                        <Border CornerRadius="5"
+                                                                BorderThickness="1"
+                                                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                                Padding="7,5">
+                                                            <StackPanel Spacing="3">
+                                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                                    <TextBlock Classes="ex-body" FontSize="12" FontWeight="Medium"
+                                                                               Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                                    <arc:Badge Grid.Column="1" Size="Small" Tone="{Binding StatusTone}"
+                                                                               Content="{Binding StatusLabel}" />
+                                                                </Grid>
+                                                                <WrapPanel Orientation="Horizontal" ItemSpacing="5" LineSpacing="3">
+                                                                    <arc:Badge Size="Small" Tone="Neutral" Content="{Binding AgentId}" />
+                                                                    <TextBlock Classes="mono" FontSize="10.5" VerticalAlignment="Center"
+                                                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                               IsVisible="{Binding HasMetrics}" Text="{Binding MetricsText}" />
+                                                                </WrapPanel>
+                                                                <TextBlock Classes="ex-hint" TextWrapping="Wrap" MaxLines="2"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           IsVisible="{Binding HasSummary}" Text="{Binding SummaryPreview}" />
+                                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                    <arc:Button Size="Small" Variant="Ghost"
+                                                                                IsVisible="{Binding CanFocus}"
+                                                                                Command="{Binding FocusCommand}"
+                                                                                Content="{l:AppLangResource CollabDiagFocusSession}" />
+                                                                    <arc:Button Size="Small" Variant="Ghost"
+                                                                                IsVisible="{Binding CanCancel}"
+                                                                                Command="{Binding CancelCommand}"
+                                                                                Content="{l:AppLangResource CollabDiagCancelTask}" />
+                                                                </StackPanel>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <!-- Standalone tasks -->
+                    <StackPanel Spacing="6" IsVisible="{Binding HasStandaloneTasks}">
+                        <TextBlock Classes="ex-caption" Text="{l:AppLangResource CollabDiagTasksSection}" />
+                        <ItemsControl ItemsSource="{Binding StandaloneTasks}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="6" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="collab:CollabDiagnosticTaskRowViewModel">
+                                    <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                            BorderThickness="1"
+                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                            Background="{arc:ArcDesignTokenResource Surface}"
+                                            Padding="8,6">
+                                        <StackPanel Spacing="4">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                <TextBlock Classes="ex-body" FontWeight="Medium"
+                                                           Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                <arc:Badge Grid.Column="1" Size="Small" Tone="{Binding StatusTone}"
+                                                           Content="{Binding StatusLabel}" />
+                                            </Grid>
+                                            <WrapPanel Orientation="Horizontal" ItemSpacing="5" LineSpacing="3">
+                                                <arc:Badge Size="Small" Tone="Neutral" Content="{Binding AgentId}" />
+                                                <TextBlock Classes="mono" FontSize="10.5" VerticalAlignment="Center"
+                                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                           IsVisible="{Binding HasMetrics}" Text="{Binding MetricsText}" />
+                                            </WrapPanel>
+                                            <TextBlock Classes="ex-hint" TextWrapping="Wrap" MaxLines="2"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       IsVisible="{Binding HasSummary}" Text="{Binding SummaryPreview}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <arc:Button Size="Small" Variant="Ghost"
+                                                            IsVisible="{Binding CanFocus}"
+                                                            Command="{Binding FocusCommand}"
+                                                            Content="{l:AppLangResource CollabDiagFocusSession}" />
+                                                <arc:Button Size="Small" Variant="Ghost"
+                                                            IsVisible="{Binding CanCancel}"
+                                                            Command="{Binding CancelCommand}"
+                                                            Content="{l:AppLangResource CollabDiagCancelTask}" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </arc:ScrollArea>
+        </Panel>
+    </Grid>
+</UserControl>

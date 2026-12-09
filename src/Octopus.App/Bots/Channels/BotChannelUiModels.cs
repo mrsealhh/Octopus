@@ -312,7 +312,16 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
                     conv.Type,
                     chatId,
                     conv.LastInboundAt.ToLocalTime().ToString("MM-dd HH:mm"),
-                    new RelayCommand(() => { if (!string.IsNullOrWhiteSpace(chatId)) _bots.OpenChat(BotId, chatId); })));
+                    new RelayCommand(() =>
+                    {
+                        if (string.IsNullOrWhiteSpace(chatId)) return;
+                        if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is Windows.IDetachedWindowService detached
+                            && detached.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(chatId)))
+                        {
+                            return;
+                        }
+                        _bots.OpenChat(BotId, chatId);
+                    })));
             }
             HasConversations = Conversations.Count > 0;
 

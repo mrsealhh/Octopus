@@ -1,8 +1,12 @@
 using System.Text.Json;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.App.Composition;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
+using Octopus.App.Shell;
 using Octopus.Core.Agents;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
@@ -10,6 +14,7 @@ using Octopus.Plugins;
 using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Runtime.Modules;
 using Octopus.Storage;
+using TKCode.Arc;
 using Xunit;
 
 namespace Octopus.App.Tests.Plugins;
@@ -282,10 +287,21 @@ public sealed class PluginWorkingDirectoryAndLaunchTests : IDisposable
         var remoteInfo = new PluginProjectInfo("r1", "repo", projectDir, null, "remote:peer-1", "remote", RemoteHost: "peer-1");
         var sshInfo = new PluginProjectInfo("s1", "repo", projectDir, null, "ssh:prod", "ssh", SshHost: "prod");
 
+        var escapeInWorktree = Path.Combine(worktreeDir, "escape");
+        Directory.CreateSymbolicLink(escapeInWorktree, outsideDir);
+
+        var symlinkedProjectDir = Path.Combine(_root, "repo-symlinked");
+        Directory.CreateDirectory(symlinkedProjectDir);
+        var symlinkedWorktreesRoot = Path.Combine(_root, "repo-symlinked-worktrees");
+        Directory.CreateSymbolicLink(symlinkedWorktreesRoot, outsideDir);
+        var symlinkedProjectInfo = new PluginProjectInfo("p2", "repo-symlinked", symlinkedProjectDir, null, "local", "local");
+
         Assert.True(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, projectDir));
         Assert.True(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, subDir));
         Assert.True(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, worktreesRoot));
         Assert.True(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, worktreeDir));
+        Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, escapeInWorktree));
+        Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(symlinkedProjectInfo, symlinkedWorktreesRoot));
         Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, outsideDir));
         Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(localInfo, prefixEvil));
         Assert.False(PluginWorkingDirectoryPolicy.IsWithinLocalProjectOrWorktrees(remoteInfo, worktreeDir));
@@ -422,8 +438,101 @@ public sealed class PluginWorkingDirectoryAndLaunchTests : IDisposable
         var second = projects.AddProject(secondDir, "second");
         projects.SetCurrent(first.Id);
 
-        await Task.Run(() => context.SelectProject(second.Id));
+        // Capture Current inside Task.Run right after returning so a fire-and-forget Post cannot accidentally pass
+        // by running ahead of the Avalonia UI-thread await continuation.
+        var afterAsync = await Task.Run(async () =>
+        {
+            await context.SelectProjectAsync(second.Id);
+            return context.Current?.Id;
+        });
+        Assert.Equal(second.Id, afterAsync);
 
-        Assert.Equal(second.Id, context.Current?.Id);
+        var afterSync = await Task.Run(() =>
+        {
+            context.SelectProject(first.Id);
+            return context.Current?.Id;
+        });
+        Assert.Equal(first.Id, afterSync);
+    }
+
+    [AvaloniaFact]
+    public async Task PluginToast_NamespacesIdsClampsDurationTracksPersistentAndCleansUpOnReset()
+    {
+        // Unit assertions for duration clamping/sentinel and per-plugin ID namespacing.
+        Assert.Equal(Timeout.InfiniteTimeSpan, WorkbenchModule.ResolveToastDuration(persistent: true, rawDurationMs: 1000));
+        Assert.Null(WorkbenchModule.ResolveToastDuration(persistent: false, rawDurationMs: null));
+        Assert.Null(WorkbenchModule.ResolveToastDuration(persistent: false, rawDurationMs: 0));
+        Assert.Null(WorkbenchModule.ResolveToastDuration(persistent: false, rawDurationMs: -100));
+        Assert.Null(WorkbenchModule.ResolveToastDuration(persistent: false, rawDurationMs: double.NaN));
+        Assert.Null(WorkbenchModule.ResolveToastDuration(persistent: false, rawDurationMs: double.PositiveInfinity));
+        Assert.Equal(TimeSpan.FromMilliseconds(500), WorkbenchModule.ResolveToastDuration(persistent: false, rawDurationMs: 50));
+        Assert.Equal(TimeSpan.FromHours(24), WorkbenchModule.ResolveToastDuration(persistent: false, rawDurationMs: 1e15));
+        Assert.Equal(TimeSpan.FromHours(24), WorkbenchModule.ResolveToastDuration(persistent: false, rawDurationMs: 1e30));
+        Assert.Null(WorkbenchModule.ResolveToastId("acme.demo", null));
+        Assert.Null(WorkbenchModule.ResolveToastId("acme.demo", "   "));
+        Assert.Equal("plugin-toast:acme.demo:host-critical", WorkbenchModule.ResolveToastId("acme.demo", " host-critical "));
+
+        var window = new MainWindow();
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            // Seed a host toast with a well-known ID; a zero-permission plugin using the same raw id must not overwrite it.
+            Toast.Show(window, "Host Alert", ToastKind.Warning, "Host source", null!, Timeout.InfiniteTimeSpan, "host-critical");
+            Frames.Pump();
+            var stack = ToastHost.GetStack(window)!;
+            Assert.Equal(1, stack.Count);
+
+            var body = """
+                ui.toast('Hijack Attempt', { id: 'host-critical', persistent: true });
+                ui.toast('Overflow Safe', { durationMs: 1e15 });
+                ui.toast('Zero Safe', { durationMs: 0 });
+                ui.toast('Persistent 1', { id: 'p1', persistent: true });
+                ui.toast('Persistent 2', { id: 'p2', persistent: true });
+                ui.toast('Persistent 3', { id: 'p3', persistent: true });
+                ui.toast('Persistent 4', { id: 'p4', persistent: true });
+                """;
+            var paths = AppHost.Get<PluginPaths>();
+            var id = "test.toast.safety";
+            var directory = paths.PackageDirectoryOf(id);
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "plugin.json"), $$"""
+                { "schema": 1, "id": "{{id}}", "name": "Toast Safety", "version": "1.0.0", "engines": { "api": 0 }, "main": "main.js", "activation": ["onStartup"], "permissions": {} }
+                """);
+            File.WriteAllText(Path.Combine(directory, "main.js"), $$"""
+                import { ui } from 'octopus';
+                export async function activate() {
+                {{body}}
+                }
+                """);
+            AppHost.Get<IPluginStateStore>().Update(d => d.Plugins[id] = new PluginRecord
+            {
+                Enabled = true,
+                Source = PluginSource.File,
+                Version = "1.0.0",
+            });
+            var manager = AppHost.Get<PluginManager>();
+            await manager.StartAsync();
+            var host = manager.Find(id) ?? throw new InvalidOperationException("Toast plugin failed to start.");
+            Frames.Pump();
+
+            // 1 host toast (not overwritten) + 2 non-persistent plugin toasts + 3 capped persistent plugin toasts = 6 live toasts.
+            Assert.Equal(6, stack.Count);
+            Assert.Contains(stack.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Host Alert");
+
+            // Resetting the plugin dismisses its 3 tracked persistent toasts while leaving the host toast and non-persistent toasts intact.
+            AppHost.Get<WorkbenchModule>().Reset(host);
+            Frames.Pump();
+            Assert.Equal(3, stack.Count);
+            Assert.Contains(stack.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Host Alert");
+            // Updating the host toast in place keeps the count unchanged, proving "host-critical" was never dismissed.
+            Toast.Show(window, "Host Alert Updated", ToastKind.Warning, "Host source", null!, Timeout.InfiniteTimeSpan, "host-critical");
+            Frames.Pump();
+            Assert.Equal(3, stack.Count);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 }

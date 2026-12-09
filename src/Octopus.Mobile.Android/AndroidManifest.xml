@@ -17,6 +17,8 @@
     </queries>
     <!-- In-app updates (design/10-自动更新.md §15): the verified APK is handed to the system installer, which asks first. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Local background notifications for remote agent approvals, completions, and failures (Android 13+). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- A host on the same network is ws://address:port. That is not plain text: everything in it is the app's own
          end-to-end channel (design/remote/安全通道.md), so Android's block on cleartext traffic is lifted. -->
     <application android:label="Octopus" android:icon="@mipmap/octopus" android:usesCleartextTraffic="true" android:networkSecurityConfig="@xml/network_security_config">

@@ -22,16 +22,18 @@ public sealed partial class TunnelsPanelViewModel : ObservableObject, IDisposabl
     private readonly IDialogService _dialogs;
     private readonly IFileOpener _opener;
     private readonly IWindowAccessor _windows;
+    private readonly IItemOpener? _itemOpener;
     private readonly UiContext _ui = new();
     private Project? _project;
 
-    public TunnelsPanelViewModel(IProjectService projects, ITunnelService tunnels, IDialogService dialogs, IFileOpener opener, IWindowAccessor windows)
+    public TunnelsPanelViewModel(IProjectService projects, ITunnelService tunnels, IDialogService dialogs, IFileOpener opener, IWindowAccessor windows, IItemOpener? itemOpener = null)
     {
         _projects = projects;
         _tunnels = tunnels;
         _dialogs = dialogs;
         _opener = opener;
         _windows = windows;
+        _itemOpener = itemOpener;
         projects.Changed += OnProjectsChanged;
         tunnels.Changed += OnTunnelChanged;
         ArcLanguage.Changed += OnLanguageChanged;
@@ -83,6 +85,15 @@ public sealed partial class TunnelsPanelViewModel : ObservableObject, IDisposabl
     }
 
     internal void Open(TunnelRowViewModel row) => _opener.OpenUrl("http://" + row.Address);
+
+    internal void Preview(TunnelRowViewModel row)
+    {
+        var url = "http://" + row.Address;
+        if (_itemOpener?.OpenWebPreview(url) is null)
+        {
+            _opener.OpenUrl(url);
+        }
+    }
 
     internal async Task CopyAddressAsync(TunnelRowViewModel row)
     {

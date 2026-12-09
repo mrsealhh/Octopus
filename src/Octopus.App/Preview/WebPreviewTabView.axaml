@@ -1,0 +1,229 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:preview="using:Octopus.App.Preview"
+             x:Class="Octopus.App.Preview.WebPreviewTabView"
+             x:DataType="preview:WebPreviewTabViewModel">
+    <Grid Background="{arc:ArcDesignTokenResource Background}" RowDefinitions="Auto,Auto,*">
+        <!-- Toolbar: Back / Forward / Reload | Address bar | Viewport presets | Open in External Browser -->
+        <Border Grid.Row="0"
+                Padding="8,5"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <arc:Button x:Name="BackButton" Classes="icon" Variant="Ghost"
+                                Command="{Binding GoBackCommand}"
+                                AutomationProperties.Name="{l:AppLangResource WebPreviewBack}"
+                                arc:Tooltip.Tip="{l:AppLangResource WebPreviewBack}">
+                        <lucide:LucideIcon Kind="ArrowLeft" Size="14" />
+                    </arc:Button>
+                    <arc:Button x:Name="ForwardButton" Classes="icon" Variant="Ghost"
+                                Command="{Binding GoForwardCommand}"
+                                AutomationProperties.Name="{l:AppLangResource WebPreviewForward}"
+                                arc:Tooltip.Tip="{l:AppLangResource WebPreviewForward}">
+                        <lucide:LucideIcon Kind="ArrowRight" Size="14" />
+                    </arc:Button>
+                    <arc:Button x:Name="ReloadButton" Classes="icon" Variant="Ghost"
+                                Command="{Binding ReloadCommand}"
+                                AutomationProperties.Name="{l:AppLangResource WebPreviewReload}"
+                                arc:Tooltip.Tip="{l:AppLangResource WebPreviewReload}">
+                        <lucide:LucideIcon Kind="RotateCw" Size="14" />
+                    </arc:Button>
+                </StackPanel>
+
+                <!-- Address bar -->
+                <Grid Grid.Column="1" ColumnDefinitions="Auto,*,Auto" VerticalAlignment="Center">
+                    <Border Grid.Column="0" IsVisible="{Binding IsLocalHtmlFile}"
+                            Margin="0,0,6,0" Padding="6,2" VerticalAlignment="Center"
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                            Background="{arc:ArcDesignTokenResource AccentSubtle}">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <lucide:LucideIcon Kind="FileCode" Size="11" VerticalAlignment="Center"
+                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                            <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                       Text="{Binding LocalFileName}" />
+                        </StackPanel>
+                    </Border>
+                    <TextBox x:Name="AddressBox" Grid.Column="1"
+                             Text="{Binding AddressText, Mode=TwoWay}"
+                             PlaceholderText="{l:AppLangResource WebPreviewAddressPlaceholder}"
+                             FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                             FontSize="12"
+                             VerticalContentAlignment="Center"
+                             MinHeight="28"
+                             Padding="8,4" />
+                    <arc:ArcSpinner Grid.Column="2" Width="13" Height="13" Margin="6,0,0,0"
+                                    VerticalAlignment="Center"
+                                    IsVisible="{Binding IsLoading}"
+                                    Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                </Grid>
+
+                <!-- Viewport presets (Desktop / Tablet / Mobile 390x844) -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <arc:Button x:Name="DesktopPresetButton" Classes="icon" Variant="Ghost"
+                                Classes.active="{Binding IsDesktopViewport}"
+                                Command="{Binding SetViewportDesktopCommand}"
+                                AutomationProperties.Name="{l:AppLangResource WebPreviewViewportDesktop}"
+                                arc:Tooltip.Tip="{l:AppLangResource WebPreviewViewportDesktop}">
+                        <lucide:LucideIcon Kind="Monitor" Size="14" />
+                    </arc:Button>
+                    <arc:Button x:Name="TabletPresetButton" Classes="icon" Variant="Ghost"
+                                Classes.active="{Binding IsTabletViewport}"
+                                Command="{Binding SetViewportTabletCommand}"
+                                AutomationProperties.Name="{l:AppLangResource WebPreviewViewportTablet}"
+                                arc:Tooltip.Tip="{l:AppLangResource WebPreviewViewportTablet}">
+                        <lucide:LucideIcon Kind="Tablet" Size="14" />
+                    </arc:Button>
+                    <arc:Button x:Name="MobilePresetButton" Classes="icon" Variant="Ghost"
+                                Classes.active="{Binding IsMobileViewport}"
+                                Command="{Binding SetViewportMobileCommand}"
+                                AutomationProperties.Name="{l:AppLangResource WebPreviewViewportMobile}"
+                                arc:Tooltip.Tip="{l:AppLangResource WebPreviewViewportMobile}">
+                        <lucide:LucideIcon Kind="Smartphone" Size="14" />
+                    </arc:Button>
+                </StackPanel>
+
+                <arc:Button x:Name="OpenExternalButton" Grid.Column="3" Classes="icon" Variant="Ghost"
+                            VerticalAlignment="Center"
+                            IsEnabled="{Binding CanOpenExternal}"
+                            Command="{Binding OpenExternalCommand}"
+                            AutomationProperties.Name="{l:AppLangResource WebPreviewOpenExternal}"
+                            arc:Tooltip.Tip="{l:AppLangResource WebPreviewOpenExternal}">
+                    <lucide:LucideIcon Kind="ExternalLink" Size="14" />
+                </arc:Button>
+            </Grid>
+        </Border>
+
+        <!-- Security policy denial banner -->
+        <arc:Alert Grid.Row="1" Margin="12,8,12,0" Tone="Warning"
+                   Title="{l:AppLangResource WebPreviewPolicyBlockedTitle}"
+                   Content="{Binding PolicyErrorMessage}"
+                   IsVisible="{Binding HasPolicyError}" />
+
+        <!-- Preview surface and fallback cards -->
+        <Grid Grid.Row="2">
+            <!-- Active WebView surface (full bleed in Desktop preset, centered device frame in Tablet/Mobile) -->
+            <ScrollViewer x:Name="ViewportScroller"
+                          IsVisible="{Binding ShowWebViewSurface}"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Disabled">
+                <Border x:Name="ViewportFrame"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Stretch"
+                        Width="{Binding ViewportWidth}"
+                        Height="{Binding ViewportHeight}"
+                        BorderBrush="{arc:ArcDesignTokenResource Border}"
+                        Background="{arc:ArcDesignTokenResource Surface}">
+                    <preview:WebViewHost x:Name="NativeWebView" />
+                </Border>
+            </ScrollViewer>
+
+            <!-- Blank state (opened from '+' / QuickJump with no URL yet) -->
+            <Border IsVisible="{Binding IsBlankState}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    MaxWidth="440" Padding="24"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1">
+                <StackPanel Spacing="10" HorizontalAlignment="Center">
+                    <lucide:LucideIcon Kind="Globe" Size="28" HorizontalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                    <TextBlock FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"
+                               Text="{l:AppLangResource WebPreviewEmptyTitle}" />
+                    <TextBlock Classes="hint" TextWrapping="Wrap" TextAlignment="Center"
+                               Text="{l:AppLangResource WebPreviewEmptyHint}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Restored tab waiting for first load -->
+            <Border IsVisible="{Binding IsDeferredRestore}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    MaxWidth="440" Padding="24"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1">
+                <StackPanel Spacing="12" HorizontalAlignment="Center">
+                    <lucide:LucideIcon Kind="Globe" Size="26" HorizontalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                    <TextBlock FontWeight="SemiBold" HorizontalAlignment="Center" TextWrapping="Wrap"
+                               Text="{Binding AddressText}"
+                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+                    <TextBlock Classes="hint" TextWrapping="Wrap" TextAlignment="Center"
+                               Text="{l:AppLangResource WebPreviewDeferredHint}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                        <arc:Button Variant="Primary" Size="Small" Command="{Binding LoadNowCommand}"
+                                    Content="{l:AppLangResource WebPreviewLoadNow}" />
+                        <arc:Button Variant="Secondary" Size="Small" Command="{Binding OpenExternalCommand}"
+                                    IsVisible="{Binding CanOpenExternal}"
+                                    Content="{l:AppLangResource WebPreviewOpenExternal}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Platform backend unavailable fallback card (Windows / Linux Phase 1) -->
+            <Border x:Name="UnavailableCard"
+                    IsVisible="{Binding IsBackendUnavailable}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    MaxWidth="480" Padding="24"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1">
+                <StackPanel Spacing="12" HorizontalAlignment="Center">
+                    <lucide:LucideIcon Kind="Globe" Size="28" HorizontalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                    <TextBlock FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"
+                               Text="{l:AppLangResource WebPreviewUnavailableTitle}" />
+                    <TextBlock Classes="hint" TextWrapping="Wrap" TextAlignment="Center"
+                               Text="{Binding UnavailableReason}" />
+                    <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                               FontSize="12" HorizontalAlignment="Center" TextWrapping="Wrap"
+                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                               IsVisible="{Binding CanOpenExternal}"
+                               Text="{Binding EffectiveExternalUrl}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                        <arc:Button Variant="Primary" Size="Small" Command="{Binding OpenExternalCommand}"
+                                    IsEnabled="{Binding CanOpenExternal}"
+                                    Content="{l:AppLangResource WebPreviewOpenExternal}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Connection refused / load failure fallback card -->
+            <Border x:Name="LoadErrorCard"
+                    IsVisible="{Binding HasLoadError}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                    MaxWidth="480" Padding="24"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1">
+                <StackPanel Spacing="12" HorizontalAlignment="Center">
+                    <lucide:LucideIcon Kind="WifiOff" Size="28" HorizontalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource Warning}" />
+                    <TextBlock FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center"
+                               Text="{l:AppLangResource WebPreviewLoadFailedTitle}" />
+                    <TextBlock Classes="hint" TextWrapping="Wrap" TextAlignment="Center"
+                               Text="{Binding LoadErrorMessage}" />
+                    <TextBlock Classes="hint" TextWrapping="Wrap" TextAlignment="Center"
+                               Text="{l:AppLangResource WebPreviewLoadFailedHint}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                        <arc:Button Variant="Primary" Size="Small" Command="{Binding ReloadCommand}"
+                                    Content="{l:AppLangResource WebPreviewRetry}" />
+                        <arc:Button Variant="Secondary" Size="Small" Command="{Binding OpenExternalCommand}"
+                                    IsVisible="{Binding CanOpenExternal}"
+                                    Content="{l:AppLangResource WebPreviewOpenExternal}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</UserControl>

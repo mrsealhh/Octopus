@@ -100,6 +100,10 @@ public static class RemoteMethods
     public const string SystemSignalProcess = "system/signalProcess";
     public const string ProcessRun = "process/run";
 
+    // Team authentication & short-lived ticket renewal inside the encrypted E2E channel (design/team/02 §5).
+    public const string TeamAuthenticate = "team/authenticate";
+    public const string TeamRefreshTicket = "team/refreshTicket";
+
     // Bots management & multi-chat sessions.
     public const string BotList = "bot/list";
     public const string BotAvatar = "bot/avatar";
@@ -168,6 +172,12 @@ public static class RemoteMethods
     public const string HostSettingsGet = "host/settings/get";
     public const string HostSettingsUpdate = "host/settings/update";
     public const string HostCleanupRun = "host/cleanup/run";
+
+    // Selective secret-free configuration snapshot push (host.configSync).
+    public const string HostConfigUploadStream = "host/config/uploadStream";
+    public const string HostConfigUploadFinish = "host/config/uploadFinish";
+    public const string HostConfigPreviewImport = "host/config/previewImport";
+    public const string HostConfigApply = "host/config/apply";
 
     /// <summary>Event: projects or their items changed; the device reads the lists again.</summary>
     public const string WorkspaceChanged = "workspace/changed";
@@ -262,8 +272,12 @@ public static class RemoteMethods
     public const string CapabilityUsageSummary = "usage.summary";
     /// <summary>The host exposes SSH hosts and port-forwarding tunnel management (<c>ssh/*</c>, <c>tunnel/*</c>).</summary>
     public const string CapabilitySshTunnels = "ssh.tunnels";
+    /// <summary>The host enforces team-scoped ECDSA P-256 ticket authentication (<c>team/authenticate</c>, <c>team/refreshTicket</c>).</summary>
+    public const string CapabilityTeamAuth = "team.auth";
     /// <summary>The host exposes remote Desktop settings &amp; workspace cleanup controls (<c>host/settings/*</c>).</summary>
     public const string CapabilityHostSettings = "host.settings";
+    /// <summary>The host accepts selective secret-free configuration snapshot uploads, previews, and applies (<c>host/config/*</c>).</summary>
+    public const string CapabilityHostConfigSync = "host.configSync";
 
     // Encrypted reverse LLM API tunnel (remote host -> controller -> upstream provider, design/20 §6).
     public const string LlmProxyOpen = "llm/proxy/open";
@@ -287,6 +301,8 @@ public static class RemoteMethods
 
     /// <summary>The most bytes of one git bundle sent with <see cref="RepoBundleStream"/>.</summary>
     public const long BundleMaxBytes = 2L * 1024 * 1024 * 1024;
+    /// <summary>The most bytes of one configuration snapshot archive sent with <see cref="HostConfigUploadStream"/> (16 MiB).</summary>
+    public const long ConfigSnapshotMaxBytes = 16L * 1024 * 1024;
 
     public const int NotFound = -33010;
     public const int NotAllowed = -33002;
@@ -312,6 +328,14 @@ public static class ItemActivities
     public const string Working = "working";
     public const string Waiting = "waiting";
     public const string Error = "error";
+}
+
+/// <summary>Outcome of the latest finished or cancelled turn (<see cref="ItemMessage.LastOutcome"/>).</summary>
+public static class ItemOutcomes
+{
+    public const string Completed = "completed";
+    public const string Error = "error";
+    public const string Cancelled = "cancelled";
 }
 
 public static class ItemKinds
@@ -759,8 +783,14 @@ public sealed class ItemMessage
     public bool ExecutionHostIsCloud { get; set; }
     /// <summary>True when this top-level session is pinned to the top of its project's sidebar.</summary>
     public bool IsPinned { get; set; }
+    /// <summary>When the item was created on the host; null from older hosts.</summary>
+    public DateTimeOffset? CreatedAt { get; set; }
     /// <summary>Latest activity timestamp used for automatic sorting; null when not recorded.</summary>
     public DateTimeOffset? LastActivityAt { get; set; }
+    /// <summary>Latest UTC timestamp when a turn finished (completed or errored); null when never finished or from older hosts.</summary>
+    public DateTimeOffset? LastCompletedAt { get; set; }
+    /// <summary>One of <see cref="ItemOutcomes"/>; null when never finished or from older hosts.</summary>
+    public string? LastOutcome { get; set; }
 }
 
 public sealed class ItemListMessage
@@ -810,6 +840,18 @@ public sealed class CreateItemMessage
 public sealed class ItemRefMessage
 {
     public string ItemId { get; set; } = "";
+}
+
+/// <summary>
+/// Parameters for <see cref="RemoteMethods.SessionRestart"/>; wire-compatible with <see cref="ItemRefMessage"/>.
+/// Optionally supplies a fresh non-secret tunnel provider descriptor so restored or previously exited sessions
+/// re-inject the controller's local provider on restart.
+/// </summary>
+public sealed class RestartItemMessage
+{
+    public string ItemId { get; set; } = "";
+    /// <summary>Optional non-secret tunnel provider descriptor when forwarding local controller API keys into this remote session.</summary>
+    public LlmTunnelProviderMessage? TunnelProvider { get; set; }
 }
 
 public sealed class RenameItemMessage
@@ -882,6 +924,11 @@ public sealed class AttachMessage
     /// Older clients omit this (defaults to false), so the host only advertises OSC 52 when a write channel exists.
     /// </summary>
     public bool SupportsClipboardWrite { get; set; }
+    /// <summary>
+    /// Optional non-secret tunnel provider descriptor when the attaching controller owns a local tunneled provider for
+    /// this item. Allows the host to restore tunnel injection when starting a restored or restarted remote session.
+    /// </summary>
+    public LlmTunnelProviderMessage? TunnelProvider { get; set; }
 }
 
 public sealed class AttachedMessage

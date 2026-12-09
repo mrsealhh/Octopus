@@ -53,6 +53,7 @@ public partial class ProvidersPageView : UserControl
         }
         if (sender is Control { DataContext: ProviderCardViewModel card })
         {
+            if (card.IsTeamProvider) return;
             card.ConfigureCommand.Execute(null);
             e.Handled = true;
         }

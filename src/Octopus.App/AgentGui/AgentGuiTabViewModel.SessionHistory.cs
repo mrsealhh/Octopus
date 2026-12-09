@@ -447,16 +447,7 @@ public sealed partial class AgentGuiTabViewModel
             if (otherProject is not null)
             {
                 IsSessionHistoryOpen = false;
-                var launchOpts = new AgentLaunchOptions
-                {
-                    Surface = AgentSurface.Gui,
-                    Model = Composer.SelectedModelId,
-                    Effort = Composer.SelectedEffortId,
-                    Fast = Composer.ShowFastToggle ? Composer.FastMode : null,
-                    AccountId = _item.Launch?.AccountId,
-                    BackendRef = _item.Launch?.BackendRef,
-                    SessionId = sessionId,
-                };
+                var launchOpts = BuildInheritedLaunchOptions(AgentSurface.Gui, sessionId: sessionId);
                 _projects.SetCurrent(otherProject.Id);
                 _opener.OpenAgent(_definition.Id, launchOpts, otherWorkspace?.Id, normalizedTarget);
                 return;

@@ -20,6 +20,7 @@ namespace Octopus.App.Bots.Remote;
 public sealed partial class RemoteBotConversationViewModel : ObservableObject, IDisposable, IAgentConversationContext
 {
     private readonly RemoteClientRuntime _runtime;
+    private readonly Func<string, RemoteHostClient, LlmTunnelProviderMessage?>? _tunnelProviderFactory;
     private readonly RemoteBotTimeline _timeline = new();
     private readonly RemoteBotPromptHistory _promptHistory = new();
     private readonly Dictionary<(string Host, string Chat), string> _drafts = [];
@@ -39,9 +40,12 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
     private bool _disposed;
     private Task _detaching = Task.CompletedTask;
 
-    public RemoteBotConversationViewModel(RemoteClientRuntime runtime)
+    public RemoteBotConversationViewModel(
+        RemoteClientRuntime runtime,
+        Func<string, RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null)
     {
         _runtime = runtime;
+        _tunnelProviderFactory = tunnelProviderFactory;
         runtime.StateChanged += OnHostStateChanged;
         Composer = new AgentComposerCapabilities(new AgentDefinition { Id = "remote", Name = "Bot" }, GenericAcpDialect.Instance,
             PermissionModes.Default, null, null, null,
@@ -95,7 +99,8 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
     public bool IsBusy => HasConversation && (!IsConnected || _timeline.State == AcpStates.Working);
     public string EmptyTitle => AppLangResources.Format(AppLangResourceKind.AgentGuiEmptyTitle, AgentName);
     public bool ShowEmptyState => HasConversation && !HasMessages && string.IsNullOrEmpty(ErrorText);
-    public bool ShowReconnect => HasConversation && !IsConnected && !_attaching;
+    public bool ShowReconnect => HasConversation && !_attaching
+        && (!IsConnected || _timeline.State == AcpStates.Error || !string.IsNullOrEmpty(ErrorText));
     public IReadOnlyList<string> QuickPrompts { get; } =
     [
         AppLangResources.Get(AppLangResourceKind.AgentGuiQuickPromptOverview),
@@ -134,7 +139,11 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(ShowReconnect));
     }
-    partial void OnErrorTextChanged(string? value) => OnPropertyChanged(nameof(ShowEmptyState));
+    partial void OnErrorTextChanged(string? value)
+    {
+        OnPropertyChanged(nameof(ShowEmptyState));
+        OnPropertyChanged(nameof(ShowReconnect));
+    }
 
     private void NotifyComposerState()
     {
@@ -168,7 +177,10 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         if (_hostId == hostId && _botId == botId && _itemId == itemId && HasConversation)
         {
             Title = title;
-            if (!IsConnected) await AttachAsync(_generation, ct);
+            if (!IsConnected || _timeline.State == AcpStates.Error || !string.IsNullOrEmpty(ErrorText))
+            {
+                await AttachAsync(_generation, ct, reconnect: true);
+            }
             return;
         }
         Clear();
@@ -181,7 +193,7 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         OnPropertyChanged(nameof(WorkingDirectory));
         Title = title;
         HasConversation = true;
-        await AttachAsync(_generation, ct);
+        await AttachAsync(_generation, ct, reconnect: true);
     }
 
     public void Clear()
@@ -226,7 +238,7 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         _lifetime.Dispose();
     }
 
-    private async Task AttachAsync(int generation, CancellationToken ct = default)
+    private async Task AttachAsync(int generation, CancellationToken ct = default, bool reconnect = false)
     {
         if (generation != _generation || _attaching || _hostId is not { } hostId || _botId is not { } botId || _itemId is not { } itemId) return;
         _attaching = true;
@@ -266,7 +278,8 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
                 if (_timeline.HasSnapshot) RefreshEntries();
             });
             client.AcpUpdated += _listener;
-            var snapshot = await client.AttachConversationAsync(itemId, limit.Token);
+            var tunnelProvider = _tunnelProviderFactory?.Invoke(hostId, client);
+            var snapshot = await client.AttachConversationAsync(itemId, tunnelProvider, reconnect, limit.Token);
             if (generation != _generation || !ReferenceEquals(client, _runtime.ClientOf(hostId))) return;
             AgentName = string.IsNullOrEmpty(snapshot.AgentName) ? "Bot" : snapshot.AgentName;
             AgentId = _runtime.AgentsOf(hostId).FirstOrDefault(a => a.Name == AgentName)?.Id ?? "remote";
@@ -312,7 +325,7 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         }
         else if (!_attaching && (!IsConnected || !ReferenceEquals(_client, _runtime.ClientOf(hostId))))
         {
-            _ = AttachAsync(_generation);
+            _ = AttachAsync(_generation, reconnect: true);
         }
     });
 
@@ -387,10 +400,11 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
             _ => Text("主机正在准备会话…", "Host is preparing the conversation…"),
         });
         OnPropertyChanged(nameof(IsBusy));
+        OnPropertyChanged(nameof(ShowReconnect));
     }
 
     [RelayCommand]
-    private Task ReconnectAsync() => AttachAsync(_generation);
+    private Task ReconnectAsync() => AttachAsync(_generation, reconnect: true);
 
     [RelayCommand]
     private async Task LoadEarlierAsync()

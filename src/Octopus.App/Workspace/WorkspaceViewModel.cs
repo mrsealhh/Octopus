@@ -32,6 +32,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     private readonly Activity.IItemActivityService? _activity;
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
+    private readonly Windows.IDetachedWindowService? _detachedWindows;
     private string? _lastLayoutSubjectId;
     private bool _isWindowVisible = true;
 
@@ -48,13 +49,17 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         IBotService? bots = null,
         IBotGroupService? botGroups = null,
         BotGroupRoomViewModel? groupRoom = null,
-        SharedBotsViewModel? sharedBots = null)
+        SharedBotsViewModel? sharedBots = null,
+        Windows.IDetachedWindowService? detachedWindows = null,
+        Bots.Calendar.BotCalendarViewModel? botCalendar = null)
     {
         _activity = activity;
         _bots = bots;
         _botGroups = botGroups;
+        _detachedWindows = detachedWindows;
         GroupRoom = groupRoom;
         SharedBots = sharedBots;
+        BotCalendar = botCalendar;
         _projects = projects;
         _registry = registry;
         _opener = opener;
@@ -68,8 +73,10 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     }
 
     public EmptyStateViewModel EmptyState { get; }
+    internal string? CurrentProjectPath => IsBotMode ? null : _projects.Current?.Path;
     public BotGroupRoomViewModel? GroupRoom { get; }
     public SharedBotsViewModel? SharedBots { get; }
+    public Bots.Calendar.BotCalendarViewModel? BotCalendar { get; }
     public BotGroupRoomViewModel? ActiveGroupRoom => IsSharedBotMode ? SharedBots?.NativeGroupRoom : GroupRoom;
 
     [ObservableProperty]
@@ -102,14 +109,18 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     [NotifyPropertyChangedFor(nameof(ShowDockLayout), nameof(ShowNoProjectEmpty), nameof(ShowNoBotEmpty))]
     public partial bool IsGroupRoomActive { get; private set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowDockLayout), nameof(ShowNoProjectEmpty), nameof(ShowNoBotEmpty))]
+    public partial bool IsCalendarActive { get; private set; }
+
     partial void OnIsGroupRoomActiveChanged(bool value)
     {
         if (value) ActiveGroupRoom?.ShowLatestPage();
     }
 
-    public bool ShowDockLayout => HasProject && !IsGroupRoomActive && !IsSharedBotMode;
+    public bool ShowDockLayout => HasProject && !IsGroupRoomActive && !IsCalendarActive && !IsSharedBotMode;
     public bool ShowNoProjectEmpty => !HasProject && !IsBotMode;
-    public bool ShowNoBotEmpty => !HasProject && IsBotMode && !IsSharedBotMode;
+    public bool ShowNoBotEmpty => !HasProject && IsBotMode && !IsCalendarActive && !IsSharedBotMode;
 
     [CommunityToolkit.Mvvm.Input.RelayCommand]
     private async Task NewBotAsync()
@@ -168,7 +179,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
                 }
             }
         }
-        if (e.Kind is BotChangeKind.Mode or BotChangeKind.Bots or BotChangeKind.CurrentBot)
+        if (e.Kind is BotChangeKind.Mode or BotChangeKind.Bots or BotChangeKind.CurrentBot or BotChangeKind.Calendar)
         {
             UiContext.Run(Refresh);
         }
@@ -237,6 +248,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             SyncWarmInactiveAgentDocks(activeController: null);
             HasProject = false;
             IsGroupRoomActive = SharedBots?.HasSelectedGroup == true;
+            IsCalendarActive = false;
             CurrentLayout = null;
             return;
         }
@@ -247,6 +259,19 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             {
                 controller.SetActive(false);
             }
+            if (_bots.IsCalendarActive && BotCalendar is not null)
+            {
+                foreach (var botController in _botControllers.Values) botController.SetActive(false);
+                SyncWarmInactiveAgentDocks(activeController: null);
+                HasProject = true;
+                IsGroupRoomActive = false;
+                IsCalendarActive = true;
+                LastLayoutSwitchDirection = 0;
+                _lastLayoutSubjectId = null;
+                CurrentLayout = null;
+                return;
+            }
+            IsCalendarActive = false;
             if (_botGroups?.CurrentGroup is not null && GroupRoom is not null)
             {
                 foreach (var botController in _botControllers.Values) botController.SetActive(false);
@@ -301,6 +326,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
 
         foreach (var botController in _botControllers.Values) botController.SetActive(false);
         IsGroupRoomActive = false;
+        IsCalendarActive = false;
 
         var current = _projects.Current;
         HasProject = current is not null;
@@ -518,6 +544,22 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         return trimmed;
     }
 
+    /// <summary>Detaches background and hidden agent views while the window remains visible but inactive.</summary>
+    public int TrimInactiveForIdle()
+    {
+        _warmInactiveAgentDocks.Clear();
+        var trimmed = 0;
+        foreach (var controller in _controllers.Values)
+        {
+            trimmed += controller.TrimInactiveForIdle();
+        }
+        foreach (var controller in _botControllers.Values)
+        {
+            trimmed += controller.TrimInactiveForIdle();
+        }
+        return trimmed;
+    }
+
     /// <summary>Asks once when programs still run in some tab; true when the app may quit.</summary>
     public Task<bool> ConfirmQuitAsync() => _confirmation.ConfirmQuitAsync(SharedBots?.OpenFiles.Any(f => f.HasUnsavedChanges) == true);
 
@@ -571,6 +613,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     }
 
     public void MoveToNewGroup(string itemId) => CurrentController?.MoveToNewGroup(itemId);
+
+    public void SplitItemRightIfShared(string itemId) => CurrentController?.MoveToNewGroupIfShared(itemId);
 
     public void CloseActiveTab()
     {
@@ -716,11 +760,23 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         return !IsBotMode && _projects.FindItem(paneId) is not null;
     }
 
+    /// <summary>True when <paramref name="paneId"/> is currently hosted in an open standalone detached window.</summary>
+    public bool IsPaneDetached(string paneId) =>
+        !string.IsNullOrWhiteSpace(paneId)
+        && ResolveDetachedWindows() is { } detached
+        && detached.IsDetached(Windows.DetachedWindowKeys.ForItem(paneId));
+
+    /// <summary>Focuses (and expands if collapsed) the detached window hosting <paramref name="paneId"/>, if open.</summary>
+    public bool TryFocusDetachedPane(string paneId) =>
+        !string.IsNullOrWhiteSpace(paneId)
+        && ResolveDetachedWindows() is { } detached
+        && detached.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(paneId));
+
     /// <summary>Opens the dock tab with <paramref name="paneId"/> in a standalone detached window.</summary>
     public void OpenPaneInNewWindow(string paneId)
     {
         if (string.IsNullOrWhiteSpace(paneId)) return;
-        if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is not Windows.IDetachedWindowService detached) return;
+        if (ResolveDetachedWindows() is not { } detached) return;
         if (IsBotMode && !IsSharedBotMode && _bots?.CurrentBot is { } bot)
         {
             detached.OpenBotItem(bot.Id, paneId);
@@ -731,6 +787,9 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             detached.OpenProjectItem(paneId);
         }
     }
+
+    private Windows.IDetachedWindowService? ResolveDetachedWindows() =>
+        _detachedWindows ?? Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) as Windows.IDetachedWindowService;
 
     /// <summary>True when the dock tab with <paramref name="paneId"/> represents a renameable session or bot chat.</summary>
     public bool CanRenamePane(string paneId)

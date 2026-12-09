@@ -32,6 +32,12 @@ public partial class TunnelsTabView : UserControl
         var menu = new MenuSurface();
         if (row.CanOpen)
         {
+            menu.Items.Add(new MenuEntry
+            {
+                Header = AppLangResources.Get(AppLangResourceKind.TunnelsPreview),
+                Icon = TKCode.Arc.Icons.Lucide.Lucide.Geometry(TKCode.Arc.Icons.Lucide.LucideIconKind.Globe),
+                Command = row.PreviewCommand,
+            });
             menu.Items.Add(new MenuEntry { Header = AppLangResources.Get(AppLangResourceKind.TunnelsOpen), Icon = ArcIcons.ExternalLink, Command = row.OpenCommand });
         }
         menu.Items.Add(new MenuEntry { Header = AppLangResources.Get(AppLangResourceKind.TunnelsCopyAddress), Icon = ArcIcons.Copy, Command = row.CopyAddressCommand });

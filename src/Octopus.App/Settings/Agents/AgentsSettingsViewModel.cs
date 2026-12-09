@@ -264,6 +264,21 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
         }
     }
 
+    /// <summary>Whether supported ACP agents (Claude Code, Codex, etc.) advertise and show native follow-up prompt suggestions.</summary>
+    public bool AcpEnablePromptSuggestions
+    {
+        get => _settings.Current.Agents.AcpEnablePromptSuggestions;
+        set
+        {
+            if (value == AcpEnablePromptSuggestions)
+            {
+                return;
+            }
+            _settings.Update(s => s.Agents.AcpEnablePromptSuggestions = value);
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>The unified permission level of agents without their own; the id of one of <see cref="PermissionOptions"/>.</summary>
     public string GlobalPermission
     {
@@ -701,6 +716,7 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
         OnPropertyChanged(nameof(AcpEnableUrlElicitation));
         OnPropertyChanged(nameof(AcpEnableClientFileSystem));
         OnPropertyChanged(nameof(AcpEnableClientTerminal));
+        OnPropertyChanged(nameof(AcpEnablePromptSuggestions));
         OnPropertyChanged(nameof(CollabEnabled));
         OnPropertyChanged(nameof(CollabDefaultIsolationKey));
         OnPropertyChanged(nameof(CollabEnableTerminalBridge));

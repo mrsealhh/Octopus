@@ -13,6 +13,8 @@ empty/welcome views) is maintained as a separate transparent cutout so it sits c
 Mobile outputs:
   Android Resources/mipmap-*/octopus.png (48–192 px)
   iOS Assets.xcassets/AppIcon.appiconset/icon-1024.png (opaque RGB)
+  HarmonyOS AppScope/resources/base/media/app_icon.png (1024 px opaque RGB)
+  HarmonyOS entry/src/main/resources/base/media/start_icon.png (256 px rounded startWindowIcon)
 
 Usage: python3 tools/generate-icons.py   (needs Pillow and macOS iconutil)
 """
@@ -29,6 +31,10 @@ SOURCE = ROOT / "icon.png"
 OUT = ROOT / "src" / "Octopus.App" / "Assets" / "Icon"
 ANDROID = ROOT / "src" / "Octopus.Mobile.Android" / "Resources"
 IOS_ICON = ROOT / "src" / "Octopus.Mobile.iOS" / "Assets.xcassets" / "AppIcon.appiconset" / "icon-1024.png"
+OHOS_APP_ICON = ROOT / "packaging" / "ohos" / "Hap-template" / "AppScope" / "resources" / "base" / "media" / "app_icon.png"
+OHOS_START_ICON = (
+    ROOT / "packaging" / "ohos" / "Hap-template" / "entry" / "src" / "main" / "resources" / "base" / "media" / "start_icon.png"
+)
 
 CORNER = 0.2237  # the macOS app-icon corner radius, as a share of the tile
 
@@ -99,9 +105,18 @@ def main() -> None:
         path.write_bytes(png_bytes(rounded(master, size)))
         mobile_icons.append(path)
 
-    # iOS applies the corner mask itself and expects an opaque RGB PNG (keep standard RGB for Xcode actool/App Store).
-    IOS_ICON.write_bytes(png_bytes(master.resize((1024, 1024), Image.LANCZOS), quantize=False))
+    # iOS and HarmonyOS apply the corner mask themselves and expect an opaque square RGB PNG.
+    opaque_1024 = png_bytes(master.resize((1024, 1024), Image.LANCZOS), quantize=False)
+    IOS_ICON.write_bytes(opaque_1024)
     mobile_icons.append(IOS_ICON)
+
+    OHOS_APP_ICON.parent.mkdir(parents=True, exist_ok=True)
+    OHOS_APP_ICON.write_bytes(opaque_1024)
+    mobile_icons.append(OHOS_APP_ICON)
+
+    OHOS_START_ICON.parent.mkdir(parents=True, exist_ok=True)
+    OHOS_START_ICON.write_bytes(png_bytes(rounded(master, 256)))
+    mobile_icons.append(OHOS_START_ICON)
 
     for file in sorted([*OUT.iterdir(), *mobile_icons]):
         print(f"{file.relative_to(ROOT)}  {file.stat().st_size:,} bytes")

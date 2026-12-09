@@ -25,6 +25,20 @@ public sealed class AcpRefMessage
     public string ItemId { get; set; } = "";
 }
 
+/// <summary>
+/// Parameters for <see cref="RemoteMethods.AcpAttach"/>; wire-compatible with <see cref="AcpRefMessage"/>.
+/// Optionally supplies a non-secret tunnel provider descriptor so restored remote GUI conversations re-inject the
+/// controller's local provider after a host restart.
+/// </summary>
+public sealed class AcpAttachMessage
+{
+    public string ItemId { get; set; } = "";
+    /// <summary>Optional non-secret tunnel provider descriptor when forwarding local controller API keys into this remote conversation.</summary>
+    public LlmTunnelProviderMessage? TunnelProvider { get; set; }
+    /// <summary>When true, requests the host to reconnect an errored/disconnected/auth-required ACP conversation before returning.</summary>
+    public bool Reconnect { get; set; }
+}
+
 /// <summary>Reads entries before a stable timeline id; null starts at the newest entry.</summary>
 public sealed class AcpHistoryRequestMessage
 {
@@ -566,6 +580,8 @@ public sealed class AcpMentionTargetMessage
     public string? AgentId { get; set; }
     /// <summary>A second line for the list: a session's branch and status.</summary>
     public string? Subtitle { get; set; }
+    /// <summary>Optional search aliases (e.g. <c>antigravity</c>, <c>反重力</c>) for client-side mention filtering.</summary>
+    public List<string>? Aliases { get; set; }
 }
 
 /// <summary>An answer to a card: <see cref="OptionId"/> for a permission; <see cref="Answers"/> for a question.</summary>

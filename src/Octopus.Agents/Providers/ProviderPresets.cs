@@ -102,7 +102,7 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "anthropic/claude-sonnet-4.6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "anthropic/claude-sonnet-4.6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
                 new ManagedModelSpec { Id = "deepseek/deepseek-r1", DisplayName = "DeepSeek R1", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["medium", "high"] },
                 new ManagedModelSpec { Id = "qwen/qwen3-coder", DisplayName = "Qwen3 Coder", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium"] },
             ],
@@ -124,8 +124,8 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high"] },
-                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
+                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
                 new ManagedModelSpec { Id = "deepseek-r1", DisplayName = "DeepSeek R1", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["medium", "high"] },
             ],
             Category: ProviderPresetCategory.Gateway,
@@ -146,8 +146,8 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high"] },
-                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
+                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
                 new ManagedModelSpec { Id = "deepseek-chat", DisplayName = "DeepSeek Chat", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium"] },
             ],
             Category: ProviderPresetCategory.Gateway,
@@ -189,8 +189,8 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "gemini-3-pro-preview", DisplayName = "Gemini 3 Pro", Enabled = true, Tier = ModelSlotTier.Flagship },
-                new ManagedModelSpec { Id = "gemini-3-flash-preview", DisplayName = "Gemini 3 Flash", Enabled = true, Tier = ModelSlotTier.Fast },
+                new ManagedModelSpec { Id = "gemini-3-pro-preview", DisplayName = "Gemini 3 Pro", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "gemini-3-flash-preview", DisplayName = "Gemini 3 Flash", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"] },
             ],
             Category: ProviderPresetCategory.Official,
             Badge: "GM",

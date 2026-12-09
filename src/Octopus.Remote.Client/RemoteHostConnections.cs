@@ -57,6 +57,12 @@ public class RemoteHostConnections : IDisposable
         public bool ThroughRelay;
         /// <summary>The person disconnected: a connection still being made is closed when it arrives rather than kept.</summary>
         public bool Closed;
+        /// <summary>True when this connection is an ephemeral team cloud host (never stored in PairedPeerStore, never auto-retried).</summary>
+        public bool IsEphemeralTeam;
+        /// <summary>True when team access was revoked or rejected (403 / NotAllowed); prevents any background retry.</summary>
+        public bool AccessRevoked;
+        /// <summary>Optional display name for ephemeral team hosts not stored in PairedPeerStore.</summary>
+        public string? DisplayName;
     }
 
     /// <param name="identity">This device's key (read from its keystore on first use).</param>
@@ -235,7 +241,110 @@ public class RemoteHostConnections : IDisposable
         return task.WaitAsync(cancellationToken);
     }
 
-    public string HostName(string hostId) => Hosts.Find(hostId)?.Name ?? hostId;
+    public string HostName(string hostId)
+    {
+        if (Hosts.Find(hostId) is { Name: { Length: > 0 } pairedName }) return pairedName;
+        lock (_gate)
+        {
+            if (_links.TryGetValue(hostId, out var link) && !string.IsNullOrWhiteSpace(link.DisplayName))
+            {
+                return link.DisplayName!;
+            }
+        }
+        return hostId;
+    }
+
+    /// <summary>True when <paramref name="hostId"/> is an ephemeral team cloud host connection.</summary>
+    public bool IsTeamHost(string hostId)
+    {
+        lock (_gate) return _links.TryGetValue(hostId, out var link) && link.IsEphemeralTeam;
+    }
+
+    /// <summary>True when team access to <paramref name="hostId"/> was explicitly revoked (403 / NotAllowed).</summary>
+    public bool IsTeamAccessRevoked(string hostId)
+    {
+        lock (_gate) return _links.TryGetValue(hostId, out var link) && link.AccessRevoked;
+    }
+
+    /// <summary>Effective team access level (<c>viewer</c>, <c>operator</c>, <c>maintainer</c>) for a connected team host, or null.</summary>
+    public string? TeamAccessLevelOf(string hostId)
+    {
+        lock (_gate) return _links.GetValueOrDefault(hostId)?.Client?.TeamAuth?.AccessLevel;
+    }
+
+    /// <summary>True when <paramref name="hostId"/> is currently connected as a read-only team <c>viewer</c>.</summary>
+    public bool IsTeamReadOnlyViewer(string hostId)
+    {
+        lock (_gate) return _links.GetValueOrDefault(hostId)?.Client?.IsTeamReadOnlyViewer == true;
+    }
+
+    /// <summary>
+    /// Adopts an already-authenticated ephemeral team cloud host <see cref="RemoteHostClient"/> without persisting it
+    /// into <see cref="PairedPeerStore"/> and without enabling infinite background reconnects.
+    /// </summary>
+    public void AdoptEphemeralTeamClient(string hostId, RemoteHostClient client, string? displayName = null, bool throughRelay = true)
+    {
+        if (string.IsNullOrWhiteSpace(hostId)) throw new ArgumentException("Host id is required.", nameof(hostId));
+        ArgumentNullException.ThrowIfNull(client);
+
+        RemoteHostClient? previous = null;
+        Link link;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_links.TryGetValue(hostId, out var existing))
+            {
+                previous = existing.Client;
+                existing.Client = null;
+                existing.Wanted = false;
+                existing.Retrying = false;
+                existing.Closed = true;
+            }
+            link = new Link
+            {
+                IsEphemeralTeam = true,
+                AccessRevoked = false,
+                Wanted = false,
+                DisplayName = string.IsNullOrWhiteSpace(displayName) ? client.HostDescription.Name : displayName.Trim(),
+            };
+            _links[hostId] = link;
+        }
+        if (previous is not null && !ReferenceEquals(previous, client))
+        {
+            _ = previous.DisposeAsync().AsTask();
+        }
+        Adopt(hostId, link, client, throughRelay);
+    }
+
+    /// <summary>
+    /// Gracefully transitions a team host link to revoked/disconnected state and prevents any automatic retry.
+    /// </summary>
+    public void MarkTeamAccessRevoked(string hostId, string? reason = null)
+    {
+        if (string.IsNullOrWhiteSpace(hostId)) return;
+        RemoteHostClient? active = null;
+        lock (_gate)
+        {
+            if (!_links.TryGetValue(hostId, out var link))
+            {
+                link = new Link { IsEphemeralTeam = true };
+                _links[hostId] = link;
+            }
+            active = link.Client;
+            link.Client = null;
+            link.Connecting = null;
+            link.Wanted = false;
+            link.Retrying = false;
+            link.Closed = true;
+            link.AccessRevoked = true;
+            link.Error = string.IsNullOrWhiteSpace(reason) ? "Team access was revoked." : reason.Trim();
+        }
+        if (active is not null)
+        {
+            _ = active.DisposeAsync().AsTask();
+        }
+        StateChanged?.Invoke(hostId);
+    }
 
     /// <summary>What this device calls itself to a host.</summary>
     public DeviceDescription Description => _description();
@@ -751,7 +860,10 @@ public class RemoteHostConnections : IDisposable
             }
             link.Client = client;
             link.Agents = [];
-            link.Wanted |= _followPairedHosts;
+            if (!link.IsEphemeralTeam)
+            {
+                link.Wanted |= _followPairedHosts;
+            }
             link.ThroughRelay = throughRelay;
             link.Connecting = null;
             link.Error = null;
@@ -765,6 +877,7 @@ public class RemoteHostConnections : IDisposable
         client.WorkspaceChanged += () => WorkspaceChanged?.Invoke(hostId);
         client.AgentCatalogChanged += () => InvalidateAgents(hostId, client);
         client.ItemChanged += item => ItemChanged?.Invoke(hostId, item);
+        client.TeamAuthChanged += _ => StateChanged?.Invoke(hostId);
         LlmProxy?.Attach(hostId, client);
         _ = client.Completion.ContinueWith(_ => OnLost(hostId, client), TaskScheduler.Default);
         _ = RunRefreshAgentsAsync(hostId, client, rescan: false, initialGeneration, initialTcs);
@@ -891,8 +1004,10 @@ public class RemoteHostConnections : IDisposable
             link.AgentsRescanning = false;
             link.AgentsRescannedAt = default;
             link.AgentsRefreshTask = null;
-            link.Error = "The connection to the host was lost.";
-            retry = link.Wanted && !link.Retrying && !_disposed;
+            link.Error = link.AccessRevoked
+                ? (link.Error ?? "Team access was revoked.")
+                : "The connection to the host was lost.";
+            retry = link.Wanted && !link.Retrying && !link.IsEphemeralTeam && !link.AccessRevoked && !_disposed;
             if (retry) link.Retrying = true;
         }
         StateChanged?.Invoke(hostId);

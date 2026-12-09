@@ -25,15 +25,27 @@ public sealed class McpConfigInjector
         if (servers is null || string.IsNullOrWhiteSpace(agentId)) return [];
         var resolved = new List<AcpMcpServerConfig>();
         HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
-        foreach (var server in servers)
+        foreach (var server in OrderByPrecedence(servers))
         {
-            if (!server.AppliesTo(agentId, projectPath)) continue;
+            if (server is null || !server.AppliesTo(agentId, projectPath)) continue;
             var cfg = server.ToAcpConfig();
             if (string.IsNullOrWhiteSpace(cfg.Name) || !seen.Add(cfg.Name)) continue;
             resolved.Add(cfg);
         }
         return resolved;
     }
+
+    /// <summary>
+    /// Orders MCP server records so first-seen-wins resolution enforces
+    /// <c>Global User &lt; .octopus/team.json &lt; Local Project Override</c> deterministically.
+    /// </summary>
+    private static IEnumerable<McpServerRecord> OrderByPrecedence(IEnumerable<McpServerRecord> servers) =>
+        servers.OrderBy(static server =>
+        {
+            if (server is null) return 3;
+            if (server.IsTeamSourced) return 1;
+            return McpScopes.Normalize(server.Scope) == McpScopes.Project ? 0 : 2;
+        });
 
     /// <summary>Builds CLI arguments and environment variables to inject user MCP servers into terminal agents.</summary>
     public SignalAttachment? PlanCliAttachment(

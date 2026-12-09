@@ -57,6 +57,9 @@ public sealed partial class FileNodeViewModel : ObservableObject
     /// <summary>A folder that contains changed files.</summary>
     [ObservableProperty] public partial bool HasChangedDescendant { get; private set; }
 
+    /// <summary>True while external files are dragged over this folder (or one of its direct file children).</summary>
+    [ObservableProperty] public partial bool IsDropTarget { get; set; }
+
     /// <summary>VS Code style colored icon key resolved once at creation; switches to open folder variant when expanded.</summary>
     public string IconKey => IsDirectory && IsExpanded ? _openIconKey : _closedIconKey;
 

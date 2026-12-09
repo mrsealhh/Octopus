@@ -643,12 +643,17 @@ public sealed class StandaloneBlockCopyTests
             Pump(window);
             Assert.True(overlay.IsVisible);
 
-            // 2. Window horizontal resize repositions overlay Margin without detaching.
+            // 2. Window horizontal resize repositions overlay Margin without detaching and stays anchored to the right edge.
             var marginBeforeResize = overlay.Margin;
             window.Width = 540;
             Pump(window);
             Assert.True(overlay.IsVisible);
             Assert.NotEqual(marginBeforeResize.Left, overlay.Margin.Left);
+            var codeRectAfterResize = new Rect(codeView.TranslatePoint(new Point(0, 0), timeline)!.Value, codeView.Bounds.Size);
+            var overlayRightAfterResize = overlay.Margin.Left + overlay.Bounds.Width;
+            Assert.True(
+                overlayRightAfterResize >= codeRectAfterResize.Right - 40 && overlayRightAfterResize <= timeline.Bounds.Width,
+                $"Expected overlay to stay anchored near the right edge of codeView ({codeRectAfterResize.Right}), got Margin.Left={overlay.Margin.Left}, Width={overlay.Bounds.Width}");
 
             // 3. Direct PointerExitedEvent hides overlay when not in feedback state.
             var pointer = new Pointer(1, PointerType.Mouse, isPrimary: true);
@@ -759,6 +764,194 @@ public sealed class StandaloneBlockCopyTests
             Pump(window);
             var (selectAllPlain, _) = await ReadClipboardDualFormatAsync(window);
             Assert.Equal("Plain user text outside box", selectAllPlain);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Table_copy_overlay_stays_anchored_to_rendered_table_right_edge_without_flicker_on_pointer_move()
+    {
+        // Reproduces Issue #280: preceding paragraphs push the narrow table well below the viewport top,
+        // and moving the mouse repeatedly across the table (and its cell padding gaps) must keep the copy
+        // button steadily anchored at the rendered table's top-right edge without jumping to top-left or blinking.
+        const string markdown = """
+            Leading paragraph one to push the table well below the top of the viewport.
+
+            Leading paragraph two with enough vertical spacing so a jump to the top-left of the viewport is unmistakable.
+
+            Leading paragraph three before the table.
+
+            | Col A | Col B |
+            | --- | --- |
+            | Short | Value |
+            | Foo | Bar |
+            | Baz | Qux |
+            """;
+
+        using var assistant = CreateAssistantTurn("a1", markdown);
+        var timeline = new AgentTimelineView
+        {
+            ItemsSource = new ObservableCollection<object> { assistant },
+        };
+        var window = new Window { Width = 860, Height = 640, Content = timeline };
+        window.Show();
+        try
+        {
+            var mdView = await WaitForMarkdownReadyAsync(window, timeline);
+            var overlay = timeline.FindControl<Border>("BlockCopyOverlay")!;
+            var overlayButton = timeline.FindControl<BlockCopyButton>("BlockCopyOverlayButton")!;
+            var tableView = timeline.GetVisualDescendants().OfType<TableBlockView>().Single();
+
+            var tableOrigin = tableView.TranslatePoint(new Point(0, 0), timeline)!.Value;
+            var tableCells = tableView.GetVisualChildren().OfType<TextSegmentView>().Where(c => c.Bounds.Width > 0).ToList();
+            Assert.NotEmpty(tableCells);
+
+            var renderedTableRight = tableOrigin.X + tableCells.Max(c => c.Bounds.Right) + 10.0 + 1.0;
+            Assert.True(tableOrigin.Y > 60, $"Expected table below leading paragraphs, got Y={tableOrigin.Y}");
+            Assert.True(
+                renderedTableRight < tableView.Bounds.Width - 100,
+                $"Expected narrow table ({renderedTableRight}) to be noticeably narrower than stretched TableBlockView ({tableView.Bounds.Width})");
+
+            var pointer = new Pointer(1, PointerType.Mouse, isPrimary: true);
+
+            // Simulate repeated pointer moves across cells AND cell-padding gaps (where source falls through to MarkdownView).
+            var firstCell = tableCells[0];
+            var lastCell = tableCells[^1];
+            var firstCellPt = firstCell.TranslatePoint(new Point(8, firstCell.Bounds.Height / 2), timeline)!.Value;
+            var lastCellPt = lastCell.TranslatePoint(new Point(8, lastCell.Bounds.Height / 2), timeline)!.Value;
+            var gapPt = new Point(firstCellPt.X + 12, firstCellPt.Y + firstCell.Bounds.Height + 2);
+            var actionStripPt = new Point(tableOrigin.X + 40, tableOrigin.Y + 12);
+
+            (Control Source, Point Point)[] moves =
+            [
+                (firstCell, firstCellPt),
+                (firstCell, new Point(firstCellPt.X + 5, firstCellPt.Y)),
+                (mdView, gapPt),
+                (lastCell, lastCellPt),
+                (lastCell, new Point(lastCellPt.X + 6, lastCellPt.Y + 1)),
+                (mdView, actionStripPt),
+                (firstCell, new Point(firstCellPt.X + 10, firstCellPt.Y + 1)),
+            ];
+
+            Thickness? initialMargin = null;
+            foreach (var (source, pt) in moves)
+            {
+                source.RaiseEvent(new PointerEventArgs(
+                    InputElement.PointerMovedEvent, source, pointer, timeline, pt, 0, PointerPointProperties.None, KeyModifiers.None));
+                Pump(window);
+
+                Assert.True(overlay.IsVisible, $"Overlay flickered off at {pt} (source={source.GetType().Name})");
+                initialMargin ??= overlay.Margin;
+
+                // Position must remain completely stable (no ping-pong flicker between right and top-left).
+                Assert.InRange(Math.Abs(overlay.Margin.Left - initialMargin.Value.Left), 0, 1.0);
+                Assert.InRange(Math.Abs(overlay.Margin.Top - initialMargin.Value.Top), 0, 1.0);
+
+                // Must be anchored near the actual rendered table right edge (not collapsed to left, not pushed to full column width).
+                var overlayRight = overlay.Margin.Left + overlay.Bounds.Width;
+                Assert.InRange(overlayRight, renderedTableRight - 14.0, renderedTableRight + 2.0);
+
+                // Must stay aligned to the table's top action strip (never jump up over leading paragraphs).
+                Assert.InRange(overlay.Margin.Top, tableOrigin.Y - 2.0, tableOrigin.Y + 12.0);
+            }
+
+            // Clicking Copy expands the pill with "Copied" text; its right edge must stay anchored (expand leftward, not overflow right).
+            Assert.NotNull(await overlayButton.CopyAsync());
+            Pump(window);
+            var copiedOverlayRight = overlay.Margin.Left + overlay.Bounds.Width;
+            Assert.InRange(copiedOverlayRight, renderedTableRight - 14.0, renderedTableRight + 4.0);
+
+            // Moving into empty white space to the right of the narrow table hides the overlay once feedback ends.
+            overlayButton.ExpireFeedbackForTest();
+            var outsideRightPt = new Point(renderedTableRight + 60, tableOrigin.Y + 40);
+            mdView.RaiseEvent(new PointerEventArgs(
+                InputElement.PointerMovedEvent, mdView, pointer, timeline, outsideRightPt, 0, PointerPointProperties.None, KeyModifiers.None));
+            Pump(window);
+            Assert.False(overlay.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Tall_table_and_blockquote_copy_overlays_remain_stable_across_repeated_pointer_moves()
+    {
+        var tableRows = string.Join("\n", Enumerable.Range(1, 10).Select(i => $"| Row {i} | Details {i} |"));
+        var markdown = $"""
+            > A quoted note that should keep its copy overlay steadily at the top-right corner on every mouse move.
+
+            | Item | Description |
+            | --- | --- |
+            {tableRows}
+            """;
+
+        using var assistant = CreateAssistantTurn("a1", markdown);
+        var timeline = new AgentTimelineView
+        {
+            ItemsSource = new ObservableCollection<object> { assistant },
+        };
+        var window = new Window { Width = 860, Height = 640, Content = timeline };
+        window.Show();
+        try
+        {
+            var mdView = await WaitForMarkdownReadyAsync(window, timeline);
+            var overlay = timeline.FindControl<Border>("BlockCopyOverlay")!;
+            var quoteView = timeline.GetVisualDescendants().OfType<QuoteBlockView>().First();
+            var tableView = timeline.GetVisualDescendants().OfType<TableBlockView>().Single();
+            var pointer = new Pointer(1, PointerType.Mouse, isPrimary: true);
+
+            // 1. Quote overlay does not oscillate to left edge on repeated pointer moves.
+            var quoteOrigin = quoteView.TranslatePoint(new Point(0, 0), timeline)!.Value;
+            var quoteRight = quoteOrigin.X + quoteView.Bounds.Width;
+            Thickness? quoteMargin = null;
+            for (var i = 0; i < 6; i++)
+            {
+                var pt = new Point(quoteOrigin.X + 20 + i * 8, quoteOrigin.Y + 14);
+                quoteView.RaiseEvent(new PointerEventArgs(
+                    InputElement.PointerMovedEvent, quoteView, pointer, timeline, pt, 0, PointerPointProperties.None, KeyModifiers.None));
+                Pump(window);
+                Assert.True(overlay.IsVisible);
+                quoteMargin ??= overlay.Margin;
+                Assert.InRange(Math.Abs(overlay.Margin.Left - quoteMargin.Value.Left), 0, 1.0);
+                Assert.InRange(Math.Abs(overlay.Margin.Top - quoteMargin.Value.Top), 0, 1.0);
+                Assert.InRange(overlay.Margin.Left + overlay.Bounds.Width, quoteRight - 24.0, quoteRight + 2.0);
+            }
+
+            // 2. Tall table (>8 rows, eligible for StreamMark fullscreen Expand button) stays left of Expand without jumping.
+            var expandBtn = tableView.GetVisualChildren().OfType<IconButton>()
+                .Single(b => ReferenceEquals(b.Icon, MarkdownIcons.Expand));
+            var tableCell = tableView.GetVisualChildren().OfType<TextSegmentView>().First(c => c.Bounds.Width > 0);
+            var cellPt = tableCell.TranslatePoint(new Point(10, tableCell.Bounds.Height / 2), timeline)!.Value;
+
+            // Simulate pointer entering table (making Expand visible) followed by moves across cells and padding gaps.
+            tableView.RaiseEvent(new PointerEventArgs(
+                InputElement.PointerEnteredEvent, tableView, pointer, timeline, cellPt, 0, PointerPointProperties.None, KeyModifiers.None));
+            Pump(window);
+            Assert.True(expandBtn.IsVisible);
+            var expandLeft = expandBtn.TranslatePoint(new Point(0, 0), timeline)!.Value.X;
+
+            Thickness? tableMargin = null;
+            for (var i = 0; i < 5; i++)
+            {
+                var source = (i % 2 == 0) ? (Control)tableCell : mdView;
+                var pt = new Point(cellPt.X + i * 6, cellPt.Y + (i % 2) * 8);
+                source.RaiseEvent(new PointerEventArgs(
+                    InputElement.PointerMovedEvent, source, pointer, timeline, pt, 0, PointerPointProperties.None, KeyModifiers.None));
+                Pump(window);
+                Assert.True(overlay.IsVisible);
+                tableMargin ??= overlay.Margin;
+                Assert.InRange(Math.Abs(overlay.Margin.Left - tableMargin.Value.Left), 0, 1.0);
+                Assert.True(
+                    overlay.Margin.Left + overlay.Bounds.Width <= expandLeft - 1.0,
+                    $"Expected overlay right ({overlay.Margin.Left + overlay.Bounds.Width}) to stay left of Expand ({expandLeft})");
+            }
         }
         finally
         {

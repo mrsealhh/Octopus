@@ -7,6 +7,7 @@
              xmlns:explorer="using:Octopus.App.Explorer"
              xmlns:bots="using:Octopus.App.Bots"
              xmlns:botGroups="using:Octopus.App.Bots.Groups"
+             xmlns:botCal="using:Octopus.App.Bots.Calendar"
              xmlns:launcher="using:Octopus.App.Launcher"
              xmlns:runconfigs="using:Octopus.App.RunConfigs"
              xmlns:sidebar="using:Octopus.App.Sidebar"
@@ -25,7 +26,7 @@
              x:DataType="vm:ShellViewModel">
     <Grid x:Name="Root" Background="{DynamicResource OctopusThemeWindowBackground}">
         <appearance:ThemeAmbientGridOverlay />
-        <Grid x:Name="ShellFrame" RowDefinitions="*,Auto,Auto">
+        <Grid x:Name="ShellFrame" RowDefinitions="*,Auto,Auto,Auto">
         <Grid x:Name="Main" Grid.Row="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="0" />
@@ -52,7 +53,7 @@
             <appearance:ThemeGlassBackdrop CornerRadius="{DynamicResource OctopusThemeIslandRadiusValue}"
                                            BlurSigma="0"
                                            SheenOpacity="0.82" />
-            <Grid x:Name="LeftArea" RowDefinitions="Auto,*" HorizontalAlignment="Stretch" ClipToBounds="True">
+            <Grid x:Name="LeftArea" RowDefinitions="Auto,Auto,*" HorizontalAlignment="Stretch" ClipToBounds="True">
                 <Grid x:Name="SidebarLead" Height="{DynamicResource OctopusTopRowHeight}" ColumnDefinitions="Auto,*,Auto" Margin="0,0,6,0">
                     <Border x:Name="SidebarLeadTrafficInset" Width="{Binding LeftInset}" />
                     <!-- Account entry: signed in with the activity bar hidden shows avatar + name + relay dot and opens the merged menu;
@@ -113,7 +114,10 @@
                         </arc:Button>
                     </StackPanel>
                 </Grid>
-                <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
+                <Panel Grid.Row="1" IsVisible="{Binding TeamSpace.IsVisible, FallbackValue=False}">
+                    <sidebar:TeamSpaceBarView DataContext="{Binding TeamSpace}" />
+                </Panel>
+                <Grid Grid.Row="2" ColumnDefinitions="Auto,*">
                     <Panel IsVisible="{Binding ShowActivityBar}">
                         <sidebar:ProjectRailView DataContext="{Binding Rail}" />
                         <Border Classes="rail-divider"
@@ -175,14 +179,6 @@
                             <common:DeferredContent x:Name="PluginMarketplaceHostSlot" IsRealized="{Binding IsPluginMarketplaceMode}">
                                 <DataTemplate x:DataType="vm:ShellViewModel">
                                     <marketplace:PluginMarketplaceWorkspaceView x:Name="PluginMarketplaceHost" DataContext="{Binding PluginMarketplace}" />
-                                </DataTemplate>
-                            </common:DeferredContent>
-                        </Panel>
-                        <!-- First-run setup guide: over the workspace only, so the sidebar stays usable. Built only when it opens. -->
-                        <Panel IsVisible="{Binding Onboarding.IsOpen, FallbackValue=False}">
-                            <common:DeferredContent IsRealized="{Binding Onboarding.IsOpen, FallbackValue=False}">
-                                <DataTemplate x:DataType="vm:ShellViewModel">
-                                    <onboarding:OnboardingView DataContext="{Binding Onboarding}" />
                                 </DataTemplate>
                             </common:DeferredContent>
                         </Panel>
@@ -290,6 +286,13 @@
                             </DataTemplate>
                         </common:DeferredContent>
                     </Panel>
+                    <Panel IsVisible="{Binding ShowCalendarRightPanel}">
+                        <common:DeferredContent x:Name="BotCalendarInspectorSlot" IsRealized="{Binding ShowCalendarRightPanel}">
+                            <DataTemplate x:DataType="vm:ShellViewModel">
+                                <botCal:BotCalendarInspectorView x:Name="BotCalendarInspector" DataContext="{Binding BotCalendar}" />
+                            </DataTemplate>
+                        </common:DeferredContent>
+                    </Panel>
                 </Grid>
                 <appearance:ThemeGlassRimOverlay CornerRadius="{DynamicResource OctopusThemeIslandRadiusValue}" IntensityScale="0.8" />
                 </Panel>
@@ -315,8 +318,33 @@
             </Border>
         </Grid>
 
+        <!-- Compact Workspace Trust warning banner for untrusted .octopus/team.json executable entries (Issue #81 P0). -->
+        <Border x:Name="TeamConfigTrustBar" Grid.Row="1"
+                IsVisible="{Binding ShowTeamConfigBanner}"
+                Background="{arc:ArcDesignTokenResource WarningSubtle}"
+                BorderBrush="{arc:ArcDesignTokenResource Warning}"
+                BorderThickness="0,1,0,0"
+                Padding="10,4">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
+                    <lucide:LucideIcon Grid.Column="0" Kind="ShieldAlert" Size="14" Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" FontSize="12" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Foreground}"
+                               Text="{Binding TeamConfigBannerText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </Grid>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <arc:Button x:Name="TrustTeamConfigButton" Size="Small" Variant="Primary"
+                                IsVisible="{Binding ShowTeamConfigTrustAction}"
+                                Content="{Binding TeamConfigTrustLabel}"
+                                Command="{Binding TrustTeamConfigCommand}" />
+                    <arc:Button x:Name="DismissTeamConfigButton" Size="Small" Variant="Ghost"
+                                Content="{Binding TeamConfigDismissLabel}"
+                                Command="{Binding DismissTeamConfigBannerCommand}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <!-- Persistent visible banner whenever the hard usage budget circuit breaker is tripped (Issue #78). -->
-        <Border x:Name="BudgetTrippedBar" Grid.Row="1"
+        <Border x:Name="BudgetTrippedBar" Grid.Row="2"
                 IsVisible="{Binding ShowBudgetTrippedBanner}"
                 Background="{arc:ArcDesignTokenResource DangerSubtle}"
                 BorderBrush="{arc:ArcDesignTokenResource Danger}"
@@ -337,7 +365,7 @@
         </Border>
 
         <!-- Optional full-width 24px status bar (hidden by default; spans full window width when enabled so sidebar and workspace stay flush). -->
-        <Border x:Name="StatusBar" Grid.Row="2" Height="24"
+        <Border x:Name="StatusBar" Grid.Row="3" Height="24"
                 IsVisible="{Binding ShowStatusBar}"
                 Background="{DynamicResource OctopusThemeStatusBarBackground}"
                 BorderBrush="{DynamicResource OctopusThemeStatusBarBorder}"
@@ -419,6 +447,17 @@
             </common:DeferredContent>
         </arc:Popover>
 
+        <!-- Fullscreen first-run onboarding overlay (issue #141): covers the entire window while open,
+             stays below AccountSignInModal and Settings Overlay so sign-in and provider management open cleanly on top.
+             Built lazily on first open so steady-state users pay zero memory overhead. -->
+        <Panel x:Name="OnboardingHost" IsVisible="{Binding Onboarding.IsOpen, FallbackValue=False}">
+            <common:DeferredContent IsRealized="{Binding Onboarding.IsOpen, FallbackValue=False}">
+                <DataTemplate x:DataType="vm:ShellViewModel">
+                    <onboarding:OnboardingView DataContext="{Binding Onboarding}" />
+                </DataTemplate>
+            </common:DeferredContent>
+        </Panel>
+
         <!-- Centered account sign-in dialog (Scheme B), built the first time it opens. -->
         <common:DeferredContent IsRealized="{Binding Account.IsSignInDialogOpen}">
             <DataTemplate x:DataType="vm:ShellViewModel">
@@ -451,5 +490,8 @@
                 <updates:UpdateCardView x:Name="UpdateCard" DataContext="{Binding UpdateCard}" />
             </DataTemplate>
         </common:DeferredContent>
+
+        <!-- Placed last in Root so a GPU cache purge runs after the shell frame draws, never before. -->
+        <vm:SkiaGpuCachePurger x:Name="GpuCachePurger" HorizontalAlignment="Left" VerticalAlignment="Top" />
     </Grid>
 </UserControl>

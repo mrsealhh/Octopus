@@ -53,6 +53,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
         host.Projects.CollectionChanged += OnProjectsChanged;
         host.ProjectGroups.CollectionChanged += OnProjectGroupsChanged;
         _workspace.Hosts.CollectionChanged += OnWorkspaceHostsChanged;
+        MobilePreferences.Current.Changed += OnPreferencesChanged;
         WatchGroups();
         RebuildSwitcherDevices();
         if (!string.IsNullOrWhiteSpace(initialProjectGroupKey))
@@ -239,6 +240,37 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
 
     public bool AnyExpanded => VisibleSections.Any(section => section.IsExpanded);
     public string ToggleAllExpandedText => MobileLangResources.Get(AnyExpanded ? MobileLangResourceKind.HostCollapseAll : MobileLangResourceKind.HostExpandAll);
+
+    public MobileSessionSortOrder SessionSortOrder => MobilePreferences.Current.SessionSortOrder;
+    public bool IsNewestFirst => SessionSortOrder == MobileSessionSortOrder.NewestFirst;
+    public Geometry SessionSortIcon => IsNewestFirst ? ArcIcons.ArrowDown : ArcIcons.ArrowUp;
+    public string SessionSortLabel => MobileLangResources.Get(
+        IsNewestFirst ? MobileLangResourceKind.SessionSortNewest : MobileLangResourceKind.SessionSortOldest);
+
+    [RelayCommand]
+    private void ToggleSessionSortOrder() =>
+        MobilePreferences.Current.SessionSortOrder = IsNewestFirst
+            ? MobileSessionSortOrder.OldestFirst
+            : MobileSessionSortOrder.NewestFirst;
+
+    private void OnPreferencesChanged()
+    {
+        if (_disposed) return;
+        void Apply()
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(SessionSortOrder));
+            OnPropertyChanged(nameof(IsNewestFirst));
+            OnPropertyChanged(nameof(SessionSortIcon));
+            OnPropertyChanged(nameof(SessionSortLabel));
+            foreach (var section in Sections)
+            {
+                section.RefreshSortOrder();
+            }
+        }
+        if (Avalonia.Application.Current is null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess()) Apply();
+        else Avalonia.Threading.Dispatcher.UIThread.Post(Apply);
+    }
 
     partial void OnIsEmptyChanged(bool value)
     {
@@ -540,6 +572,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
         Host.Projects.CollectionChanged -= OnProjectsChanged;
         Host.ProjectGroups.CollectionChanged -= OnProjectGroupsChanged;
         _workspace.Hosts.CollectionChanged -= OnWorkspaceHostsChanged;
+        MobilePreferences.Current.Changed -= OnPreferencesChanged;
         UnwatchGroups();
         UnwatchProjectProps();
         NewSession.Dispose();
@@ -1135,8 +1168,19 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
 
     private void OnChildrenChanged(object? sender, NotifyCollectionChangedEventArgs e) => Rebuild(notifyParent: true);
 
+    internal void RefreshSortOrder() => RebuildDisplayedSessions();
+
     private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(RemoteSession.LastActivityAt)
+            or nameof(RemoteSession.LastCompletedAt)
+            or nameof(RemoteSession.CreatedAt)
+            or nameof(RemoteSession.IsPinned)
+            or nameof(RemoteSession.ParentItemId))
+        {
+            RebuildDisplayedSessions();
+            return;
+        }
         if (e.PropertyName is nameof(RemoteSession.Activity) or nameof(RemoteSession.WorkspaceId) or nameof(RemoteSession.Title) or nameof(RemoteSession.Preview) or "")
         {
             UpdateCounts();
@@ -1290,34 +1334,19 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
             }
         }
 
-        // 1-level parent-child folding (design/29 §5.4): group same-project children beneath their parent row.
-        var filteredIds = filtered.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
-        var childrenByParent = new Dictionary<string, List<RemoteSession>>(StringComparer.Ordinal);
-        HashSet<string> nestedIds = [with(StringComparer.Ordinal)];
-        foreach (var session in filtered)
-        {
-            if (session.ParentItemId is { Length: > 0 } pid
-                && !string.Equals(pid, session.Id, StringComparison.Ordinal)
-                && filteredIds.Contains(pid))
-            {
-                if (!childrenByParent.TryGetValue(pid, out var list))
-                {
-                    list = [];
-                    childrenByParent[pid] = list;
-                }
-                list.Add(session);
-                nestedIds.Add(session.Id);
-            }
-        }
+        // Sort top-level session groups (pinned first, newest/oldest by max timestamp with HostOrderIndex fallback)
+        // while keeping 1-level parent-child folding intact (design/29 §5.4 + #197).
+        var orderedGroups = MobileSessionOrder.BuildOrderedGroups(filtered, MobilePreferences.Current.SessionSortOrder);
 
         var oldOwned = _ownedDisplayedRows.ToList();
         _ownedDisplayedRows.Clear();
 
         List<SessionRowViewModel> next = [with(capacity: filtered.Count)];
-        foreach (var session in filtered)
+        foreach (var group in orderedGroups)
         {
-            if (nestedIds.Contains(session.Id)) continue;
-            if (childrenByParent.TryGetValue(session.Id, out var children))
+            var session = group.Root;
+            var children = group.Children;
+            if (children.Count > 0)
             {
                 var expanded = _parentExpandedOverrides.TryGetValue(session.Id, out var saved)
                     ? saved

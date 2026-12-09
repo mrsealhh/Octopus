@@ -197,6 +197,8 @@ public sealed class FakeAcpSession : IAcpSession
         return SetModelHandler is not null ? SetModelHandler(this, modelId, cancellationToken) : Task.CompletedTask;
     }
 
+    public bool RejectUnknownConfigValues { get; set; }
+
     public async Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default)
     {
         SetConfigs.Add((configId, value));
@@ -205,7 +207,15 @@ public sealed class FakeAcpSession : IAcpSession
             await SetConfigOptionHandler(this, configId, value, cancellationToken).ConfigureAwait(false);
         }
         var opt = MutableConfigOptions.FirstOrDefault(o => string.Equals(o.Id, configId, StringComparison.OrdinalIgnoreCase));
-        opt?.CurrentValue = value;
+        if (opt is null) return;
+        if (RejectUnknownConfigValues
+            && opt.Options.Count > 0
+            && !opt.Options.Any(o => string.Equals(o.Value, value, StringComparison.OrdinalIgnoreCase)))
+        {
+            Emit(new AcpConfigOptionsUpdatedEvent([.. MutableConfigOptions]));
+            return;
+        }
+        opt.CurrentValue = value;
     }
 
     public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default)
@@ -4544,6 +4554,94 @@ public class AgentGuiTests
             window.Close();
             vm.Dispose();
             await tabs.ReleaseAsync(item.Id);
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Claude_acp_switches_to_third_party_provider_model_by_reconnecting_when_adapter_silently_keeps_builtin_slot()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-claude-custom-model-").FullName;
+        var providers = AppHost.Get<Octopus.Agents.Providers.IModelProviderService>();
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        var savedProvider = await providers.SaveAsync(new ModelProviderRecord
+        {
+            Name = "Routin.ai Gateway",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://gw.routin.example/anthropic",
+            Models =
+            [
+                new ManagedModelSpec { Id = "claude-opus-5-5", Tier = ModelSlotTier.None, Enabled = true },
+                new ManagedModelSpec { Id = "claude-fable-5-2", Tier = ModelSlotTier.None, Enabled = true },
+            ],
+        }, "sk-routin-test");
+
+        var createdSessions = new List<FakeAcpSession>();
+        fakeFactory.ConfigureNext = session =>
+        {
+            createdSessions.Add(session);
+            session.RejectUnknownConfigValues = true;
+            session.MutableConfigOptions =
+            [
+                new AcpSessionConfigOption
+                {
+                    Id = "model",
+                    Name = "Model",
+                    Category = "model",
+                    CurrentValue = "opus",
+                    Options =
+                    [
+                        new AcpConfigSelectOption { Value = "default", Name = "Default (recommended)" },
+                        new AcpConfigSelectOption { Value = "opus", Name = "opus (opus)" },
+                        new AcpConfigSelectOption { Value = "sonnet", Name = "opus (sonnet)" },
+                    ],
+                },
+            ];
+        };
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir, "claude-third-party-model");
+        var opener = AppHost.Get<IItemOpener>();
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var item = opener.OpenAgent("claude", new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Gui,
+            BackendRef = AgentBackendRefs.Provider(savedProvider.Id),
+            Model = "opus",
+        })!;
+        var view = Assert.IsType<AgentGuiTabView>(tabs.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 960, Height = 640, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && createdSessions.Count == 1);
+            // Launch mapped the built-in "opus" alias to the configured provider model instead of leaking "opus".
+            Assert.Equal("claude-opus-5-5", createdSessions[0].Plan.Environment["ANTHROPIC_MODEL"]);
+            Assert.Equal("claude-opus-5-5", createdSessions[0].Plan.Environment["ANTHROPIC_DEFAULT_OPUS_MODEL"]);
+
+            await WaitUntilAsync(() => vm.Composer.ModelChoices.Any(c => c.Id == "claude-fable-5-2"));
+            var fableChoice = vm.Composer.ModelChoices.Single(c => c.Id == "claude-fable-5-2");
+            fableChoice.SelectCommand.Execute(null);
+
+            // Adapter silently kept CurrentValue="opus"; ViewModel must reconnect with ANTHROPIC_MODEL="claude-fable-5-2",
+            // switch the underlying slot to "default", and keep the third-party model selected in the picker.
+            await WaitUntilAsync(() => createdSessions.Count == 2 && vm.State == AgentGuiState.Ready);
+            Assert.Equal("claude-fable-5-2", createdSessions[1].Plan.Environment["ANTHROPIC_MODEL"]);
+            Assert.Contains(createdSessions[1].SetConfigs, c => c.Id == "model" && c.Value == "default");
+            Assert.Equal("claude-fable-5-2", vm.Composer.SelectedModelId);
+            Assert.Null(vm.ErrorBanner);
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            window.Close();
+            vm.Dispose();
+            await tabs.ReleaseAsync(item.Id);
+            await providers.RemoveAsync(savedProvider.Id);
             try { Directory.Delete(dir, true); } catch (IOException) { }
         }
     }

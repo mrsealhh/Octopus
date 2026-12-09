@@ -54,7 +54,7 @@
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button#RowButton:pointerover Button.item-popout-btn">
+        <Style Selector="Button#RowButton:pointerover Button.item-popout-btn, Button#RowButton:focus-within Button.item-popout-btn">
             <Setter Property="Opacity" Value="0.85" />
         </Style>
         <Style Selector="Button.item-popout-btn:pointerover">
@@ -66,6 +66,52 @@
             <Setter Property="Opacity" Value="1" />
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="Button.item-close-btn">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_CloseBackground"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button#RowButton:pointerover Button.item-close-btn, Button#RowButton:focus-within Button.item-close-btn">
+            <Setter Property="Opacity" Value="0.85" />
+            <Setter Property="IsHitTestVisible" Value="True" />
+        </Style>
+        <Style Selector="Button#RowButton Button#CloseItemButton:pointerover, Button#RowButton Button#CloseItemButton:focus-visible, Button#RowButton Button#CloseItemButton:pressed">
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="IsHitTestVisible" Value="True" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource DangerSubtle}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
+        </Style>
+        <Style Selector="vm|ItemRowView.dragging Button#RowButton Button#CloseItemButton">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="IsHitTestVisible" Value="False" />
         </Style>
         <Style Selector="Button#RowButton.twoline">
             <Setter Property="Height" Value="NaN" />
@@ -113,10 +159,11 @@
                         <lucide:LucideIcon IsVisible="{Binding IsTerminal}" Kind="SquareTerminal" Size="{DynamicResource OctopusItemIconSize}" Margin="{DynamicResource OctopusItemIconMargin}" />
                         <lucide:LucideIcon IsVisible="{Binding IsFile}" Kind="FileText" Size="{DynamicResource OctopusItemIconSize}" Margin="{DynamicResource OctopusItemIconMargin}" />
                         <lucide:LucideIcon IsVisible="{Binding IsPlugin}" Kind="LayoutGrid" Size="{DynamicResource OctopusItemIconSize}" Margin="{DynamicResource OctopusItemIconMargin}" />
+                        <lucide:LucideIcon IsVisible="{Binding IsWebPreview}" Kind="Globe" Size="{DynamicResource OctopusItemIconSize}" Margin="{DynamicResource OctopusItemIconMargin}" />
                     </Panel>
                     <TextBlock Grid.Column="1" Classes="body" VerticalAlignment="Center" Text="{Binding Title}"
                                TextTrimming="CharacterEllipsis" />
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" Margin="4,0,0,0" VerticalAlignment="Center">
+                    <StackPanel x:Name="StatusIndicators" Grid.Column="2" Orientation="Horizontal" Spacing="5" Margin="4,0,0,0" VerticalAlignment="Center">
                         <!-- Direct spawned child agents pill (Scheme C): compact count toggle with warning tint if any child awaits approval. -->
                         <Button x:Name="SpawnedChildrenToggleButton" Classes="row" Height="18" VerticalAlignment="Center"
                                 IsVisible="{Binding HasSpawnedChildren}"
@@ -216,15 +263,26 @@
                         <Ellipse Width="6.5" Height="6.5" VerticalAlignment="Center" IsVisible="{Binding IsDone}"
                                  Fill="{arc:ArcDesignTokenResource Success}"
                                  arc:Tooltip.Tip="{l:AppLangResource ItemDoneTip}" />
-                        <Button Classes="item-popout-btn"
-                                Classes.detached="{Binding IsDetachedWindow}"
-                                VerticalAlignment="Center"
-                                IsVisible="{Binding CanOpenInNewWindow}"
-                                Command="{Binding OpenInNewWindowCommand}"
-                                AutomationProperties.Name="{Binding OpenInNewWindowTooltip}"
-                                arc:Tooltip.Tip="{Binding OpenInNewWindowTooltip}" arc:Tooltip.Side="Right">
-                            <lucide:LucideIcon Kind="ExternalLink" Size="11.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Button>
+                        <StackPanel x:Name="RowHoverActions" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <Button x:Name="PopoutItemButton"
+                                    Classes="item-popout-btn"
+                                    Classes.detached="{Binding IsDetachedWindow}"
+                                    VerticalAlignment="Center"
+                                    IsVisible="{Binding CanOpenInNewWindow}"
+                                    Command="{Binding OpenInNewWindowCommand}"
+                                    AutomationProperties.Name="{Binding OpenInNewWindowTooltip}"
+                                    arc:Tooltip.Tip="{Binding OpenInNewWindowTooltip}" arc:Tooltip.Side="Right">
+                                <lucide:LucideIcon Kind="ExternalLink" Size="11.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Button>
+                            <Button x:Name="CloseItemButton"
+                                    Classes="item-close-btn"
+                                    VerticalAlignment="Center"
+                                    Command="{Binding CloseCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource CloseItem}"
+                                    arc:Tooltip.Tip="{l:AppLangResource CloseItem}">
+                                <lucide:LucideIcon Kind="X" Size="11.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Button>
+                        </StackPanel>
                     </StackPanel>
                     <!-- Hover-only overlay drag grip (zero permanent horizontal reservation). -->
                     <Border x:Name="DragHandle" Grid.Column="0" Classes="item-drag-handle"

@@ -16,7 +16,8 @@ public enum BotChangeKind
     Items,
     Files,
     Schedules,
-    Channels
+    Channels,
+    Calendar
 }
 
 public sealed record BotChangedEventArgs(BotChangeKind Kind, BotDefinition? Bot = null, BotChat? Chat = null, ProjectItem? Item = null);
@@ -45,6 +46,8 @@ public interface IBotService
     BotChat? CurrentChat { get; }
     string? ActiveGroupId { get; }
     string? ActiveGroupThreadId { get; }
+    bool IsCalendarActive { get; }
+    string? CalendarScopeBotId { get; }
     BotHomeManager Home { get; }
     BotConnectorRuntime ConnectorRuntime { get; }
 
@@ -58,6 +61,8 @@ public interface IBotService
     void SelectBot(string botId);
     void SelectGroup(string groupId, string? threadId = null);
     void ClearActiveGroup();
+    void OpenCalendar(string? botId = null);
+    void CloseCalendar();
     void SetBotExpanded(string botId, bool expanded);
     void RenameBot(string botId, string name);
     void SetBotPaused(string botId, bool paused);
@@ -67,6 +72,9 @@ public interface IBotService
     void DeleteBot(string botId);
 
     BotChat? CreateChat(string botId, string? agentId = null, string? title = null, bool activate = true);
+    /// <summary>Creates a bot chat seeded with explicit launch options (e.g. forked session or terminal handoff).</summary>
+    BotChat? CreateChat(string botId, string? agentId, string? title, bool activate, AgentLaunchOptions? launch) =>
+        CreateChat(botId, agentId, title, activate);
     /// <summary>Creates an isolated background chat owned by a bot inside a Bot Group room or thread.</summary>
     BotChat? CreateGroupMemberChat(string botId, string groupId, string? threadId, string title);
     /// <summary>Creates a conversation chat bound to an external messaging channel.</summary>
@@ -85,6 +93,9 @@ public interface IBotService
     /// <summary>Persists the live or resumed agent session id of a bot chat and mirrors it into its backing item.</summary>
     /// <returns>false when the id does not belong to a bot chat.</returns>
     bool SetChatSessionId(string chatId, string? sessionId, bool isAcp = false);
+    /// <summary>Persists runtime launch overrides (model, effort, fast, permission, backend, account) for a bot chat.</summary>
+    /// <returns>false when <paramref name="chatId"/> does not belong to a bot chat.</returns>
+    bool UpdateChatLaunch(string chatId, Action<BotChat> mutate) => false;
 
     BotConnectorBinding? AddConnector(string botId, string appId);
     Task<BotConnectorBinding?> AddConnectorWithConfigAsync(string botId, string appId, string? variableValue = null, string? bearerToken = null, string? urlOverride = null, CancellationToken ct = default);
@@ -110,7 +121,19 @@ public interface IBotService
     /// </summary>
     ProjectItem? EnsureChatOpenInBackground(string botId, string chatId);
 
-    BotWorkItem? AddWorkItem(string botId, string title, BotWorkItemStatus status = BotWorkItemStatus.Planned, string? question = null, IReadOnlyList<string>? options = null, string? chatId = null, string? meta = null);
+    BotWorkItem? AddWorkItem(
+        string botId,
+        string title,
+        BotWorkItemStatus status = BotWorkItemStatus.Planned,
+        string? question = null,
+        IReadOnlyList<string>? options = null,
+        string? chatId = null,
+        string? meta = null,
+        DateTimeOffset? startAt = null,
+        DateTimeOffset? dueAt = null,
+        bool isAllDay = false,
+        BotWorkItemPriority priority = BotWorkItemPriority.Normal,
+        int? progress = null);
     BotWorkItem? UpdateWorkItem(
         string botId,
         string itemId,
@@ -121,13 +144,25 @@ public interface IBotService
         IReadOnlyList<string>? options = null,
         bool updateOptions = false,
         string? meta = null,
-        bool updateMeta = false);
+        bool updateMeta = false,
+        DateTimeOffset? startAt = null,
+        bool updateStartAt = false,
+        DateTimeOffset? dueAt = null,
+        bool updateDueAt = false,
+        bool? isAllDay = null,
+        BotWorkItemPriority? priority = null,
+        int? progress = null,
+        bool updateProgress = false);
     BotWorkItem? SetWorkItemStatus(string botId, string itemId, BotWorkItemStatus status, string? meta = null, bool updateMeta = false);
     bool DeleteWorkItem(string botId, string itemId);
     void ResolveWorkItem(string botId, string itemId, string? chosenOption = null);
 
     /// <summary>Opens a file from a bot's home directory as a tab inside that bot's center dock.</summary>
     ProjectItem? OpenFile(string botId, string filePath);
+    /// <summary>Opens a file inside a bot's center dock and navigates to a 1-based line (and optional column).</summary>
+    ProjectItem? OpenFile(string botId, string filePath, int? line, int? column = null) => OpenFile(botId, filePath);
+    /// <summary>Opens a local HTML file or allowlisted preview URL in a built-in WebView tab inside that bot's dock.</summary>
+    ProjectItem? OpenWebPreview(string botId, string urlOrHtmlPath) => null;
 
     /// <summary>Returns the synthetic backing <see cref="Project"/> used to host a bot's tabs in <c>WorkspaceViewModel</c>.</summary>
     Project GetBackingProject(BotDefinition bot);

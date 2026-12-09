@@ -7,6 +7,7 @@ using Octopus.Agents;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Common;
+using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Platform;
 using Octopus.Storage;
@@ -48,6 +49,8 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     private readonly IConfigBackupService? _backupService;
     private readonly IPickerService? _pickers;
     private readonly IAgentCatalog? _agentCatalog;
+    private readonly ITeamConfigService? _teamConfig;
+    private readonly IProjectService? _projects;
     private Task? _refreshTask;
 
     public GeneralSettingsViewModel(
@@ -56,7 +59,9 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         MarkdownImageCacheService? imageCache = null,
         IConfigBackupService? backupService = null,
         IPickerService? pickers = null,
-        IAgentCatalog? agentCatalog = null)
+        IAgentCatalog? agentCatalog = null,
+        ITeamConfigService? teamConfig = null,
+        IProjectService? projects = null)
     {
         _settings = settings;
         _autoStart = autoStart;
@@ -64,6 +69,8 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         _backupService = backupService;
         _pickers = pickers;
         _agentCatalog = agentCatalog;
+        _teamConfig = teamConfig;
+        _projects = projects;
         Languages = [.. AppLanguages.All.Select(l => new SelectOption(l.Tag.ToString(), l.Name))];
         CloseActions = BuildCloseActions();
         CacheLimits = BuildCacheLimits();
@@ -105,6 +112,14 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     [ObservableProperty] public partial string PostRestoreSummary { get; private set; } = "";
     [ObservableProperty] public partial bool HasPostRestoreChecklist { get; private set; }
 
+    // Team Config (.octopus/team.json) export preview state
+    [ObservableProperty] public partial bool IsExportingTeamConfig { get; private set; }
+    [ObservableProperty] public partial bool HasPendingTeamExport { get; private set; }
+    [ObservableProperty] public partial string PendingTeamExportPath { get; private set; } = "";
+    [ObservableProperty] public partial string PendingTeamExportCountsText { get; private set; } = "";
+    [ObservableProperty] public partial string PendingTeamExportWarningsText { get; private set; } = "";
+    [ObservableProperty] public partial string PendingTeamExportJson { get; private set; } = "";
+
     public ObservableCollection<BackupReauthChecklistItem> PostRestoreChecklist { get; } = [];
 
     public bool HasBackupNotice => !string.IsNullOrEmpty(BackupNotice);
@@ -112,8 +127,10 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     public bool HasPendingLocalPaths => !string.IsNullOrEmpty(PendingLocalPathsText);
     public bool HasPendingDeviceIds => !string.IsNullOrEmpty(PendingDeviceIdsText);
     public bool HasPendingReauth => !string.IsNullOrEmpty(PendingReauthSummaryText);
+    public bool HasPendingTeamExportWarnings => !string.IsNullOrEmpty(PendingTeamExportWarningsText);
     public bool IsOverwriteRestoreMode => string.Equals(SelectedRestoreMode, RestoreModeOverwrite, StringComparison.Ordinal);
     public bool CanManageBackup => _backupService is not null && !IsBackupBusy;
+    public bool CanExportTeamConfig => _teamConfig is not null && !IsExportingTeamConfig && _projects?.Current is { } p && ProjectLocation.IsOnThisComputer(p);
 
     public bool HasCacheDetail => !string.IsNullOrEmpty(CacheUsageDetail);
     public bool HasCacheNotice => !string.IsNullOrEmpty(CacheNotice);
@@ -485,6 +502,95 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     {
         ClearPendingBackupLocked();
         BackupError = null;
+    }
+
+    partial void OnIsExportingTeamConfigChanged(bool value) => OnPropertyChanged(nameof(CanExportTeamConfig));
+    partial void OnPendingTeamExportWarningsTextChanged(string value) => OnPropertyChanged(nameof(HasPendingTeamExportWarnings));
+
+    [RelayCommand]
+    public async Task PreviewTeamConfigExportAsync()
+    {
+        if (_teamConfig is null || IsExportingTeamConfig) return;
+        var project = _projects?.Current;
+        if (project is null || !ProjectLocation.IsOnThisComputer(project))
+        {
+            BackupError = AppLangResources.Get(AppLangResourceKind.TeamConfigExportNoLocalProject);
+            return;
+        }
+
+        IsExportingTeamConfig = true;
+        BackupError = null;
+        BackupNotice = null;
+        try
+        {
+            var preview = await _teamConfig.PreviewExportAsync(project).ConfigureAwait(false);
+            await OnUiAsync(() =>
+            {
+                PendingTeamExportPath = preview.TargetPath;
+                PendingTeamExportCountsText = AppLangResources.Format(
+                    AppLangResourceKind.TeamConfigExportCountsSummary,
+                    preview.AgentDefaultCount,
+                    preview.McpServerCount,
+                    preview.RunConfigCount);
+                PendingTeamExportWarningsText = preview.Warnings.Count > 0
+                    ? string.Join('\n', preview.Warnings.Select(w => "• " + w.Message))
+                    : "";
+                PendingTeamExportJson = preview.PreviewJson;
+                HasPendingTeamExport = true;
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            await OnUiAsync(() => IsExportingTeamConfig = false).ConfigureAwait(false);
+        }
+    }
+
+    [RelayCommand]
+    public async Task ConfirmTeamConfigExportAsync()
+    {
+        if (_teamConfig is null || IsExportingTeamConfig) return;
+        var project = _projects?.Current;
+        if (project is null || !ProjectLocation.IsOnThisComputer(project))
+        {
+            BackupError = AppLangResources.Get(AppLangResourceKind.TeamConfigExportNoLocalProject);
+            return;
+        }
+
+        IsExportingTeamConfig = true;
+        BackupError = null;
+        BackupNotice = null;
+        try
+        {
+            var result = await _teamConfig.ExportAsync(project).ConfigureAwait(false);
+            await OnUiAsync(() =>
+            {
+                if (!result.Success)
+                {
+                    BackupError = result.Error ?? "Failed to write .octopus/team.json.";
+                    return;
+                }
+                HasPendingTeamExport = false;
+                PendingTeamExportPath = "";
+                PendingTeamExportCountsText = "";
+                PendingTeamExportWarningsText = "";
+                PendingTeamExportJson = "";
+                BackupNotice = AppLangResources.Format(AppLangResourceKind.TeamConfigExportSuccess, result.TargetPath);
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            await OnUiAsync(() => IsExportingTeamConfig = false).ConfigureAwait(false);
+        }
+    }
+
+    [RelayCommand]
+    public void CancelTeamConfigExport()
+    {
+        HasPendingTeamExport = false;
+        PendingTeamExportPath = "";
+        PendingTeamExportCountsText = "";
+        PendingTeamExportWarningsText = "";
+        PendingTeamExportJson = "";
     }
 
     [RelayCommand]

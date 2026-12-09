@@ -95,6 +95,8 @@ public interface IProjectService
     void SetProjectAgentAccount(string projectId, string agentId, string? accountId);
     /// <summary>Binds an agent's default backend (<c>account:*</c>, <c>provider:*</c>, or <c>tunnel:*</c>) for one project; null clears the override.</summary>
     void SetProjectAgentBackend(string projectId, string agentId, string? backendRef);
+    /// <summary>Persists the backend binding (<c>account:*</c>, <c>provider:*</c>, or <c>tunnel:*</c>) on one session item.</summary>
+    void SetItemBackendRef(string itemId, string? backendRef) { }
     /// <summary>Sets or clears a project's sandbox execution configuration.</summary>
     void SetProjectSandbox(string projectId, Octopus.Core.Sandboxes.ProjectSandboxConfig? sandbox);
     /// <summary>Hides a project into the rail's bottom-left overflow drawer or restores it to the main rail.</summary>
@@ -191,6 +193,8 @@ public interface IProjectService
     void ResetItemOrder(string projectId) { }
     /// <summary>Records live activity on an item for automatic ordering (re-sorts if the project is in Auto mode).</summary>
     void TouchItemActivity(string itemId, DateTimeOffset timestamp) { }
+    /// <summary>Records a finished or cancelled turn outcome for a local or SSH session item.</summary>
+    void RecordItemCompletion(string itemId, DateTimeOffset timestamp, SessionOutcome outcome) { }
     /// <summary>Aligns a mirrored remote project's session order to the host's authoritative item order.</summary>
     void ReconcileRemoteItemOrder(Project project, IReadOnlyList<string> orderedItemIds) { }
     void RenameItem(string itemId, string? customTitle);

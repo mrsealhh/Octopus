@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
+using Octopus.App.Shell;
 using Octopus.Remote.Relay;
 using Octopus.Remote.Security;
 using Octopus.Storage;
@@ -172,6 +173,8 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
     private readonly CloudAutoStartService? _cloud;
     private readonly Services.IProjectService? _projects;
     private readonly RemoteProjects? _remoteProjects;
+    private readonly ISettingsNavigator? _navigator;
+    private readonly RemoteHostSettingsBridge? _remoteHostSettings;
     private string? _password;
     private CancellationTokenSource? _cloudPollCts;
     private bool _disposed;
@@ -183,7 +186,9 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
         RelayAccess relay,
         CloudAutoStartService? cloud = null,
         Services.IProjectService? projects = null,
-        RemoteProjects? remoteProjects = null)
+        RemoteProjects? remoteProjects = null,
+        ISettingsNavigator? navigator = null,
+        RemoteHostSettingsBridge? remoteHostSettings = null)
     {
         _settings = settings;
         _host = host;
@@ -192,6 +197,8 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
         _cloud = cloud;
         _projects = projects;
         _remoteProjects = remoteProjects;
+        _navigator = navigator;
+        _remoteHostSettings = remoteHostSettings;
         host.Changed += OnChanged;
         relay.Changed += OnRelayChanged;
         client.Hosts.Changed += OnHostsChanged;
@@ -397,6 +404,7 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
     public bool CanStartCloud => !IsCloudBusy && CloudMachine is { State: "hibernated" };
     public bool CanStopCloud => !IsCloudBusy && CloudMachine is { State: "running" };
     public bool CanOpenCloudWorkspace => CloudMachine is { DeviceId.Length: > 0 } && _projects is not null;
+    public bool CanConfigureCloud => CloudMachine is { DeviceId.Length: > 0 } && _navigator is not null;
     public bool CanResetOrDeleteCloud => !IsCloudBusy && CloudMachine is not null && !IsCloudTransitioning;
     public string CloudStageHint => IsCloudTransitioning && !string.IsNullOrWhiteSpace(CloudMachine?.Stage)
         ? Sidebar.DeviceSwitcherViewModel.FormatCloudStage(CloudMachine!.Stage)
@@ -475,6 +483,7 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
         OnPropertyChanged(nameof(CanStartCloud));
         OnPropertyChanged(nameof(CanStopCloud));
         OnPropertyChanged(nameof(CanOpenCloudWorkspace));
+        OnPropertyChanged(nameof(CanConfigureCloud));
         OnPropertyChanged(nameof(CanResetOrDeleteCloud));
         OnPropertyChanged(nameof(CloudStageHint));
         OnPropertyChanged(nameof(HasCloudStageHint));
@@ -514,6 +523,14 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
                 CloudErrorText = string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudActionFailed), e.Message);
             }
         }
+    }
+
+    [RelayCommand]
+    private void ConfigureCloud()
+    {
+        if (CloudMachine is not { DeviceId: { Length: > 0 } deviceId } || _navigator is null) return;
+        _remoteHostSettings?.Publish(deviceId);
+        _navigator.OpenSettings("remote-host-settings");
     }
 
     [RelayCommand]

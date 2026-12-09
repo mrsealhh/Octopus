@@ -69,12 +69,12 @@ public sealed class GitHubReleasesFeed(HttpClient http, ManifestVerifier verifie
         foreach (var (release, version) in candidates.Take(MaxCandidates))
         {
             var manifest = await ReadManifestAsync(release, version!, cancellationToken).ConfigureAwait(false);
-            if (manifest is not null)
+            if (manifest is not null && manifest.FindAsset(target) is { } asset)
             {
                 manifest.NotesUrl ??= release.HtmlUrl;
                 // This release and the older ones the person skipped over on the way up.
                 var notes = BuildNotes(candidates.Where(c => c.Version! <= version!).Take(MaxNotesReleases).Select(c => (c.Release, c.Version!)).ToList());
-                return new UpdateOffer(version!, manifest, manifest.Assets.GetValueOrDefault(target)) { Notes = notes };
+                return new UpdateOffer(version!, manifest, asset) { Notes = notes };
             }
         }
         return null;
@@ -235,14 +235,15 @@ public sealed class ServerUpdateFeed(HttpClient http, ManifestVerifier verifier,
         if (manifest is null
             || !AppVersion.TryParse(manifest.Version, out var version)
             || version <= floor
-            || (channel == UpdateChannel.Stable && version.IsPreview))
+            || (channel == UpdateChannel.Stable && version.IsPreview)
+            || manifest.FindAsset(target) is not { } asset)
         {
             return null;
         }
 
         manifest.NotesUrl ??= answer.NotesUrl;
         var notes = BuildNotes(answer.Changelog);
-        return new UpdateOffer(version, manifest, manifest.Assets.GetValueOrDefault(target)) { Notes = notes };
+        return new UpdateOffer(version, manifest, asset) { Notes = notes };
     }
 
     private async Task<ServerUpdateCheckResponse> QueryAsync(string url, string key, CancellationToken cancellationToken)

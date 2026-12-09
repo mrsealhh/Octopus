@@ -44,7 +44,8 @@ public sealed class SignalHub : ISignalHub
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _connections = new(MaxConcurrentConnections, MaxConcurrentConnections);
-    private readonly ConcurrentDictionary<(string Agent, string Channel, string Item), AgentSignal> _last = new();
+    private readonly ConcurrentDictionary<(string Agent, string Channel, string Item), (AgentSignal Signal, long Sequence)> _last = new();
+    private long _sequence;
     private readonly ConcurrentDictionary<(string Agent, string Key), AgentAccount> _accounts = new();
     private Subscription[] _subscriptions = [];
     private SignalEndpoint? _endpoint;
@@ -120,15 +121,19 @@ public sealed class SignalHub : ISignalHub
     {
         if (itemId is not null)
         {
-            return _last.TryGetValue((Canonical(agentId), channel, itemId), out var exact) ? exact : null;
+            return _last.TryGetValue((Canonical(agentId), channel, itemId), out var exact) ? exact.Signal : null;
         }
         var agent = Canonical(agentId);
         AgentSignal? latest = null;
-        foreach (var ((a, c, _), signal) in _last)
+        var latestSequence = long.MinValue;
+        // Arrival sequence, not ReceivedAt: Unix milliseconds tie constantly on fast loops, and a tied
+        // comparison made the "latest across items" depend on dictionary enumeration order.
+        foreach (var ((a, c, _), (signal, sequence)) in _last)
         {
-            if (a == agent && c == channel && (latest is null || signal.ReceivedAt > latest.ReceivedAt))
+            if (a == agent && c == channel && (latest is null || sequence > latestSequence))
             {
                 latest = signal;
+                latestSequence = sequence;
             }
         }
         return latest;
@@ -254,7 +259,7 @@ public sealed class SignalHub : ISignalHub
 
     private void Deliver(AgentSignal signal)
     {
-        _last[(signal.AgentId, signal.Channel, signal.ItemId)] = signal;
+        _last[(signal.AgentId, signal.Channel, signal.ItemId)] = (signal, Interlocked.Increment(ref _sequence));
         Subscription[] subscriptions;
         lock (_gate)
         {

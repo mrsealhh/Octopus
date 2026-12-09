@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
+using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.Core.Projects;
@@ -115,10 +116,15 @@ public sealed partial class RunConfigRowViewModel : ObservableObject
     public int SecretCount => Config.SecretEnvKeys.Count;
     public bool HasEnvBadge => EnvCount > 0;
     public bool HasSecretBadge => SecretCount > 0;
+    public bool IsTeamSourced => Config.IsTeamSourced;
+    public bool CanDelete => !IsTeamSourced;
+    public string TeamBadgeText => AppLangResources.Get(AppLangResourceKind.TeamConfigBadge);
     public string EnvBadgeText => RunConfigText.Get($"{EnvCount} 环境变量", $"{EnvCount} env");
     public string SecretBadgeText => RunConfigText.Get($"{SecretCount} 密钥", SecretCount == 1 ? "1 secret" : $"{SecretCount} secrets");
     public string LaunchTip => RunConfigText.Get("在当前工作区启动", "Run in active workspace");
-    public string EditTip => RunConfigText.Get("编辑", "Edit");
+    public string EditTip => IsTeamSourced
+        ? AppLangResources.Get(AppLangResourceKind.TeamConfigOverrideLocallyTip)
+        : RunConfigText.Get("编辑", "Edit");
     public string DeleteTip => RunConfigText.Get("删除", "Delete");
 
     [RelayCommand]
@@ -136,18 +142,23 @@ public sealed partial class RunConfigsViewModel : ObservableObject, IDisposable
     private readonly IProjectService _projects;
     private readonly IRunConfigurationService _runConfigs;
     private readonly IWorkspaceManager? _workspaces;
+    private readonly ITeamConfigService? _teamConfig;
     private string? _explicitWorkspaceId;
     private string? _editingId;
+    private string? _pendingTrustHash;
 
     public RunConfigsViewModel(
         IProjectService projects,
         IRunConfigurationService runConfigs,
-        IWorkspaceManager? workspaces = null)
+        IWorkspaceManager? workspaces = null,
+        ITeamConfigService? teamConfig = null)
     {
         _projects = projects;
         _runConfigs = runConfigs;
         _workspaces = workspaces;
+        _teamConfig = teamConfig;
         _projects.Changed += OnProjectsChanged;
+        _teamConfig?.Changed += OnTeamConfigChanged;
         ArcLanguage.Changed += OnLanguageChanged;
         Refresh();
     }
@@ -155,8 +166,19 @@ public sealed partial class RunConfigsViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _projects.Changed -= OnProjectsChanged;
+        _teamConfig?.Changed -= OnTeamConfigChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
     }
+
+    private void OnTeamConfigChanged(object? sender, EventArgs e) => UiContext.Run(() =>
+    {
+        if (!_isActive)
+        {
+            _dirty = true;
+            return;
+        }
+        Refresh(_explicitWorkspaceId);
+    });
 
     public event EventHandler? CloseRequested;
 
@@ -180,7 +202,14 @@ public sealed partial class RunConfigsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string TargetWorkspacePath { get; private set; } = "";
     [ObservableProperty] public partial string TargetWorkspaceFullPath { get; private set; } = "";
     [ObservableProperty] public partial string? ErrorMessage { get; private set; }
+    [ObservableProperty] public partial string? ExportNotice { get; private set; }
+    [ObservableProperty] public partial bool ShowUntrustedTeamNotice { get; private set; }
+    [ObservableProperty] public partial string UntrustedTeamNoticeText { get; private set; } = "";
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public bool HasExportNotice => !string.IsNullOrWhiteSpace(ExportNotice);
+    public bool CanExportTeamConfig => CanManage && _teamConfig is not null;
+    public string ExportTeamConfigLabel => AppLangResources.Get(AppLangResourceKind.TeamConfigExportAction);
+    public string TrustAndEnableLabel => AppLangResources.Get(AppLangResourceKind.TeamConfigTrustAndEnable);
 
     // Editor fields
     [ObservableProperty] public partial string EditTitle { get; private set; } = "";
@@ -219,6 +248,8 @@ public sealed partial class RunConfigsViewModel : ObservableObject, IDisposable
     public string SaveLabel => RunConfigText.Get("保存", "Save");
 
     partial void OnErrorMessageChanged(string? value) => OnPropertyChanged(nameof(HasError));
+    partial void OnExportNoticeChanged(string? value) => OnPropertyChanged(nameof(HasExportNotice));
+    partial void OnCanManageChanged(bool value) => OnPropertyChanged(nameof(CanExportTeamConfig));
     partial void OnWorkingDirectoryErrorChanged(string? value) => OnPropertyChanged(nameof(HasWorkingDirectoryError));
     partial void OnEditorErrorChanged(string? value) => OnPropertyChanged(nameof(HasEditorError));
     partial void OnEditWorkingDirectoryChanged(string value) => UpdateEffectiveCwdPreview();
@@ -242,6 +273,8 @@ public sealed partial class RunConfigsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(AddSecretEnvLabel));
         OnPropertyChanged(nameof(CancelLabel));
         OnPropertyChanged(nameof(SaveLabel));
+        OnPropertyChanged(nameof(ExportTeamConfigLabel));
+        OnPropertyChanged(nameof(TrustAndEnableLabel));
         Refresh(_explicitWorkspaceId);
     });
 
@@ -307,6 +340,9 @@ public sealed partial class RunConfigsViewModel : ObservableObject, IDisposable
             TargetWorkspaceFullPath = "";
             HasItems = false;
             IsEmpty = false;
+            ShowUntrustedTeamNotice = false;
+            UntrustedTeamNoticeText = "";
+            _pendingTrustHash = null;
             return;
         }
 
@@ -343,7 +379,23 @@ public sealed partial class RunConfigsViewModel : ObservableObject, IDisposable
             }
         }
 
-        foreach (var config in project.RunConfigurations)
+        var teamState = _teamConfig?.Load(project, activeWorkspace?.Path);
+        if (teamState is { RequiresTrust: true, ExecutableRunConfigCount: > 0 })
+        {
+            ShowUntrustedTeamNotice = true;
+            _pendingTrustHash = teamState.ExecutableHash;
+            UntrustedTeamNoticeText = AppLangResources.Format(
+                AppLangResourceKind.TeamConfigPendingTrustHint,
+                teamState.ExecutableRunConfigCount);
+        }
+        else
+        {
+            ShowUntrustedTeamNotice = false;
+            _pendingTrustHash = null;
+            UntrustedTeamNoticeText = "";
+        }
+
+        foreach (var config in _runConfigs.GetEffectiveConfigurations(project, _explicitWorkspaceId))
         {
             var ok = RunConfigurationPaths.TryResolveWorkingDirectory(baseDir, config.WorkingDirectory, out var resolvedCwd, out var cwdError);
             var fullCwd = ok ? resolvedCwd : baseDir;
@@ -544,10 +596,45 @@ public sealed partial class RunConfigsViewModel : ObservableObject, IDisposable
         }
     }
 
+    [RelayCommand]
+    private void TrustTeamConfig()
+    {
+        var project = _projects.Current;
+        if (project is null || _teamConfig is null || string.IsNullOrWhiteSpace(_pendingTrustHash)) return;
+        _teamConfig.ApproveTrust(project, _pendingTrustHash);
+        Refresh(_explicitWorkspaceId);
+    }
+
+    [RelayCommand]
+    private async Task ExportTeamConfigAsync()
+    {
+        var project = _projects.Current;
+        if (project is null || !CanManage || _teamConfig is null) return;
+        ErrorMessage = null;
+        ExportNotice = null;
+        var activeWorkspace = RunConfigurationPaths.ResolveTargetWorkspace(project, _explicitWorkspaceId);
+        var result = await _teamConfig.ExportAsync(project, new TeamConfigExportOptions
+        {
+            WorkspaceRootOverride = activeWorkspace?.Path ?? project.Path,
+        });
+        if (!result.Success)
+        {
+            ErrorMessage = result.Error ?? "Failed to export .octopus/team.json.";
+            return;
+        }
+        var msg = AppLangResources.Format(AppLangResourceKind.TeamConfigExportSuccess, result.TargetPath);
+        if (result.Preview is { StrippedSecretCount: > 0 } p)
+        {
+            msg += " " + AppLangResources.Format(AppLangResourceKind.TeamConfigExportStrippedSecrets, p.StrippedSecretCount);
+        }
+        ExportNotice = msg;
+        Refresh(_explicitWorkspaceId);
+    }
+
     private async Task DeleteRowAsync(RunConfigRowViewModel row)
     {
         var project = _projects.Current;
-        if (project is null || !CanManage) return;
+        if (project is null || !CanManage || row.IsTeamSourced) return;
         ErrorMessage = null;
         try
         {

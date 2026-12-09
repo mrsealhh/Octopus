@@ -123,7 +123,64 @@
                     </arc:Button>
                 </StackPanel>
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource TeamConfigExportRowHeader}"
+                             settings:SettingHelp.Tip="{l:AppLangResource TeamConfigExportRowTip}">
+                <arc:Button x:Name="ExportTeamConfigButton"
+                            Size="Small"
+                            Variant="Secondary"
+                            IsEnabled="{Binding CanExportTeamConfig}"
+                            Command="{Binding PreviewTeamConfigExportCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <lucide:LucideIcon Kind="Share2" Size="14" />
+                        <TextBlock Text="{l:AppLangResource TeamConfigExportAction}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+            </arc:SettingsRow>
         </arc:SettingsGroup>
+
+        <!-- Team Config (.octopus/team.json) Export Preview Card -->
+        <Border x:Name="TeamExportPreviewCard"
+                IsVisible="{Binding HasPendingTeamExport}"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
+            <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <StackPanel Spacing="2">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <lucide:LucideIcon Kind="FileJson" Size="15" VerticalAlignment="Center" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                            <TextBlock Classes="name" Text="{l:AppLangResource TeamConfigExportPreviewTitle}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Classes="mono" Text="{Binding PendingTeamExportPath}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <arc:Button Grid.Column="1" Size="Small" Variant="Ghost"
+                                Command="{Binding CancelTeamConfigExportCommand}"
+                                Content="{l:AppLangResource Cancel}" />
+                </Grid>
+                <TextBlock Classes="hint" Text="{Binding PendingTeamExportCountsText}" />
+                <arc:Alert Tone="Warning"
+                           IsVisible="{Binding HasPendingTeamExportWarnings}"
+                           Content="{Binding PendingTeamExportWarningsText}" />
+                <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        BorderThickness="1"
+                        CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                        Padding="8"
+                        MaxHeight="180">
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                        <SelectableTextBlock Classes="mono" FontSize="11" Text="{Binding PendingTeamExportJson}" />
+                    </ScrollViewer>
+                </Border>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                    <arc:Button Size="Small" Variant="Primary"
+                                IsEnabled="{Binding CanExportTeamConfig}"
+                                Command="{Binding ConfirmTeamConfigExportCommand}"
+                                Content="{l:AppLangResource TeamConfigExportConfirm}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
 
         <arc:Alert x:Name="BackupErrorAlert"
                    Tone="Danger"

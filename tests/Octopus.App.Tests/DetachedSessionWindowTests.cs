@@ -2,15 +2,23 @@ using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Octopus.Acp.Protocol;
+using Octopus.Agents;
+using Octopus.Agents.Subagents;
+using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Composition;
 using Octopus.App.Files;
 using Octopus.App.Services;
+using Octopus.App.Shell;
+using Octopus.App.Shell.Keymap;
+using Octopus.App.Shell.QuickJump;
+using Octopus.App.Sidebar;
 using Octopus.App.Windows;
 using Octopus.App.Workspace;
 using Octopus.Core.Bots;
 using Octopus.Core.Projects;
+using Octopus.Platform;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -281,14 +289,262 @@ public sealed class DetachedSessionWindowTests
         Assert.True(liveControl.HostVisible);
     }
 
+    [AvaloniaFact, FreshApp]
+    public void ProjectPanelViewModel_focuses_detached_window_for_normal_ghost_and_subagent_clicks()
+    {
+        var dirA = Directory.CreateTempSubdirectory("octopus-detach-a-").FullName;
+        var dirB = Directory.CreateTempSubdirectory("octopus-detach-b-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var projectA = projects.AddProject(dirA, "ProjA");
+            var projectB = projects.AddProject(dirB, "ProjB");
+
+            var activeItem = new ProjectItem { Id = "item-active", Kind = ProjectItemKind.Agent, Title = "Active" };
+            var detachedItem = new ProjectItem { Id = "item-detached", Kind = ProjectItemKind.Agent, Title = "Detached" };
+            var ghostChild = new ProjectItem { Id = "item-ghost", Kind = ProjectItemKind.Agent, Title = "GhostChild", ParentItemId = detachedItem.Id };
+
+            projects.AddItem(projectA, activeItem, activate: true);
+            projects.AddItem(projectA, detachedItem, activate: false);
+            projects.AddItem(projectB, ghostChild, activate: false);
+            projects.SetCurrent(projectA.Id);
+
+            var subagents = AppHost.Get<ISubagentService>();
+
+            var fakeDetached = new FakeDetachedWindowService();
+            fakeDetached.MarkDetached(DetachedWindowKeys.ForItem(detachedItem.Id));
+            fakeDetached.MarkDetached(DetachedWindowKeys.ForItem(ghostChild.Id));
+
+            using var panel = new ProjectPanelViewModel(
+                projects,
+                AppHost.Get<IItemOpener>(),
+                AppHost.Get<IAgentCatalog>(),
+                AppHost.Get<IWorkspaceCommands>(),
+                AppHost.Get<IItemActivityService>(),
+                subagents: subagents,
+                detachedWindows: fakeDetached);
+
+            subagents.ReportExternal(
+                detachedItem.Id,
+                [SubagentRun.CreateExternal("sub-1", "Explore", "Inspect repo", SubagentState.Running, DateTimeOffset.UtcNow)]);
+            Dispatcher.UIThread.RunJobs();
+
+            var detachedRow = panel.Items.First(r => r.Id == detachedItem.Id);
+            Assert.True(detachedRow.IsDetachedWindow);
+            detachedRow.ActivateCommand.Execute(null);
+            Assert.Equal([detachedItem.Id], fakeDetached.FocusedKeys);
+            Assert.Equal(activeItem.Id, projectA.ActiveItemId);
+
+            var ghostRow = detachedRow.SpawnedChildren.First(c => c.Id == ghostChild.Id);
+            Assert.True(ghostRow.IsDetachedWindow);
+            Assert.True(ghostRow.CanOpenInNewWindow);
+            ghostRow.ActivateCommand.Execute(null);
+            Assert.Equal([detachedItem.Id, ghostChild.Id], fakeDetached.FocusedKeys);
+            Assert.Equal(activeItem.Id, projectA.ActiveItemId);
+
+            Assert.NotNull(detachedRow.Subagents);
+            var subRow = detachedRow.Subagents!.Active.First();
+            subRow.ActivateCommand.Execute(null);
+            Assert.Equal([detachedItem.Id, ghostChild.Id, detachedItem.Id], fakeDetached.FocusedKeys);
+            Assert.Equal(activeItem.Id, projectA.ActiveItemId);
+        }
+        finally
+        {
+            try { Directory.Delete(dirA, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(dirB, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void CodexSidebarViewModel_focuses_detached_window_on_session_click()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-detach-codex-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir, "CodexProj");
+            var activeItem = new ProjectItem { Id = "c-active", Kind = ProjectItemKind.Agent, Title = "Active" };
+            var detachedItem = new ProjectItem { Id = "c-detached", Kind = ProjectItemKind.Agent, Title = "Detached" };
+            projects.AddItem(project, activeItem, activate: true);
+            projects.AddItem(project, detachedItem, activate: false);
+
+            var fakeDetached = new FakeDetachedWindowService();
+            fakeDetached.MarkDetached(DetachedWindowKeys.ForItem(detachedItem.Id));
+
+            using var sidebar = new CodexSidebarViewModel(
+                projects,
+                AppHost.Get<WorkbenchLayoutService>(),
+                AppHost.Get<IItemOpener>(),
+                AppHost.Get<IDialogService>(),
+                AppHost.Get<IFileOpener>(),
+                AppHost.Get<ISettingsNavigator>(),
+                detachedWindows: fakeDetached);
+
+            var projectNode = sidebar.VisibleProjects.First(p => p.Id == project.Id);
+            var sessionRow = projectNode.Sessions.First(s => s.ItemId == detachedItem.Id);
+            sessionRow.ActivateCommand.Execute(null);
+
+            Assert.Equal([detachedItem.Id], fakeDetached.FocusedKeys);
+            Assert.Equal(activeItem.Id, project.ActiveItemId);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void QuickJumpViewModel_focuses_detached_window_instead_of_activating_main_tab()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-detach-qj-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir, "QuickJumpProj");
+            var activeItem = new ProjectItem { Id = "qj-active", Kind = ProjectItemKind.Agent, Title = "MainTab" };
+            var detachedItem = new ProjectItem { Id = "qj-detached", Kind = ProjectItemKind.Agent, Title = "ReviewAllPrsUnique" };
+            projects.AddItem(project, activeItem, activate: true);
+            projects.AddItem(project, detachedItem, activate: false);
+
+            var fakeDetached = new FakeDetachedWindowService();
+            fakeDetached.MarkDetached(DetachedWindowKeys.ForItem(detachedItem.Id));
+
+            var quickJump = new QuickJumpViewModel(
+                projects,
+                AppHost.Get<IAppKeymap>(),
+                AppHost.Get<IItemOpener>(),
+                AppHost.Get<IWorkspaceCommands>(),
+                AppHost.Get<ISettingsNavigator>(),
+                detachedWindows: fakeDetached);
+
+            quickJump.Open();
+            quickJump.Query = "ReviewAllPrsUnique";
+            var hit = quickJump.Results.First(h => h.Title == "ReviewAllPrsUnique");
+            hit.ExecuteCommand.Execute(null);
+
+            Assert.Equal([detachedItem.Id], fakeDetached.FocusedKeys);
+            Assert.Equal(activeItem.Id, project.ActiveItemId);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void WorkspaceViewModel_TryFocusDetachedPane_delegates_to_detached_window_service()
+    {
+        var fakeDetached = new FakeDetachedWindowService();
+        fakeDetached.MarkDetached(DetachedWindowKeys.ForItem("pane-1"));
+
+        var vm = new WorkspaceViewModel(
+            AppHost.Get<IProjectService>(),
+            AppHost.Get<ITabContentRegistry>(),
+            AppHost.Get<IItemOpener>(),
+            AppHost.Get<CloseConfirmation>(),
+            AppHost.Get<EmptyStateViewModel>(),
+            detachedWindows: fakeDetached);
+
+        Assert.True(vm.IsPaneDetached("pane-1"));
+        Assert.False(vm.IsPaneDetached("pane-2"));
+        Assert.True(vm.TryFocusDetachedPane("pane-1"));
+        Assert.False(vm.TryFocusDetachedPane("pane-2"));
+        Assert.Equal(["pane-1"], fakeDetached.FocusedKeys);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void DetachedSessionWindow_ActivateAndExpand_restores_expands_and_focuses_hosted_content()
+    {
+        var hosted = new FakeTabControl();
+        var vm = new DetachedSessionWindowViewModel(
+            key: "item-focus",
+            kind: DetachedSessionKind.ProjectAgent,
+            title: "Review All PRs",
+            subtitle: "Octopus",
+            leftInset: 0,
+            showsCaptionButtons: false,
+            hasRightPanel: false);
+
+        var window = new DetachedSessionWindow(vm, hosted, rightDrawerFactory: null, onClosed: null);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            hosted.FocusCount = 0;
+
+            vm.ToggleMiniCapsuleCommand.Execute(null);
+            Assert.True(vm.IsMiniCapsule);
+
+            window.WindowState = WindowState.Minimized;
+            window.ActivateAndExpand();
+
+            Assert.False(vm.IsMiniCapsule);
+            Assert.Equal(WindowState.Normal, window.WindowState);
+            Assert.True(hosted.FocusCount >= 1);
+
+            var countBeforePosted = hosted.FocusCount;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(hosted.FocusCount > countBeforePosted);
+
+            // Subsequent unrelated WindowState changes after activation settles must not spuriously re-focus content.
+            var settledCount = hosted.FocusCount;
+            window.WindowState = WindowState.Maximized;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(settledCount, hosted.FocusCount);
+        }
+        finally
+        {
+            window.Close();
+        }
+
+        // Calling ActivateAndExpand after close must safely no-op.
+        var countAfterClose = hosted.FocusCount;
+        window.ActivateAndExpand();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(countAfterClose, hosted.FocusCount);
+    }
+
     private sealed class FakeTabControl : Border, ITabContent
     {
         public bool HostVisible { get; private set; } = true;
+        public int FocusCount { get; set; }
         public Task<bool> HasRunningChildAsync() => Task.FromResult(false);
         public Task CloseAsync() => Task.CompletedTask;
         public Task RestartAsync() => Task.CompletedTask;
-        public void FocusContent() { }
+        public void FocusContent() => FocusCount++;
         public void SetHostVisible(bool visible) => HostVisible = visible;
+    }
+
+    private sealed class FakeDetachedWindowService : IDetachedWindowService
+    {
+        private readonly HashSet<string> _detached = new(StringComparer.Ordinal);
+        public List<string> FocusedKeys { get; } = [];
+        public event EventHandler<string>? Changed;
+
+        public void MarkDetached(string key)
+        {
+            _detached.Add(key);
+            Changed?.Invoke(this, key);
+        }
+
+        public bool IsDetached(string key) => _detached.Contains(key);
+        public bool OpenProjectItem(string itemId) => FocusIfOpen(DetachedWindowKeys.ForItem(itemId));
+        public bool OpenBotItem(string botId, string itemId) => FocusIfOpen(DetachedWindowKeys.ForItem(itemId));
+        public bool OpenBotGroup(string groupId, string? threadId = null) => FocusIfOpen(DetachedWindowKeys.ForBotGroup(groupId, threadId));
+
+        public bool FocusIfOpen(string key)
+        {
+            if (!_detached.Contains(key)) return false;
+            FocusedKeys.Add(key);
+            return true;
+        }
+
+        public void CloseDetached(string key, bool reattachToMain = true)
+        {
+            if (_detached.Remove(key)) Changed?.Invoke(this, key);
+        }
+
+        public void CloseAllForShutdown() => _detached.Clear();
     }
 
     private sealed class SingleControlRegistry(string itemId, Control control) : ITabContentRegistry

@@ -1928,12 +1928,14 @@ public class AcpRuntimeAndPermissionTests
 
         try
         {
+            var exitedBeforeStart = session.ProcessExited;
             var started = await session.StartAsync(tmpDir, cancellationToken: ct);
             Assert.Equal("proc-exit-s1", started.SessionId);
-            Assert.False(session.ProcessExited.IsCompleted);
+            Assert.Same(exitedBeforeStart, session.ProcessExited);
+            Assert.False(exitedBeforeStart.IsCompleted);
 
             await File.WriteAllTextAsync(exitTrigger, "go", ct);
-            await session.ProcessExited.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            await exitedBeforeStart.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
             // Adapter OS process has exited, while child still holds stdout open so protocol close has not fired yet.
             Assert.False(closedTcs.Task.IsCompleted);

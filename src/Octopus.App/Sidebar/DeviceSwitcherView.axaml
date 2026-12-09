@@ -124,6 +124,14 @@
                     </arc:Button>
                     <arc:Button Classes="icon" Variant="Ghost"
                                 Width="24" Height="24"
+                                IsVisible="{Binding CanConfigureHost}"
+                                Command="{Binding ConfigureHostCommand}"
+                                AutomationProperties.Name="{l:AppLangResource RemoteHostSettingsConfigureTip}"
+                                arc:Tooltip.Tip="{l:AppLangResource RemoteHostSettingsConfigureTip}" arc:Tooltip.Side="Right">
+                        <lucide:LucideIcon Kind="Settings" Size="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                    </arc:Button>
+                    <arc:Button Classes="icon" Variant="Ghost"
+                                Width="24" Height="24"
                                 IsVisible="{Binding ShowCustomizeIcon}"
                                 Command="{Binding ChangeIconCommand}"
                                 AutomationProperties.Name="{l:AppLangResource DeviceChangeIcon}"

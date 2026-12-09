@@ -73,10 +73,25 @@
 
         <!-- Tab 0: Sessions -->
         <StackPanel Name="HubSessionsTab" Spacing="10" IsVisible="{Binding IsSessionsTab}">
+            <Grid ColumnDefinitions="*,Auto" Margin="16,0" IsVisible="{Binding HasSessions}">
+                <Button Name="HubSessionSortToggleChip"
+                        Grid.Column="1"
+                        Classes="chipBtn"
+                        Command="{Binding ToggleSessionSortOrderCommand}"
+                        AutomationProperties.Name="{l:MobileLangResource SessionSortToggleTip}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <arc:ArcGlyph Data="{Binding SessionSortIcon}" Size="11" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding SessionSortLabel}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Grid>
             <arcm:ListGroup ItemsSource="{Binding Sessions}" IsVisible="{Binding HasSessions}">
                 <arcm:ListGroup.ItemTemplate>
                     <DataTemplate x:DataType="common:SessionRowViewModel">
-                        <arcm:ListItem ShowChevron="True" Command="{Binding OpenCommand}">
+                        <arcm:ListItem Classes="cardSessionRow"
+                                       Classes.childRow="{Binding IsChildRow}"
+                                       ShowChevron="True"
+                                       Command="{Binding OpenCommand}">
                             <arcm:ListItem.Trailing>
                                 <Border Classes="pill"
                                         Classes.waiting="{Binding IsWaiting}"

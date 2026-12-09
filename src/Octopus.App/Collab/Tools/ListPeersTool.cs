@@ -23,7 +23,7 @@ public sealed class ListPeersTool : ICollabTool
         },
     };
 
-    public Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct)
+    public async Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct)
     {
         var scope = args.Str("scope") ?? "group";
         var peersArr = new JsonArray();
@@ -76,7 +76,7 @@ public sealed class ListPeersTool : ICollabTool
             ["active_sessions"] = peersArr,
             ["available_agents"] = agentsArr,
         };
-        var remoteProjects = ops.ListRemoteProjects();
+        var remoteProjects = ops.CanUseProjectTools(callerItemId) ? ops.ListRemoteProjects() : [];
         if (remoteProjects.Count > 0)
         {
             var arr = new JsonArray();
@@ -93,7 +93,7 @@ public sealed class ListPeersTool : ICollabTool
             payload["remote_projects"] = arr;
             payload["remote_hint"] = "Pass a remote project_id to delegate_task to start an agent on that computer; send_message/read_session/cancel_task work on remote sessions too.";
         }
-        var devices = ops.ListDevices();
+        var devices = ops.CanUseProjectTools(callerItemId) ? ops.ListDevices() : [];
         if (devices.Count > 0)
         {
             var arr = new JsonArray();
@@ -115,6 +115,15 @@ public sealed class ListPeersTool : ICollabTool
             payload["devices"] = arr;
             payload["device_hint"] = "Pass device=<device_id> and target=<agent_id> to delegate_task to run that computer's agent in a new git worktree of your project there.";
         }
-        return Task.FromResult(CollabToolResult.Ok(payload));
+        var bots = await ops.ListDelegatableBotsAsync(callerItemId, ct).ConfigureAwait(false);
+        if (bots.Count > 0)
+        {
+            var array = new JsonArray();
+            foreach (var bot in bots)
+                array.Add((JsonNode)new JsonObject { ["target"] = $"bot:{bot.Id}", ["name"] = bot.Name });
+            payload["available_bots"] = array;
+            payload["bot_hint"] = "Use an exact target from available_bots to open a new chat in that Bot. Pass isolation=shared explicitly if the global default is different; the target uses its own Bot settings. Use the returned session and thread for follow-up.";
+        }
+        return CollabToolResult.Ok(payload);
     }
 }

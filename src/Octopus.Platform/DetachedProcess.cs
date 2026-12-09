@@ -18,4 +18,19 @@ public static class DetachedProcess
         }
         catch (Win32Exception) { }
     }
+
+    /// <summary>
+    /// Starts a process with a raw command-line argument string. Needed for Windows <c>explorer.exe /select,"..."</c>,
+    /// which fails and falls back to the Documents folder if <c>ArgumentList</c> quotes the entire <c>/select,path</c>
+    /// token as <c>"/select,path"</c>.
+    /// </summary>
+    public static void StartWithArguments(string fileName, string arguments)
+    {
+        var startInfo = new ProcessStartInfo(fileName, arguments) { UseShellExecute = false, CreateNoWindow = true };
+        try
+        {
+            using var process = Process.Start(startInfo);
+        }
+        catch (Win32Exception) { }
+    }
 }

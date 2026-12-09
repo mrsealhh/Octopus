@@ -2,15 +2,37 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Activity;
+using Octopus.App.Collab;
 using Octopus.App.Files;
+using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Core.Usage;
 using Octopus.Git;
+using Octopus.Storage;
+using TKCode.Arc;
 
 namespace Octopus.App.Dialogs;
+
+/// <summary>Batch, task, and telemetry metadata joined onto a local worktree candidate for fan-in acceptance.</summary>
+public sealed record WorktreeCandidateMetadata(
+    string? BatchId,
+    string? BatchTitle,
+    string? TaskId,
+    string? SessionId,
+    string? ModelId,
+    CollabTaskStatus? TaskStatus,
+    string? TaskOutcome,
+    string? TaskSummary,
+    long TotalTokens,
+    double? CostUsd,
+    string? CostCurrency,
+    TimeSpan? ElapsedDuration,
+    int ToolCalls,
+    bool IsLiveTelemetry);
 
 public sealed partial class ConvergenceFileRowViewModel : ObservableObject
 {
@@ -44,14 +66,19 @@ public sealed partial class WorktreeConvergenceRowViewModel : ObservableObject
 {
     private readonly Action _onDecisionChanged;
 
-    public WorktreeConvergenceRowViewModel(WorktreeReviewSnapshot snapshot, Action onDecisionChanged)
+    public WorktreeConvergenceRowViewModel(
+        WorktreeReviewSnapshot snapshot,
+        Action onDecisionChanged,
+        WorktreeCandidateMetadata? candidateMetadata = null)
     {
         Snapshot = snapshot;
+        CandidateMetadata = candidateMetadata;
         _onDecisionChanged = onDecisionChanged;
         Decision = WorkspaceTriageDecision.Undecided;
     }
 
     public WorktreeReviewSnapshot Snapshot { get; }
+    public WorktreeCandidateMetadata? CandidateMetadata { get; }
     public string WorkspaceId => Snapshot.Workspace.Id;
     public string Branch => Snapshot.Branch;
     public string BaseRef => Snapshot.BaseRef;
@@ -60,6 +87,54 @@ public sealed partial class WorktreeConvergenceRowViewModel : ObservableObject
     public bool HasTask => !string.IsNullOrWhiteSpace(TaskKey);
     public bool HasUncommitted => Snapshot.UncommittedCount > 0;
     public string UncommittedText => PluginText.Get($"{Snapshot.UncommittedCount} 未提交", $"{Snapshot.UncommittedCount} uncommitted");
+
+    public bool HasCollabTask => CandidateMetadata?.TaskStatus is not null;
+    public bool HasBatch => !string.IsNullOrWhiteSpace(CandidateMetadata?.BatchId);
+    public string? BatchId => CandidateMetadata?.BatchId;
+    public string BatchBadgeText => string.IsNullOrWhiteSpace(CandidateMetadata?.BatchTitle)
+        ? (CandidateMetadata?.BatchId ?? "")
+        : CandidateMetadata!.BatchTitle!;
+    public bool HasModelId => !string.IsNullOrWhiteSpace(CandidateMetadata?.ModelId);
+    public string ModelIdText => CandidateMetadata?.ModelId ?? "";
+    public string TaskStatusLabel => CandidateMetadata?.TaskStatus is { } st
+        ? CollabMetricFormat.TaskStatusLabel(st)
+        : "";
+    public BadgeTone TaskStatusTone => CandidateMetadata?.TaskStatus is { } st
+        ? CollabMetricFormat.TaskStatusTone(st)
+        : BadgeTone.Neutral;
+    public bool HasTaskOutcome => !string.IsNullOrWhiteSpace(CandidateMetadata?.TaskOutcome);
+    public string TaskOutcomeText => CandidateMetadata?.TaskOutcome ?? "";
+    public bool HasTaskSummary => !string.IsNullOrWhiteSpace(CandidateMetadata?.TaskSummary);
+    public string FullTaskSummary => HasTaskSummary
+        ? CandidateMetadata!.TaskSummary!
+        : AppLangResources.Get(AppLangResourceKind.WorktreeConvergenceNoSummary);
+    public string TaskSummaryPreview
+    {
+        get
+        {
+            var raw = CandidateMetadata?.TaskSummary?.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            const int max = 110;
+            return raw.Length <= max ? raw : raw[..(max - 1)].TrimEnd() + "…";
+        }
+    }
+
+    public string TokensText => CollabMetricFormat.FormatTokens(CandidateMetadata?.TotalTokens ?? 0);
+    public string CostText => CollabMetricFormat.FormatCost(CandidateMetadata?.CostUsd, CandidateMetadata?.CostCurrency);
+    public string DurationText => CollabMetricFormat.FormatDuration(CandidateMetadata?.ElapsedDuration);
+    public string ToolCallsText => CandidateMetadata is { ToolCalls: > 0 }
+        ? AppLangResources.Format(AppLangResourceKind.WorktreeConvergenceToolsFormat, CandidateMetadata.ToolCalls)
+        : "";
+    public string MetricsSummaryText => CandidateMetadata is null
+        ? ""
+        : CollabMetricFormat.FormatSummaryLine(
+            CandidateMetadata.TotalTokens,
+            CandidateMetadata.CostUsd,
+            CandidateMetadata.CostCurrency,
+            CandidateMetadata.ElapsedDuration,
+            CandidateMetadata.ToolCalls);
+    public bool HasTelemetryMetrics => !string.IsNullOrWhiteSpace(MetricsSummaryText);
+    public bool HasCandidateDetails => HasCollabTask || HasTelemetryMetrics || HasTaskSummary;
 
     public string DiffStatsText => Snapshot.ChangedFileCount == 0
         ? PluginText.Get("无分支差异", "No branch diff")
@@ -117,9 +192,15 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
     private readonly IItemOpener? _opener;
     private readonly Action<DiffTabRequest>? _openDiff;
     private readonly Action<string>? _switchToWorkspace;
+    private readonly ICollabCoordinator? _collab;
+    private readonly ISessionTelemetryService? _telemetry;
+    private readonly ISessionStatsStore? _sessionStats;
+    private readonly List<WorktreeConvergenceRowViewModel> _allRows = [];
     private readonly Dictionary<string, HashSet<string>> _selectedFilesByWorkspace = new(StringComparer.Ordinal);
     private readonly bool _ready;
+    private bool _suppressTriageCallbacks;
     private int _preflightGeneration;
+    private Task? _activeRefresh;
 
     public WorktreeConvergenceViewModel(
         Project project,
@@ -128,7 +209,10 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
         IDialogService? dialogs = null,
         IItemOpener? opener = null,
         Action<DiffTabRequest>? openDiff = null,
-        Action<string>? switchToWorkspace = null)
+        Action<string>? switchToWorkspace = null,
+        ICollabCoordinator? collab = null,
+        ISessionTelemetryService? telemetry = null,
+        ISessionStatsStore? sessionStats = null)
     {
         _project = project;
         _convergence = convergence;
@@ -137,9 +221,13 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
         _opener = opener;
         _openDiff = openDiff;
         _switchToWorkspace = switchToWorkspace;
+        _collab = collab;
+        _telemetry = telemetry;
+        _sessionStats = sessionStats;
 
         StrategyIndex = 0;
         IntegrationBranchName = $"converge/{DateTime.Now:MMdd-HHmm}";
+        SelectedBatchFilter = "";
         _ready = true;
         _ = RefreshAsync();
     }
@@ -149,6 +237,12 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
     public ObservableCollection<WorktreeConvergenceRowViewModel> Rows { get; } = [];
     public ObservableCollection<ConvergenceFileRowViewModel> ComparedFiles { get; } = [];
     public ObservableCollection<string> CompareAgainstChoices { get; } = [];
+    public ObservableCollection<SelectOption> BatchFilterOptions { get; } = [];
+
+    [ObservableProperty] public partial object? SelectedBatchFilter { get; set; }
+    public bool HasBatches => BatchFilterOptions.Count > 1;
+    public bool HasSelectedCandidateDetails => SelectedRow?.HasCandidateDetails == true;
+    public bool CanPickWinner => Rows.Count > 1;
 
     [ObservableProperty] public partial bool IsLoading { get; set; }
     [ObservableProperty] public partial bool IsExecuting { get; set; }
@@ -271,23 +365,37 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
     public string LabelEmpty => PluginText.Get("当前项目暂无并行分支 worktree。", "No parallel branch worktrees in this project.");
 
     [RelayCommand]
-    public async Task RefreshAsync()
+    public Task RefreshAsync()
+    {
+        if (_activeRefresh is { IsCompleted: false } existing)
+        {
+            return existing;
+        }
+        var task = RefreshCoreAsync();
+        _activeRefresh = task;
+        return task;
+    }
+
+    private async Task RefreshCoreAsync()
     {
         if (IsLoading) return;
         IsLoading = true;
         ErrorMessage = null;
         try
         {
-            var previousDecisions = Rows.ToDictionary(r => r.WorkspaceId, r => r.Decision, StringComparer.Ordinal);
+            var previousDecisions = _allRows.ToDictionary(r => r.WorkspaceId, r => r.Decision, StringComparer.Ordinal);
             var previousSelectedId = SelectedRow?.WorkspaceId;
+            var previousBatchFilter = SelectedBatchFilter as string ?? "";
 
             TargetBranch = await _convergence.ResolveDefaultTargetBranchAsync(_project);
             var snapshots = await _convergence.InspectProjectAsync(_project, TargetBranch);
+            var metadataByWorkspace = BuildCandidateMetadata(snapshots);
 
-            Rows.Clear();
+            _allRows.Clear();
             foreach (var snap in snapshots)
             {
-                var row = new WorktreeConvergenceRowViewModel(snap, OnTriageChanged);
+                var meta = metadataByWorkspace.GetValueOrDefault(snap.Workspace.Id);
+                var row = new WorktreeConvergenceRowViewModel(snap, OnTriageChanged, meta);
                 if (previousDecisions.TryGetValue(row.WorkspaceId, out var prev))
                 {
                     row.Decision = prev;
@@ -298,11 +406,11 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
                         snap.DiffSummary.Files.Select(f => f.Path),
                         StringComparer.Ordinal);
                 }
-                Rows.Add(row);
+                _allRows.Add(row);
             }
 
-            SelectedRow = (previousSelectedId is not null ? Rows.FirstOrDefault(r => r.WorkspaceId == previousSelectedId) : null)
-                ?? Rows.FirstOrDefault();
+            RebuildBatchFilterOptions(previousBatchFilter);
+            ApplyBatchFilter(previousSelectedId);
 
             RebuildCompareChoices();
             await LoadComparedFilesAsync();
@@ -331,6 +439,34 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
     {
         if (row is null) return;
         _switchToWorkspace?.Invoke(row.WorkspaceId);
+    }
+
+    [RelayCommand]
+    public void PickWinner(WorktreeConvergenceRowViewModel? winner)
+    {
+        if (winner is null) return;
+        _suppressTriageCallbacks = true;
+        try
+        {
+            var batchId = winner.BatchId;
+            foreach (var row in Rows)
+            {
+                if (ReferenceEquals(row, winner))
+                {
+                    row.Decision = WorkspaceTriageDecision.Keep;
+                }
+                else if (string.IsNullOrWhiteSpace(batchId)
+                    || string.Equals(row.BatchId, batchId, StringComparison.Ordinal))
+                {
+                    row.Decision = WorkspaceTriageDecision.Discard;
+                }
+            }
+        }
+        finally
+        {
+            _suppressTriageCallbacks = false;
+        }
+        OnTriageChanged();
     }
 
     [RelayCommand]
@@ -541,10 +677,163 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
         _ = RefreshPreflightAsync();
     }
 
+    partial void OnSelectedBatchFilterChanged(object? value)
+    {
+        if (!_ready) return;
+        ApplyBatchFilter(SelectedRow?.WorkspaceId);
+        RebuildCompareChoices();
+        _ = LoadComparedFilesAsync();
+        _ = RefreshPreflightAsync();
+        NotifyDerived();
+    }
+
     private void OnTriageChanged()
     {
+        if (_suppressTriageCallbacks) return;
         NotifyDerived();
         _ = RefreshPreflightAsync();
+    }
+
+    private Dictionary<string, WorktreeCandidateMetadata> BuildCandidateMetadata(IReadOnlyList<WorktreeReviewSnapshot> snapshots)
+    {
+        var result = new Dictionary<string, WorktreeCandidateMetadata>(StringComparer.Ordinal);
+        if (snapshots.Count == 0) return result;
+
+        var diag = _collab?.GetProjectDiagnosticsSnapshot(_project.Id);
+        var batchTitleById = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (diag is not null)
+        {
+            foreach (var batch in diag.Batches)
+            {
+                batchTitleById[batch.BatchId] = batch.Title;
+            }
+        }
+
+        // First match each local worktree to its most recent CollabTaskDiagnostic and session id.
+        var matchedPairs = new List<(WorktreeReviewSnapshot Snap, CollabTaskDiagnostic? Task, string? SessionId, string? LaunchModel)>(snapshots.Count);
+        var sessionIdsToQuery = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var snap in snapshots)
+        {
+            var wsItems = _project.Items
+                .Where(i => string.Equals(i.WorkspaceId, snap.Workspace.Id, StringComparison.Ordinal))
+                .ToList();
+            var wsItemIds = new HashSet<string>(wsItems.Select(i => i.Id), StringComparer.Ordinal);
+
+            CollabTaskDiagnostic? task = null;
+            if (diag is not null)
+            {
+                task = diag.Tasks
+                    .Where(t =>
+                        string.Equals(t.WorkspaceId, snap.Workspace.Id, StringComparison.Ordinal)
+                        || (!string.IsNullOrWhiteSpace(t.WorktreeBranch) && string.Equals(t.WorktreeBranch, snap.Branch, StringComparison.Ordinal))
+                        || wsItemIds.Contains(t.TargetItemId))
+                    .OrderByDescending(t => t.CreatedAt)
+                    .FirstOrDefault();
+            }
+
+            var sessionId = task?.TargetItemId ?? wsItems.FirstOrDefault()?.Id;
+            var launchModel = wsItems
+                .FirstOrDefault(i => string.Equals(i.Id, sessionId, StringComparison.Ordinal))?.Launch?.Model
+                ?? wsItems.FirstOrDefault()?.Launch?.Model;
+            if (!string.IsNullOrWhiteSpace(sessionId))
+            {
+                sessionIdsToQuery.Add(sessionId);
+            }
+            matchedPairs.Add((snap, task, sessionId, launchModel));
+        }
+
+        var statsBySession = _sessionStats is not null && sessionIdsToQuery.Count > 0
+            ? _sessionStats.GetBySessionIds(sessionIdsToQuery)
+            : new Dictionary<string, SessionStatsRecord>(StringComparer.Ordinal);
+
+        foreach (var (snap, task, sessionId, launchModel) in matchedPairs)
+        {
+            var live = task?.Telemetry ?? (sessionId is not null ? _telemetry?.Get(sessionId) : null);
+            var stats = sessionId is not null ? statsBySession.GetValueOrDefault(sessionId) : null;
+
+            if (task is null && live is null && stats is null) continue;
+
+            var totalTokens = Math.Max(live?.TotalTokens ?? 0, stats?.TotalTokens ?? 0);
+            var costUsd = live?.CostAmount ?? stats?.EstimatedCostUsd;
+            var costCurrency = live?.CostCurrency ?? (stats?.EstimatedCostUsd.HasValue == true ? "USD" : null);
+            var toolCalls = stats?.TotalToolCalls ?? 0;
+
+            TimeSpan? elapsed = null;
+            if (stats is { DurationMs: > 0 })
+            {
+                elapsed = TimeSpan.FromMilliseconds(stats.DurationMs);
+            }
+            else if (task is not null)
+            {
+                elapsed = task.ElapsedDuration;
+            }
+            else if (live is { LastTurnDurationSeconds: > 0 })
+            {
+                elapsed = TimeSpan.FromSeconds(live.LastTurnDurationSeconds);
+            }
+
+            var modelId = !string.IsNullOrWhiteSpace(live?.ModelId)
+                ? live.ModelId
+                : !string.IsNullOrWhiteSpace(stats?.Model)
+                    ? stats.Model
+                    : launchModel;
+
+            var batchId = task?.BatchId;
+            var batchTitle = batchId is not null ? batchTitleById.GetValueOrDefault(batchId) : null;
+
+            result[snap.Workspace.Id] = new WorktreeCandidateMetadata(
+                BatchId: batchId,
+                BatchTitle: batchTitle,
+                TaskId: task?.TaskId,
+                SessionId: sessionId,
+                ModelId: modelId,
+                TaskStatus: task?.Status,
+                TaskOutcome: task?.Outcome,
+                TaskSummary: task?.Summary,
+                TotalTokens: totalTokens,
+                CostUsd: costUsd,
+                CostCurrency: costCurrency,
+                ElapsedDuration: elapsed,
+                ToolCalls: toolCalls,
+                IsLiveTelemetry: live is not null);
+        }
+
+        return result;
+    }
+
+    private void RebuildBatchFilterOptions(string previousBatchFilter)
+    {
+        BatchFilterOptions.Clear();
+        BatchFilterOptions.Add(new SelectOption("", AppLangResources.Get(AppLangResourceKind.WorktreeConvergenceAllWorktrees)));
+
+        var seenBatches = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in _allRows)
+        {
+            if (row.BatchId is not { Length: > 0 } bid || !seenBatches.Add(bid)) continue;
+            var count = _allRows.Count(r => string.Equals(r.BatchId, bid, StringComparison.Ordinal));
+            var label = $"{row.BatchBadgeText} ({count})";
+            BatchFilterOptions.Add(new SelectOption(bid, label));
+        }
+
+        SelectedBatchFilter = seenBatches.Contains(previousBatchFilter) ? previousBatchFilter : "";
+    }
+
+    private void ApplyBatchFilter(string? preferredWorkspaceId)
+    {
+        var filterBatchId = SelectedBatchFilter as string ?? "";
+        Rows.Clear();
+        foreach (var row in _allRows)
+        {
+            if (!string.IsNullOrWhiteSpace(filterBatchId)
+                && !string.Equals(row.BatchId, filterBatchId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            Rows.Add(row);
+        }
+
+        SelectedRow = (preferredWorkspaceId is not null ? Rows.FirstOrDefault(r => r.WorkspaceId == preferredWorkspaceId) : null)
+            ?? Rows.FirstOrDefault();
     }
 
     private void RebuildCompareChoices()
@@ -637,6 +926,9 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
         OnPropertyChanged(nameof(IsCherryPickStrategy));
         OnPropertyChanged(nameof(ShowEmpty));
         OnPropertyChanged(nameof(HasSelectedRow));
+        OnPropertyChanged(nameof(HasSelectedCandidateDetails));
+        OnPropertyChanged(nameof(HasBatches));
+        OnPropertyChanged(nameof(CanPickWinner));
         OnPropertyChanged(nameof(HasStatusMessage));
         OnPropertyChanged(nameof(HasErrorMessage));
         OnPropertyChanged(nameof(HasConflictResult));

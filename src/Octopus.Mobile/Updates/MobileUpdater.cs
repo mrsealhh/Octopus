@@ -5,10 +5,12 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Core.Updates;
+using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Remote;
 using Octopus.Remote.Relay;
 using Octopus.Updates;
+using TKCode.Arc.Localization;
 
 namespace Octopus.Mobile.Updates;
 
@@ -62,6 +64,8 @@ public sealed partial class MobileUpdater : ObservableObject
     private readonly UpdateDownloader? _downloader;
     private readonly AppVersion? _installed;
     private readonly Action<Uri> _openBrowser;
+    private readonly MobilePreferences _preferences;
+    private readonly TimeProvider _time;
     private UpdateOffer? _offer;
     private string? _package;
     private bool _checkedOnce;
@@ -69,16 +73,41 @@ public sealed partial class MobileUpdater : ObservableObject
     private (MobileUpdateState State, string? Version)? _dismissedBanner;
 
     /// <summary>An updater for a platform that has none (iOS, the desktop preview, tests): no row, no checks.</summary>
-    public static MobileUpdater Unsupported { get; } = new(null, null, null, _ => { });
+    public static MobileUpdater Unsupported { get; } = new(null, null, null, _ => { }, new MobilePreferences());
 
     /// <param name="feed">Where releases are found; null when the build knows no official service.</param>
-    public MobileUpdater(IMobileUpdatePlatform? platform, IUpdateFeed? feed, UpdateDownloader? downloader, Action<Uri> openBrowser)
+    public MobileUpdater(
+        IMobileUpdatePlatform? platform,
+        IUpdateFeed? feed,
+        UpdateDownloader? downloader,
+        Action<Uri> openBrowser,
+        MobilePreferences? preferences = null,
+        TimeProvider? time = null)
     {
         _platform = platform;
         _feed = feed;
         _downloader = downloader;
         _openBrowser = openBrowser;
+        _preferences = preferences ?? MobilePreferences.Current;
+        _time = time ?? TimeProvider.System;
         _ = AppVersion.TryParse(platform?.InstalledVersion, out _installed);
+        if (_installed is not null)
+        {
+            var installedText = _installed.ToString();
+            if (!string.Equals(_preferences.UpdateLastSeenVersion, installedText, StringComparison.Ordinal))
+            {
+                if (_preferences.UpdateLastSeenVersion is not null)
+                {
+                    _preferences.UpdateCooldownBaselineAt = _time.GetUtcNow();
+                    _preferences.UpdateDeferredUntil = null;
+                }
+                _preferences.UpdateLastSeenVersion = installedText;
+            }
+        }
+        if (IsSupported)
+        {
+            _preferences.Changed += OnPreferencesChanged;
+        }
     }
 
     /// <summary>The updater of a real phone: the official service's update check, over the system proxy.</summary>
@@ -120,6 +149,7 @@ public sealed partial class MobileUpdater : ObservableObject
         nameof(BannerSubtitle),
         nameof(IsBannerVisible),
         nameof(CanDismissBanner),
+        nameof(CanDefer),
         nameof(ProgressDetailText))]
     public partial MobileUpdateState State { get; private set; } = MobileUpdateState.Idle;
 
@@ -153,6 +183,10 @@ public sealed partial class MobileUpdater : ObservableObject
     /// <summary>True while the in-app Markdown release-notes sheet is open.</summary>
     [ObservableProperty]
     public partial bool IsNotesOpen { get; set; }
+
+    /// <summary>True while the "defer update" duration picker sheet is open.</summary>
+    [ObservableProperty]
+    public partial bool IsDeferOpen { get; set; }
 
     /// <summary>The release offered, once one was found.</summary>
     public string? OfferedVersion => _offer?.Version.ToString();
@@ -253,6 +287,37 @@ public sealed partial class MobileUpdater : ObservableObject
 
     public bool CanDismissBanner => State != MobileUpdateState.Downloading;
 
+    /// <summary>True when the offered or ready update can be deferred to a later date.</summary>
+    public bool CanDefer => State is MobileUpdateState.Available or MobileUpdateState.Ready;
+
+    /// <summary>Effective UTC deadline while quiet update checks are deferred (explicit snooze or periodic delay).</summary>
+    public DateTimeOffset? EffectiveDeferredUntil
+    {
+        get
+        {
+            var now = _time.GetUtcNow();
+            DateTimeOffset? explicitUntil = _preferences.UpdateDeferredUntil is { } d && d > now ? d : null;
+            DateTimeOffset? periodicUntil = _preferences.UpdateDeferDays > 0
+                && _preferences.UpdateCooldownBaselineAt is { } b
+                && b.AddDays(_preferences.UpdateDeferDays) > now
+                    ? b.AddDays(_preferences.UpdateDeferDays)
+                    : null;
+            return (explicitUntil, periodicUntil) switch
+            {
+                (null, var p) => p,
+                (var e, null) => e,
+                ({ } e, { } p) => e >= p ? e : p,
+            };
+        }
+    }
+
+    public bool IsDeferred => EffectiveDeferredUntil is not null;
+
+    /// <summary>Formatted deferral summary for settings (e.g. "Automatic checks paused until 12-15"), or null when active.</summary>
+    public string? DeferredHintText => EffectiveDeferredUntil is { } until
+        ? MobileLangResources.Format(MobileLangResourceKind.SettingsUpdateDeferredHint, FormatDeferredDate(until))
+        : null;
+
     public string BannerTitle => State switch
     {
         MobileUpdateState.Available => MobileLangResources.Format(MobileLangResourceKind.UpdateAvailable, OfferedVersion ?? ""),
@@ -286,6 +351,8 @@ public sealed partial class MobileUpdater : ObservableObject
         MobileUpdateState.Ready when NeedsInstallPermission => MobileLangResources.Get(MobileLangResourceKind.UpdateInstallPermissionNeeded),
         MobileUpdateState.Ready => MobileLangResources.Format(MobileLangResourceKind.UpdateReady, OfferedVersion ?? ""),
         MobileUpdateState.Failed => Error ?? MobileLangResources.Get(MobileLangResourceKind.UpdateFailedNetwork),
+        _ when EffectiveDeferredUntil is { } until => MobileLangResources.Format(
+            MobileLangResourceKind.UpdateDeferredUntil, InstalledVersionText, FormatDeferredDate(until)),
         _ => MobileLangResources.Format(MobileLangResourceKind.UpdateCurrent, InstalledVersionText),
     };
 
@@ -315,6 +382,11 @@ public sealed partial class MobileUpdater : ObservableObject
     public async Task CheckQuietlyAsync()
     {
         if (_checkedOnce || !CanCheck || State != MobileUpdateState.Idle) return;
+        if (EffectiveDeferredUntil is not null)
+        {
+            NotifyDeferralPropertiesChanged();
+            return;
+        }
         _checkedOnce = true;
         await CheckCoreAsync(quiet: true).ConfigureAwait(true);
     }
@@ -360,6 +432,46 @@ public sealed partial class MobileUpdater : ObservableObject
         OnPropertyChanged(nameof(IsBannerVisible));
     }
 
+    /// <summary>Opens the sheet to pick how long to defer automatic update reminders.</summary>
+    [RelayCommand]
+    private void OpenDefer()
+    {
+        if (!CanDefer) return;
+        IsNotesOpen = false;
+        IsDeferOpen = true;
+    }
+
+    [RelayCommand]
+    private void CloseDefer() => IsDeferOpen = false;
+
+    /// <summary>Defers quiet update checks and hides the current offer for the requested number of days.</summary>
+    [RelayCommand]
+    private void Defer(string? daysText)
+    {
+        var days = int.TryParse(daysText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed
+            : 7;
+        DeferFor(TimeSpan.FromDays(days));
+    }
+
+    /// <summary>Defers quiet update checks and hides any current offer for <paramref name="duration"/>.</summary>
+    public void DeferFor(TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero) return;
+        CancelDownload();
+        _preferences.UpdateDeferredUntil = _time.GetUtcNow() + duration;
+        IsDeferOpen = false;
+        IsNotesOpen = false;
+        _offer = null;
+        _package = null;
+        _dismissedBanner = null;
+        Error = null;
+        NeedsInstallPermission = false;
+        State = MobileUpdateState.Idle;
+        NotifyOfferPropertiesChanged();
+        NotifyDeferralPropertiesChanged();
+    }
+
     /// <summary>Opens the in-app Markdown release-notes sheet for the offered release.</summary>
     [RelayCommand]
     private void OpenNotes()
@@ -388,6 +500,15 @@ public sealed partial class MobileUpdater : ObservableObject
     private async Task CheckCoreAsync(bool quiet)
     {
         var before = State;
+        var now = _time.GetUtcNow();
+        if (!quiet)
+        {
+            if (_preferences.UpdateDeferredUntil is not null) _preferences.UpdateDeferredUntil = null;
+        }
+        else if (_preferences.UpdateDeferredUntil is { } old && old <= now)
+        {
+            _preferences.UpdateDeferredUntil = null;
+        }
         State = MobileUpdateState.Checking;
         Error = null;
         NeedsInstallPermission = false;
@@ -396,10 +517,12 @@ public sealed partial class MobileUpdater : ObservableObject
             // A preview install follows previews; a release install only releases.
             var channel = _installed!.IsPreview ? UpdateChannel.Preview : UpdateChannel.Stable;
             var offer = await _feed!.FindAsync(_installed, channel, _platform!.Target, CancellationToken.None).ConfigureAwait(true);
+            if (quiet) _preferences.UpdateCooldownBaselineAt = _time.GetUtcNow();
             // A newer release without a package for this phone (only desktop ones were signed) is no update here.
             _offer = offer?.Asset is not null ? offer : null;
             _package = null;
             NotifyOfferPropertiesChanged();
+            NotifyDeferralPropertiesChanged();
             State = _offer is null ? MobileUpdateState.UpToDate : MobileUpdateState.Available;
         }
         catch (Exception e)
@@ -453,7 +576,7 @@ public sealed partial class MobileUpdater : ObservableObject
             DownloadedBytes = 0;
             BytesPerSecond = 0;
             Error = null;
-            State = MobileUpdateState.Available;
+            State = _offer is not null ? MobileUpdateState.Available : MobileUpdateState.Idle;
         }
         catch (Exception e)
         {
@@ -511,6 +634,34 @@ public sealed partial class MobileUpdater : ObservableObject
         OnPropertyChanged(nameof(BannerTitle));
         OnPropertyChanged(nameof(BannerSubtitle));
         OnPropertyChanged(nameof(IsBannerVisible));
+    }
+
+    private void NotifyDeferralPropertiesChanged()
+    {
+        OnPropertyChanged(nameof(EffectiveDeferredUntil));
+        OnPropertyChanged(nameof(IsDeferred));
+        OnPropertyChanged(nameof(DeferredHintText));
+        OnPropertyChanged(nameof(StatusText));
+    }
+
+    private void OnPreferencesChanged()
+    {
+        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
+        {
+            NotifyDeferralPropertiesChanged();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(NotifyDeferralPropertiesChanged);
+        }
+    }
+
+    private string FormatDeferredDate(DateTimeOffset until)
+    {
+        var local = until.ToLocalTime();
+        var now = _time.GetUtcNow().ToLocalTime();
+        var fmt = local.Year == now.Year ? "MM-dd" : "yyyy-MM-dd";
+        return local.ToString(fmt, ArcLanguage.Culture);
     }
 
     /// <summary>Only the package just downloaded stays: earlier ones (and their partial downloads) take room for nothing.</summary>

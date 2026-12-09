@@ -124,12 +124,50 @@ public sealed class FeedTests : IDisposable
     }
 
     [Fact]
-    public async Task AReleaseWithoutThisPlatformIsOfferedWithoutAPackage()
+    public async Task AReleaseWithoutThisPlatformIsSkippedUntilReadyOrFallsBackToOlderReadyRelease()
     {
-        _releases.Add("1.1.0", target: "win-x64");
-        var offer = await Find("1.0.0");
+        _releases.Add("1.1.0", target: "osx-arm64", notes: "macOS ready");
+        _releases.Add("1.2.0", target: "win-x64", notes: "Windows only");
+        var offer = await Find("1.0.0", target: "osx-arm64");
         Assert.NotNull(offer);
-        Assert.Null(offer.Asset);
+        Assert.Equal(V("1.1.0"), offer.Version);
+        Assert.NotNull(offer.Asset);
+        Assert.NotNull(offer.Notes);
+        Assert.Equal("macOS ready", offer.Notes);
+        Assert.DoesNotContain("Windows only", offer.Notes);
+
+        // When no release newer than floor ships for this platform yet, nothing is offered.
+        Assert.Null(await Find("1.1.0", target: "osx-arm64"));
+    }
+
+    [Fact]
+    public async Task TargetLookupIsCaseInsensitive()
+    {
+        _releases.Add("1.1.0", target: "OSX-ARM64");
+        _releases.Add("1.2.0", target: "win-x64");
+
+        var macOffer = await Find("1.0.0", target: "osx-arm64");
+        Assert.NotNull(macOffer);
+        Assert.Equal(V("1.1.0"), macOffer.Version);
+        Assert.NotNull(macOffer.Asset);
+        Assert.Equal("Octopus-1.1.0-OSX-ARM64.zip", macOffer.Asset.Name);
+
+        var winOffer = await Find("1.0.0", target: "WIN-X64");
+        Assert.NotNull(winOffer);
+        Assert.Equal(V("1.2.0"), winOffer.Version);
+        Assert.NotNull(winOffer.Asset);
+        Assert.Equal("Octopus-1.2.0-win-x64.zip", winOffer.Asset.Name);
+
+        var manifest = new UpdateManifest
+        {
+            Version = "1.2.0",
+            Assets = new Dictionary<string, UpdateAsset>
+            {
+                ["Win-X64"] = new UpdateAsset { Name = "Octopus-1.2.0-win-x64-setup.exe" },
+            },
+        };
+        Assert.Equal("Octopus-1.2.0-win-x64-setup.exe", manifest.Assets["win-x64"].Name);
+        Assert.Equal("Octopus-1.2.0-win-x64-setup.exe", manifest.FindAsset("WIN-X64")?.Name);
     }
 
     [Fact]

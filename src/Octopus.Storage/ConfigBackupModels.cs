@@ -11,6 +11,42 @@ public enum BackupRestoreMode
     Overwrite,
 }
 
+/// <summary>Selects which configuration sections are included in a backup export or applied during restore.</summary>
+public sealed record BackupSectionFilter(
+    bool Settings = true,
+    bool Providers = true,
+    bool AgentDefinitions = true,
+    bool Plugins = true,
+    bool Projects = true,
+    bool Accounts = true,
+    bool Sandboxes = true,
+    bool Bots = true,
+    bool BotGroups = true)
+{
+    public static BackupSectionFilter All { get; } = new();
+
+    /// <summary>Default portable sections recommended when pushing desktop config to a remote or cloud host.</summary>
+    public static BackupSectionFilter PortableDefaults { get; } = new(
+        Settings: true,
+        Providers: true,
+        AgentDefinitions: true,
+        Plugins: true,
+        Projects: false,
+        Accounts: false,
+        Sandboxes: false,
+        Bots: false,
+        BotGroups: false);
+
+    public bool AnySelected =>
+        Settings || Providers || AgentDefinitions || Plugins || Projects || Accounts || Sandboxes || Bots || BotGroups;
+}
+
+/// <summary>Options controlling how a configuration backup archive is applied during restore.</summary>
+public sealed record BackupRestoreOptions(
+    BackupRestoreMode Mode,
+    BackupSectionFilter? Sections = null,
+    bool PreserveHostIdentity = false);
+
 /// <summary>Per-section item counts recorded in a backup manifest and inspection preview.</summary>
 public sealed class BackupSectionCounts
 {

@@ -259,12 +259,158 @@ public sealed class RemoteLlmTunnelTests
         }
     }
 
+    [Fact]
+    public async Task Session_attach_and_restart_restore_tunnel_provider_after_host_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var upstream = new MockUpstreamServer();
+        upstream.Start();
+
+        var resolver = new StubUpstreamResolver(
+            new ResolvedTunnelUpstream("anthropic", upstream.BaseUrl, RealApiKey, AuthEnvPreference: "ANTHROPIC_API_KEY"));
+        using var controllerHandler = new RemoteLlmProxyHandler(resolver);
+        // Simulate a freshly restarted remote host with an empty in-memory RemoteLlmLoopbackProxy.
+        await using var restartedHostProxy = new RemoteLlmLoopbackProxy { ReconnectWaitTimeout = TimeSpan.FromMilliseconds(300) };
+
+        using var controllerId = DeviceIdentity.Create();
+        using var hostId = DeviceIdentity.Create();
+
+        var workspace = new RecordingWorkspace();
+        var (client, hostConn) = await ConnectPairAsync(controllerId, hostId, restartedHostProxy, controllerHandler, ct, workspace);
+        await using var clientDispose = client;
+        await using var hostDispose = hostConn;
+
+        var grantToken = controllerHandler.GetOrIssueGrant(hostId.Id, "prov-custom-anthropic");
+        LlmTunnelProviderMessage MakeTunnel() => new()
+        {
+            GrantToken = grantToken,
+            DisplayName = "自定义 Anthropic",
+            Protocol = "anthropic",
+            AuthEnvPreference = "ANTHROPIC_API_KEY",
+            IsolateConfigDir = true,
+        };
+
+        // 1. Open historical terminal session -> SessionAttach sends TunnelProvider and host registers fresh loopback URL.
+        var terminalFactory = client.OpenTerminal("item-history-1", supportsClipboardWrite: true, MakeTunnel);
+        var conn = terminalFactory.Start(new Octopus.Core.Terminals.LaunchSpec("remote", [], null, new Dictionary<string, string>()), 80, 24);
+        await using var connDispose = conn;
+
+        var readTask = Task.Run(async () =>
+        {
+            await foreach (var _ in conn.ReadOutputAsync(ct)) { }
+        }, ct);
+
+        var attachTunnel = await workspace.AttachTunnelReceived.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.NotNull(attachTunnel);
+        Assert.Equal(grantToken, attachTunnel!.GrantToken);
+        Assert.StartsWith($"http://127.0.0.1:{restartedHostProxy.Port}/t/{grantToken}", attachTunnel.LoopbackBaseUrl, StringComparison.Ordinal);
+
+        // Verify the restored loopback URL actually tunnels to upstream with real API key injected!
+        using var cliHttp = new HttpClient();
+        using (var req = new HttpRequestMessage(HttpMethod.Post, $"{attachTunnel.LoopbackBaseUrl}/v1/messages"))
+        {
+            req.Headers.TryAddWithoutValidation("x-api-key", FakeCliToken);
+            req.Content = new StringContent("""{"model":"claude-sonnet-4-5"}""", Encoding.UTF8, "application/json");
+            using var resp = await cliHttp.SendAsync(req, ct);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            Assert.Equal(RealApiKey, upstream.LastApiKeyHeader);
+        }
+
+        // 2. RestartItemAsync also forwards TunnelProvider and registers/rebinds loopback URL before relaunch.
+        await client.RestartItemAsync("item-history-1", MakeTunnel(), ct);
+        var restartTunnel = await workspace.RestartTunnelReceived.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.NotNull(restartTunnel);
+        Assert.Equal(grantToken, restartTunnel!.GrantToken);
+        Assert.Equal(attachTunnel.LoopbackBaseUrl, restartTunnel.LoopbackBaseUrl);
+
+        await conn.DisposeAsync();
+        await readTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+    }
+
+    [Fact]
+    public async Task Acp_attach_restores_tunnel_provider_after_host_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var upstream = new MockUpstreamServer();
+        upstream.Start();
+
+        var resolver = new StubUpstreamResolver(
+            new ResolvedTunnelUpstream("anthropic", upstream.BaseUrl, RealApiKey, AuthEnvPreference: "ANTHROPIC_API_KEY"));
+        using var controllerHandler = new RemoteLlmProxyHandler(resolver);
+        await using var restartedHostProxy = new RemoteLlmLoopbackProxy { ReconnectWaitTimeout = TimeSpan.FromMilliseconds(300) };
+
+        using var controllerId = DeviceIdentity.Create();
+        using var hostId = DeviceIdentity.Create();
+
+        var workspace = new RecordingWorkspace();
+        var (client, hostConn) = await ConnectPairAsync(controllerId, hostId, restartedHostProxy, controllerHandler, ct, workspace);
+        await using var clientDispose = client;
+        await using var hostDispose = hostConn;
+
+        var grantToken = controllerHandler.GetOrIssueGrant(hostId.Id, "prov-custom-anthropic");
+        var tunnel = new LlmTunnelProviderMessage
+        {
+            GrantToken = grantToken,
+            DisplayName = "自定义 Anthropic",
+            Protocol = "anthropic",
+            AuthEnvPreference = "ANTHROPIC_API_KEY",
+        };
+
+        var snapshot = await client.AttachConversationAsync("item-gui-1", tunnel, ct);
+        Assert.Equal("item-gui-1", snapshot.ItemId);
+
+        var acpTunnel = await workspace.AcpAttachTunnelReceived.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.NotNull(acpTunnel);
+        Assert.Equal(grantToken, acpTunnel!.GrantToken);
+        Assert.StartsWith($"http://127.0.0.1:{restartedHostProxy.Port}/t/{grantToken}", acpTunnel.LoopbackBaseUrl, StringComparison.Ordinal);
+
+        using var cliHttp = new HttpClient();
+        using var resp = await cliHttp.PostAsync($"{acpTunnel.LoopbackBaseUrl}/v1/messages", new StringContent("{}", Encoding.UTF8, "application/json"), ct);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Equal(RealApiKey, upstream.LastApiKeyHeader);
+    }
+
+    [Fact]
+    public void GetOrIssueGrant_returns_stable_token_per_host_and_provider()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "octo-llm-grant-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var grantStorePath = Path.Combine(tempDir, "llm-grants.tsv");
+        try
+        {
+            var resolver = new StubUpstreamResolver(
+                new ResolvedTunnelUpstream("anthropic", "https://example.invalid", RealApiKey));
+            string token1;
+            using (var handler1 = new RemoteLlmProxyHandler(resolver, grantStorePath: grantStorePath))
+            {
+                token1 = handler1.GetOrIssueGrant("host-a", "prov-1");
+                var token2 = handler1.GetOrIssueGrant("host-a", "prov-1");
+                var otherProvider = handler1.GetOrIssueGrant("host-a", "prov-2");
+                var otherHost = handler1.GetOrIssueGrant("host-b", "prov-1");
+
+                Assert.Equal(token1, token2);
+                Assert.NotEqual(token1, otherProvider);
+                Assert.NotEqual(token1, otherHost);
+                Assert.Equal(2, handler1.GrantsForHost("host-a").Count);
+            }
+
+            // Reloaded handler after controller restart returns the same persisted token.
+            using var handler2 = new RemoteLlmProxyHandler(resolver, grantStorePath: grantStorePath);
+            Assert.Equal(token1, handler2.GetOrIssueGrant("host-a", "prov-1"));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
     private static async Task<(RemoteHostClient Client, HostConnection Host)> ConnectPairAsync(
         DeviceIdentity controllerId,
         DeviceIdentity hostId,
         RemoteLlmLoopbackProxy remoteProxy,
         RemoteLlmProxyHandler controllerHandler,
-        CancellationToken ct)
+        CancellationToken ct,
+        IHostWorkspace? workspace = null)
     {
         var (deviceSide, hostSide) = InMemoryTransport.CreatePair();
         var hello = new HelloMessage
@@ -273,7 +419,7 @@ public sealed class RemoteLlmTunnelTests
             MinProtocol = RemoteProtocol.Version,
             MaxProtocol = RemoteProtocol.LatestVersion,
             AppVersion = "1.0.0-test",
-            Capabilities = [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityLlmTunnel],
+            Capabilities = [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityLlmTunnel, RemoteMethods.CapabilityAcpGui],
             HostInfo = new HostInfoMessage { Name = "RemoteLinux", Os = "linux", AppVersion = "1.0.0-test", Home = "/home/test" },
         };
 
@@ -285,7 +431,7 @@ public sealed class RemoteLlmTunnelTests
                 new DeviceDescription("RemoteLinux", DeviceKind.Desktop),
                 new PairedDoor(controllerId.PublicKey),
                 ct);
-            var hostConn = new HostConnection(new RemoteConnection(channel), new DummyWorkspace(), hello, llmProxy: remoteProxy);
+            var hostConn = new HostConnection(new RemoteConnection(channel), workspace ?? new DummyWorkspace(), hello, llmProxy: remoteProxy);
             hostConn.Start();
             return hostConn;
         }, ct);
@@ -344,6 +490,89 @@ public sealed class RemoteLlmTunnelTests
         public Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request) => throw new NotImplementedException();
         public Task<string> BrowseCreateDirectoryAsync(CreateBrowseFolderMessage request) => throw new NotImplementedException();
         public Task<string> GitAsync(string method, string arguments) => throw new NotImplementedException();
+    }
+
+    private sealed class RecordingWorkspace : IHostWorkspace
+    {
+        public TaskCompletionSource<LlmTunnelProviderMessage?> AttachTunnelReceived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<LlmTunnelProviderMessage?> RestartTunnelReceived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<LlmTunnelProviderMessage?> AcpAttachTunnelReceived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public HostInfoMessage Info { get; } = new() { Name = "RemoteLinux", Os = "linux", AppVersion = "1.0.0-test", Home = "/home/test" };
+        public event Action? Changed { add { } remove { } }
+        public event Action<ItemMessage>? ItemChanged { add { } remove { } }
+        public Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync() => Task.FromResult<IReadOnlyList<ProjectMessage>>([]);
+        public Task<ProjectMessage> CreateProjectAsync(CreateProjectMessage request) => throw new NotImplementedException();
+        public Task<IReadOnlyList<ItemMessage>> ListItemsAsync(string projectId) => Task.FromResult<IReadOnlyList<ItemMessage>>([]);
+        public Task<ItemMessage> CreateItemAsync(CreateItemMessage request) => throw new NotImplementedException();
+        public Task RemoveItemAsync(string itemId) => Task.CompletedTask;
+        public Task RenameItemAsync(string itemId, string? title) => Task.CompletedTask;
+        public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync() => Task.FromResult<IReadOnlyList<AgentMessage>>([]);
+
+        public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) =>
+            AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, null, false, null);
+
+        public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite, LlmTunnelProviderMessage? tunnelProvider)
+        {
+            AttachTunnelReceived.TrySetResult(tunnelProvider);
+            return Task.FromResult<ISessionAttachment>(new FakeSessionAttachment(columns, rows, claimSize));
+        }
+
+        public Task RestartAsync(string itemId) => RestartAsync(itemId, null);
+
+        public Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider)
+        {
+            RestartTunnelReceived.TrySetResult(tunnelProvider);
+            return Task.CompletedTask;
+        }
+
+        public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated) =>
+            AttachConversationAsync(itemId, updated, null);
+
+        public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider)
+        {
+            AcpAttachTunnelReceived.TrySetResult(tunnelProvider);
+            return Task.FromResult<IAcpAttachment>(new FakeAcpAttachment(itemId));
+        }
+
+        public Task<string> ResolveAsync(string path) => throw new NotImplementedException();
+        public Task<IReadOnlyList<FileEntryMessage>> ListAsync(string directory) => throw new NotImplementedException();
+        public Task<bool> ExistsAsync(string path) => throw new NotImplementedException();
+        public Task<(byte[] Data, long Size)> ReadAsync(string path, long offset, int length) => throw new NotImplementedException();
+        public Task WriteAsync(string path, string upload, byte[] data, bool last) => throw new NotImplementedException();
+        public Task CreateFileAsync(string path) => throw new NotImplementedException();
+        public Task CreateDirectoryAsync(string path) => throw new NotImplementedException();
+        public Task RenameAsync(string path, string newPath) => throw new NotImplementedException();
+        public Task DeleteAsync(string path, bool isDirectory) => throw new NotImplementedException();
+        public Task<IDisposable> WatchAsync(string folder, Action changed) => throw new NotImplementedException();
+        public Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request) => throw new NotImplementedException();
+        public Task<string> BrowseCreateDirectoryAsync(CreateBrowseFolderMessage request) => throw new NotImplementedException();
+        public Task<string> GitAsync(string method, string arguments) => throw new NotImplementedException();
+    }
+
+    private sealed class FakeSessionAttachment(int columns, int rows, bool ownsSize) : ISessionAttachment
+    {
+        public ulong Position => 0;
+        public byte[] TakeSnapshot() => [];
+        public int SnapshotLength => 0;
+        public bool IsNative => false;
+        public bool Resumed => false;
+        public int Columns => columns;
+        public int Rows => rows;
+        public string? Title => "Claude Code";
+        public bool IsRunning => true;
+        public int? ExitCode => null;
+        public bool OwnsSize => ownsSize;
+        public void Input(ReadOnlySpan<byte> bytes) { }
+        public (bool Applied, int Columns, int Rows) Resize(int cols, int r, bool claim) => (true, cols, r);
+        public (int Columns, int Rows) ReleaseSize() => (columns, rows);
+        public void Dispose() { }
+    }
+
+    private sealed class FakeAcpAttachment(string itemId) : IAcpAttachment
+    {
+        public AcpSnapshotMessage Snapshot { get; } = new() { ItemId = itemId };
+        public void Dispose() { }
     }
 
     private sealed class MockUpstreamServer : IAsyncDisposable

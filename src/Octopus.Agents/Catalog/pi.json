@@ -26,6 +26,7 @@
       "mode": "positional"
     },
     "resume": {
+      "byId": ["--session", "{id}"],
       "continueLatest": ["--continue"]
     },
     "env": {

@@ -13,6 +13,7 @@ using Octopus.App.Explorer.Subagent;
 using Octopus.App.Launcher;
 using Octopus.App.Plugins;
 using Octopus.App.Plugins.Marketplace;
+using Octopus.App.Preview;
 using Octopus.App.RunConfigs;
 using Octopus.App.Settings;
 using Octopus.App.Sidebar;
@@ -70,14 +71,23 @@ public partial class ShellView : UserControl
         AddHandler(RunConfigsRequest.RequestedEvent, OnRunConfigsRequested);
         AddHandler(DeviceSwitcherRequest.RequestedEvent, OnDeviceSwitcherRequested);
         // A "+" in a tab strip names its group for the next new tab; the choice ends with the menu.
+        LauncherPopover.Opened += (_, _) => SetAirspaceOverlay("launcher-popover", true);
         LauncherPopover.Closed += (_, _) =>
         {
+            SetAirspaceOverlay("launcher-popover", false);
             _model?.Workspace.SetNewTabGroup(null);
             SchedulePeekCloseIfNeeded();
         };
-        DevicePopover.Closed += (_, _) => SchedulePeekCloseIfNeeded();
+        DevicePopover.Opened += (_, _) => SetAirspaceOverlay("device-popover", true);
+        DevicePopover.Closed += (_, _) =>
+        {
+            SetAirspaceOverlay("device-popover", false);
+            SchedulePeekCloseIfNeeded();
+        };
+        RunConfigsPopover.Opened += (_, _) => SetAirspaceOverlay("runconfigs-popover", true);
         RunConfigsPopover.Closed += (_, _) =>
         {
+            SetAirspaceOverlay("runconfigs-popover", false);
             if (_model?.RunConfigs is { } rc) rc.IsActive = false;
         };
         CollapsedLead.SizeChanged += (_, _) => UpdateInsets();
@@ -126,9 +136,14 @@ public partial class ShellView : UserControl
         DeviceMenuSlot.UnrealizeIfInactive();
     }
 
+    internal void RequestSkiaGpuPurge(bool aggressive) => GpuCachePurger.RequestPurge(aggressive);
+
+    internal void CancelPendingSkiaGpuPurge() => GpuCachePurger.CancelPendingPurge();
+
     /// <summary>Restores any hosted workspace layout that was detached during deep background trimming.</summary>
     internal void RestoreFromBackground()
     {
+        GpuCachePurger.CancelPendingPurge();
         WorkspaceHost.RestoreHostedLayoutIfNeeded();
     }
 
@@ -159,6 +174,8 @@ public partial class ShellView : UserControl
             _model.Account.MenuRequested -= OnAccountMenuRequested;
             _model.Account.MenuCloseRequested -= OnAccountMenuCloseRequested;
             _model.Account.PropertyChanged -= OnAccountPropertyChanged;
+            _model.QuickJump.PropertyChanged -= OnQuickJumpPropertyChanged;
+            _model.Onboarding?.PropertyChanged -= OnOnboardingPropertyChanged;
             _model.PropertyChanged -= OnModelPropertyChanged;
             _model.Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
         }
@@ -175,7 +192,12 @@ public partial class ShellView : UserControl
             _model.Account.MenuRequested += OnAccountMenuRequested;
             _model.Account.MenuCloseRequested += OnAccountMenuCloseRequested;
             _model.Account.PropertyChanged += OnAccountPropertyChanged;
+            _model.QuickJump.PropertyChanged += OnQuickJumpPropertyChanged;
+            _model.Onboarding?.PropertyChanged += OnOnboardingPropertyChanged;
             _model.PropertyChanged += OnModelPropertyChanged;
+            SetAirspaceOverlay("quickjump", _model.QuickJump.IsOpen);
+            SetAirspaceOverlay("signin", _model.Account.IsSignInDialogOpen);
+            SetAirspaceOverlay("onboarding", _model.Onboarding?.IsOpen == true);
             _model.Workspace.PropertyChanged += OnWorkspacePropertyChanged;
             // The saved state is shown as it is, without a slide.
             _leftCollapsed = _model.IsSidebarCollapsed;
@@ -232,7 +254,7 @@ public partial class ShellView : UserControl
         {
             SyncRight();
         }
-        if (e.PropertyName is nameof(ShellViewModel.IsBotMode) or nameof(ShellViewModel.IsBotGroupActive) or nameof(ShellViewModel.IsPluginMarketplaceMode)
+        if (e.PropertyName is nameof(ShellViewModel.IsBotMode) or nameof(ShellViewModel.IsBotGroupActive) or nameof(ShellViewModel.IsBotCalendarActive) or nameof(ShellViewModel.IsPluginMarketplaceMode)
             or nameof(ShellViewModel.ShowClassicProjectSidebar) or nameof(ShellViewModel.ShowCodexProjectSidebar))
         {
             SyncActiveSidebars();
@@ -411,6 +433,7 @@ public partial class ShellView : UserControl
             _peekCloseTimer.Stop();
             var wasPeeking = _isPeeking;
             _isPeeking = true;
+            SetAirspaceOverlay("left-peek", true);
 
             var cardWidth = Math.Max(220.0, _model.OpenLeftWidth);
             Grid.SetColumnSpan(LeftClip, 3);
@@ -507,6 +530,7 @@ public partial class ShellView : UserControl
             return;
         }
         _isPeeking = false;
+        SetAirspaceOverlay("left-peek", false);
         Grid.SetColumnSpan(LeftClip, 1);
         LeftClip.ZIndex = 0;
         LeftClip.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -771,12 +795,41 @@ public partial class ShellView : UserControl
         DevicePopover.ShowAt(AccountCapsuleButton);
     }
 
+    private static void SetAirspaceOverlay(string key, bool active)
+    {
+        if (AppHost.Services.GetService(typeof(WebViewAirspaceCoordinator)) is WebViewAirspaceCoordinator airspace)
+        {
+            airspace.SetActive(key, active);
+        }
+    }
+
+    private void OnQuickJumpPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(QuickJump.QuickJumpViewModel.IsOpen))
+        {
+            SetAirspaceOverlay("quickjump", _model?.QuickJump.IsOpen == true);
+        }
+    }
+
+    private void OnOnboardingPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Onboarding.OnboardingViewModel.IsOpen))
+        {
+            SetAirspaceOverlay("onboarding", _model?.Onboarding?.IsOpen == true);
+        }
+    }
+
     // The sign-in entry now sits inside the merged menu; once it opens the sign-in dialog the menu has done its job.
     private void OnAccountPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(Account.AccountViewModel.IsSignInDialogOpen) && _model?.Account.IsSignInDialogOpen == true)
+        if (e.PropertyName == nameof(Account.AccountViewModel.IsSignInDialogOpen))
         {
-            DevicePopover.Close();
+            var isOpen = _model?.Account.IsSignInDialogOpen == true;
+            SetAirspaceOverlay("signin", isOpen);
+            if (isOpen)
+            {
+                DevicePopover.Close();
+            }
         }
     }
 
@@ -830,14 +883,14 @@ public partial class ShellView : UserControl
             return;
         }
         var view = _settings = new SettingsView { InitialSection = section };
-        _model?.StarPrompt.SetSettingsOpen(true);
-        _model?.CoWorkPrompt.SetSettingsOpen(true);
+        SetAirspaceOverlay("settings", true);
+        _model?.SetSettingsOverlayOpen(true);
         view.CloseRequested += (_, _) =>
         {
             Overlay.Children.Remove(view);
             _settings = null;
-            _model?.StarPrompt.SetSettingsOpen(false);
-            _model?.CoWorkPrompt.SetSettingsOpen(false);
+            SetAirspaceOverlay("settings", false);
+            _model?.SetSettingsOverlayOpen(false);
             _model?.Workspace.FocusActive();
         };
         Overlay.Children.Add(view);

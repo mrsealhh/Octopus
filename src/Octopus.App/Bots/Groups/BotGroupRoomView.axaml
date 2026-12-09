@@ -1215,6 +1215,8 @@
                     <appearance:ThemeInputGlowOverlay CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                       IsAgentWorking="{Binding IsWorking}"
                                                       IsTargetFocused="{Binding #GroupComposerCard.IsKeyboardFocusWithin}" />
+                    <appearance:ThemeSnowOverlay CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
+                                                 IsAgentWorking="{Binding IsWorking}" />
                 </Panel>
             </StackPanel>
         </Border>

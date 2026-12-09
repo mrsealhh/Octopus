@@ -65,6 +65,7 @@ internal sealed class CliContext : IAsyncDisposable
         services.AddSingleton<ISettingsStore, JsonSettingsStore>();
         services.AddSingleton<IAccountStore, JsonAccountStore>();
         services.AddSingleton<IProviderStore, JsonProviderStore>();
+        services.AddSingleton<IConfigBackupService, ConfigBackupService>();
         services.AddSingleton<IFileTreeService, FileTreeService>();
         services.AddSingleton<IGitService, GitService>();
         services.AddOctopusAgents();

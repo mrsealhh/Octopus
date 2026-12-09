@@ -854,6 +854,151 @@ public class AgentGuiPromptSuggestionTests
         Assert.True(vm.ShowPromptSuggestion);
     }
 
+    [AvaloniaFact]
+    public async Task Claude_v1_prompt_suggestion_displays_in_composer_and_tab_accepts()
+    {
+        await using var harness = await CodexGuiHarness.StartAsync(
+            configure: session =>
+            {
+                session.Initialized = new AcpInitializeResult
+                {
+                    ProtocolVersion = 1,
+                    AgentCapabilities = new() { PromptCapabilities = new() { Image = true } },
+                };
+                session.PromptHandler = (s, _, _, _) =>
+                {
+                    s.Emit(new AcpPromptSuggestionsUpdatedEvent(["Add unit tests for the new toggle"]) { AfterV1PromptResponse = true });
+                    return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+                };
+            },
+            agentId: "claude");
+        var vm = harness.Vm;
+
+        Assert.True(vm.SupportsNativePromptSuggestions);
+        Assert.True(vm.IsPromptSuggestionsEnabled);
+        Assert.True(harness.Session.Callbacks.EnablePromptSuggestions);
+
+        vm.InputText = "implement toggle";
+        await vm.SendPromptAsync();
+        await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.HasQueuedPrompts);
+
+        Assert.Equal("Add unit tests for the new toggle", vm.PromptSuggestion);
+        Assert.True(vm.ShowPromptSuggestion);
+        Assert.Equal("Add unit tests for the new toggle", vm.EffectiveComposerPlaceholder);
+
+        var badge = harness.View.FindControl<Button>("PromptSuggestionTabBadge");
+        Assert.NotNull(badge);
+        Assert.True(badge.IsVisible);
+
+        Assert.True(vm.TryAcceptPromptSuggestion());
+        Assert.Equal("Add unit tests for the new toggle", vm.InputText);
+        Assert.False(vm.ShowPromptSuggestion);
+    }
+
+    [AvaloniaFact]
+    public async Task Composer_settings_global_and_per_agent_toggles_control_suggestions_live()
+    {
+        await using var harness = await CodexGuiHarness.StartAsync(agentId: "claude");
+        var vm = harness.Vm;
+        var settings = AppHost.Get<ISettingsStore>();
+
+        try
+        {
+            var settingsButton = harness.View.FindControl<Control>("ComposerSettingsButton");
+            Assert.NotNull(settingsButton);
+
+            harness.Session.Emit(new AcpPromptSuggestionsUpdatedEvent(["Run dotnet test"]));
+            await WaitUntilAsync(() => vm.ShowPromptSuggestion);
+            Assert.Equal("Run dotnet test", vm.PromptSuggestion);
+
+            // Global off immediately clears & hides suggestion, and blocks new arrivals.
+            vm.GlobalPromptSuggestionsEnabled = false;
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(vm.IsPromptSuggestionsEnabled);
+            Assert.False(vm.ShowPromptSuggestion);
+            Assert.Null(vm.PromptSuggestion);
+            Assert.False(vm.TryAcceptPromptSuggestion());
+
+            harness.Session.Emit(new AcpPromptSuggestionsUpdatedEvent(["Ignored while disabled"]));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Null(vm.PromptSuggestion);
+
+            // Per-agent override "on" overrides global off immediately.
+            vm.AgentPromptSuggestionsModeKey = "on";
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(vm.IsPromptSuggestionsEnabled);
+            Assert.False(vm.ShowPromptSuggestionsReconnectHint); // session originally started with suggestions on
+
+            harness.Session.Emit(new AcpPromptSuggestionsUpdatedEvent(["Override enabled suggestion"]));
+            await WaitUntilAsync(() => vm.ShowPromptSuggestion);
+            Assert.Equal("Override enabled suggestion", vm.PromptSuggestion);
+
+            // Per-agent override "off" overrides global on immediately.
+            vm.GlobalPromptSuggestionsEnabled = true;
+            vm.AgentPromptSuggestionsModeKey = "off";
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(vm.IsPromptSuggestionsEnabled);
+            Assert.False(vm.ShowPromptSuggestion);
+            Assert.Null(vm.PromptSuggestion);
+
+            // Back to "follow" inherits global on.
+            vm.AgentPromptSuggestionsModeKey = "follow";
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(vm.IsPromptSuggestionsEnabled);
+        }
+        finally
+        {
+            settings.Update(s =>
+            {
+                s.Agents.AcpEnablePromptSuggestions = true;
+                if (s.Agents.Profiles.TryGetValue("claude", out var profile))
+                {
+                    profile.PromptSuggestions = null;
+                }
+            });
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Starting_session_with_suggestions_disabled_sets_callback_false_and_shows_reconnect_hint_when_enabled()
+    {
+        var settings = AppHost.Get<ISettingsStore>();
+        try
+        {
+            await using var harness = await CodexGuiHarness.StartAsync(
+                agentId: "codex",
+                configureSettings: s =>
+                {
+                    s.Agents.AcpEnablePromptSuggestions = false;
+                    if (s.Agents.Profiles.TryGetValue("codex", out var profile))
+                    {
+                        profile.PromptSuggestions = null;
+                    }
+                });
+            var vm = harness.Vm;
+
+            Assert.False(harness.Session.Callbacks.EnablePromptSuggestions);
+            Assert.False(vm.IsPromptSuggestionsEnabled);
+            Assert.False(vm.ShowPromptSuggestionsReconnectHint);
+
+            vm.AgentPromptSuggestionsModeKey = "on";
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(vm.IsPromptSuggestionsEnabled);
+            Assert.True(vm.ShowPromptSuggestionsReconnectHint);
+        }
+        finally
+        {
+            settings.Update(s =>
+            {
+                s.Agents.AcpEnablePromptSuggestions = true;
+                if (s.Agents.Profiles.TryGetValue("codex", out var profile))
+                {
+                    profile.PromptSuggestions = null;
+                }
+            });
+        }
+    }
+
     private sealed class CodexGuiHarness : IAsyncDisposable
     {
         private readonly FakeAcpSessionFactory _factory;
@@ -880,10 +1025,14 @@ public class AgentGuiPromptSuggestionTests
         public Window Window { get; }
         public FakeAcpSession Session { get; }
 
-        public static async Task<CodexGuiHarness> StartAsync(Action<FakeAcpSession>? configure = null)
+        public static async Task<CodexGuiHarness> StartAsync(
+            Action<FakeAcpSession>? configure = null,
+            string agentId = "codex",
+            Action<Octopus.Core.Settings.AppSettingsModel>? configureSettings = null)
         {
             var tempDir = Directory.CreateTempSubdirectory("octopus-codex-suggestions-").FullName;
             var factory = AppHost.Get<FakeAcpSessionFactory>();
+            factory.Created.Clear();
             factory.ConfigureNext = session =>
             {
                 session.Initialized = new AcpInitializeResult
@@ -894,10 +1043,14 @@ public class AgentGuiPromptSuggestionTests
                 configure?.Invoke(session);
             };
             var settings = AppHost.Get<ISettingsStore>();
-            settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+            settings.Update(s =>
+            {
+                s.Agents.DefaultSurface = AgentSurface.Gui;
+                configureSettings?.Invoke(s);
+            });
             var projects = AppHost.Get<IProjectService>();
-            var project = projects.AddProject(tempDir, "codex-suggestions");
-            var item = AppHost.Get<IItemOpener>().OpenAgent("codex")!;
+            var project = projects.AddProject(tempDir, $"{agentId}-suggestions");
+            var item = AppHost.Get<IItemOpener>().OpenAgent(agentId)!;
             var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
             var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
             var window = new Window { Width = 920, Height = 640, Content = view };

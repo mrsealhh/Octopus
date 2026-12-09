@@ -656,4 +656,82 @@ public class ItemActivityTests
             try { Directory.Delete(dir, true); } catch (IOException) { }
         }
     }
+
+    [AvaloniaFact, FreshApp]
+    public void Completion_metadata_is_recorded_independently_of_unread_Done_dot_and_lifecycle_edge_cases()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-activity-completion-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var activity = AppHost.Get<IItemActivityService>();
+            var project = projects.AddProject(dir);
+
+            var viewed = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Viewed", Surface = Octopus.Core.Agents.AgentSurface.Gui };
+            var background = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Background", Surface = Octopus.Core.Agents.AgentSurface.Gui };
+            var errored = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Errored", Surface = Octopus.Core.Agents.AgentSurface.Gui };
+            var cancelled = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Cancelled", Surface = Octopus.Core.Agents.AgentSurface.Gui };
+            var exited = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "Exited Shell" };
+
+            projects.AddItem(project, viewed);
+            projects.AddItem(project, background);
+            projects.AddItem(project, errored);
+            projects.AddItem(project, cancelled);
+            projects.AddItem(project, exited);
+            projects.ActivateItem(viewed.Id);
+            Frames.Pump();
+
+            // 1. Viewed tab completing: records LastCompletedAt + Completed EVEN though IsViewed == true, while activity stays Idle (no green dot).
+            activity.ReportStatus(viewed.Id, ItemActivity.Working);
+            activity.ReportStatus(viewed.Id, ItemActivity.Idle);
+            Frames.Pump();
+            Assert.Equal(ItemActivity.Idle, activity.Of(viewed.Id));
+            Assert.NotNull(viewed.LastCompletedAt);
+            Assert.Equal(SessionOutcome.Completed, viewed.LastOutcome);
+            Assert.NotNull(viewed.LastActivityAt);
+
+            // 2. Background tab completing from Waiting: sets Done dot + records LastCompletedAt; MarkSeen clears Done dot ONLY.
+            activity.ReportStatus(background.Id, ItemActivity.Waiting);
+            activity.ReportStatus(background.Id, ItemActivity.Idle);
+            Frames.Pump();
+            Assert.Equal(ItemActivity.Done, activity.Of(background.Id));
+            var completedTs = background.LastCompletedAt;
+            Assert.NotNull(completedTs);
+            Assert.Equal(SessionOutcome.Completed, background.LastOutcome);
+
+            activity.MarkSeen(background.Id);
+            Frames.Pump();
+            Assert.Equal(ItemActivity.Idle, activity.Of(background.Id));
+            Assert.Equal(completedTs, background.LastCompletedAt);
+            Assert.Equal(SessionOutcome.Completed, background.LastOutcome);
+
+            // 3. Transition to Error records LastCompletedAt + SessionOutcome.Error.
+            activity.ReportStatus(errored.Id, ItemActivity.Working);
+            activity.ReportStatus(errored.Id, ItemActivity.Error);
+            Frames.Pump();
+            Assert.Equal(ItemActivity.Error, activity.Of(errored.Id));
+            Assert.NotNull(errored.LastCompletedAt);
+            Assert.Equal(SessionOutcome.Error, errored.LastOutcome);
+
+            // 4. ReportCancelled records SessionOutcome.Cancelled WITHOUT setting LastCompletedAt.
+            activity.ReportStatus(cancelled.Id, ItemActivity.Working);
+            activity.ReportCancelled(cancelled.Id);
+            Frames.Pump();
+            Assert.Equal(ItemActivity.Idle, activity.Of(cancelled.Id));
+            Assert.Null(cancelled.LastCompletedAt);
+            Assert.Equal(SessionOutcome.Cancelled, cancelled.LastOutcome);
+
+            // 5. ReportExit does NOT record completion.
+            activity.ReportStatus(exited.Id, ItemActivity.Working);
+            activity.ReportExit(exited.Id);
+            Frames.Pump();
+            Assert.Equal(ItemActivity.Idle, activity.Of(exited.Id));
+            Assert.Null(exited.LastCompletedAt);
+            Assert.Null(exited.LastOutcome);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
 }

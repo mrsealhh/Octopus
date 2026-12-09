@@ -9,6 +9,7 @@ using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.Files;
 using Octopus.App.Plugins;
+using Octopus.App.Preview;
 using Octopus.App.Services;
 using Octopus.App.Services.Sandboxes;
 using Octopus.App.Terminals;
@@ -52,6 +53,8 @@ public sealed class TabContentRegistry(
     /// </summary>
     private readonly Dictionary<string, AgentGuiTabViewModel> _detached = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RemoteAgentGuiTabViewModel> _detachedRemote = new(StringComparer.Ordinal);
+
+    public event Action? ViewReleased;
 
     /// <summary>
     /// Bounded tracking handle for an in-flight close confirmation. Captures the owning agent view model up front so
@@ -257,11 +260,26 @@ public sealed class TabContentRegistry(
             ProjectItemKind.File => new FileTabView { DataContext = new FileTabViewModel(item, files, settings, dialogs: dialogs) },
             // Resolved here, not injected: the plugin workbench needs the item opener, which needs this registry's peers.
             ProjectItemKind.Plugin => new PluginViewTab(project, item, services.GetRequiredService<PluginWorkbench>(), services.GetRequiredService<IProjectService>()),
+            ProjectItemKind.WebPreview => CreateWebPreviewTab(project, item),
             // A project on another computer or Cloud: GUI conversations mirror via acp/*; terminals mirror via session/*.
             // Also a branch workspace of a local project that lives on another computer (design/27).
             _ when target.IsRemote && target.HostId is { } targetHost && remote is not null =>
                 TryCreateRemoteAgentGui(project, item, targetHost, out createdRemoteAgentModel)
-                ?? new TerminalTabView { DataContext = new TerminalTabViewModel(project, item, launcher, remote.TerminalFactory(targetHost, item), settings) { IsMirror = true } },
+                ?? new TerminalTabView
+                {
+                    DataContext = new TerminalTabViewModel(
+                        project,
+                        item,
+                        launcher,
+                        remote.TerminalFactory(targetHost, item),
+                        settings,
+                        remoteRuntime: remote.Runtime,
+                        teamSync: services.GetService<Octopus.App.Remote.TeamSyncService>(),
+                        remoteHostId: targetHost)
+                    {
+                        IsMirror = true,
+                    },
+                },
             // Local or Docker/Podman sandboxed ACP-capable agent opened in GUI surface: structured Style A conversation view.
             _ when AgentTabSurface.Resolve(project, item, agentDefinition, sandboxAllowsGui) == AgentSurface.Gui
                 && TryCreateAgentGui(project, item, workspace, canUseSandboxGui ? sandboxes : null, out createdAgentModel) is { } guiTab => guiTab,
@@ -276,7 +294,8 @@ public sealed class TabContentRegistry(
                     sessions,
                     services.GetService<Octopus.Platform.IFileOpener>(),
                     services.GetService<Octopus.App.Services.Workspaces.IWorkspaceManager>()?.HomeDirectory,
-                    sandboxes),
+                    sandboxes,
+                    services.GetService<IItemOpener>()),
             },
         };
         lock (_gate)
@@ -285,6 +304,21 @@ public sealed class TabContentRegistry(
         }
         StartupTrace.Log("tab:create", $"{item.Kind}/{control.GetType().Name}");
         return control;
+    }
+
+    private Control CreateWebPreviewTab(Project project, ProjectItem item)
+    {
+        var webViewFactory = services.GetService<Octopus.Platform.IWebViewFactory>() ?? new Octopus.Platform.UnsupportedWebViewFactory();
+        var fileOpener = services.GetService<Octopus.Platform.IFileOpener>();
+        var projectService = services.GetService<IProjectService>();
+        var isRestored = projectService?.WasRestored(item.Id) == true;
+        var vm = new WebPreviewTabViewModel(project, item, webViewFactory, fileOpener, projectService, isRestored);
+        var view = new WebPreviewTabView { DataContext = vm };
+        if (services.GetService<WebViewAirspaceCoordinator>() is { } airspace)
+        {
+            view.WebViewHostControl.AirspaceCoordinator = airspace;
+        }
+        return view;
     }
 
     private Control? TryCreateRemoteAgentGui(Project project, ProjectItem item, string hostId, out RemoteAgentGuiTabViewModel? createdModel)
@@ -304,7 +338,8 @@ public sealed class TabContentRegistry(
             hostId: hostId,
             collab: services.GetService<Collab.ICollabCoordinator>(),
             projects: services.GetService<IProjectService>(),
-            workspaces: services.GetService<Services.Workspaces.IWorkspaceManager>());
+            workspaces: services.GetService<Services.Workspaces.IWorkspaceManager>(),
+            tunnelProviderFactory: client => remote.TryTunnelProviderFor(hostId, client, project, item));
         createdModel = vm;
         return new RemoteAgentGuiTabView { DataContext = vm };
     }
@@ -469,7 +504,8 @@ public sealed class TabContentRegistry(
             services.GetService<ISessionStatsStore>(),
             services.GetService<Octopus.App.Bots.Channels.BotChannelRuntime>(),
             services.GetService<IAgentCatalog>(),
-            services.GetService<Octopus.Agents.Sessions.IAgentSessionService>());
+            services.GetService<Octopus.Agents.Sessions.IAgentSessionService>(),
+            services.GetService<ITeamConfigService>());
     }
 
     public Control GetOrCreateDiff(DiffTabRequest request)
@@ -580,11 +616,20 @@ public sealed class TabContentRegistry(
             remoteView.SetHostVisible(false);
             remoteView.DataContext = null;
         }
+        ViewReleased?.Invoke();
     }
 
     public void TrimVisualCaches()
     {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(TrimVisualCaches);
+            return;
+        }
+
         List<TerminalTabView>? terminals = null;
+        List<(Control Control, AgentGuiTabViewModel Model)>? attachedAgents = null;
+        List<AgentGuiTabViewModel>? detachedAgents = null;
         lock (_gate)
         {
             foreach (var entry in _controls.Values)
@@ -594,12 +639,42 @@ public sealed class TabContentRegistry(
                     terminals ??= [];
                     terminals.Add(terminal);
                 }
+                else if (entry.AgentModel is { } attachedAgent)
+                {
+                    attachedAgents ??= [];
+                    attachedAgents.Add((entry.Control, attachedAgent));
+                }
+            }
+            if (_detached.Count > 0)
+            {
+                detachedAgents = [.. _detached.Values];
             }
         }
-        if (terminals is null) return;
-        foreach (var terminal in terminals)
+        if (terminals is not null)
         {
-            terminal.TrimVisualCaches();
+            foreach (var terminal in terminals)
+            {
+                terminal.TrimVisualCaches();
+            }
+        }
+        if (attachedAgents is not null)
+        {
+            foreach (var (control, agent) in attachedAgents)
+            {
+                // Never collapse or truncate a tab currently hosted in a visible window (main window or DetachedSessionWindow),
+                // or an attached active tab without a hidden host window; only trim attached views whose window is hidden/minimized.
+                if (TopLevel.GetTopLevel(control) is Window window && (!window.IsVisible || window.WindowState == WindowState.Minimized))
+                {
+                    agent.TrimBackgroundMemory();
+                }
+            }
+        }
+        if (detachedAgents is not null)
+        {
+            foreach (var agent in detachedAgents)
+            {
+                agent.TrimBackgroundMemory();
+            }
         }
     }
 
@@ -898,6 +973,7 @@ public sealed class TabContentRegistry(
             finally
             {
                 ReleaseCredentialLease(itemId);
+                ViewReleased?.Invoke();
             }
         });
 
@@ -912,6 +988,7 @@ public sealed class TabContentRegistry(
             finally
             {
                 ReleaseCredentialLease(itemId);
+                ViewReleased?.Invoke();
             }
         });
 
@@ -979,6 +1056,7 @@ public sealed class TabContentRegistry(
             }).ConfigureAwait(false);
             ReleaseCredentialLease(itemId);
             StartupTrace.Log("tab:close:end", controlKind);
+            ViewReleased?.Invoke();
         }
     }
 

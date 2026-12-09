@@ -49,6 +49,82 @@ public sealed class FileTreeService(ITrashService? trash = null) : IFileTreeServ
             else File.Delete(path);
         }, cancellationToken);
 
+    public Task<bool> ExistsAsync(string path, CancellationToken cancellationToken = default) =>
+        Task.Run(() => File.Exists(path) || Directory.Exists(path), cancellationToken);
+
+    public Task<IReadOnlyList<FileEntry>?> ListDirectoryAsync(string directory, CancellationToken cancellationToken = default) =>
+        Task.Run<IReadOnlyList<FileEntry>?>(() => Directory.Exists(directory) ? List(directory) : null, cancellationToken);
+
+    public async Task WriteStreamAsync(
+        string path,
+        Stream content,
+        long length,
+        IProgress<long>? bytesWritten = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        var tempPath = path + ".octopus-" + Guid.NewGuid().ToString("N") + ".tmp";
+        const int bufferSize = 128 * 1024;
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(bufferSize);
+        long written = 0;
+        var committed = false;
+        try
+        {
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                BufferSize = bufferSize,
+                Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
+                PreallocationSize = length > 0 ? length : 0,
+            };
+            await using (var destination = new FileStream(tempPath, options))
+            {
+                while (true)
+                {
+                    var read = await content.ReadAsync(buffer.AsMemory(0, bufferSize), cancellationToken).ConfigureAwait(false);
+                    if (read == 0) break;
+                    await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    written += read;
+                    bytesWritten?.Report(written);
+                }
+                if (written == 0) bytesWritten?.Report(0);
+                await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+            if (!OperatingSystem.IsWindows() && File.Exists(path))
+            {
+                try { File.SetUnixFileMode(tempPath, File.GetUnixFileMode(path)); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+            if (OperatingSystem.IsWindows() && File.Exists(path))
+            {
+                try
+                {
+                    var attributes = File.GetAttributes(path);
+                    if (attributes.HasFlag(FileAttributes.ReadOnly))
+                    {
+                        File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+            File.Move(tempPath, path, overwrite: true);
+            committed = true;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+            if (!committed)
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+    }
+
     private static void EnsureFree(string path)
     {
         if (File.Exists(path) || Directory.Exists(path))

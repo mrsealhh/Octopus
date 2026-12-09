@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using Octopus.FileSystem;
 using Octopus.Platform;
 
@@ -190,6 +191,55 @@ public sealed class SshFileTree(string host, IProcessRunner runner, IReadOnlyLis
         Notify(ParentOf(target));
     }
 
+    /// <summary>
+    /// Streams <paramref name="content"/> directly into an SSH stdin pipe without buffering the whole file in memory,
+    /// writing into a unique temporary file with trap-based cleanup on abort or disconnect before atomically replacing
+    /// <paramref name="path"/>.
+    /// </summary>
+    public async Task WriteStreamAsync(
+        string path,
+        Stream content,
+        long length,
+        IProgress<long>? bytesWritten = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        if (length < 0) throw new ArgumentOutOfRangeException(nameof(length), "File length cannot be negative.");
+        var target = Absolute(path);
+        var quoted = Path(target);
+        var suffix = Guid.NewGuid().ToString("N");
+        var temporary = Path(target + ".octopus-" + suffix + ".tmp");
+        var expectedLength = length.ToString(CultureInfo.InvariantCulture);
+        var command =
+            $"if [ -d {quoted} ]; then echo 'Target path is a directory.' >&2; exit 1; fi; " +
+            $"tmp={temporary}; trap 'rm -f -- \"$tmp\"' EXIT INT TERM HUP; " +
+            $"mode=$(stat -c %a -- {quoted} 2>/dev/null || stat -f %Lp {quoted} 2>/dev/null); " +
+            $"cat > \"$tmp\" && {{ [ \"$(wc -c < \"$tmp\" | tr -d '[:space:]')\" -eq {expectedLength} ] || {{ echo 'Transferred size did not match expected length.' >&2; exit 1; }}; }} " +
+            $"&& {{ [ ! -d {quoted} ] || {{ echo 'Target path is a directory.' >&2; exit 1; }}; }} " +
+            $"&& {{ [ -z \"$mode\" ] || chmod \"$mode\" \"$tmp\"; }} && mv -f -- \"$tmp\" {quoted}";
+        if (Interlocked.Increment(ref _running) == 1) BusyChanged?.Invoke(this, true);
+        ProcessResult result;
+        try
+        {
+            using var bounded = new BoundedReadStream(content, length);
+            var arguments = SshCommands.Arguments(host, command, options);
+            result = await runner.RunWithInputStreamAsync("ssh", arguments, bounded, bytesWritten, timeout: null, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (Interlocked.Decrement(ref _running) == 0) BusyChanged?.Invoke(this, false);
+        }
+        if (result.TimedOut) throw new SshCommandException("The host did not answer in time.");
+        if (result.ExitCode != 0)
+        {
+            var message = LastLine(result.StandardError);
+            throw new SshCommandException(message.Length > 0 ? message : $"ssh ended with code {result.ExitCode}.");
+        }
+        var parent = ParentOf(target);
+        _listings.TryRemove(parent, out _);
+        Notify(parent);
+    }
+
     /// <summary>Whether something exists at the path on the host.</summary>
     public async Task<bool> ExistsAsync(string path, CancellationToken cancellationToken = default)
     {
@@ -315,5 +365,48 @@ public sealed class SshFileTree(string host, IProcessRunner runner, IReadOnlyLis
         public static readonly IDisposable Nothing = new Stop(() => { });
 
         public void Dispose() => action();
+    }
+
+    /// <summary>Limits reads from <paramref name="inner"/> to <paramref name="limit"/> bytes without disposing it.</summary>
+    private sealed class BoundedReadStream(Stream inner, long limit) : Stream
+    {
+        private readonly long _limit = limit;
+        private long _remaining = limit;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => _limit;
+        public override long Position
+        {
+            get => _limit - _remaining;
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_remaining <= 0 || count == 0) return 0;
+            var toRead = (int)Math.Min(count, _remaining);
+            var read = inner.Read(buffer, offset, toRead);
+            _remaining -= read;
+            return read;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_remaining <= 0 || buffer.IsEmpty) return 0;
+            var toRead = (int)Math.Min(buffer.Length, _remaining);
+            var read = await inner.ReadAsync(buffer[..toRead], cancellationToken).ConfigureAwait(false);
+            _remaining -= read;
+            return read;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 }

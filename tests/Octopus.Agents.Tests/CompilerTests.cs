@@ -169,6 +169,8 @@ public class CompilerTests
 
         def.Capabilities.Effort!.PerModel = new() { ["haiku"] = ["low"] };
         Assert.Equal(["--model", "sonnet", "--effort", "max"], Run("sonnet", "max").Arguments);
+        Assert.Equal(["low"], Compiler.EffortOptionsFor(def, "claude-haiku-4-5").Select(o => o.Id));
+        Assert.Equal(["low"], Compiler.EffortOptionsFor(def, "anthropic/claude-haiku-5-5").Select(o => o.Id));
     }
 
     [Fact]
@@ -311,6 +313,7 @@ public class CompilerTests
         Assert.Equal("1", claude.Environment["KEEP"]);
         Assert.Equal(["resume", "0c3e55f2"], Compile("codex", launch: launch).Arguments);
         Assert.Equal(["--session", "0c3e55f2"], Compile("opencode", launch: launch).Arguments);
+        Assert.Equal(["--session", "0c3e55f2"], Compile("pi", launch: launch).Arguments);
         Assert.Equal(["--resume", "0c3e55f2"], Compile("devin", launch: launch).Arguments);
         // An agent that cannot resume by id starts as it would have without one.
         Assert.Equal(["--continue"], Compile("auggie", launch: launch).Arguments);

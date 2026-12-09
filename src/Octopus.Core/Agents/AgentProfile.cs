@@ -15,6 +15,8 @@ public sealed class AgentProfile
     public string? Permission { get; set; }
     /// <summary>Per-agent surface override (GUI vs Terminal); null follows <c>AgentSettings.DefaultSurface</c>. Ignored when the agent does not support ACP.</summary>
     public AgentSurface? Surface { get; set; }
+    /// <summary>Per-agent native prompt suggestions override; null follows <c>AgentSettings.AcpEnablePromptSuggestions</c>.</summary>
+    public bool? PromptSuggestions { get; set; }
     /// <summary>Global default account id for this agent; null uses the implicit <c>default</c> account.</summary>
     public string? DefaultAccountId { get; set; }
     /// <summary>Unified global default backend (<c>account:&lt;id&gt;</c> or <c>provider:&lt;id&gt;</c>); falls back to <see cref="DefaultAccountId"/> when null.</summary>

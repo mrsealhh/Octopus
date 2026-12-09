@@ -1,3 +1,4 @@
+using Octopus.App.Localization;
 using Octopus.Core.Projects;
 using Octopus.Platform;
 
@@ -6,8 +7,19 @@ namespace Octopus.App.Services;
 public sealed class RunConfigurationService(
     IProjectService projects,
     IItemOpener opener,
-    ISecretStore secrets) : IRunConfigurationService
+    ISecretStore secrets,
+    ITeamConfigService? teamConfig = null) : IRunConfigurationService
 {
+    public IReadOnlyList<ProjectRunConfiguration> GetEffectiveConfigurations(Project project, string? workspaceId = null)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        if (teamConfig is null || !ProjectLocation.IsOnThisComputer(project))
+        {
+            return project.RunConfigurations;
+        }
+        var workspace = RunConfigurationPaths.ResolveTargetWorkspace(project, workspaceId);
+        return teamConfig.ResolveEffectiveRunConfigurations(project, workspace?.Path);
+    }
     public async Task<ProjectRunConfiguration> SaveAsync(
         Project project,
         ProjectRunConfiguration configuration,
@@ -194,11 +206,20 @@ public sealed class RunConfigurationService(
             project,
             workspaceId,
             configuration.WorkingDirectory,
-            out _,
+            out var targetWorkspace,
             out _,
             out var error))
         {
             throw new InvalidOperationException(error ?? "Invalid run configuration working directory.");
+        }
+
+        if (configuration.IsTeamSourced)
+        {
+            var loaded = teamConfig?.Load(project, targetWorkspace?.Path);
+            if (loaded is null || !loaded.IsTrusted)
+            {
+                throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.TeamConfigUntrustedRunConfigError));
+            }
         }
 
         var resolvedEnv = await ResolveEnvironmentAsync(project, configuration, cancellationToken).ConfigureAwait(false);

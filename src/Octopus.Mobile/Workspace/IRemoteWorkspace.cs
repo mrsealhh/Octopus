@@ -141,6 +141,16 @@ public partial interface IRemoteWorkspace
     /// <summary>Called when the mobile app returns to the foreground: probes active links, evicts half-open sockets, and refreshes state.</summary>
     void OnAppForegrounded() { }
 
+    /// <summary>
+    /// Raised on any thread when a known session's activity transitions (e.g. <c>Working -&gt; Waiting/Idle/Error</c>,
+    /// <c>Waiting -&gt; Working/Idle</c>) after initial host sync, without touching UI collections or the Avalonia dispatcher.
+    /// </summary>
+    event Action<Notifications.BackgroundSessionActivityEvent>? BackgroundActivityChanged
+    {
+        add { }
+        remove { }
+    }
+
     /// <summary>True when the host supports syncing and managing Desktop project groups (<c>project.groups</c>).</summary>
     bool SupportsProjectGroups(RemoteHost host) => false;
 

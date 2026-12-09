@@ -6,10 +6,10 @@ namespace Octopus.Agents.Tests;
 public class CatalogTests
 {
     private static readonly string[] ExpectedIds =
-        ["claude", "codex", "grok", "opencode", "cursor", "muse", "gemini", "copilot",
+        ["claude", "codex", "agy", "grok", "opencode", "cursor", "muse", "gemini", "copilot",
          "amp", "droid", "aider", "qwen", "kiro", "goose", "crush", "kimi",
          "cline", "kilo", "auggie", "codebuddy", "qoder", "qoder-cn", "vibe", "pi", "openhands",
-         "continue", "junie", "letta", "codebuff", "nanocoder", "jules", "omp", "agy",
+         "continue", "junie", "letta", "codebuff", "nanocoder", "jules", "omp",
          "devin", "hermes", "autohand", "mimo", "vtcode", "bob", "stakpak", "minimax",
          "glm", "comate", "trae", "dimcode", "cortex", "poolside", "deepagents", "fast-agent",
          "dirac", "sigit", "nova", "kimchi", "harn", "crow", "corust", "minion",

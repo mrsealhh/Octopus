@@ -118,6 +118,7 @@ public sealed class DetachedWindowService : IDetachedWindowService, IDisposable
             ProjectItemKind.Terminal => DetachedSessionKind.ProjectTerminal,
             ProjectItemKind.File => DetachedSessionKind.ProjectFile,
             ProjectItemKind.Plugin => DetachedSessionKind.ProjectPlugin,
+            ProjectItemKind.WebPreview => DetachedSessionKind.ProjectWebPreview,
             _ => DetachedSessionKind.ProjectTerminal,
         };
 

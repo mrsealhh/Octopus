@@ -54,6 +54,20 @@ public interface IFileTreeService
     Task CreateDirectoryAsync(string path, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("This file tree cannot create folders.");
 
+    /// <summary>
+    /// Creates a folder during a batch operation without triggering a full-tree cache refresh. Defaults to
+    /// <see cref="CreateDirectoryAsync"/>; callers are expected to refresh affected directories once the batch ends.
+    /// </summary>
+    Task CreateDirectoryQuietAsync(string path, CancellationToken cancellationToken = default) =>
+        CreateDirectoryAsync(path, cancellationToken);
+
+    /// <summary>
+    /// Asynchronously lists a directory's entries when supported (or returns null to signal callers to fall back to
+    /// per-file <see cref="ExistsAsync"/> checks). Used by batch upload to collapse N existence checks into 1 round-trip.
+    /// </summary>
+    Task<IReadOnlyList<FileEntry>?> ListDirectoryAsync(string directory, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<FileEntry>?>(null);
+
     /// <summary>Renames or moves a file or folder. Throws <see cref="IOException"/> when the new name is taken.</summary>
     Task RenameAsync(string path, string newPath, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("This file tree cannot rename.");
@@ -61,6 +75,23 @@ public interface IFileTreeService
     /// <summary>Deletes a file or folder: into the trash where this computer has one, otherwise for good.</summary>
     Task DeleteAsync(string path, bool isDirectory, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("This file tree cannot delete.");
+
+    /// <summary>Whether a file or folder already exists at <paramref name="path"/>.</summary>
+    Task<bool> ExistsAsync(string path, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    /// <summary>
+    /// Streams <paramref name="length"/> bytes from <paramref name="content"/> into <paramref name="path"/> atomically
+    /// (writing to a temporary file first and swapping it in on completion). <paramref name="bytesWritten"/> receives
+    /// cumulative bytes transferred. On failure or cancellation, no partial file is left at <paramref name="path"/>.
+    /// </summary>
+    Task WriteStreamAsync(
+        string path,
+        Stream content,
+        long length,
+        IProgress<long>? bytesWritten = null,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("This file tree cannot stream file writes.");
 }
 
 /// <summary>A line of a file that contains the search text.</summary>
@@ -182,7 +213,6 @@ public interface IRemoteFileTree : IFileTreeService
     Task<byte[]> ReadAsync(string path, long maxBytes, CancellationToken cancellationToken = default);
     /// <summary>Replaces a file's content; the old content stays whole until the new one is complete.</summary>
     Task WriteAsync(string path, byte[] bytes, CancellationToken cancellationToken = default);
-    Task<bool> ExistsAsync(string path, CancellationToken cancellationToken = default);
 }
 
 /// <summary>A file on another machine is larger than what is copied to this one.</summary>

@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Octopus.App.Appearance;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Plugins.Settings;
@@ -18,12 +20,16 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
 {
     public const string AutoShell = "auto";
     public const string CustomShell = "custom";
+    public const string DefaultTerminalFontName = "Geist Mono";
 
     private readonly ISettingsStore _settings;
     private readonly PluginThemes? _themes;
     private readonly Debouncer _shellDebounce = new();
     private readonly Debouncer _fontDebounce = new();
+    private readonly TaskCompletionSource _fontDiscovery = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    private IReadOnlyList<string> _fontChoices = [DefaultTerminalFontName];
+    private IReadOnlyList<string> _preferredFonts = [];
     private string _shellMode;
 
     [ObservableProperty]
@@ -31,6 +37,12 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
 
     [ObservableProperty]
     private string _fontFamily;
+
+    [ObservableProperty]
+    private string _selectedFontFamily = "";
+
+    [ObservableProperty]
+    private IReadOnlyList<SearchableSelectOption> _fontOptions = [];
 
     [ObservableProperty]
     private string _detectedShellText;
@@ -48,22 +60,74 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
     private IReadOnlyList<ShellInfo> _availableShells = [];
     private bool _syncingShellMode;
     private bool _loadingThemes;
+    private bool _syncingFontSelection;
+    private bool _fontsLoaded;
     private bool _disposed;
 
-    public TerminalSettingsViewModel(ISettingsStore settings, IShellResolver shells, PluginThemes? themes = null)
+    public TerminalSettingsViewModel(
+        ISettingsStore settings,
+        IShellResolver shells,
+        PluginThemes? themes = null,
+        ISystemFontCatalog? fontCatalog = null,
+        IWindowsTerminalFontCatalog? windowsTerminalFontCatalog = null)
     {
         _settings = settings;
         _themes = themes;
+        var systemFonts = fontCatalog ?? AppHost.Get<ISystemFontCatalog>();
+        var wtFonts = windowsTerminalFontCatalog ?? AppHost.Get<IWindowsTerminalFontCatalog>();
         var terminal = settings.Current.Terminal;
         // A saved path shows as "custom" until the scan below finds it among the installed shells.
         _shellMode = string.IsNullOrWhiteSpace(terminal.Shell) ? AutoShell : CustomShell;
         _shellPath = terminal.Shell ?? "";
-        _fontFamily = terminal.FontFamily ?? "";
+        _fontFamily = string.IsNullOrWhiteSpace(terminal.FontFamily) ? "" : terminal.FontFamily;
+        RebuildFontOptions();
         _detectedShellText = AppLangResources.Get(AppLangResourceKind.SettingsShellDetecting);
         BuildShellModes();
         RefreshTerminalThemes();
         _themes?.Changed += OnPluginThemesChanged;
         ArcLanguage.Changed += OnLanguageChanged;
+        // Probing system monospace fonts and Windows Terminal settings reads files/Skia faces, so run off the UI thread.
+        _ = Task.Run(() =>
+        {
+            IReadOnlyList<string> preferred;
+            IReadOnlyList<string> monospaced;
+            try
+            {
+                preferred = wtFonts.GetPreferredFontFamilies();
+            }
+            catch (Exception)
+            {
+                preferred = [];
+            }
+            try
+            {
+                monospaced = systemFonts.GetMonospacedFontFamilies();
+            }
+            catch (Exception)
+            {
+                monospaced = [];
+            }
+            var choices = preferred
+                .Concat(monospaced)
+                .Concat([DefaultTerminalFontName])
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            Dispatcher.UIThread.Post(() =>
+            {
+                try
+                {
+                    if (_disposed) return;
+                    _preferredFonts = preferred;
+                    _fontChoices = choices;
+                    _fontsLoaded = true;
+                    RebuildFontOptions();
+                }
+                finally
+                {
+                    _fontDiscovery.TrySetResult();
+                }
+            });
+        });
         // The first call may block for a few dozen milliseconds (it can ask the login shell) and listing the installed
         // shells reads files, so both run off the UI thread.
         _ = Task.Run(() =>
@@ -91,6 +155,8 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
             });
         });
     }
+
+    internal Task FontDiscoveryTask => _fontDiscovery.Task;
 
     /// <summary>A saved path that is one of the installed shells is shown as that entry, not as a custom path.</summary>
     private void SelectSavedShell()
@@ -140,6 +206,7 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
     {
         BuildShellModes();
+        RebuildFontOptions();
         RefreshTerminalThemes();
         OnPropertyChanged(nameof(ShellMode));
         OnPropertyChanged(nameof(TerminalLightThemeHeader));
@@ -211,6 +278,7 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
         _themes?.Changed -= OnPluginThemesChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
         FlushPending();
+        _fontDiscovery.TrySetResult();
     }
 
     public string ShellMode
@@ -365,11 +433,131 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
         }
     }
 
-    partial void OnFontFamilyChanged(string value) => _fontDebounce.Schedule(() =>
+    /// <summary>Lists monospace families with Windows Terminal choices first, keeping any saved custom stack visible.</summary>
+    private void RebuildFontOptions()
     {
-        var font = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        var current = NormalizeFontSelection(FontFamily);
+        _syncingFontSelection = true;
+        try
+        {
+            BuildFontOptions(current);
+            SelectedFontFamily = FindMatchingFont(current) ?? current;
+        }
+        finally
+        {
+            _syncingFontSelection = false;
+        }
+    }
+
+    private void BuildFontOptions(string current)
+    {
+        var options = new List<SearchableSelectOption>(_fontChoices.Count + 2)
+        {
+            new("", AppLangResources.Get(AppLangResourceKind.SettingsFontPlaceholder)),
+        };
+
+        if (current.Length > 0 && FindMatchingFont(current) is null)
+        {
+            var first = current.Split(',')[0];
+            var unavailable = _fontsLoaded && !IsAvailableFontToken(first);
+            var subtitle = unavailable
+                ? AppLangResources.Get(AppLangResourceKind.SettingsUiFontUnavailable)
+                : (_fontsLoaded || current.Contains(',')
+                    ? AppLangResources.Get(AppLangResourceKind.SettingsFontStack)
+                    : null);
+            options.Add(new SearchableSelectOption(current, current, Subtitle: subtitle));
+        }
+
+        foreach (var font in _fontChoices)
+        {
+            options.Add(new SearchableSelectOption(
+                font,
+                font,
+                Subtitle: _preferredFonts.Contains(font, StringComparer.OrdinalIgnoreCase)
+                    ? AppLangResources.Get(AppLangResourceKind.SettingsFontWindowsTerminal)
+                    : null));
+        }
+        FontOptions = options;
+    }
+
+    private bool IsAvailableFontToken(string rawToken)
+    {
+        var token = UnquoteFontToken(rawToken);
+        if (token.Length == 0)
+        {
+            return false;
+        }
+        if (string.Equals(token, "monospace", StringComparison.OrdinalIgnoreCase)
+            || token.StartsWith("fonts:", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return FindMatchingFont(token) is not null;
+    }
+
+    private static string UnquoteFontToken(string token)
+    {
+        var trimmed = token.Trim();
+        if (trimmed.Length >= 2
+            && ((trimmed[0] == '"' && trimmed[^1] == '"') || (trimmed[0] == '\'' && trimmed[^1] == '\'')))
+        {
+            return trimmed[1..^1].Trim();
+        }
+        return trimmed;
+    }
+
+    private static string NormalizeFontSelection(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? "" : value.Trim();
+
+    private string? FindMatchingFont(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var family = value.Trim();
+        return _fontChoices.FirstOrDefault(f => string.Equals(f, family, StringComparison.OrdinalIgnoreCase));
+    }
+
+    partial void OnSelectedFontFamilyChanged(string value)
+    {
+        if (_syncingFontSelection) return;
+        var normalized = NormalizeFontSelection(value);
+        var canonical = FindMatchingFont(normalized) ?? normalized;
+        _syncingFontSelection = true;
+        try
+        {
+            FontFamily = canonical;
+            BuildFontOptions(canonical);
+            SelectedFontFamily = canonical;
+        }
+        finally
+        {
+            _syncingFontSelection = false;
+        }
+        _fontDebounce.Cancel();
+        SaveFontFamily(canonical);
+    }
+
+    partial void OnFontFamilyChanged(string value)
+    {
+        if (_syncingFontSelection) return;
+        var normalized = NormalizeFontSelection(value);
+        _syncingFontSelection = true;
+        try
+        {
+            BuildFontOptions(normalized);
+            SelectedFontFamily = FindMatchingFont(normalized) ?? normalized;
+        }
+        finally
+        {
+            _syncingFontSelection = false;
+        }
+        _fontDebounce.Schedule(() => SaveFontFamily(normalized));
+    }
+
+    private void SaveFontFamily(string normalized)
+    {
+        var font = normalized.Length == 0 ? null : normalized;
         _settings.Update(s => s.Terminal.FontFamily = font);
-    });
+    }
 
     /// <summary>Writes the text edits that are still waiting for typing to pause.</summary>
     public void FlushPending()

@@ -5,6 +5,7 @@
              xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:grp="using:Octopus.App.Bots.Groups"
+             xmlns:cal="using:Octopus.App.Bots.Calendar"
              xmlns:sharedBots="using:Octopus.App.Bots.Remote"
              xmlns:vm="using:Octopus.App.Workspace"
              x:Class="Octopus.App.Workspace.WorkspaceView"
@@ -32,6 +33,13 @@
                 <common:DeferredContent IsRealized="{Binding IsGroupRoomActive}">
                     <DataTemplate x:DataType="vm:WorkspaceViewModel">
                         <grp:BotGroupRoomView DataContext="{Binding ActiveGroupRoom}" />
+                    </DataTemplate>
+                </common:DeferredContent>
+            </Panel>
+            <Panel Grid.Row="1" IsVisible="{Binding IsCalendarActive}">
+                <common:DeferredContent IsRealized="{Binding IsCalendarActive}">
+                    <DataTemplate x:DataType="vm:WorkspaceViewModel">
+                        <cal:BotCalendarView DataContext="{Binding BotCalendar}" />
                     </DataTemplate>
                 </common:DeferredContent>
             </Panel>
@@ -76,13 +84,15 @@
                 BorderThickness="1"
                 CornerRadius="6"
                 Padding="2,0"
-                BoxShadow="0 4 12 0 #26000000">
+                BoxShadow="0 4 12 0 #26000000"
+                PointerPressed="OnTabRenameHostPointerPressed">
             <TextBox x:Name="TabRenameInput"
-                     BorderThickness="0"
-                     Background="Transparent"
+                     Classes="inline-name"
+                     Foreground="{arc:ArcDesignTokenResource Foreground}"
                      Padding="6,2"
                      FontSize="12"
                      MinHeight="24"
+                     VerticalAlignment="Stretch"
                      VerticalContentAlignment="Center"
                      KeyDown="OnTabRenameKeyDown"
                      LostFocus="OnTabRenameLostFocus" />

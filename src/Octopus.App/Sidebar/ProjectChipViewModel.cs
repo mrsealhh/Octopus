@@ -41,7 +41,8 @@ public sealed partial class ProjectChipViewModel(
     Action<ProjectChipViewModel>? moveDown = null,
     bool canMoveUp = false,
     bool canMoveDown = false,
-    Func<ProjectChipViewModel, Task>? relocate = null) : ObservableObject
+    Func<ProjectChipViewModel, Task>? relocate = null,
+    Func<ProjectChipViewModel, Task>? exportTeamConfig = null) : ObservableObject
 {
     public string Id { get; } = project.Id;
     public string Name { get; } = project.Name;
@@ -167,6 +168,8 @@ public sealed partial class ProjectChipViewModel(
     [RelayCommand(CanExecute = nameof(CanEditMetadata))] private Task ChangeIconAsync() => changeIcon?.Invoke(this) ?? Task.CompletedTask;
     [RelayCommand] private Task ConfigureSandboxAsync() => configureSandbox?.Invoke(this) ?? Task.CompletedTask;
     public bool CanConfigureSandbox => configureSandbox is not null;
+    [RelayCommand(CanExecute = nameof(CanExportTeamConfig))] private Task ExportTeamConfigAsync() => exportTeamConfig?.Invoke(this) ?? Task.CompletedTask;
+    public bool CanExportTeamConfig => !IsRemote && exportTeamConfig is not null;
     [RelayCommand] private void ToggleHidden() => setHidden?.Invoke(this, !IsHidden);
     public bool CanToggleHidden => setHidden is not null;
     [RelayCommand(CanExecute = nameof(CanMoveUp))] private void MoveUp() => moveUp?.Invoke(this);

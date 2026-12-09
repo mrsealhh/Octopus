@@ -123,6 +123,15 @@ public class AcpDialectsTests
     {
         var claude = _registry.Resolve("claude-acp");
         Assert.True(claude.ReactiveWakeups);
+        Assert.True(claude.ReconnectOnCustomModelSwitch);
+
+        var env = new Dictionary<string, string> { ["ANTHROPIC_MODEL"] = "claude-opus-5-5" };
+        claude.ApplyLaunchPreferences(env, "opus", null);
+        Assert.Equal("claude-opus-5-5", env["ANTHROPIC_MODEL"]);
+        claude.ApplyLaunchPreferences(env, "default", null);
+        Assert.Equal("claude-opus-5-5", env["ANTHROPIC_MODEL"]);
+        claude.ApplyLaunchPreferences(env, "claude-fable-5-2", null);
+        Assert.Equal("claude-fable-5-2", env["ANTHROPIC_MODEL"]);
 
         // 1. SubAgent launch (Agent tool)
         using var agentDoc = JsonDocument.Parse("""

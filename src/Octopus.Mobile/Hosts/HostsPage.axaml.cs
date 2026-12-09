@@ -37,6 +37,7 @@ public partial class HostsPage : Page, IClosablePage
             CloudPreviewSheet,
             GlobalSearchSheet,
             UpdateNotesSheet,
+            UpdateDeferSheet,
         ];
         OverlayStagingHost.Children.Clear();
         DataContext = viewModel;
@@ -77,10 +78,11 @@ public partial class HostsPage : Page, IClosablePage
         _refresh.Stop();
     }
 
-    /// <summary>Called when a Pop transition finishes revealing this page: refreshes hosts without stalling the slide.</summary>
+    /// <summary>Called when a Pop transition finishes revealing this page: refreshes hosts and relative timestamps without stalling the slide.</summary>
     internal void OnRevealed()
     {
         if (!_attached || !IsVisible || MobileHost.IsBackgrounded) return;
+        _viewModel.RefreshRelativeTimes();
         _ = _viewModel.RefreshAsync();
         _refresh.Start();
     }
@@ -132,6 +134,10 @@ public partial class HostsPage : Page, IClosablePage
         {
             LazyOverlay.EnsureMounted(ActiveOverlayHost, UpdateNotesSheet, _overlayOrder);
         }
+        else if (e.PropertyName == nameof(MobileUpdater.IsDeferOpen) && _viewModel.Updater.IsDeferOpen)
+        {
+            LazyOverlay.EnsureMounted(ActiveOverlayHost, UpdateDeferSheet, _overlayOrder);
+        }
     }
 
     private void SyncLazyOverlays()
@@ -139,6 +145,7 @@ public partial class HostsPage : Page, IClosablePage
         SyncHostOverlays();
         if (_viewModel.QuickSearch.IsOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, GlobalSearchSheet, _overlayOrder);
         if (_viewModel.Updater.IsNotesOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, UpdateNotesSheet, _overlayOrder);
+        if (_viewModel.Updater.IsDeferOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, UpdateDeferSheet, _overlayOrder);
     }
 
     private void SyncHostOverlays()

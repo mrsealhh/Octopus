@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Octopus.Core.Projects;
 
 /// <summary>
@@ -25,6 +27,13 @@ public sealed class ProjectRunConfiguration
     /// Values are never written to <c>projects.json</c>.
     /// </summary>
     public List<string> SecretEnvKeys { get; set; } = [];
+
+    /// <summary>Runtime-only source tag (e.g. <c>"team"</c> for entries loaded from <c>.octopus/team.json</c>); never written to <c>projects.json</c>.</summary>
+    [JsonIgnore]
+    public string? Origin { get; set; }
+
+    [JsonIgnore]
+    public bool IsTeamSourced => string.Equals(Origin, ConfigOrigins.Team, StringComparison.OrdinalIgnoreCase);
 
     public ProjectRunConfiguration Clone()
     {
@@ -55,6 +64,7 @@ public sealed class ProjectRunConfiguration
             WorkingDirectory = WorkingDirectory,
             Env = env,
             SecretEnvKeys = secretKeys,
+            Origin = Origin,
         };
     }
 }

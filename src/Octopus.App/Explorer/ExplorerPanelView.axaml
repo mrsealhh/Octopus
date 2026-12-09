@@ -9,6 +9,8 @@
              xmlns:git="using:Octopus.App.Explorer.Git"
              xmlns:tunnels="using:Octopus.App.Explorer.Tunnels"
              xmlns:sessions="using:Octopus.App.Explorer.Sessions"
+             xmlns:collab="using:Octopus.App.Explorer.Collab"
+             xmlns:dbg="using:Octopus.App.Debug"
              xmlns:sub="using:Octopus.App.Explorer.Subagent"
              x:Class="Octopus.App.Explorer.ExplorerPanelView"
              x:DataType="ex:ExplorerPanelViewModel">
@@ -168,6 +170,20 @@
                 <common:DeferredContent IsRealized="{Binding IsSessionsTabRealized}">
                     <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
                         <sessions:SessionsTabView DataContext="{Binding Sessions}" />
+                    </DataTemplate>
+                </common:DeferredContent>
+            </Panel>
+            <Panel IsVisible="{Binding IsCollabTab}">
+                <common:DeferredContent IsRealized="{Binding IsCollabTabRealized}">
+                    <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
+                        <collab:CollabDiagnosticsView DataContext="{Binding Collab}" />
+                    </DataTemplate>
+                </common:DeferredContent>
+            </Panel>
+            <Panel IsVisible="{Binding IsDebugTab}">
+                <common:DeferredContent IsRealized="{Binding IsDebugTabRealized}">
+                    <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
+                        <dbg:DebugPanelView DataContext="{Binding Debug}" />
                     </DataTemplate>
                 </common:DeferredContent>
             </Panel>

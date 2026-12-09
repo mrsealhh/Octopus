@@ -25,6 +25,8 @@ public sealed class Project
     public string? RemoteHost { get; set; }
     /// <summary>The id the project has on <see cref="RemoteHost"/>.</summary>
     public string? RemoteId { get; set; }
+    /// <summary>Optional Octopus Team id binding this project to Team Cloud Config and Team Enforced Policy (<c>design/team/04</c>).</summary>
+    public string? TeamId { get; set; }
     public string? Color { get; set; }
     /// <summary>A Lucide icon name shown on the project's square instead of its initial; null shows the initial.</summary>
     public string? Icon { get; set; }
@@ -56,6 +58,12 @@ public sealed class Project
     public Dictionary<string, string> AgentAccounts { get; set; } = [];
     /// <summary>Project-level default backend ref (<c>account:*</c>, <c>provider:*</c>, or <c>tunnel:*</c>) per agent id (design/20-模型提供商与模型托管.md §3.2).</summary>
     public Dictionary<string, string> AgentBackends { get; set; } = [];
+    /// <summary>
+    /// Persisted per-item backend ref (<c>tunnel:*</c>, etc.) keyed by remote item id. Mirrored items on remote/Cloud
+    /// projects are transient on disk and recreated on sync, so keeping item-level tunnel bindings here ensures they
+    /// survive client restarts and upgrades without falling back to unauthenticated remote defaults.
+    /// </summary>
+    public Dictionary<string, string> RemoteItemBackends { get; set; } = [];
     /// <summary>Project-level sandbox execution configuration and per-worktree isolation mode (design/22-沙盒与Worktree隔离执行环境.md §3.1).</summary>
     public Sandboxes.ProjectSandboxConfig? Sandbox { get; set; }
     /// <summary>Named Run/Test command configurations for this project, launched relative to the active worktree.</summary>
@@ -78,13 +86,23 @@ public enum ProjectItemSortMode
     Manual,
 }
 
+/// <summary>Outcome of the most recent finished or cancelled turn for a session item.</summary>
+public enum SessionOutcome
+{
+    Completed,
+    Error,
+    Cancelled,
+}
+
 public enum ProjectItemKind
 {
     Terminal,
     Agent,
     File,
     /// <summary>A tab whose content a plugin renders (design/plugins/06-标签与渲染.md §3).</summary>
-    Plugin
+    Plugin,
+    /// <summary>A built-in web preview tab for local dev servers or generated HTML files (Issue #68).</summary>
+    WebPreview
 }
 
 /// <summary>Something opened under a project. Shown both as a sidebar row and as a tab.</summary>
@@ -99,6 +117,10 @@ public sealed class ProjectItem
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     /// <summary>Latest live activity timestamp used when ordering sessions in <see cref="ProjectItemSortMode.Auto"/> mode.</summary>
     public DateTimeOffset? LastActivityAt { get; set; }
+    /// <summary>Latest UTC timestamp when a turn finished (completed or errored); null when never finished.</summary>
+    public DateTimeOffset? LastCompletedAt { get; set; }
+    /// <summary>Outcome of the latest finished or cancelled turn; null when never finished.</summary>
+    public SessionOutcome? LastOutcome { get; set; }
     /// <summary>
     /// Terminal and agent: its tab was closed, but the item was not. It keeps its sidebar row and keeps running; only
     /// its tab (and the controls drawing it) is gone. Activating the item opens the tab again.
@@ -153,6 +175,11 @@ public sealed class ProjectItem
     public string? ViewState { get; set; }
     /// <summary>Plugin tab state is restored only to the package ID that supplied it, across reloads and app restarts.</summary>
     public PluginViewState? PluginViewState { get; set; }
+
+    /// <summary>WebPreview: target loopback or hosted preview URL (e.g. <c>http://localhost:5173/</c>).</summary>
+    public string? PreviewUrl { get; set; }
+    /// <summary>WebPreview: local HTML file path served through <c>LocalHtmlPreviewServer</c>, when previewing a file.</summary>
+    public string? PreviewFilePath { get; set; }
 
     /// <summary>Transient runtime metadata for a launched Run/Test configuration; never persisted to disk.</summary>
     [System.Text.Json.Serialization.JsonIgnore]

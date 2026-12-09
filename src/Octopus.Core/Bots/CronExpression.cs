@@ -97,10 +97,38 @@ public sealed class CronExpression
     }
 
     /// <summary>The first matching local time strictly after <paramref name="after"/>.</summary>
-    public DateTimeOffset? Next(DateTimeOffset after)
+    public DateTimeOffset? Next(DateTimeOffset after) => Next(after, TimeZoneInfo.Local);
+
+    /// <summary>The first matching time in <paramref name="timeZone"/> strictly after <paramref name="after"/>.</summary>
+    public DateTimeOffset? Next(DateTimeOffset after, TimeZoneInfo timeZone)
     {
-        if (Next(after.ToLocalTime().DateTime) is not { } local) return null;
-        return new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeZoneInfo.Local.GetUtcOffset(local));
+        var tz = timeZone ?? TimeZoneInfo.Local;
+        var localAfter = TimeZoneInfo.ConvertTime(after, tz).DateTime;
+        if (Next(localAfter) is not { } local) return null;
+        var unspecified = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
+        return new DateTimeOffset(unspecified, tz.GetUtcOffset(unspecified));
+    }
+
+    /// <summary>Enumerates matching occurrences within [<paramref name="fromInclusive"/>, <paramref name="toInclusive"/>], capped at <paramref name="maxCount"/>.</summary>
+    public IEnumerable<DateTimeOffset> Occurrences(
+        DateTimeOffset fromInclusive,
+        DateTimeOffset toInclusive,
+        int maxCount = 500,
+        TimeZoneInfo? timeZone = null)
+    {
+        if (toInclusive < fromInclusive || maxCount <= 0) yield break;
+        var tz = timeZone ?? TimeZoneInfo.Local;
+        var cursor = fromInclusive.AddMinutes(-1);
+        var yielded = 0;
+        while (yielded < maxCount && Next(cursor, tz) is { } next && next <= toInclusive)
+        {
+            if (next >= fromInclusive)
+            {
+                yield return next;
+                yielded++;
+            }
+            cursor = next;
+        }
     }
 
     private bool DayMatches(DateTime t)

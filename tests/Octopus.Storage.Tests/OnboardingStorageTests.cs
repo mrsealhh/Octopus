@@ -26,6 +26,7 @@ public class OnboardingStorageTests
                 {
                     s.Onboarding.Status = OnboardingStatus.InProgress;
                     s.Onboarding.Step = OnboardingStep.Backend;
+                    s.Onboarding.LayoutPreset = WorkbenchLayoutPresets.Codex;
                     s.Onboarding.ProjectId = "p1";
                     s.Onboarding.AgentId = "claude";
                     s.Onboarding.BackendRef = "provider:abc";
@@ -37,12 +38,14 @@ public class OnboardingStorageTests
             var json = File.ReadAllText(Path.Combine(dir.FullName, "settings.json"));
             Assert.Contains("\"status\": \"inProgress\"", json);
             Assert.Contains("\"step\": \"backend\"", json);
+            Assert.Contains("\"layoutPreset\": \"codex\"", json);
 
             using var reloaded = new JsonSettingsStore(paths);
             reloaded.Load();
             var o = reloaded.Current.Onboarding;
             Assert.Equal(OnboardingStatus.InProgress, o.Status);
             Assert.Equal(OnboardingStep.Backend, o.Step);
+            Assert.Equal(WorkbenchLayoutPresets.Codex, o.LayoutPreset);
             Assert.Equal("p1", o.ProjectId);
             Assert.Equal("claude", o.AgentId);
             Assert.Equal("provider:abc", o.BackendRef);
@@ -55,7 +58,52 @@ public class OnboardingStorageTests
     }
 
     [Fact]
-    public void MissingOnboardingBlockLoadsAsNotStarted()
+    public void WelcomeAndLayoutStepsRoundTripAndLegacyProjectStepRemainsReadable()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-onboarding-storage-");
+        try
+        {
+            var paths = new TestPaths(dir.FullName);
+            using (var store = new JsonSettingsStore(paths))
+            {
+                store.Update(s =>
+                {
+                    s.Onboarding.Status = OnboardingStatus.InProgress;
+                    s.Onboarding.Step = OnboardingStep.Layout;
+                    s.Onboarding.LayoutPreset = "  classic  ";
+                });
+                store.Flush();
+            }
+
+            var json = File.ReadAllText(Path.Combine(dir.FullName, "settings.json"));
+            Assert.Contains("\"step\": \"layout\"", json);
+            Assert.Contains("\"layoutPreset\": \"classic\"", json);
+
+            using (var reloaded = new JsonSettingsStore(paths))
+            {
+                reloaded.Load();
+                Assert.Equal(OnboardingStep.Layout, reloaded.Current.Onboarding.Step);
+                Assert.Equal(WorkbenchLayoutPresets.Classic, reloaded.Current.Onboarding.LayoutPreset);
+            }
+
+            // Existing settings saved before Welcome/Layout existed deserialize cleanly by camelCase enum name.
+            File.WriteAllText(
+                Path.Combine(dir.FullName, "settings.json"),
+                "{ \"version\": 1, \"onboarding\": { \"status\": \"inProgress\", \"step\": \"project\", \"projectId\": \"legacy\" } }");
+            using var legacy = new JsonSettingsStore(paths);
+            legacy.Load();
+            Assert.Equal(OnboardingStep.Project, legacy.Current.Onboarding.Step);
+            Assert.Equal("legacy", legacy.Current.Onboarding.ProjectId);
+            Assert.Null(legacy.Current.Onboarding.LayoutPreset);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MissingOnboardingBlockLoadsAsNotStartedAtWelcomeStep()
     {
         var dir = Directory.CreateTempSubdirectory("octopus-onboarding-storage-");
         try
@@ -65,6 +113,7 @@ public class OnboardingStorageTests
             store.Load();
             Assert.NotNull(store.Current.Onboarding);
             Assert.Equal(OnboardingStatus.NotStarted, store.Current.Onboarding.Status);
+            Assert.Equal(OnboardingStep.Welcome, store.Current.Onboarding.Step);
         }
         finally
         {

@@ -4,6 +4,8 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Octopus.App.Common;
+using Octopus.App.Debug;
+using Octopus.App.Explorer.Collab;
 using Octopus.App.Explorer.Files;
 using Octopus.App.Explorer.Git;
 using Octopus.App.Explorer.Search;
@@ -98,7 +100,9 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         PluginPanels? pluginPanels = null,
         IProjectService? projectService = null,
         SubagentPanelViewModel? subagent = null,
-        Services.Workspaces.IWorkspaceManager? workspaces = null)
+        Services.Workspaces.IWorkspaceManager? workspaces = null,
+        CollabDiagnosticsViewModel? collab = null,
+        DebugPanelViewModel? debug = null)
     {
         _remote = remote;
         _access = access;
@@ -110,10 +114,13 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         Git = gitPanel;
         Tunnels = tunnels;
         Sessions = sessions;
+        Collab = collab ?? new CollabDiagnosticsViewModel();
+        Debug = debug;
         Subagent = subagent ?? new SubagentPanelViewModel();
         _tree = tree;
         _git = git;
         _settings = settings;
+        _settings.Changed += OnSettingsChanged;
         var savedTab = settings.Current.RightPanel.Tab;
         if (PluginPanels.TryParseKey(savedTab, out var savedPanelId))
         {
@@ -127,6 +134,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
                 "git" => ExplorerTab.Git,
                 "tunnels" => ExplorerTab.Tunnels,
                 "sessions" => ExplorerTab.Sessions,
+                "collab" => ExplorerTab.Collab,
+                "debug" => ExplorerTab.Debug,
                 _ => ExplorerTab.Files,
             };
         }
@@ -153,6 +162,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         {
             if (e.PropertyName == nameof(TunnelsPanelViewModel.RunningCount)) NotifyTunnelCount();
         };
+        Collab.PropertyChanged += OnCollabPropertyChanged;
     }
 
     /// <summary>How long file changes are collected before the git status is read again.</summary>
@@ -172,6 +182,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     public GitPanelViewModel Git { get; }
     public TunnelsPanelViewModel Tunnels { get; }
     public SessionsPanelViewModel Sessions { get; }
+    public CollabDiagnosticsViewModel Collab { get; }
+    public DebugPanelViewModel? Debug { get; }
     public SubagentPanelViewModel Subagent { get; }
 
     [ObservableProperty] public partial string? ProjectPath { get; private set; }
@@ -236,6 +248,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     internal event EventHandler? TabStateBatchCompleted;
 
     public bool HasProject => ProjectPath is not null;
+    public bool HasDebugTab => HasProject && !IsSshProject && !IsHostProject && Debug is not null && _settings.Current.Experiments.Debugger;
     public bool HasSubagentTab => Subagent.HasTarget;
     public bool HasAnyTab => HasProject || HasSubagentTab || VisiblePluginPanels.Count > 0;
     public bool IsPluginPanelTab => ActivePluginPanelId is { Length: > 0 } id && VisiblePluginPanels.Any(p => p.Id == id);
@@ -243,15 +256,21 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     /// <summary>Lazy-mounted singleton subagent view model: null while hidden or on another tab so zero visual nodes remain resident.</summary>
     public SubagentPanelViewModel? MountedSubagent => _isActive && IsSubagentTab ? Subagent : null;
     public bool HasNoProject => ProjectPath is null && !IsPluginPanelTab && !IsSubagentTab;
-    public bool IsFilesTab => HasProject && !IsGitTab && !IsTunnelsTab && !IsSessionsTab && !IsSubagentTab && !IsPluginPanelTab;
+    public bool IsFilesTab => HasProject && !IsGitTab && !IsTunnelsTab && !IsSessionsTab && !IsCollabTab && !IsDebugTab && !IsSubagentTab && !IsPluginPanelTab;
     public bool IsGitTab => HasProject && IsGitRepository && !IsPluginPanelTab && Tab == ExplorerTab.Git;
     public bool IsTunnelsTab => HasProject && IsSshProject && !IsPluginPanelTab && Tab == ExplorerTab.Tunnels;
     /// <summary>Sessions are read from this computer: a project on an SSH host has none here.</summary>
     public bool IsSessionsTab => HasProject && !IsSshProject && !IsHostProject && !IsPluginPanelTab && Tab == ExplorerTab.Sessions;
+    /// <summary>Collab runtime diagnostics for local projects.</summary>
+    public bool IsCollabTab => HasProject && !IsSshProject && !IsHostProject && !IsPluginPanelTab && Tab == ExplorerTab.Collab;
+    /// <summary>P0 local DAP debugging (excludes remote/SSH projects).</summary>
+    public bool IsDebugTab => HasDebugTab && !IsPluginPanelTab && Tab == ExplorerTab.Debug;
     public bool IsFilesTabRealized => _isActive && IsFilesTab;
     public bool IsGitTabRealized => _isActive && IsGitTab;
     public bool IsTunnelsTabRealized => _isActive && IsTunnelsTab;
     public bool IsSessionsTabRealized => _isActive && IsSessionsTab;
+    public bool IsCollabTabRealized => _isActive && IsCollabTab;
+    public bool IsDebugTabRealized => _isActive && IsDebugTab;
     public bool HasChanges => ChangeCount > 0;
     /// <summary>Shown above Files and Git tabs when following a branch worktree or a remote/Cloud host (design/29 §5.4).</summary>
     public bool HasWorkspaceBanner => (!string.IsNullOrEmpty(WorkspaceBranch) || IsRemoteWorkspaceBanner) && (IsFilesTab || IsGitTab);
@@ -297,8 +316,13 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     public string SubagentCountText => Subagent.SiblingCountText;
     public bool HasSubagentCount => Subagent.HasCountBadge;
     public string SubagentTabTooltip => Subagent.TabTooltip;
+    public bool HasCollabAttention => Collab.HasAttentionCount;
+    public string CollabAttentionText => Collab.AttentionCountText;
+    public string CollabTabTooltip => HasCollabAttention
+        ? $"{AppLangResources.Get(AppLangResourceKind.ExplorerTabCollabTip)} ({Collab.AttentionCount})"
+        : AppLangResources.Get(AppLangResourceKind.ExplorerTabCollabTip);
 
-    /// <summary>The key of the tab showing ("files", "git", "tunnels", "sessions", "subagent" or "panel:&lt;id&gt;"), for the tab switch; setting it chooses that tab.</summary>
+    /// <summary>The key of the tab showing ("files", "git", "tunnels", "sessions", "collab", "subagent" or "panel:&lt;id&gt;"), for the tab switch; setting it chooses that tab.</summary>
     public string TabKey
     {
         get => IsPluginPanelTab ? PluginPanels.KeyFor(ActivePluginPanelId!)
@@ -306,6 +330,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             : IsGitTab ? "git"
             : IsTunnelsTab ? "tunnels"
             : IsSessionsTab ? "sessions"
+            : IsCollabTab ? "collab"
+            : IsDebugTab ? "debug"
             : !HasProject && VisiblePluginPanels.Count > 0 ? VisiblePluginPanels[0].TabKey
             : "files";
         set
@@ -315,6 +341,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             else if (value == "git") ShowGit();
             else if (value == "tunnels") ShowTunnels();
             else if (value == "sessions") ShowSessions();
+            else if (value == "collab") ShowCollab();
+            else if (value == "debug") ShowDebug();
             else if (value == "files") ShowFiles();
         }
     }
@@ -485,6 +513,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 
     private void NotifyTabs()
     {
+        OnPropertyChanged(nameof(HasDebugTab));
         OnPropertyChanged(nameof(HasSubagentTab));
         OnPropertyChanged(nameof(HasAnyTab));
         OnPropertyChanged(nameof(HasNoProject));
@@ -494,15 +523,35 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         OnPropertyChanged(nameof(IsGitTab));
         OnPropertyChanged(nameof(IsTunnelsTab));
         OnPropertyChanged(nameof(IsSessionsTab));
+        OnPropertyChanged(nameof(IsCollabTab));
+        OnPropertyChanged(nameof(IsDebugTab));
         OnPropertyChanged(nameof(IsFilesTabRealized));
         OnPropertyChanged(nameof(IsGitTabRealized));
         OnPropertyChanged(nameof(IsTunnelsTabRealized));
         OnPropertyChanged(nameof(IsSessionsTabRealized));
+        OnPropertyChanged(nameof(IsCollabTabRealized));
+        OnPropertyChanged(nameof(IsDebugTabRealized));
         OnPropertyChanged(nameof(HasWorkspaceBanner));
         OnPropertyChanged(nameof(TabKey));
         Sessions.IsActive = _isActive && IsSessionsTab;
+        Collab.IsActive = _isActive && IsCollabTab;
+        Debug?.IsPanelActive = _isActive && IsDebugTab;
         Subagent.IsActive = _isActive && IsSubagentTab;
         OnPropertyChanged(nameof(MountedSubagent));
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        _ui.Post(() =>
+        {
+            if (_disposed) return;
+            if (!HasDebugTab && Tab == ExplorerTab.Debug)
+            {
+                Tab = ExplorerTab.Files;
+            }
+            NotifyTabs();
+        });
     }
 
     private void OnSubagentPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -723,11 +772,37 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         SelectTab(ExplorerTab.Tunnels);
     }
 
+    private void OnCollabPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(CollabDiagnosticsViewModel.AttentionCount)
+            or nameof(CollabDiagnosticsViewModel.HasAttentionCount)
+            or nameof(CollabDiagnosticsViewModel.AttentionCountText))
+        {
+            OnPropertyChanged(nameof(HasCollabAttention));
+            OnPropertyChanged(nameof(CollabAttentionText));
+            OnPropertyChanged(nameof(CollabTabTooltip));
+        }
+    }
+
     [RelayCommand]
     public void ShowSessions()
     {
         if (IsSshProject || IsHostProject) return;
         SelectTab(ExplorerTab.Sessions);
+    }
+
+    [RelayCommand]
+    public void ShowCollab()
+    {
+        if (IsSshProject || IsHostProject) return;
+        SelectTab(ExplorerTab.Collab);
+    }
+
+    [RelayCommand]
+    public void ShowDebug()
+    {
+        if (!HasDebugTab) return;
+        SelectTab(ExplorerTab.Debug);
     }
 
     private void SelectTab(ExplorerTab tab)
@@ -749,6 +824,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
                 ExplorerTab.Git => "git",
                 ExplorerTab.Tunnels => "tunnels",
                 ExplorerTab.Sessions => "sessions",
+                ExplorerTab.Collab => "collab",
+                ExplorerTab.Debug => "debug",
                 _ => "files",
             });
         }
@@ -788,11 +865,15 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             if (_isActive == value) return;
             _isActive = value;
             Sessions.IsActive = value && IsSessionsTab;
+            Collab.IsActive = value && IsCollabTab;
+            Debug?.IsPanelActive = value && IsDebugTab;
             Subagent.IsActive = value && IsSubagentTab;
             OnPropertyChanged(nameof(IsFilesTabRealized));
             OnPropertyChanged(nameof(IsGitTabRealized));
             OnPropertyChanged(nameof(IsTunnelsTabRealized));
             OnPropertyChanged(nameof(IsSessionsTabRealized));
+            OnPropertyChanged(nameof(IsCollabTabRealized));
+            OnPropertyChanged(nameof(IsDebugTabRealized));
             OnPropertyChanged(nameof(MountedSubagent));
             if (value) _ = ResumeAsync();
             else Pause();
@@ -868,6 +949,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             ? ResolveExistingDirectoryFast(sessionsRoot)
             : null;
         Sessions.SetProject(resolvedSessionsRoot);
+        Collab.SetProject(sshHost is null && remoteHost is null ? _projectService?.Current?.Id : null);
+        Debug?.SetProject(sshHost is null && remoteHost is null && path is not null ? ResolveExistingDirectoryFast(path) : null);
 
         if (path is not null && remoteHost is not null && _access is not null)
         {
@@ -1247,6 +1330,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     {
         if (IsGitTab) _ = Git.RefreshAsync();
         else if (IsSessionsTab) _ = Sessions.RefreshAsync();
+        else if (IsCollabTab) Collab.Refresh();
         else _ = Files.ReloadAsync();
     }
 
@@ -1466,11 +1550,15 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     {
         _disposed = true;
         Interlocked.Increment(ref _version); // prevent an in-flight SetProjectAsync from starting new watches after Dispose
+        _settings.Changed -= OnSettingsChanged;
         _projectService?.Changed -= OnProjectServiceChanged;
         _pluginPanels?.Changed -= OnPluginPanelsChanged;
         StopWatching(synchronous: true);
         Subagent.PropertyChanged -= OnSubagentPropertyChanged;
         Subagent.Dispose();
+        Collab.PropertyChanged -= OnCollabPropertyChanged;
+        Collab.Dispose();
+        Debug?.Dispose();
         Sessions.Dispose();
         // It listens to the projects and the tunnels, which live longer than the panel.
         Tunnels.Dispose();

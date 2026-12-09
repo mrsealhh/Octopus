@@ -487,6 +487,17 @@
                 <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <TextBlock Classes="name" Text="{l:AppLangResource SettingsAcpPromptSuggestions}" VerticalAlignment="Center" />
+                        <settings:SettingHelpTip Tip="{l:AppLangResource SettingsAcpPromptSuggestionsHint}" />
+                    </StackPanel>
+                    <arc:Switch Grid.Column="1"
+                                VerticalAlignment="Center"
+                                AutomationProperties.Name="{l:AppLangResource SettingsAcpPromptSuggestions}"
+                                IsChecked="{Binding AcpEnablePromptSuggestions, Mode=TwoWay}" />
+                </Grid>
+                <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                         <TextBlock Classes="name" Text="{l:AppLangResource SettingsCollabEnabled}" VerticalAlignment="Center" />
                         <settings:SettingHelpTip Tip="{l:AppLangResource SettingsCollabEnabledHint}" />
                     </StackPanel>

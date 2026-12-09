@@ -278,6 +278,39 @@
     <Style Selector="Button.attentionHeaderBtn:pressed">
         <Setter Property="Opacity" Value="0.82" />
     </Style>
+    <Style Selector="Border.recentActivityCard">
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <Style Selector="Button.recentActivityHeaderBtn">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        <Setter Property="Padding" Value="12,10" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                    <ContentPresenter Content="{TemplateBinding Content}"
+                                      HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalAlignment="Center" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="Button.recentActivityHeaderBtn:pressed">
+        <Setter Property="Opacity" Value="0.82" />
+    </Style>
+    <Style Selector="Border.recentUnreadDot">
+        <Setter Property="Width" Value="8" />
+        <Setter Property="Height" Value="8" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Success}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Surface}" />
+        <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
     <Style Selector="Button.deviceCardHeaderBtn">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Padding" Value="0" />

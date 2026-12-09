@@ -54,6 +54,8 @@ public sealed class FakeUpdateService : IUpdateService
     public Task DownloadAsync() { Calls.Add("download"); return Task.CompletedTask; }
     public void CancelDownload() => Calls.Add("cancel");
     public void SkipOffered() => Calls.Add("skip");
+    public void Defer(TimeSpan duration) => Calls.Add($"defer:{(int)duration.TotalDays}");
+    public void ClearDeferral() => Calls.Add("clear-defer");
     public bool InstallOnExit() { Calls.Add("install"); return true; }
 }
 
@@ -107,12 +109,13 @@ public class UpdateCardTests
         Assert.Equal(UpdateCardState.Available, card.State);
         Assert.Contains("1.3.1201-preview.2", card.Title);
         Assert.True(card.HasNotes);
-        Assert.True(card.ShowDownload && card.ShowSkip && card.ShowLater);
+        Assert.True(card.ShowDownload && card.ShowSkip && card.ShowDefer && card.ShowLater);
         Assert.False(card.ShowRestart || card.ShowCancel || card.ShowOpenPage);
 
         card.DownloadCommand.Execute(null);
         card.SkipCommand.Execute(null);
-        Assert.Equal(["download", "skip"], fake.Calls);
+        card.DeferCommand.Execute("3");
+        Assert.Equal(["download", "skip", "defer:3"], fake.Calls);
     }
 
     [AvaloniaFact]
@@ -283,12 +286,22 @@ public class UpdateCardTests
         var updates = about.Updates;
         Assert.Equal("auto", updates.Mode);
         Assert.Equal("follow", updates.Channel);
+        Assert.Equal("0", updates.DeferDays);
+        Assert.True(updates.IsDeferEnabled);
         Assert.Equal("1.2.1112", updates.VersionText);
 
         updates.Mode = "notify";
         updates.Channel = "preview";
+        updates.DeferDays = "7";
         Assert.Equal("notify", settings.Current.Updates.Mode);
         Assert.Equal("preview", settings.Current.Updates.Channel);
+        Assert.Equal(7, settings.Current.Updates.DeferDays);
+        updates.DeferDays = "99";
+        Assert.Equal(7, settings.Current.Updates.DeferDays);
+        updates.Mode = "off";
+        Assert.False(updates.IsDeferEnabled);
+        updates.Mode = "notify";
+        Assert.True(updates.IsDeferEnabled);
         updates.Channel = "follow";
         Assert.Null(settings.Current.Updates.Channel);
         updates.Mode = "nonsense";
@@ -300,7 +313,10 @@ public class UpdateCardTests
         fake.Set(s => s with { Status = UpdateStatus.Ready, Offer = FakeUpdateService.Offer("1.3.1201") });
         Assert.True(updates.IsReady);
         Assert.Contains("1.3.1201", updates.StatusText);
-        fake.Set(s => s with { Status = UpdateStatus.UpToDate, InstallKind = InstallKind.Portable, LastCheckedAt = DateTimeOffset.Now.AddMinutes(-3) });
+        fake.Set(s => s with { Status = UpdateStatus.Idle, Offer = null, DeferredUntil = DateTimeOffset.UtcNow.AddDays(5), IsExplicitlyDeferred = true });
+        Assert.True(updates.IsStatusInfo);
+        Assert.NotEmpty(updates.StatusText);
+        fake.Set(s => s with { Status = UpdateStatus.UpToDate, InstallKind = InstallKind.Portable, LastCheckedAt = DateTimeOffset.Now.AddMinutes(-3), DeferredUntil = null, IsExplicitlyDeferred = false });
         Assert.True(updates.HasInstallNote);
         Assert.Contains("3", updates.StatusText);
         updates.Dispose();

@@ -1,0 +1,276 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:cal="using:Octopus.App.Bots.Calendar"
+             x:Class="Octopus.App.Bots.Calendar.BotCalendarInspectorView"
+             x:DataType="cal:BotCalendarViewModel">
+    <UserControl.Styles>
+        <Style Selector="Border.insp-card">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPanel}" />
+            <Setter Property="Padding" Value="11" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid Background="{DynamicResource OctopusThemePanelBackground}" RowDefinitions="Auto,Auto,*">
+        <Border Height="{DynamicResource OctopusTopRowHeight}" Background="Transparent" />
+
+        <!-- Header -->
+        <Border Grid.Row="1" Padding="12,8" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <lucide:LucideIcon Kind="CalendarClock" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Classes="body" FontWeight="SemiBold" VerticalAlignment="Center"
+                           IsVisible="{Binding ShowOverviewInspector}"
+                           Text="{l:AppLangResource BotCalendarInspectorOverviewTitle}" />
+                <TextBlock Grid.Column="1" Classes="body" FontWeight="SemiBold" VerticalAlignment="Center"
+                           IsVisible="{Binding !ShowOverviewInspector}"
+                           Text="{l:AppLangResource BotCalendarInspectorTitle}" />
+                <arc:Button Grid.Column="2" Variant="Ghost" Size="Small" Padding="5,0"
+                            IsVisible="{Binding !ShowOverviewInspector}"
+                            Command="{Binding ClearSelectionCommand}">
+                    <lucide:LucideIcon Kind="X" Size="13" />
+                </arc:Button>
+            </Grid>
+        </Border>
+
+        <arc:ScrollArea Grid.Row="2" OverlayScrollbarMode="Auto" FadeLength="0">
+            <StackPanel Margin="12,10,12,20" Spacing="12">
+
+                <!-- ==================== OVERVIEW (no selection) ==================== -->
+                <StackPanel IsVisible="{Binding ShowOverviewInspector}" Spacing="10">
+                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                        <Border Classes="insp-card" Padding="8">
+                            <StackPanel HorizontalAlignment="Center" Spacing="2">
+                                <TextBlock FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" Text="{Binding SummaryTodayCount}" />
+                                <TextBlock Classes="hint" FontSize="10.5" HorizontalAlignment="Center" Text="{l:AppLangResource BotCalendarToday}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Classes="insp-card" Padding="8">
+                            <StackPanel HorizontalAlignment="Center" Spacing="2">
+                                <TextBlock FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" Foreground="{arc:ArcDesignTokenResource Warning}" Text="{Binding SummaryNeedsYouCount}" />
+                                <TextBlock Classes="hint" FontSize="10.5" HorizontalAlignment="Center" Text="{l:AppLangResource BotCalendarFilterNeedsYou}" />
+                            </StackPanel>
+                        </Border>
+                        <Border Classes="insp-card" Padding="8">
+                            <StackPanel HorizontalAlignment="Center" Spacing="2">
+                                <TextBlock FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" Foreground="{arc:ArcDesignTokenResource Danger}" Text="{Binding SummaryOverdueCount}" />
+                                <TextBlock Classes="hint" FontSize="10.5" HorizontalAlignment="Center" Text="{l:AppLangResource BotCalendarFilterOverdue}" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <TextBlock IsVisible="{Binding !HasUrgentOverviewItems}" Classes="hint" TextWrapping="Wrap" Margin="4,8"
+                               Text="{l:AppLangResource BotCalendarInspectorOverviewEmpty}" />
+
+                    <ItemsControl IsVisible="{Binding HasUrgentOverviewItems}" ItemsSource="{Binding UrgentOverviewItems}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="6" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="cal:BotCalendarUrgentItemVm">
+                                <Button Classes="row" Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                        Command="{Binding SelectCommand}">
+                                    <Border Classes="insp-card">
+                                        <StackPanel Spacing="4">
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                                <Border Width="18" Height="18" CornerRadius="5" Background="{Binding AvatarBrush}">
+                                                    <TextBlock Text="{Binding Initial}" Foreground="White" FontSize="10" FontWeight="Bold"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                                <TextBlock Grid.Column="1" Classes="hint" FontSize="11" VerticalAlignment="Center">
+                                                    <Run Text="{Binding BotName}" />
+                                                    <Run Text=" · " />
+                                                    <Run Text="{Binding NumberText}" />
+                                                </TextBlock>
+                                                <TextBlock Grid.Column="2" FontSize="10.5" FontWeight="SemiBold"
+                                                           Foreground="{arc:ArcDesignTokenResource Danger}"
+                                                           IsVisible="{Binding IsOverdue}"
+                                                           Text="{Binding BadgeText}" />
+                                                <TextBlock Grid.Column="2" FontSize="10.5" FontWeight="SemiBold"
+                                                           Foreground="{arc:ArcDesignTokenResource Warning}"
+                                                           IsVisible="{Binding !IsOverdue}"
+                                                           Text="{Binding BadgeText}" />
+                                            </Grid>
+                                            <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Border>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <!-- ==================== SELECTED WORK ITEM ==================== -->
+                <StackPanel IsVisible="{Binding HasSelectedTask}" Spacing="10">
+                    <Border Classes="insp-card">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                                <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedBotBrush}">
+                                    <TextBlock Text="{Binding SelectedBotInitial}" Foreground="White" FontSize="11" FontWeight="Bold"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Grid.Column="1" Classes="hint" VerticalAlignment="Center">
+                                    <Run Text="{Binding SelectedBotName}" />
+                                    <Run Text=" · " />
+                                    <Run Text="{Binding SelectedNumberText}" />
+                                </TextBlock>
+                                <Border Grid.Column="2" CornerRadius="999" Padding="7,2" Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                                    <TextBlock Classes="hint" FontSize="10.5" FontWeight="SemiBold" Text="{Binding SelectedStatusLabel}" />
+                                </Border>
+                            </Grid>
+
+                            <TextBlock Classes="body" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding SelectedTitle}" />
+                            <TextBlock Classes="hint" TextWrapping="Wrap" IsVisible="{Binding HasSelectedQuestion}" Text="{Binding SelectedQuestion}" />
+                            <TextBlock Classes="hint" FontSize="11" TextWrapping="Wrap" IsVisible="{Binding HasSelectedMeta}" Text="{Binding SelectedMeta}" />
+
+                            <!-- NeedsYou quick decision options -->
+                            <ItemsControl ItemsSource="{Binding SelectedOptions}" IsVisible="{Binding ShowSelectedOptions}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="cal:BotCalendarInspectorOptionVm">
+                                        <arc:Button Variant="Secondary" Size="Small" Content="{Binding Label}" Command="{Binding ChooseCommand}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- Dates & Progress -->
+                            <Grid ColumnDefinitions="68,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="6" ColumnSpacing="8" Margin="0,4,0,0">
+                                <TextBlock Classes="hint" Text="{l:AppLangResource BotCalendarInspectorStartLabel}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Classes="body" FontSize="12" Text="{Binding SelectedStartText}" VerticalAlignment="Center" />
+
+                                <TextBlock Grid.Row="1" Classes="hint" Text="{l:AppLangResource BotCalendarInspectorDueLabel}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Classes="body" FontSize="12" Text="{Binding SelectedDueText}" VerticalAlignment="Center" />
+
+                                <TextBlock Grid.Row="2" Classes="hint" Text="{l:AppLangResource BotCalendarInspectorProgressLabel}" VerticalAlignment="Center" />
+                                <Grid Grid.Row="2" Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                    <Slider Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"
+                                            Value="{Binding SelectedProgress, Mode=TwoWay}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Classes="hint" FontSize="11" Width="32" TextAlignment="Right"
+                                               Text="{Binding SelectedProgressText}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Grid>
+
+                            <!-- Quick Actions -->
+                            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" Margin="0,4,0,0">
+                                <arc:Button Variant="Primary" Size="Small" Content="{l:AppLangResource BotWorkItemOpenChat}"
+                                            Command="{Binding OpenSelectedChatCommand}" />
+                                <arc:Button Variant="Secondary" Size="Small" IsVisible="{Binding !SelectedIsClosed}"
+                                            Content="{l:AppLangResource BotCalendarInspectorMarkDone}"
+                                            Command="{Binding MarkSelectedDoneCommand}" />
+                                <arc:Button Variant="Secondary" Size="Small" IsVisible="{Binding SelectedIsClosed}"
+                                            Content="{l:AppLangResource BotCalendarInspectorReopen}"
+                                            Command="{Binding ReopenSelectedCommand}" />
+                                <arc:Button Variant="Secondary" Size="Small" IsVisible="{Binding CanExtendSelected}"
+                                            Content="{l:AppLangResource BotCalendarInspectorExtendTwoDays}"
+                                            Command="{Binding ExtendSelectedTwoDaysCommand}" />
+                                <arc:Button Variant="Secondary" Size="Small" Content="{l:AppLangResource BotWorkItemEdit}"
+                                            Command="{Binding EditSelectedTaskCommand}" />
+                                <arc:Button Variant="Ghost" Size="Small" Content="{l:AppLangResource BotWorkItemDelete}"
+                                            Command="{Binding DeleteSelectedTaskCommand}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Linked Schedule Card -->
+                    <Border Classes="insp-card" IsVisible="{Binding HasLinkedSchedule}">
+                        <StackPanel Spacing="7">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <TextBlock Classes="body" FontWeight="SemiBold" Text="{l:AppLangResource BotCalendarInspectorLinkedSchedule}" VerticalAlignment="Center" />
+                                <arc:Switch Grid.Column="1" IsChecked="{Binding LinkedScheduleEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock Classes="body" FontSize="12" Text="{Binding LinkedScheduleRuleText}" TextWrapping="Wrap" />
+                            <TextBlock Classes="hint" FontSize="11" Text="{Binding LinkedScheduleWindowText}" />
+                            <TextBlock Classes="hint" FontSize="11" Text="{Binding LinkedSchedulePolicyText}" />
+                            <arc:Button Variant="Secondary" Size="Small" HorizontalAlignment="Left"
+                                        Content="{l:AppLangResource BotScheduleRunNow}"
+                                        Command="{Binding RunLinkedScheduleNowCommand}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Classes="insp-card" IsVisible="{Binding !HasLinkedSchedule}">
+                        <StackPanel Spacing="7">
+                            <TextBlock Classes="hint" TextWrapping="Wrap" Text="{l:AppLangResource BotCalendarInspectorNoLinkedSchedule}" />
+                            <arc:Button Variant="Secondary" Size="Small" HorizontalAlignment="Left"
+                                        Content="{l:AppLangResource BotCalendarInspectorAttachFollowUp}"
+                                        Command="{Binding AttachDefaultFollowUpCommand}" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ==================== SELECTED STANDALONE SCHEDULE ==================== -->
+                <StackPanel IsVisible="{Binding HasSelectedStandaloneSchedule}" Spacing="10">
+                    <Border Classes="insp-card">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                                <Border Width="22" Height="22" CornerRadius="6" Background="{Binding SelectedBotBrush}">
+                                    <TextBlock Text="{Binding SelectedBotInitial}" Foreground="White" FontSize="11" FontWeight="Bold"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Grid.Column="1" Classes="hint" VerticalAlignment="Center" Text="{Binding SelectedBotName}" />
+                                <arc:Switch Grid.Column="2" IsChecked="{Binding LinkedScheduleEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock Classes="body" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding SelectedTitle}" />
+                            <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding SelectedQuestion}" />
+                            <TextBlock Classes="body" FontSize="12" Text="{Binding LinkedScheduleRuleText}" TextWrapping="Wrap" />
+                            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
+                                <arc:Button Variant="Primary" Size="Small" Content="{l:AppLangResource BotWorkItemOpenChat}"
+                                            Command="{Binding OpenSelectedChatCommand}" />
+                                <arc:Button Variant="Secondary" Size="Small" Content="{l:AppLangResource BotScheduleRunNow}"
+                                            Command="{Binding RunLinkedScheduleNowCommand}" />
+                                <arc:Button Variant="Ghost" Size="Small" Content="{l:AppLangResource BotScheduleDelete}"
+                                            Command="{Binding DeleteSelectedScheduleCommand}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ==================== RUN HISTORY (shared) ==================== -->
+                <Border Classes="insp-card" IsVisible="{Binding HasLinkedSchedule}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Classes="body" FontWeight="SemiBold" Text="{l:AppLangResource BotCalendarInspectorRunHistory}" />
+                        <TextBlock Classes="hint" IsVisible="{Binding !HasRunHistory}" TextWrapping="Wrap"
+                                   Text="{l:AppLangResource BotCalendarInspectorNoRuns}" />
+                        <ItemsControl IsVisible="{Binding HasRunHistory}" ItemsSource="{Binding SelectedRunHistory}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="6" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="cal:BotCalendarRunHistoryVm">
+                                    <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                            BorderThickness="1" CornerRadius="6" Padding="8,6">
+                                        <StackPanel Spacing="3">
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                                <Panel VerticalAlignment="Center">
+                                                    <Ellipse Width="7" Height="7" IsVisible="{Binding IsSent}" Fill="{arc:ArcDesignTokenResource Success}" />
+                                                    <Ellipse Width="7" Height="7" IsVisible="{Binding IsFailed}" Fill="{arc:ArcDesignTokenResource Danger}" />
+                                                    <Ellipse Width="7" Height="7" IsVisible="{Binding IsMissed}" Fill="{arc:ArcDesignTokenResource Warning}" />
+                                                </Panel>
+                                                <TextBlock Grid.Column="1" Classes="hint" FontSize="11" Text="{Binding TimeText}" />
+                                                <TextBlock Grid.Column="2" Classes="hint" FontSize="10.5" Text="{Binding StatusText}" />
+                                            </Grid>
+                                            <TextBlock Classes="body" FontSize="11.5" TextWrapping="Wrap"
+                                                       IsVisible="{Binding HasSummary}" Text="{Binding Summary}" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </arc:ScrollArea>
+    </Grid>
+</UserControl>

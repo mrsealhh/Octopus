@@ -66,6 +66,9 @@ public sealed class RemoteConnection : IAsyncDisposable
     /// <summary>A terminal or binary stream data frame arrived. Called on the receiving thread, in order: copy and return.</summary>
     public Action<FrameHeader, ReadOnlyMemory<byte>>? DataReceived { get; set; }
 
+    /// <summary>Optional pre-dispatch RPC authorizer invoked before every incoming request (used by Team Mode ACL).</summary>
+    public Func<string, RemoteException?>? RequestAuthorizer { get; set; }
+
     /// <summary>Completes when the connection has ended, for whatever reason.</summary>
     public Task Completion => _completion.Task;
 
@@ -558,6 +561,7 @@ public sealed class RemoteConnection : IAsyncDisposable
         (int Code, string Message)? error = null;
         try
         {
+            if (RequestAuthorizer is { } authorizer && authorizer(method) is { } denied) throw denied;
             if (!_requests.TryGetValue(method, out var handler)) throw new RemoteException(RemoteProtocol.MethodNotFound, $"Unknown method '{method}'.");
             result = await handler(parameters, _closed.Token).ConfigureAwait(false);
         }

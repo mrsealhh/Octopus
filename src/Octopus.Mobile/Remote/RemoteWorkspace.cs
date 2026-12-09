@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using Avalonia.Threading;
@@ -6,6 +7,7 @@ using Octopus.Core.Terminals;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Localization;
+using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
@@ -44,7 +46,12 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     private int _refreshAgain;
     private volatile bool _isBackgrounded;
     private long _backgroundedAtTick;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _dirtyHostsWhileBackgrounded = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _dirtyHostsWhileBackgrounded = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string HostId, string ItemId), SessionActivity> _lastKnownActivity = new();
+    private readonly ConcurrentDictionary<string, byte> _syncedHosts = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, RemoteHost> _knownHosts = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _knownHostNames = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string HostId, string ProjectId), string> _knownProjectNames = new();
     private int _resumeInFlight;
     private int _resumeAgain;
     private volatile bool _isResuming;
@@ -96,6 +103,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     public bool HasPairedHosts => _connections.Hosts.Peers.Count > 0;
     public bool IsResuming => _isResuming;
     public event Action<bool>? ResumingChanged;
+    public event Action<BackgroundSessionActivityEvent>? BackgroundActivityChanged;
     public event Action? WalletChanged;
     public CoWorkIntegrationStatus? CachedCoWorkStatus => _cowork?.CachedStatus;
 
@@ -473,8 +481,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             {
                 // The host's "something changed" may have brought the new item here already.
                 if (project.Sessions.FirstOrDefault(session => session.Id == item.Id) is { } known) return known;
-                var session = NewSession(_states.GetValueOrDefault(hostId), project, item);
+                var session = NewSession(_states.GetValueOrDefault(hostId), project, item, project.Sessions.Count);
                 project.Sessions.Add(session);
+                _lastKnownActivity[(hostId, item.Id)] = session.Activity;
+                _knownProjectNames[(hostId, project.Id)] = project.Name;
                 return session;
             }).ConfigureAwait(false);
         }
@@ -683,6 +693,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         WithClientAsync(session.Project.Host, async client =>
         {
             await client.RemoveItemAsync(session.Id, cancellationToken).ConfigureAwait(false);
+            _lastKnownActivity.TryRemove((session.Project.Host.Id, session.Id), out _);
             await UiAsync(() => session.Project.Sessions.Remove(session)).ConfigureAwait(false);
         });
 
@@ -730,6 +741,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 DefaultBranch = message.DefaultBranch,
             };
             host.Projects.Add(project);
+            _knownProjectNames[(host.Id, project.Id)] = project.Name;
             if (_connections.ClientOf(host.Id) is { } client)
             {
                 SyncProjectImage(host.Id, client, project, message.Image);
@@ -1109,6 +1121,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             {
                 Hosts.Remove(_states[gone].Host);
                 _states.Remove(gone);
+                _knownHosts.TryRemove(gone, out _);
+                _knownHostNames.TryRemove(gone, out _);
+                _syncedHosts.TryRemove(gone, out _);
+                RemoveHostTracking(gone);
             }
             // This phone first, then the others as the service orders them.
             ReplaceValues(OtherDevices, [.. others.OrderByDescending(device => device.IsCurrent)]);
@@ -1121,6 +1137,8 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 _states[id] = state = new HostState(new RemoteHost(id, name, HostLink.Offline, isPaired));
                 Hosts.Add(state.Host);
             }
+            _knownHosts[id] = state.Host;
+            _knownHostNames[id] = name;
             state.Host.Name = name;
             state.Host.IsPaired = isPaired;
             state.Host.LastSeen = seen;
@@ -1144,6 +1162,11 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         if (_session.Account is not null || _settings.LocalOnly) return;
         Hosts.Clear();
         _states.Clear();
+        _knownHosts.Clear();
+        _knownHostNames.Clear();
+        _syncedHosts.Clear();
+        _lastKnownActivity.Clear();
+        _knownProjectNames.Clear();
         OtherDevices.Clear();
         var hadCloud = _cloudEnabled || _cloudMachine is not null;
         _cloudEnabled = false;
@@ -1162,10 +1185,17 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
 
     // ---- what a connected host says ----
 
-    private void OnStateChanged(string hostId) => Ui(() =>
+    private void OnStateChanged(string hostId)
     {
-        if (_states.TryGetValue(hostId, out var state)) Sync(state);
-    });
+        if (_connections.ClientOf(hostId) is null)
+        {
+            _syncedHosts.TryRemove(hostId, out _);
+        }
+        Ui(() =>
+        {
+            if (_states.TryGetValue(hostId, out var state)) Sync(state);
+        });
+    }
 
     // The row in step with the connection: how the computer is reached, and its projects read from a connection that is new.
     private void Sync(HostState state)
@@ -1180,12 +1210,14 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         var client = _connections.ClientOf(hostId);
         if (client is null)
         {
+            _syncedHosts.TryRemove(hostId, out _);
             state.Loaded = null;
             state.Views.Clear();
             return;
         }
         if (!ReferenceEquals(state.Loaded, client))
         {
+            _syncedHosts.TryRemove(hostId, out _);
             state.Loaded = client;
             _ = LoadAsync(hostId, client, state);
         }
@@ -1206,6 +1238,32 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
 
     private void OnItemChanged(string hostId, ItemMessage item)
     {
+        var nextActivity = ActivityOf(item.Activity);
+        var key = (hostId, item.Id);
+        var hadPrevious = _lastKnownActivity.TryGetValue(key, out var previousActivity);
+        _lastKnownActivity[key] = nextActivity;
+
+        // Emit lightweight transition events on any thread without touching UI collections or Avalonia Dispatcher.
+        // Suppresses notifications during initial host sync/reconnect until Apply(...) marks the host synced.
+        if (_syncedHosts.ContainsKey(hostId))
+        {
+            var effectivePrevious = hadPrevious ? previousActivity : SessionActivity.Idle;
+            if (effectivePrevious != nextActivity && (hadPrevious || nextActivity == SessionActivity.Waiting))
+            {
+                var hostName = _knownHostNames.GetValueOrDefault(hostId, "");
+                var projectName = _knownProjectNames.GetValueOrDefault((hostId, item.ProjectId), "");
+                EmitBackgroundActivityChanged(new BackgroundSessionActivityEvent(
+                    hostId,
+                    hostName,
+                    item.ProjectId,
+                    projectName,
+                    item.Id,
+                    item.Title,
+                    effectivePrevious,
+                    nextActivity));
+            }
+        }
+
         if (_isBackgrounded)
         {
             _dirtyHostsWhileBackgrounded[hostId] = 0;
@@ -1217,9 +1275,12 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             var session = state.Host.Projects.FirstOrDefault(project => project.Id == item.ProjectId)?.Sessions.FirstOrDefault(known => known.Id == item.Id);
             if (session is not null)
             {
+                var previousActivity = session.Activity;
+                var nextActivity = ActivityOf(item.Activity);
                 session.Title = item.Title;
-                session.Activity = ActivityOf(item.Activity);
+                ApplyMetadata(session, item, previousActivity, nextActivity);
                 ApplyOrigin(session, item);
+                session.Activity = nextActivity;
             }
             else if (_connections.ClientOf(hostId) is { } client)
             {
@@ -1227,6 +1288,36 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 _ = LoadAsync(hostId, client, state);
             }
         });
+    }
+
+    private void EmitBackgroundActivityChanged(BackgroundSessionActivityEvent evt)
+    {
+        try
+        {
+            BackgroundActivityChanged?.Invoke(evt);
+        }
+        catch (Exception ex)
+        {
+            MobileDiagnostics.Warn("NOTIFY", $"Background activity observer failed: {ex.Message}");
+        }
+    }
+
+    private void RemoveHostTracking(string hostId)
+    {
+        foreach (var key in _lastKnownActivity.Keys)
+        {
+            if (string.Equals(key.HostId, hostId, StringComparison.Ordinal))
+            {
+                _lastKnownActivity.TryRemove(key, out _);
+            }
+        }
+        foreach (var key in _knownProjectNames.Keys)
+        {
+            if (string.Equals(key.HostId, hostId, StringComparison.Ordinal))
+            {
+                _knownProjectNames.TryRemove(key, out _);
+            }
+        }
     }
 
     private void OnAccountChanged() => OnWorkspaceAccessChanged(disconnectWhenLocalOnly: true);
@@ -1406,10 +1497,17 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     private void Apply(HostState state, RemoteHostClient client, IReadOnlyList<ProjectMessage> projects, Dictionary<string, IReadOnlyList<ItemMessage>> items)
     {
         var host = state.Host;
+        _knownHosts[host.Id] = host;
+        _knownHostNames[host.Id] = host.Name;
         List<RemoteProject> target = [with(capacity: projects.Count)];
         HashSet<string> activeImages = [with(StringComparer.Ordinal)];
+        HashSet<string> activeItemIds = [with(StringComparer.Ordinal)];
+        HashSet<string> activeProjectIds = [with(StringComparer.Ordinal)];
+        List<BackgroundSessionActivityEvent>? syncResolutions = null;
         foreach (var message in projects)
         {
+            activeProjectIds.Add(message.Id);
+            _knownProjectNames[(host.Id, message.Id)] = message.Name;
             var project = host.Projects.FirstOrDefault(known => known.Id == message.Id && known.Name == message.Name && known.Path == message.Path)
                 ?? new RemoteProject(host, message.Id, message.Name, message.Path);
             project.Color = message.Color;
@@ -1421,21 +1519,80 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             project.DefaultBranch = message.DefaultBranch;
             var workspaces = (message.Workspaces ?? []).Select(MapWorkspace).ToList();
             ReplaceValues(project.Workspaces, workspaces);
-            var sessions = items.GetValueOrDefault(project.Id, []).Select(item =>
+            var projectItems = items.GetValueOrDefault(project.Id, []);
+            var sessions = projectItems.Select((item, index) =>
             {
+                var activity = ActivityOf(item.Activity);
+                activeItemIds.Add(item.Id);
+                var activityKey = (host.Id, item.Id);
+                if (_lastKnownActivity.TryGetValue(activityKey, out var previous)
+                    && previous == SessionActivity.Waiting
+                    && activity is SessionActivity.Working or SessionActivity.Idle)
+                {
+                    (syncResolutions ??= []).Add(new BackgroundSessionActivityEvent(
+                        host.Id,
+                        host.Name,
+                        project.Id,
+                        project.Name,
+                        item.Id,
+                        item.Title,
+                        previous,
+                        activity,
+                        IsSyncResolutionOnly: true));
+                }
+                _lastKnownActivity[activityKey] = activity;
+
                 // Switched between GUI and terminal on the host: a new object, since how it opens changed.
                 if (project.Sessions.FirstOrDefault(known => known.Id == item.Id && known.IsGui == (item.Surface == ItemSurfaces.Gui)) is not { } session)
-                    return NewSession(state, project, item);
+                    return NewSession(state, project, item, index);
+                var previousActivity = session.Activity;
+                var nextActivity = ActivityOf(item.Activity);
+                session.HostOrderIndex = index;
                 session.Title = item.Title;
-                session.Activity = ActivityOf(item.Activity);
+                ApplyMetadata(session, item, previousActivity, nextActivity);
                 UpdateSessionWorkspace(project, session, item);
                 ApplyOrigin(session, item);
+                session.Activity = nextActivity;
                 return session;
             }).ToList();
             Replace(project.Sessions, sessions);
             target.Add(project);
         }
         Replace(host.Projects, target);
+        foreach (var key in _lastKnownActivity.Keys)
+        {
+            if (string.Equals(key.HostId, host.Id, StringComparison.Ordinal) && !activeItemIds.Contains(key.ItemId))
+            {
+                if (_lastKnownActivity.TryRemove(key, out var removedPrev) && removedPrev == SessionActivity.Waiting)
+                {
+                    (syncResolutions ??= []).Add(new BackgroundSessionActivityEvent(
+                        host.Id,
+                        host.Name,
+                        "",
+                        "",
+                        key.ItemId,
+                        "",
+                        removedPrev,
+                        SessionActivity.Idle,
+                        IsSyncResolutionOnly: true));
+                }
+            }
+        }
+        foreach (var key in _knownProjectNames.Keys)
+        {
+            if (string.Equals(key.HostId, host.Id, StringComparison.Ordinal) && !activeProjectIds.Contains(key.ProjectId))
+            {
+                _knownProjectNames.TryRemove(key, out _);
+            }
+        }
+        _syncedHosts[host.Id] = 0;
+        if (syncResolutions is not null)
+        {
+            foreach (var resolution in syncResolutions)
+            {
+                EmitBackgroundActivityChanged(resolution);
+            }
+        }
         _ = Task.Run(() => _iconCache.Prune(host.Id, activeImages));
     }
 
@@ -1537,7 +1694,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         session.WorkspaceTaskKey = ws?.TaskKey;
     }
 
-    private static RemoteSession NewSession(HostState? state, RemoteProject project, ItemMessage item)
+    private static RemoteSession NewSession(HostState? state, RemoteProject project, ItemMessage item, int hostOrderIndex)
     {
         var agent = item.AgentId is null ? null : state?.Agents.GetValueOrDefault(item.AgentId);
         var isAgent = item.Kind == ItemKinds.Agent;
@@ -1567,8 +1724,46 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             ExecutionHostId = item.ExecutionHostId,
             ExecutionHostName = item.ExecutionHostName,
             ExecutionHostIsCloud = item.ExecutionHostIsCloud,
+            CreatedAt = item.CreatedAt,
+            LastActivityAt = item.LastActivityAt,
+            LastCompletedAt = item.LastCompletedAt,
+            LastOutcome = ParseOutcome(item.LastOutcome),
+            IsPinned = item.IsPinned,
+            HostOrderIndex = hostOrderIndex,
         };
     }
+
+    private static void ApplyMetadata(RemoteSession session, ItemMessage item, SessionActivity previousActivity, SessionActivity nextActivity)
+    {
+        session.IsPinned = item.IsPinned;
+        if (item.CreatedAt is { } createdAt) session.CreatedAt = createdAt;
+        if (item.LastActivityAt is { } lastActivity) session.LastActivityAt = lastActivity;
+        if (item.LastCompletedAt is { } lastCompleted) session.LastCompletedAt = lastCompleted;
+        if (ParseOutcome(item.LastOutcome) is { } parsedOutcome) session.LastOutcome = parsedOutcome;
+
+        // Legacy host fallback: older hosts omit LastCompletedAt/LastOutcome; stamp completion on live transitions.
+        if (item.LastCompletedAt is null
+            && item.LastOutcome is null
+            && previousActivity is SessionActivity.Working or SessionActivity.Waiting
+            && nextActivity is SessionActivity.Idle or SessionActivity.Error)
+        {
+            var now = DateTimeOffset.UtcNow;
+            session.LastCompletedAt = now;
+            session.LastOutcome = nextActivity == SessionActivity.Error ? SessionOutcome.Error : SessionOutcome.Completed;
+            if (session.LastActivityAt is null || now > session.LastActivityAt.Value)
+            {
+                session.LastActivityAt = now;
+            }
+        }
+    }
+
+    private static SessionOutcome? ParseOutcome(string? outcome) => outcome switch
+    {
+        ItemOutcomes.Completed => SessionOutcome.Completed,
+        ItemOutcomes.Error => SessionOutcome.Error,
+        ItemOutcomes.Cancelled => SessionOutcome.Cancelled,
+        _ => null,
+    };
 
     /// <summary>Who started the session (an agent of the host, or another computer's agent), as the host says now.</summary>
     private static void ApplyOrigin(RemoteSession session, ItemMessage item)

@@ -15,6 +15,11 @@
                        Text="{Binding ProjectName}" TextTrimming="CharacterEllipsis"
                        arc:Tooltip.Tip="{Binding ProjectPath}" />
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="0">
+                <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding Files.UploadFilesToRootCommand}"
+                            AutomationProperties.Name="{l:AppLangResource ExplorerUploadFilesMenu}"
+                            arc:Tooltip.Tip="{l:AppLangResource ExplorerUploadFilesMenu}">
+                    <lucide:LucideIcon Kind="Upload" Size="14" />
+                </arc:Button>
                 <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding Files.CollapseAllCommand}"
                             AutomationProperties.Name="{l:AppLangResource ExplorerCollapseAll}"
                             arc:Tooltip.Tip="{l:AppLangResource ExplorerCollapseAll}">
@@ -46,6 +51,29 @@
                                 Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
                 <TextBlock Classes="ex-hint" Text="{Binding RemoteBusyText}" VerticalAlignment="Center" />
             </StackPanel>
+            <Border DockPanel.Dock="Top" Margin="8,2,8,6" Padding="10,8" CornerRadius="6"
+                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
+                    IsVisible="{Binding Files.IsUploading}">
+                <StackPanel Spacing="5">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <TextBlock Classes="ex-body" FontSize="{arc:ArcDesignTokenResource TypeXS}" FontWeight="SemiBold"
+                                   Text="{Binding Files.UploadTitleText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <arc:Button Grid.Column="1" Classes="ex-icon" Variant="Ghost" Width="20" Height="20" Padding="0"
+                                    Command="{Binding Files.CancelUploadCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource ExplorerUploadCancel}"
+                                    arc:Tooltip.Tip="{l:AppLangResource ExplorerUploadCancel}">
+                            <lucide:LucideIcon Kind="X" Size="12" />
+                        </arc:Button>
+                    </Grid>
+                    <ProgressBar Minimum="0" Maximum="100" Height="4"
+                                 Value="{Binding Files.UploadProgressValue}"
+                                 IsIndeterminate="{Binding Files.IsUploadIndeterminate}" />
+                    <TextBlock Classes="ex-hint" FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                               Text="{Binding Files.UploadDetailText}"
+                               IsVisible="{Binding Files.UploadDetailText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                </StackPanel>
+            </Border>
             <files:FileTreeView DataContext="{Binding Files}" />
         </DockPanel>
         <search:SearchResultsView Grid.Row="2" DataContext="{Binding Search}" IsVisible="{Binding IsActive}" />

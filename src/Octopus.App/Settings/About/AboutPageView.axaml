@@ -241,6 +241,14 @@
                             ItemsSource="{Binding Channels}"
                             SelectedValue="{Binding Channel, Mode=TwoWay}" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsUpdateDefer}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsUpdateDeferHint}">
+                <arc:Select x:Name="UpdateDeferSelect" AutoScrollToSelectedItem="False" Size="Small" Width="240"
+                            AutomationProperties.Name="{l:AppLangResource SettingsUpdateDefer}"
+                            IsEnabled="{Binding IsDeferEnabled}"
+                            ItemsSource="{Binding DeferOptions}"
+                            SelectedValue="{Binding DeferDays, Mode=TwoWay}" />
+            </arc:SettingsRow>
         </arc:SettingsGroup>
         <TextBlock Classes="hint" Text="{Binding Updates.InstallNote}" IsVisible="{Binding Updates.HasInstallNote}" TextWrapping="Wrap" />
 

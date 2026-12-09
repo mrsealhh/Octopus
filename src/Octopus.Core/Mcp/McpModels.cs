@@ -1,5 +1,7 @@
+using System.Text.Json.Serialization;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Projects;
 
 namespace Octopus.Core.Mcp;
 
@@ -95,6 +97,13 @@ public sealed class McpServerRecord
     public List<string> AssignedAgentIds { get; set; } = [];
     public string? SourceTemplateId { get; set; }
 
+    /// <summary>Runtime-only source tag (e.g. <c>"team"</c> for entries loaded from <c>.octopus/team.json</c>); never written to <c>settings.json</c>.</summary>
+    [JsonIgnore]
+    public string? Origin { get; set; }
+
+    [JsonIgnore]
+    public bool IsTeamSourced => string.Equals(Origin, ConfigOrigins.Team, StringComparison.OrdinalIgnoreCase);
+
     public bool AppliesTo(string agentId, string? projectPath)
     {
         if (!Enabled || string.IsNullOrWhiteSpace(Name)) return false;
@@ -152,6 +161,7 @@ public sealed class McpServerRecord
         AssignMode = AssignMode,
         AssignedAgentIds = [.. AssignedAgentIds],
         SourceTemplateId = SourceTemplateId,
+        Origin = Origin,
     };
 
     private static string NormalizePath(string path) =>

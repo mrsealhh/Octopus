@@ -115,11 +115,24 @@ public sealed class RemoteHostService : IAsyncDisposable
     /// </summary>
     public Func<DevicePublicKey, DeviceDescription, CancellationToken, Task<bool>>? AutoTrustPeer { get; set; }
 
+    /// <summary>
+    /// When set, runs this host in Team Mode (<c>design/team/04</c> §2): peers are accepted ephemerally without
+    /// persisting into <see cref="PairedPeerStore"/> and MUST authenticate inside the E2E channel via
+    /// <c>team/authenticate</c> using an ECDSA P-256 <c>HostAccessTicket</c>.
+    /// </summary>
+    public HostTeamAuthenticator? TeamAuthenticator { get; set; }
+
+    /// <summary>Optional host-side loopback proxy for team agent inference tickets (<c>oit1.*</c>).</summary>
+    public TeamGatewayLoopbackProxy? TeamGatewayProxy { get; set; }
+
     /// <summary>Connections, pairing requests or the listening state changed. Raised on any thread.</summary>
     public event Action? Changed;
 
     /// <summary>Raised on any thread whenever a connected device sends terminal input, an agent prompt, or a file write.</summary>
     public event Action? UserInputRecorded;
+
+    /// <summary>Raised on any thread whenever a team member presents a verified <c>HostAccessTicket</c> carrying an <c>enforcedPolicyHash</c>.</summary>
+    public event Action<string, string?>? TeamPolicyHashObserved;
 
     public DeviceIdentity Identity => _identity;
     public PairedPeerStore Devices => _devices;
@@ -371,8 +384,15 @@ public sealed class RemoteHostService : IAsyncDisposable
             await transport.DisposeAsync().ConfigureAwait(false);
             return;
         }
-        _devices.Touch(channel.Peer.DeviceId, channel.PeerDescription.Name);
+        if (TeamAuthenticator is null)
+        {
+            _devices.Touch(channel.Peer.DeviceId, channel.PeerDescription.Name);
+        }
         var capabilities = _hello.Capabilities;
+        if (TeamAuthenticator is not null && !capabilities.Contains(RemoteMethods.CapabilityTeamAuth, StringComparer.Ordinal))
+        {
+            capabilities = [.. capabilities, RemoteMethods.CapabilityTeamAuth];
+        }
         var hasBotGroupsCap = capabilities.Contains(RemoteMethods.CapabilityBotGroups, StringComparer.Ordinal);
         if (_workspace.SupportsBotGroups && !hasBotGroupsCap)
         {
@@ -402,7 +422,16 @@ public sealed class RemoteHostService : IAsyncDisposable
             Transport = _hello.Transport,
             HostInfo = _hello.HostInfo ?? _workspace.Info,
         };
-        var connection = new HostConnection(new RemoteConnection(channel), _workspace, helloWithInfo, HandleP2pHandshakeAsync, _llmProxy, () => UserInputRecorded?.Invoke());
+        var connection = new HostConnection(
+            new RemoteConnection(channel),
+            _workspace,
+            helloWithInfo,
+            HandleP2pHandshakeAsync,
+            _llmProxy,
+            () => UserInputRecorded?.Invoke(),
+            TeamAuthenticator,
+            TeamGatewayProxy,
+            (teamId, policyHash) => TeamPolicyHashObserved?.Invoke(teamId, policyHash));
         lock (_gate) _connections.Add((connection, remote));
         connection.Start();
         Changed?.Invoke();
@@ -436,6 +465,37 @@ public sealed class RemoteHostService : IAsyncDisposable
             await connection.DisposeAsync().ConfigureAwait(false);
         }
 
+        return matching.Count;
+    }
+
+    /// <summary>
+    /// Immediately revokes an offboarded team member (<c>team-member-revoked</c>, <c>design/team/04</c> §2.2):
+    /// records a revocation floor, clears all <see cref="TeamGatewayProxy"/> inference grants, cancels active ACP turns,
+    /// and disconnects every active Relay or WebRTC P2P session belonging to <paramref name="accountId"/>.
+    /// </summary>
+    public async Task<int> RevokeTeamMemberAsync(string teamId, string accountId)
+    {
+        if (string.IsNullOrWhiteSpace(teamId) || string.IsNullOrWhiteSpace(accountId)) return 0;
+        TeamAuthenticator?.MarkAccountRevoked(teamId, accountId);
+        TeamGatewayProxy?.RevokeAccount(accountId);
+
+        List<HostConnection> matching;
+        lock (_gate)
+        {
+            matching = [.. _connections
+                .Where(c => c.Connection.Principal is { } p
+                    && string.Equals(p.TeamId, teamId, StringComparison.Ordinal)
+                    && string.Equals(p.AccountId, accountId, StringComparison.Ordinal))
+                .Select(c => c.Connection)];
+        }
+
+        foreach (var connection in matching)
+        {
+            await connection.CancelAttachedConversationsAsync().ConfigureAwait(false);
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
+
+        Changed?.Invoke();
         return matching.Count;
     }
 
@@ -532,6 +592,9 @@ public sealed class RemoteHostService : IAsyncDisposable
     {
         public AcceptDecision Decide(PeerOffer offer)
         {
+            // Team mode: accept ephemerally without persisting to PairedPeerStore; HostConnection enforces ECDSA P-256
+            // HostAccessTicket via post-handshake 'team/authenticate' before allowing any workspace/file/session RPC.
+            if (host.TeamAuthenticator is not null) return AcceptDecision.Accept;
             // A device with a password is checked even when it is known: it takes only a host that proves the password back.
             if (offer.RequestsPasswordAccess) return host.DecideByPassword(offer);
             if (host._devices.Find(offer.Key) is not null) return AcceptDecision.Accept;

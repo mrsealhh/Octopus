@@ -145,6 +145,19 @@ public interface IProcessRunner
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("This process runner cannot write to the standard input of a process.");
+
+    /// <summary>
+    /// Runs the program while streaming <paramref name="input"/> into its standard input without buffering the entire
+    /// payload in memory. <paramref name="bytesWritten"/> receives cumulative bytes piped to stdin.
+    /// </summary>
+    Task<ProcessResult> RunWithInputStreamAsync(
+        string fileName,
+        IEnumerable<string> arguments,
+        Stream input,
+        IProgress<long>? bytesWritten = null,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("This process runner cannot stream to the standard input of a process.");
 }
 
 /// <summary>Hands a file or folder to the operating system.</summary>

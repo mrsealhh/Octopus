@@ -15,7 +15,7 @@ public sealed class DelegateTaskTool : ICollabTool
         ["required"] = new JsonArray("target", "goal"),
         ["properties"] = new JsonObject
         {
-            ["target"] = new JsonObject { ["type"] = "string", ["description"] = "Agent id/alias (e.g. 'codex', 'agy', 'claude') to spawn, OR an existing session_id to reuse." },
+            ["target"] = new JsonObject { ["type"] = "string", ["description"] = "Agent id/alias to spawn, existing session_id to reuse, or bot:<id> from list_peers.available_bots to open a new chat in an opted-in local Bot." },
             ["goal"] = new JsonObject { ["type"] = "string", ["description"] = "Clear, self-contained task specification and expected output." },
             ["title"] = new JsonObject { ["type"] = "string", ["description"] = "Short title shown under your session in the sidebar and collab ribbon." },
             ["isolation"] = new JsonObject

@@ -6,6 +6,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Demo;
 using Octopus.Mobile.Diagnostics;
+using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
 using TKCode.Arc;
@@ -100,12 +101,21 @@ public static class MobileHost
     /// <summary>A tap the phone can feel; the heads with haptics set it.</summary>
     public static Action<Voice.HapticKind> Haptic { get; set; } = _ => { };
 
+    /// <summary>
+    /// Platform local notification bridge (Android <c>NotificationManagerCompat</c>, iOS <c>UNUserNotificationCenter</c>).
+    /// Defaults to <see cref="NoOpMobileNotificationPlatform"/> so headless tests and desktop preview stay quiet.
+    /// </summary>
+    public static IMobileNotificationPlatform Notifications { get; set; } = NoOpMobileNotificationPlatform.Instance;
+
+    /// <summary>Active background notification monitor bound to <see cref="Workspace"/>, if initialized.</summary>
+    internal static BackgroundNotificationMonitor? NotificationMonitor { get; set; }
+
     private static readonly object DeepLinkGate = new();
     private static Uri? s_pendingDeepLink;
     private static string? s_lastDeepLinkUri;
     private static long s_lastDeepLinkTick;
 
-    /// <summary>Raised when an actionable <c>octopus://pair</c> or <c>octopus://relay</c> deep link arrives.</summary>
+    /// <summary>Raised when an actionable <c>octopus://pair</c>, <c>octopus://relay</c>, <c>octopus://bot</c>, or <c>octopus://session</c> deep link arrives.</summary>
     public static event Action<Uri>? DeepLinkReceived;
 
     /// <summary>
@@ -191,7 +201,8 @@ public static class MobileHost
         }
         if (string.Equals(uri.Host, "pair", StringComparison.OrdinalIgnoreCase)
             || string.Equals(uri.Host, "relay", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(uri.Host, "bot", StringComparison.OrdinalIgnoreCase))
+            || string.Equals(uri.Host, "bot", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "session", StringComparison.OrdinalIgnoreCase))
         {
             Action<Uri>? handlers;
             lock (DeepLinkGate)
@@ -224,6 +235,8 @@ public class MobileApp : Application
     public const double PreviewWidth = 390;
     public const double PreviewHeight = 844;
 
+    private BackgroundNotificationMonitor? _notificationMonitor;
+
     public MobileApp() => Name = "Octopus";
 
     public override void OnFrameworkInitializationCompleted()
@@ -231,6 +244,9 @@ public class MobileApp : Application
         // Created through its class, not loaded by URI: a trimmed (NativeAOT) build does not keep the URI lookup.
         Styles.Add(new MobileStyles());
         Common.MobilePreferences.Current.ApplyTheme();
+        _notificationMonitor?.Dispose();
+        _notificationMonitor = new BackgroundNotificationMonitor(MobileHost.Workspace, static () => MobileHost.Notifications);
+        MobileHost.NotificationMonitor = _notificationMonitor;
         switch (ApplicationLifetime)
         {
             case ISingleViewApplicationLifetime single:

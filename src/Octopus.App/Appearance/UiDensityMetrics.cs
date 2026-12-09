@@ -527,7 +527,9 @@ public sealed record UiDensityMetrics
              .Token("DockLayout", "Gap", Num(DockGap))
              .Token("DockGroupView", "StripHeight", Num(TopRowHeight))
              // The new-tab menu is two panels wide.
-             .Token("PopoverSurface", "PanelMaxWidth", "640");
+             .Token("PopoverSurface", "PanelMaxWidth", "640")
+             // Context menus should fit their items without artificial 300px scrolling; MenuSurface still clamps to window bounds.
+             .Token("MenuSurface", "ContextMaxHeight", "Infinity");
 
     private ArcThemePreset BuildPreset() =>
         ArcThemePreset.Create($"{PresetSlot}.{Key}", p =>

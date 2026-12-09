@@ -9,18 +9,32 @@ namespace Octopus.Mobile.iOS;
 [Register("AppDelegate")]
 public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
 {
+    private static readonly TimeSpan BackgroundSocketGraceWindow = TimeSpan.FromSeconds(28);
+
     private NSObject? _didEnterBackgroundObserver;
     private NSObject? _willEnterForegroundObserver;
     private NSObject? _sceneDidActivateObserver;
     private NSObject? _windowDidBecomeVisibleObserver;
     private NSObject? _memoryWarningObserver;
+    private nint _backgroundTaskId = UIApplication.BackgroundTaskInvalid;
+    private CancellationTokenSource? _backgroundGraceCts;
     private bool _themeSubscribed;
 
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
     {
-        _didEnterBackgroundObserver ??= UIApplication.Notifications.ObserveDidEnterBackground((_, _) => MobileHost.NotifyBackgrounded());
+        if (MobileHost.Notifications is IosNotificationPlatform iosNotifications)
+        {
+            iosNotifications.InstallDelegate();
+        }
+
+        _didEnterBackgroundObserver ??= UIApplication.Notifications.ObserveDidEnterBackground((_, _) =>
+        {
+            BeginBackgroundGraceTask();
+            MobileHost.NotifyBackgrounded();
+        });
         _willEnterForegroundObserver ??= UIApplication.Notifications.ObserveWillEnterForeground((_, _) =>
         {
+            EndBackgroundGraceTask();
             ApplyNativeInterfaceStyle();
             MobileHost.NotifyForegrounded();
         });
@@ -41,6 +55,58 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
                 Diagnostics.MobileDiagnostics.AttachDispatcher();
                 ApplyNativeInterfaceStyle();
             });
+    }
+
+    private void BeginBackgroundGraceTask()
+    {
+        EndBackgroundGraceTask();
+        try
+        {
+            var taskId = UIApplication.SharedApplication.BeginBackgroundTask(
+                "OctopusBackgroundNotifications",
+                EndBackgroundGraceTask);
+            if (taskId == UIApplication.BackgroundTaskInvalid) return;
+            _backgroundTaskId = taskId;
+
+            var cts = new CancellationTokenSource();
+            _backgroundGraceCts = cts;
+            _ = Task.Delay(BackgroundSocketGraceWindow, cts.Token).ContinueWith(
+                t =>
+                {
+                    if (!t.IsCanceled)
+                    {
+                        UIApplication.SharedApplication.BeginInvokeOnMainThread(EndBackgroundGraceTask);
+                    }
+                },
+                TaskScheduler.Default);
+        }
+        catch (Exception ex)
+        {
+            Diagnostics.MobileDiagnostics.Warn("NOTIFY", $"iOS background grace task failed to start: {ex.Message}");
+        }
+    }
+
+    private void EndBackgroundGraceTask()
+    {
+        var cts = Interlocked.Exchange(ref _backgroundGraceCts, null);
+        if (cts is not null)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            try { cts.Dispose(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        var taskId = _backgroundTaskId;
+        if (taskId == UIApplication.BackgroundTaskInvalid) return;
+        _backgroundTaskId = UIApplication.BackgroundTaskInvalid;
+        try
+        {
+            UIApplication.SharedApplication.EndBackgroundTask(taskId);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private static void ApplyNativeInterfaceStyle()
@@ -96,6 +162,7 @@ public static class Program
         MobileHost.Voice = new Voice.VoiceService(store, new IosSpeechDictation(), () => new IosAudioCapture(),
             account: remote.GetServerAsync, signedIn: () => remote.Account.IsSignedIn);
         MobileHost.Haptic = IosHaptics.Perform;
+        MobileHost.Notifications = new IosNotificationPlatform();
         MobileHost.SaveDownloadedFile = IosFileDownload.SaveAsync;
     }
 

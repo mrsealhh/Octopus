@@ -29,8 +29,9 @@ if (-not $signtool) {
 $targets = @()
 if ($SourceDir) {
     if (-not (Test-Path -LiteralPath $SourceDir)) { throw "SourceDir not found: $SourceDir" }
+    # Preserve Microsoft's existing Authenticode signatures on out-of-band ConPTY binaries.
     $targets += Get-ChildItem -LiteralPath $SourceDir -Recurse -File |
-        Where-Object { $_.Extension -in '.exe', '.dll' } |
+        Where-Object { $_.Extension -in '.exe', '.dll' -and $_.Name -notin 'conpty.dll', 'OpenConsole.exe' } |
         Select-Object -ExpandProperty FullName
 }
 if ($Installer) {

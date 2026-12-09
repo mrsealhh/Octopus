@@ -18,6 +18,7 @@ public sealed class MacAppKeymap : AppKeymapBase
         AddHint(AppCommand.EditorGoToLine, Key.G, cmd);
         AddHint(AppCommand.EditorAddNextOccurrence, Key.D, cmd);
         AddHint(AppCommand.EditorSelectAllOccurrences, Key.L, cmd | KeyModifiers.Shift);
+        AddHint(AppCommand.EditorInlineAi, Key.K, cmd);
         Add(AppCommand.NewTerminal, Key.T, cmd);
         Add(AppCommand.NewDefaultAgent, Key.T, cmd | KeyModifiers.Alt);
         Add(AppCommand.CloseTab, Key.W, cmd);

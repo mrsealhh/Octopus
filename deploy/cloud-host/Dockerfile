@@ -21,9 +21,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig Octopus.slnx ./
 COPY src/ src/
 
-RUN --mount=type=cache,id=octopus-nuget,target=/root/.nuget/packages \
-    RID="linux-${TARGETARCH}" \
-    && [ "${TARGETARCH}" = "amd64" ] && RID="linux-x64" || true \
+RUN --mount=type=cache,id=octopus-nuget-${TARGETARCH},target=/root/.nuget/packages \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+        amd64) RID="linux-x64" ;; \
+        arm64) RID="linux-arm64" ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 2 ;; \
+    esac \
     && dotnet publish src/Octopus.Host/Octopus.Host.csproj \
         -c Release \
         -r "${RID}" \

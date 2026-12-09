@@ -226,6 +226,10 @@ public partial class ProjectChipView : UserControl
         {
             entries.Add(new(SandboxText.Get("沙盒配置…", "Sandbox…"), chip.ConfigureSandboxCommand, Glyph: Lucide.Geometry(LucideIconKind.Box)));
         }
+        if (chip.CanExportTeamConfig)
+        {
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.TeamConfigExportAction), chip.ExportTeamConfigCommand, Glyph: Lucide.Geometry(LucideIconKind.Share2)));
+        }
         if (chip.HasAgentAccounts)
         {
             entries.Add(new(AppLangResources.Get(AppLangResourceKind.ProjectAgentAccountsMenu), null, Glyph: ArcIcons.Sparkles)

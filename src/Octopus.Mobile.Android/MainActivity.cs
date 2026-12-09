@@ -184,6 +184,7 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
         MobileHost.Voice = new Voice.VoiceService(store, new AndroidSpeechDictation(context), () => new AndroidAudioCapture(),
             account: remote.GetServerAsync, signedIn: () => remote.Account.IsSignedIn);
         MobileHost.Haptic = AndroidHaptics.Perform;
+        MobileHost.Notifications = new AndroidNotificationPlatform(context);
         MobileHost.Updater = Updates.MobileUpdater.Create(new AndroidUpdatePlatform(context), MobileHost.OpenBrowser);
         MobileHost.SaveDownloadedFile = (topLevel, sourcePath, fileName, mimeType, ct) =>
             AndroidFileDownload.SaveAsync(context, topLevel, sourcePath, fileName, mimeType, ct);

@@ -94,4 +94,34 @@ public sealed class PickerService(IWindowAccessor windows) : IPickerService
         var file = await storage.SaveFilePickerAsync(options);
         return file?.TryGetLocalPath();
     }
+
+    public async Task<IReadOnlyList<string>> PickFilesAsync(string? title = null, string? startDirectory = null)
+    {
+        var storage = windows.Window?.StorageProvider;
+        if (storage is null) return [];
+        IStorageFolder? start = null;
+        if (startDirectory is not null && Directory.Exists(startDirectory))
+        {
+            start = await storage.TryGetFolderFromPathAsync(startDirectory);
+        }
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = string.IsNullOrWhiteSpace(title) ? AppLangResources.Get(AppLangResourceKind.ExplorerUploadFilesTitle) : title,
+            AllowMultiple = true,
+            SuggestedStartLocation = start,
+        });
+        return files.Select(static f => f.TryGetLocalPath()).Where(static p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
+    }
+
+    public async Task<IReadOnlyList<string>> PickFoldersAsync(string? title = null)
+    {
+        var storage = windows.Window?.StorageProvider;
+        if (storage is null) return [];
+        var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = string.IsNullOrWhiteSpace(title) ? AppLangResources.Get(AppLangResourceKind.ExplorerUploadFoldersTitle) : title,
+            AllowMultiple = true,
+        });
+        return folders.Select(static f => f.TryGetLocalPath()).Where(static p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
+    }
 }

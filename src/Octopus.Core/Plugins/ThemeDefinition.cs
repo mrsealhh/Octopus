@@ -159,7 +159,8 @@ public sealed record ThemeEffects(
     AmbientGridEffect? AmbientGrid = null,
     bool HudCorners = false,
     GlassEffect? Glass = null,
-    MascotEffect? Mascot = null);
+    MascotEffect? Mascot = null,
+    ComposerSnowEffect? ComposerSnow = null);
 
 /// <summary>A package-local Lottie animation. Lottie stays relative to the theme file; only the host resolves it.</summary>
 public sealed record MascotEffect(
@@ -170,3 +171,16 @@ public sealed record MascotEffect(
     double IdleSpeed = 0.6,
     double WorkingSpeed = 1.6,
     double Opacity = 1.0);
+
+/// <summary>Declarative winter snowfall, top-edge snowdrift cap, and inner corner frost rendered over composer input cards.</summary>
+public sealed record ComposerSnowEffect(
+    bool Enabled = true,
+    double Density = 0.65,
+    double FallSpeed = 1.0,
+    double DriftHeight = 6.5,
+    double SkyHeight = 88.0,
+    double FrostIntensity = 0.75,
+    double Wind = 0.2,
+    double Opacity = 1.0,
+    string? SnowColor = null,
+    string? FrostColor = null);

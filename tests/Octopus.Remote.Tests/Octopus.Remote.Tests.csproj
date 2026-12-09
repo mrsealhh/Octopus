@@ -12,5 +12,7 @@
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="../../src/Octopus.Remote/Octopus.Remote.csproj" />
+        <ProjectReference Include="../../src/Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
+        <ProjectReference Include="../../src/Octopus.Remote.Host/Octopus.Remote.Host.csproj" />
     </ItemGroup>
 </Project>

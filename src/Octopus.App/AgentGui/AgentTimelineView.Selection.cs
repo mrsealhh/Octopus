@@ -614,8 +614,7 @@ public partial class AgentTimelineView
 
         // A control that is not visible measures to nothing, so it has to be shown before its size is known.
         SelectionBar.IsVisible = true;
-        SelectionBar.Measure(Size.Infinity);
-        var size = SelectionBar.DesiredSize;
+        var size = MeasureMarginFreeSize(SelectionBar);
         var x = Math.Clamp(pointer.X - size.Width / 2, SelectionBarEdge, Math.Max(SelectionBarEdge, Bounds.Width - size.Width - SelectionBarEdge));
         var above = pointer.Y - size.Height - SelectionBarGap;
         var y = above >= SelectionBarEdge ? above : pointer.Y + SelectionBarGap;

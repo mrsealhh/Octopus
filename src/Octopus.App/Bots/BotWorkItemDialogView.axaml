@@ -107,5 +107,53 @@
             </Border>
             <TextBlock Classes="hint" TextWrapping="Wrap" Text="{l:AppLangResource BotWorkItemDialogOptionsHint}" />
         </StackPanel>
+
+        <!-- Calendar schedule dates -->
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+            <arc:Input x:Name="StartDateInput" Size="Small"
+                       Label="{l:AppLangResource BotWorkItemDialogStartLabel}"
+                       Placeholder="{l:AppLangResource BotWorkItemDialogStartPlaceholder}"
+                       Text="{Binding StartText, Mode=TwoWay}" />
+            <arc:Input x:Name="DueDateInput" Grid.Column="1" Size="Small"
+                       Label="{l:AppLangResource BotWorkItemDialogDueLabel}"
+                       Placeholder="{l:AppLangResource BotWorkItemDialogDuePlaceholder}"
+                       Text="{Binding DueText, Mode=TwoWay}" />
+        </Grid>
+
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock Classes="body" VerticalAlignment="Center" Text="{l:AppLangResource BotWorkItemDialogAllDayLabel}" />
+            <arc:Switch Grid.Column="1" IsChecked="{Binding IsAllDay, Mode=TwoWay}" VerticalAlignment="Center" />
+        </Grid>
+
+        <!-- Optional linked auto follow-up schedule (on create) -->
+        <Border IsVisible="{Binding ShowFollowUpSection}"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusPanel}"
+                Padding="10">
+            <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <StackPanel Spacing="2">
+                        <TextBlock Classes="body" FontWeight="SemiBold" Text="{l:AppLangResource BotWorkItemDialogFollowUpEnable}" />
+                        <TextBlock Classes="hint" TextWrapping="Wrap" Text="{l:AppLangResource BotWorkItemDialogFollowUpHint}" />
+                    </StackPanel>
+                    <arc:Switch Grid.Column="1" IsChecked="{Binding EnableFollowUp, Mode=TwoWay}" VerticalAlignment="Center" />
+                </Grid>
+
+                <StackPanel IsVisible="{Binding EnableFollowUp}" Spacing="8">
+                    <common:SearchableSelect Label="{l:AppLangResource BotWorkItemDialogFollowUpCronLabel}"
+                                             ItemsSource="{Binding FollowUpPresetOptions}"
+                                             SelectedValue="{Binding SelectedFollowUpPreset, Mode=TwoWay}" />
+                    <arc:Input IsVisible="{Binding ShowCustomFollowUpCron}" Size="Small"
+                               Placeholder="0 10 * * *"
+                               Text="{Binding CustomFollowUpCron, Mode=TwoWay}" />
+                    <arc:Input Size="Small"
+                               Label="{l:AppLangResource BotWorkItemDialogFollowUpPromptLabel}"
+                               Placeholder="{l:AppLangResource BotWorkItemDialogFollowUpPromptPlaceholder}"
+                               Text="{Binding FollowUpPrompt, Mode=TwoWay}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
     </StackPanel>
 </UserControl>

@@ -4,8 +4,11 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.Agents.Mcp;
 using Octopus.App.Common;
+using Octopus.App.Localization;
 using Octopus.App.Plugins;
+using Octopus.App.Services;
 using Octopus.Core.Mcp;
+using Octopus.Core.Projects;
 using Octopus.Storage;
 using TKCode.Arc;
 using TKCode.Arc.Localization;
@@ -45,6 +48,9 @@ public sealed partial class McpServerRowViewModel : ObservableObject
     public McpServerRecord Record { get; }
     public string Id => Record.Id;
     public string Name => Record.Name;
+    public bool IsTeamSourced => Record.IsTeamSourced;
+    public bool CanMutate => !IsTeamSourced;
+    public string TeamBadgeText => AppLangResources.Get(AppLangResourceKind.TeamConfigBadge);
     public string TransportBadge => McpTransportKinds.Normalize(Record.Transport).ToUpperInvariant();
     public string ScopeSummary => McpScopes.Normalize(Record.Scope) == McpScopes.Project
         ? PluginText.Get($"项目: {Record.ProjectPath}", $"Project: {Record.ProjectPath}")
@@ -179,13 +185,22 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
     private readonly ISettingsStore _settings;
     private readonly IMcpClient _client;
     private readonly IAgentCatalog _catalog;
+    private readonly ITeamConfigService? _teamConfig;
+    private readonly IProjectService? _projects;
     private readonly UiContext _ui = new();
 
-    public McpSettingsViewModel(ISettingsStore settings, IMcpClient client, IAgentCatalog catalog)
+    public McpSettingsViewModel(
+        ISettingsStore settings,
+        IMcpClient client,
+        IAgentCatalog catalog,
+        ITeamConfigService? teamConfig = null,
+        IProjectService? projects = null)
     {
         _settings = settings;
         _client = client;
         _catalog = catalog;
+        _teamConfig = teamConfig;
+        _projects = projects;
 
         Templates = McpTemplateCatalog.BuiltIn;
         ConnectorTemplates = McpTemplateCatalog.AllWithBotConnectors().Where(t => t.Id.StartsWith("connector:", StringComparison.Ordinal)).Take(10).ToList();
@@ -397,6 +412,23 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
                 OpenEditForm,
                 DeleteServer,
                 CallToolAsync));
+        }
+
+        if (_teamConfig is not null && _projects?.Current is { } activeProject && ProjectLocation.IsOnThisComputer(activeProject))
+        {
+            var loaded = _teamConfig.Load(activeProject);
+            foreach (var teamRec in loaded.TrustedMcpServers)
+            {
+                var clone = teamRec.Clone();
+                clone.Origin = ConfigOrigins.Team;
+                Servers.Add(new McpServerRowViewModel(
+                    clone,
+                    _ => { },
+                    TestServerAsync,
+                    _ => { },
+                    _ => { },
+                    CallToolAsync));
+            }
         }
         OnPropertyChanged(nameof(HasServers));
     }

@@ -119,11 +119,11 @@ public sealed class ProjectsModule : IPluginApiModule
             var json = Json(project);
             return Task.FromResult(PluginReply.Of(json?["items"]?.DeepClone() ?? new JsonArray()));
         });
-        router.Request("projects.select", (call, _) =>
+        router.Request("projects.select", async (call, ct) =>
         {
             call.Plugin.Grants.Require("projects");
-            _projects.SelectProject(call.RequiredString("projectId"));
-            return Task.FromResult(PluginReply.Empty);
+            await _projects.SelectProjectAsync(call.RequiredString("projectId"), ct).ConfigureAwait(false);
+            return PluginReply.Empty;
         });
         router.Request("projects.setHidden", (call, _) =>
         {

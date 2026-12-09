@@ -17,6 +17,8 @@ public static class WindowsPlatformServiceCollectionExtensions
         services.AddSingleton<IFileOpener, WindowsFileOpener>();
         services.AddSingleton<IAppIcon, NoAppIcon>();
         services.AddSingleton<IWindowGlass, NoWindowGlass>();
+        services.AddSingleton<IWebViewFactory>(_ => new UnsupportedWebViewFactory(
+            "Built-in WebView preview is not yet available on Windows in this release. Use 'Open in External Browser' instead."));
         services.AddSingleton<IMemoryTrimmer, WindowsMemoryTrimmer>();
         services.AddSingleton<IAutoStartService>(_ => new WindowsAutoStartService());
         services.AddSingleton<ISecretStore>(_ => new WindowsSecretStore());

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 
 namespace Octopus.Acp.Transport;
@@ -12,10 +13,10 @@ public class AcpException : Exception
 /// <summary>A JSON-RPC 2.0 error returned by the ACP agent.</summary>
 public class AcpRpcException : AcpException
 {
-    public AcpRpcException(int code, string message, JsonElement? data = null) : base(message)
+    public AcpRpcException(int code, string message, JsonElement? data = null) : base(AcpSignInUrlRedactor.Redact(message))
     {
         Code = code;
-        ErrorData = data?.Clone();
+        ErrorData = data is { } value ? AcpSignInUrlRedactor.Redact(value) : null;
     }
 
     public int Code { get; }

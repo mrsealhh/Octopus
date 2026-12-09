@@ -25,11 +25,15 @@ public sealed class AppSettingsModel
     public CacheSettings Cache { get; set; } = new();
     public StarPromptSettings StarPrompt { get; set; } = new();
     public CoWorkPromptSettings CoWorkPrompt { get; set; } = new();
-    /// <summary>Progress of the first-run setup guide (project → agent → backend → first session).</summary>
+    /// <summary>Progress of the first-run setup guide (welcome → layout → project → agent → backend → first session).</summary>
     public OnboardingSettings Onboarding { get; set; } = new();
     public UsageBudgetSettings UsageBudget { get; set; } = new();
+    /// <summary>Preferred provider and model for in-editor Cmd/Ctrl+K inline AI edit and ask (Issue #73).</summary>
+    public InlineAiSettings InlineAi { get; set; } = new();
     /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>
     public Dictionary<string, string> ShortcutOverrides { get; set; } = [];
+    /// <summary>Machine-local Workspace Trust approvals mapping project key to approved canonical SHA-256 hash of <c>.octopus/team.json</c> executable entries.</summary>
+    public Dictionary<string, string> TrustedTeamConfigHashes { get; set; } = [];
 
     /// <summary>Creates a shallow copy so persistence can substitute disk-only nested lists without mutating <see cref="AppSettingsModel"/> in place.</summary>
     public AppSettingsModel ShallowClone() => (AppSettingsModel)MemberwiseClone();
@@ -62,6 +66,8 @@ public enum OnboardingStatus
 /// <summary>The steps of the first-run setup guide, in order.</summary>
 public enum OnboardingStep
 {
+    Welcome,
+    Layout,
     Project,
     Agent,
     Backend,
@@ -76,6 +82,8 @@ public sealed class OnboardingSettings
 {
     public OnboardingStatus Status { get; set; }
     public OnboardingStep Step { get; set; }
+    /// <summary>Chosen workbench layout preset (<see cref="WorkbenchLayoutPresets.Classic"/> or <see cref="WorkbenchLayoutPresets.Codex"/>).</summary>
+    public string? LayoutPreset { get; set; }
     public string? ProjectId { get; set; }
     public string? AgentId { get; set; }
     /// <summary><c>provider:&lt;id&gt;</c> when the user picked a managed provider; null for the agent's own sign-in.</summary>
@@ -147,6 +155,22 @@ public sealed class ExperimentalSettings
     /// diagnostics and go-to-definition. Requires <see cref="CodeEditor"/>.
     /// </summary>
     public bool LanguageServer { get; set; }
+
+    /// <summary>
+    /// Enable integrated local DAP debugging (netcoredbg) with editor gutter breakpoints, paused-line highlighting,
+    /// and the Debug explorer panel.
+    /// </summary>
+    public bool Debugger { get; set; }
+}
+
+/// <summary>Preferred provider and model for in-editor <c>Cmd/Ctrl+K</c> inline AI edit and ask (Issue #73).</summary>
+public sealed class InlineAiSettings
+{
+    /// <summary>Managed provider id (null = auto-pick first enabled API-key provider or CoWork).</summary>
+    public string? ProviderId { get; set; }
+
+    /// <summary>Model id within the resolved provider (null = first enabled model or protocol default).</summary>
+    public string? ModelId { get; set; }
 }
 
 /// <summary>Global preferences for isolated branch workspaces (git worktrees).</summary>
@@ -219,6 +243,11 @@ public sealed class RemoteSettings
     /// (design/cloud/01 §8.3). Enabled by default on desktop clients.
     /// </summary>
     public bool AutoStartCloud { get; set; } = true;
+
+    /// <summary>
+    /// Active Octopus Team workspace id (<c>null</c> or empty for Personal space). Persisted across desktop restarts.
+    /// </summary>
+    public string? SelectedTeamId { get; set; }
 }
 
 public static class TrayCloseActions
@@ -267,6 +296,8 @@ public sealed class UpdateSettings
     public string Mode { get; set; } = Octopus.Core.Updates.UpdateSettingValues.Auto;
     /// <summary><c>stable</c> or <c>preview</c>; null follows the running version (a preview receives previews).</summary>
     public string? Channel { get; set; }
+    /// <summary>Minimum days between automatic update checks/prompts: 0 (immediate), 3, 7, 14, or 30.</summary>
+    public int DeferDays { get; set; } = Octopus.Core.Updates.UpdateSettingValues.DeferImmediate;
     /// <summary>The version the person chose to skip; only a newer one is offered.</summary>
     public string? SkippedVersion { get; set; }
 }
@@ -324,12 +355,22 @@ public sealed class WindowSettings
     public bool IsMaximized { get; set; }
 }
 
+/// <summary>Quick status filter for the desktop sidebar session list.</summary>
+public enum SessionStatusFilter
+{
+    All,
+    Working,
+    Completed,
+}
+
 public sealed class SidebarSettings
 {
     public bool IsCollapsed { get; set; }
     public double Width { get; set; } = 260;
     /// <summary>When true, the Plugin Marketplace icon is pinned permanently above Settings on the left rail instead of tucked into the overflow drawer.</summary>
     public bool IsPluginMarketplacePinned { get; set; }
+    /// <summary>Saved sidebar status filter per project id; entries with <see cref="SessionStatusFilter.All"/> are omitted.</summary>
+    public Dictionary<string, SessionStatusFilter> ProjectStatusFilters { get; set; } = [];
 }
 
 /// <summary>Well-known built-in workbench layout preset ids.</summary>
@@ -434,6 +475,8 @@ public sealed class AgentSettings
     public bool AcpEnableClientFileSystem { get; set; }
     /// <summary>Advertises <c>terminal: true</c> so ACP agents can run commands inside Octopus-hosted terminals (default off).</summary>
     public bool AcpEnableClientTerminal { get; set; }
+    /// <summary>Advertises and displays native follow-up prompt suggestions from supported ACP agents (Claude Code, Codex, etc.).</summary>
+    public bool AcpEnablePromptSuggestions { get; set; } = true;
     /// <summary>Global MCP servers forwarded to ACP agents in <c>session/new</c>, <c>session/load</c>, <c>session/resume</c>, and <c>session/fork</c>.</summary>
     public List<AcpMcpServerConfig> AcpMcpServers { get; set; } = [];
     /// <summary>Unified user-managed MCP server registry (stdio + http/sse) with per-agent assignment (Issue #77).</summary>
@@ -457,6 +500,21 @@ public sealed class AgentSettings
     /// <summary>The profile of an agent; a new, unsaved one when the user has not configured it.</summary>
     public AgentProfile ProfileOf(string agentId) =>
         Profiles.TryGetValue(agentId, out var profile) ? profile : new AgentProfile();
+
+    /// <summary>
+    /// Resolves whether native prompt suggestions are enabled for <paramref name="agentId"/>.
+    /// A per-agent override on <see cref="AgentProfile.PromptSuggestions"/> takes precedence over <see cref="AcpEnablePromptSuggestions"/>.
+    /// </summary>
+    public bool IsPromptSuggestionsEnabled(string? agentId)
+    {
+        if (!string.IsNullOrWhiteSpace(agentId)
+            && Profiles.TryGetValue(agentId, out var profile)
+            && profile.PromptSuggestions is { } perAgent)
+        {
+            return perAgent;
+        }
+        return AcpEnablePromptSuggestions;
+    }
 
     /// <summary>Creates a shallow copy so persistence can substitute protected MCP server lists without mutating live settings.</summary>
     public AgentSettings ShallowClone() => (AgentSettings)MemberwiseClone();

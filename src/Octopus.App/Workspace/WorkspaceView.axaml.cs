@@ -11,7 +11,9 @@ using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Octopus.App.Appearance;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Preview;
 using TKCode.Arc;
 using TKCode.Arc.Motion;
 
@@ -51,6 +53,9 @@ public partial class WorkspaceView : UserControl
     private WorkspaceViewModel? _model;
     private MenuSurface? _tabContextMenu;
     private string? _renamingPaneId;
+    private bool _dockDragSuppressed;
+    private string? _pressedDetachedTabPaneId;
+    private Point _pressedDetachedTabPoint;
 
     internal bool IsRenamingTab => _renamingPaneId is not null;
 
@@ -88,6 +93,8 @@ public partial class WorkspaceView : UserControl
         }
         LayoutUpdated += (_, _) => ApplyStrips();
         AddHandler(PointerPressedEvent, OnStripPressedTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, OnWorkspacePointerReleasedTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerCaptureLostEvent, OnWorkspacePointerCaptureLostTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(ContextRequestedEvent, OnTabContextRequestedTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
 
@@ -104,15 +111,32 @@ public partial class WorkspaceView : UserControl
         {
             return;
         }
+        if (IsRenamingTab && !ReferenceEquals(source, TabRenameHost) && !TabRenameHost.IsVisualAncestorOf(source))
+        {
+            CommitTabRename(TabRenameInput.Text);
+        }
         if (e.ClickCount == 2
             && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed
             && FindDockTab(source) is { } doubleClickedTab
             && PaneOf(doubleClickedTab) is { } doubleClickedPane
             && _model?.CanRenamePane(doubleClickedPane.Id) == true)
         {
+            _pressedDetachedTabPaneId = null;
             e.Handled = true;
             BeginTabRename(doubleClickedTab, doubleClickedPane);
             return;
+        }
+        _pressedDetachedTabPaneId = null;
+        if (e.ClickCount == 1
+            && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed
+            && FindDockTab(source) is { } pressedTab)
+        {
+            SetDockDragAirspaceSuppressed(true);
+            if (PaneOf(pressedTab) is { } pressedPane && _model?.IsPaneDetached(pressedPane.Id) == true)
+            {
+                _pressedDetachedTabPaneId = pressedPane.Id;
+                _pressedDetachedTabPoint = e.GetPosition(this);
+            }
         }
         if (CurrentLayoutOrNull() is not { IsLocked: false } layout)
         {
@@ -161,7 +185,12 @@ public partial class WorkspaceView : UserControl
 
     internal MenuSurface BuildTabContextMenu(DockLayout layout, Control tab, DockPane pane)
     {
-        _tabContextMenu ??= new MenuSurface { Variant = MenuSurfaceVariant.Context, ClosesOnViewportChange = true };
+        if (_tabContextMenu is null)
+        {
+            _tabContextMenu = new MenuSurface { Variant = MenuSurfaceVariant.Context, ClosesOnViewportChange = true };
+            _tabContextMenu.Opened += (_, _) => SetWorkspaceAirspaceOverlay("tab-context-menu", true);
+            _tabContextMenu.Closed += (_, _) => SetWorkspaceAirspaceOverlay("tab-context-menu", false);
+        }
         _tabContextMenu.Close(returnFocus: false);
         _tabContextMenu.Items.Clear();
 
@@ -228,8 +257,9 @@ public partial class WorkspaceView : UserControl
 
         if (_model?.CanOpenPaneInNewWindow(pane.Id) == true)
         {
+            var isDetached = _model.IsPaneDetached(pane.Id);
             var openWindowRow = TabMenuRow(
-                AppLangResources.Get(AppLangResourceKind.OpenInNewWindow),
+                AppLangResources.Get(isDetached ? AppLangResourceKind.FocusDetachedWindow : AppLangResourceKind.OpenInNewWindow),
                 enabled: true,
                 () => _model.OpenPaneInNewWindow(pane.Id),
                 TKCode.Arc.Icons.Lucide.Lucide.Geometry(TKCode.Arc.Icons.Lucide.LucideIconKind.ExternalLink));
@@ -253,6 +283,10 @@ public partial class WorkspaceView : UserControl
         {
             return;
         }
+        // Close the context menu without returning focus to the previously focused pane/terminal;
+        // otherwise MenuSurface's focus restoration steals focus from TabRenameInput and immediately
+        // triggers LostFocus -> CommitTabRename.
+        _tabContextMenu?.Close(returnFocus: false);
         _renamingPaneId = pane.Id;
         var initial = _model.GetPaneRenameInitialTitle(pane.Id) ?? pane.Title ?? "";
         var origin = tab.TranslatePoint(default, this) ?? new Point(StripSide + LeftInset, 4);
@@ -272,6 +306,7 @@ public partial class WorkspaceView : UserControl
         TabRenameHost.Width = Math.Round(width);
         TabRenameHost.MinHeight = Math.Max(26, Math.Round(tab.Bounds.Height));
         TabRenameHost.IsVisible = true;
+        SetWorkspaceAirspaceOverlay("tab-rename", true);
         InlineRenameHelper.BeginEdit(TabRenameInput, initial);
     }
 
@@ -284,6 +319,7 @@ public partial class WorkspaceView : UserControl
         }
         _renamingPaneId = null;
         TabRenameHost.IsVisible = false;
+        SetWorkspaceAirspaceOverlay("tab-rename", false);
         _model?.CommitPaneRename(paneId, newTitle);
     }
 
@@ -295,6 +331,59 @@ public partial class WorkspaceView : UserControl
         }
         _renamingPaneId = null;
         TabRenameHost.IsVisible = false;
+        SetWorkspaceAirspaceOverlay("tab-rename", false);
+    }
+
+    private void OnWorkspacePointerReleasedTunnel(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_dockDragSuppressed)
+        {
+            SetDockDragAirspaceSuppressed(false);
+        }
+        if (_pressedDetachedTabPaneId is { } paneId)
+        {
+            _pressedDetachedTabPaneId = null;
+            var delta = e.GetPosition(this) - _pressedDetachedTabPoint;
+            if (e.InitialPressMouseButton == MouseButton.Left
+                && Math.Abs(delta.X) < 6
+                && Math.Abs(delta.Y) < 6)
+            {
+                _model?.TryFocusDetachedPane(paneId);
+            }
+        }
+    }
+
+    private void OnWorkspacePointerCaptureLostTunnel(object? sender, PointerCaptureLostEventArgs e)
+    {
+        _pressedDetachedTabPaneId = null;
+        if (_dockDragSuppressed)
+        {
+            SetDockDragAirspaceSuppressed(false);
+        }
+    }
+
+    private void SetDockDragAirspaceSuppressed(bool suppressed)
+    {
+        if (_dockDragSuppressed == suppressed) return;
+        _dockDragSuppressed = suppressed;
+        SetWorkspaceAirspaceOverlay("dock-drag", suppressed);
+    }
+
+    private static void SetWorkspaceAirspaceOverlay(string key, bool active)
+    {
+        if (AppHost.Services.GetService(typeof(WebViewAirspaceCoordinator)) is WebViewAirspaceCoordinator airspace)
+        {
+            airspace.SetActive(key, active);
+        }
+    }
+
+    private void OnTabRenameHostPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!TabRenameInput.IsFocused)
+        {
+            TabRenameInput.Focus(NavigationMethod.Pointer);
+        }
+        e.Handled = true;
     }
 
     private void OnTabRenameKeyDown(object? sender, KeyEventArgs e) =>
@@ -361,6 +450,7 @@ public partial class WorkspaceView : UserControl
         }
         else if (e.PropertyName is nameof(WorkspaceViewModel.ShowDockLayout)
             or nameof(WorkspaceViewModel.IsGroupRoomActive)
+            or nameof(WorkspaceViewModel.IsCalendarActive)
             or nameof(WorkspaceViewModel.IsBotMode)
             or nameof(WorkspaceViewModel.HasProject))
         {
@@ -743,9 +833,9 @@ public partial class WorkspaceView : UserControl
         {
             return;
         }
-        var isGroupRoom = _model?.IsGroupRoomActive == true;
-        NonDockTopChrome.IsVisible = isGroupRoom || LeftInset > 0.5 || HasRightChromeOverlay;
-        NonDockTopChrome.Classes.Set("tinted", isGroupRoom);
+        var isFullCanvas = _model?.IsGroupRoomActive == true || _model?.IsCalendarActive == true;
+        NonDockTopChrome.IsVisible = isFullCanvas || LeftInset > 0.5 || HasRightChromeOverlay;
+        NonDockTopChrome.Classes.Set("tinted", isFullCanvas);
     }
 
     /// <summary>

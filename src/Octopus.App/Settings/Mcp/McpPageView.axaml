@@ -143,6 +143,7 @@
                                     <StackPanel Spacing="3">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <TextBlock FontWeight="SemiBold" Text="{Binding Name}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Info" Content="{Binding TeamBadgeText}" IsVisible="{Binding IsTeamSourced}" VerticalAlignment="Center" />
                                             <arc:Badge Size="Small" Tone="Neutral" Content="{Binding TransportBadge}" VerticalAlignment="Center" />
                                             <arc:Badge Size="Small" Tone="{Binding StatusBadgeTone}" Content="{Binding StatusBadgeText}" VerticalAlignment="Center" />
                                         </StackPanel>
@@ -158,15 +159,15 @@
 
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                         <arc:Button Size="Small" Variant="Secondary" Content="{Binding TestButtonLabel}" Command="{Binding TestCommand}" />
-                                        <arc:Button Size="Small" Variant="Ghost" Content="{Binding EditButtonLabel}" Command="{Binding EditCommand}" />
-                                        <arc:Button Size="Small" Variant="Ghost" Content="{Binding DeleteButtonLabel}" Command="{Binding DeleteCommand}" />
+                                        <arc:Button Size="Small" Variant="Ghost" Content="{Binding EditButtonLabel}" Command="{Binding EditCommand}" IsVisible="{Binding CanMutate}" />
+                                        <arc:Button Size="Small" Variant="Ghost" Content="{Binding DeleteButtonLabel}" Command="{Binding DeleteCommand}" IsVisible="{Binding CanMutate}" />
                                         <arc:Button Classes="icon" Variant="Ghost" Command="{Binding ToggleExpandCommand}"
                                                     AutomationProperties.Name="{l:AppLangResource SettingsToggleDetails}"
                                                     arc:Tooltip.Tip="{l:AppLangResource SettingsToggleDetails}">
                                             <lucide:LucideIcon Classes="disclosure-chevron" Classes.expanded="{Binding IsExpanded}"
                                                                Kind="ChevronDown" Size="14" />
                                         </arc:Button>
-                                        <arc:Switch IsChecked="{Binding Enabled, Mode=TwoWay}" />
+                                        <arc:Switch IsChecked="{Binding Enabled, Mode=TwoWay}" IsVisible="{Binding CanMutate}" />
                                     </StackPanel>
                                 </Grid>
 

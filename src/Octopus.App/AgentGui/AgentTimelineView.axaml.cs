@@ -1019,6 +1019,9 @@ public partial class AgentTimelineView : UserControl
     /// <summary>Raised when a local file link inside rendered Markdown is clicked.</summary>
     public event EventHandler<string>? LinkOpenRequested;
 
+    /// <summary>Raised with path plus optional 1-based line/column when a local file link inside rendered Markdown is clicked.</summary>
+    public event EventHandler<ResolvedFileTarget>? LinkTargetOpenRequested;
+
     /// <summary>Raised when the user clicks Expand on a Plan Approval card or Plan step (#38).</summary>
     public event EventHandler<PlanPreviewRequest>? PlanPreviewRequested;
 
@@ -1091,9 +1094,10 @@ public partial class AgentTimelineView : UserControl
 
     private void OnMarkdownLinkClicked(object? sender, LinkClickedEventArgs e)
     {
-        if (AgentMarkdownLinks.ResolvePath(e.Url, WorkingDirectory) is not { } path) return;
+        if (AgentMarkdownLinks.ResolveTarget(e.Url, WorkingDirectory) is not { } target) return;
         e.Handled = true;
-        LinkOpenRequested?.Invoke(this, path);
+        LinkTargetOpenRequested?.Invoke(this, target);
+        LinkOpenRequested?.Invoke(this, target.Path);
     }
 
     private void OnTimelineTemplateApplied(object? sender, TemplateAppliedEventArgs e)

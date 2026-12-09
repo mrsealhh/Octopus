@@ -238,7 +238,11 @@ public static class ThemeReader
             obj.Log.Warn(obj.At(name), "must be a number; ignored");
             return null;
         }
-        var number = value.GetDouble();
+        if (!value.TryGetDouble(out var number) || !double.IsFinite(number))
+        {
+            obj.Log.Warn(obj.At(name), "must be a finite number; ignored");
+            return null;
+        }
         if (number < min || number > max)
         {
             obj.Log.Warn(obj.At(name), $"{number} is outside {min}–{max}; clamped");
@@ -303,7 +307,7 @@ public static class ThemeReader
     private static ThemeEffects? ReadEffects(ManifestObject? obj, bool fromFile)
     {
         if (obj is not { } effects) return null;
-        effects.WarnUnknown("inputGlow", "chromeGlow", "ambientGrid", "hudCorners", "glass", "mascot");
+        effects.WarnUnknown("inputGlow", "chromeGlow", "ambientGrid", "hudCorners", "glass", "mascot", "composerSnow");
 
         InputGlowEffect? inputGlow = null;
         if (effects.Object("inputGlow") is { } glow)
@@ -382,10 +386,27 @@ public static class ThemeReader
             }
         }
 
+        ComposerSnowEffect? composerSnow = null;
+        if (effects.Object("composerSnow") is { } snow)
+        {
+            snow.WarnUnknown("enabled", "density", "fallSpeed", "driftHeight", "skyHeight", "frostIntensity", "wind", "opacity", "snowColor", "frostColor");
+            composerSnow = new ComposerSnowEffect(
+                snow.Bool("enabled", fallback: true),
+                Number(snow, "density", 0.0, 1.0) ?? 0.65,
+                Number(snow, "fallSpeed", 0.0, 3.0) ?? 1.0,
+                Number(snow, "driftHeight", 0.0, 14.0) ?? 6.5,
+                Number(snow, "skyHeight", 24.0, 160.0) ?? 88.0,
+                Number(snow, "frostIntensity", 0.0, 1.0) ?? 0.75,
+                Number(snow, "wind", -1.0, 1.0) ?? 0.2,
+                Number(snow, "opacity", 0.0, 1.0) ?? 1.0,
+                Color(snow, "snowColor"),
+                Color(snow, "frostColor"));
+        }
+
         var hudCorners = effects.Bool("hudCorners");
         var glass = ReadGlass(effects.Object("glass"));
-        if (inputGlow is null && chromeGlow is null && ambientGrid is null && !hudCorners && glass is null && mascot is null) return null;
-        return new ThemeEffects(inputGlow, chromeGlow, ambientGrid, hudCorners, glass, mascot);
+        if (inputGlow is null && chromeGlow is null && ambientGrid is null && !hudCorners && glass is null && mascot is null && composerSnow is null) return null;
+        return new ThemeEffects(inputGlow, chromeGlow, ambientGrid, hudCorners, glass, mascot, composerSnow);
     }
 
     private static GlassEffect? ReadGlass(ManifestObject? obj)

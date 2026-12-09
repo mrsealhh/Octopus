@@ -101,6 +101,78 @@ public class ThemeReaderTests
     }
 
     [Fact]
+    public void Composer_snow_defaults_clamping_and_override_composition()
+    {
+        var defaults = ThemeReader.Parse("""{"effects":{"composerSnow":{}}}""");
+        Assert.Empty(defaults.Issues);
+        Assert.Equal(new ComposerSnowEffect(), defaults.Theme!.Effects!.ComposerSnow);
+
+        var clamped = ThemeReader.Parse("""
+            {"effects":{"composerSnow":{"enabled":true,"density":3,"fallSpeed":-2,"driftHeight":40,"skyHeight":10,"frostIntensity":2,"wind":-5,"opacity":4,"snowColor":"#eef6ff","frostColor":"not-a-color","extra":1}}}
+            """);
+        Assert.Equal(
+            new ComposerSnowEffect(true, 1.0, 0.0, 14.0, 24.0, 1.0, -1.0, 1.0, "#EEF6FF", null),
+            clamped.Theme!.Effects!.ComposerSnow);
+        Assert.NotEmpty(clamped.Issues);
+
+        // Standalone plugin runtime override composes cleanly over a chosen theme's existing effects.
+        var baseTheme = new ThemeDefinition { Effects = new ThemeEffects(HudCorners: true, Glass: new GlassEffect()) };
+        var snowOverride = ThemeReader.Parse("""{"effects":{"composerSnow":{"density":0.8,"frostIntensity":0.9}}}""").Theme!;
+        var composed = ThemeComposer.Compose(ThemeAppearance.Dark, baseTheme, UserAppearance.FollowTheme, [snowOverride]);
+        Assert.True(composed.Effects!.HudCorners);
+        Assert.NotNull(composed.Effects.Glass);
+        Assert.Equal(0.8, composed.Effects.ComposerSnow!.Density);
+        Assert.Equal(0.9, composed.Effects.ComposerSnow.FrostIntensity);
+    }
+
+    [Fact]
+    public void Non_finite_json_numbers_are_rejected_with_warnings()
+    {
+        var result = ThemeReader.Parse("""
+            {"fontScale":1e309,"corners":-1e309,"effects":{"composerSnow":{"density":1e309,"driftHeight":-1e309,"fallSpeed":1e309}}}
+            """);
+
+        Assert.True(result.IsUsable);
+        var theme = result.Theme!;
+        Assert.Null(theme.FontScale);
+        Assert.Null(theme.Corners);
+        var snow = theme.Effects!.ComposerSnow!;
+        Assert.Equal(0.65, snow.Density);
+        Assert.Equal(6.5, snow.DriftHeight);
+        Assert.Equal(1.0, snow.FallSpeed);
+        foreach (var path in new[]
+        {
+            "$.fontScale",
+            "$.corners",
+            "$.effects.composerSnow.density",
+            "$.effects.composerSnow.driftHeight",
+            "$.effects.composerSnow.fallSpeed",
+        })
+        {
+            Assert.Contains(result.Issues, i => i.Path == path && i.Message.Contains("finite", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void Composer_snow_override_with_enabled_false_disables_base_theme_snow()
+    {
+        var baseTheme = ThemeReader.Parse("""
+            {"effects":{"hudCorners":true,"composerSnow":{"enabled":true,"density":0.8,"frostIntensity":0.9,"snowColor":"#ffffff80","frostColor":"#d8ecff00"}}}
+            """);
+        Assert.Empty(baseTheme.Issues);
+        Assert.Equal("#FFFFFF80", baseTheme.Theme!.Effects!.ComposerSnow!.SnowColor);
+        Assert.Equal("#D8ECFF00", baseTheme.Theme.Effects.ComposerSnow.FrostColor);
+
+        var disableOverride = ThemeReader.Parse("""{"effects":{"composerSnow":{"enabled":false}}}""");
+        Assert.Empty(disableOverride.Issues);
+
+        var composed = ThemeComposer.Compose(ThemeAppearance.Dark, baseTheme.Theme, UserAppearance.FollowTheme, [disableOverride.Theme!]);
+        Assert.True(composed.Effects!.HudCorners);
+        Assert.NotNull(composed.Effects.ComposerSnow);
+        Assert.False(composed.Effects.ComposerSnow!.Enabled);
+    }
+
+    [Fact]
     public void Reads_every_section_and_normalizes_colors()
     {
         var result = ThemeReader.Parse(TokyoNight);

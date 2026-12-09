@@ -21,6 +21,8 @@ public sealed class AcpPeerHandlers
     /// <summary>Optional opt-in raw wire observer: (direction "-->" or "<--", jsonLine).</summary>
     public Action<string, string>? OnWireTrace { get; init; }
     public Action<Exception>? OnClose { get; init; }
+    public Func<CancellationToken, Task<string?>>? DescribeEofCloseAsync { get; init; }
+    public TimeSpan EofDescriptionTimeout { get; init; } = TimeSpan.FromMilliseconds(250);
 }
 
 /// <summary>
@@ -42,12 +44,15 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _orphanedReplies = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _incoming = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifecycle = new();
-    private readonly Task _readTask;
-    private readonly Task _writeTask;
+    private readonly object _startGate = new();
+    private Task? _readTask;
+    private Task? _writeTask;
+    private bool _started;
     private long _nextId;
     private volatile Exception? _closedError;
     private volatile bool _drainingNotifications;
     private int _closed;
+    private int _eofObserved;
 
     public AcpJsonRpcPeer(Stream input, Stream output, AcpPeerHandlers? handlers = null, int maxLineBytes = NdjsonLineFramer.DefaultMaxLineBytes)
         : this(new AcpStreamTransport(input, output, maxLineBytes), handlers)
@@ -58,11 +63,22 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     {
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         _handlers = handlers ?? new AcpPeerHandlers();
-        _writeTask = Task.Run(WriteLoopAsync);
-        _readTask = Task.Run(ReadLoopAsync);
+    }
+
+    public void Start()
+    {
+        lock (_startGate)
+        {
+            if (_started || Volatile.Read(ref _closed) != 0) return;
+            _started = true;
+            _writeTask = Task.Run(WriteLoopAsync);
+            _readTask = Task.Run(ReadLoopAsync);
+        }
     }
 
     public bool IsClosed => _closedError is not null;
+    public Exception? ClosedError => _closedError;
+    internal bool HasObservedEof => Volatile.Read(ref _eofObserved) != 0;
     public bool HasIncomingRequests => !_incoming.IsEmpty;
 
     /// <summary>Sends a JSON-RPC request and waits for the matching result.</summary>
@@ -97,6 +113,7 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         {
             return (Task.FromException<JsonElement>(closed), Task.CompletedTask);
         }
+        Start();
         if (cancellationToken.IsCancellationRequested)
         {
             return (Task.FromCanceled<JsonElement>(cancellationToken), Task.CompletedTask);
@@ -221,12 +238,13 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     }
 
     /// <summary>Sends a one-way JSON-RPC notification.</summary>
-    public Task NotifyAsync(string method, JsonNode? parameters = null)
+    public Task NotifyAsync(string method, JsonNode? parameters = null, Action? onWritten = null)
     {
         if (_closedError is { } closed)
         {
             return Task.FromException(closed);
         }
+        Start();
         var envelope = new JsonObject
         {
             ["jsonrpc"] = "2.0",
@@ -236,7 +254,7 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         {
             envelope["params"] = parameters;
         }
-        EnqueueLine(envelope.ToJsonString());
+        EnqueueLine(envelope.ToJsonString(), onWritten);
         return Task.CompletedTask;
     }
 
@@ -259,11 +277,14 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     public void Close(Exception? error = null)
     {
         var terminal = error ?? new AcpConnectionClosedException();
-        if (Interlocked.Exchange(ref _closed, 1) != 0)
+        lock (_startGate)
         {
-            return;
+            if (Interlocked.Exchange(ref _closed, 1) != 0)
+            {
+                return;
+            }
+            _closedError = terminal;
         }
-        _closedError = terminal;
         _writeQueue.Writer.TryComplete();
         CancelIncomingRequests();
         FailPending(terminal);
@@ -276,8 +297,13 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     {
         Close();
         try { await _transport.DisposeAsync().ConfigureAwait(false); } catch { }
-        try { await Task.WhenAll(_readTask, _writeTask).WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); }
-        catch { /* Shutdown is best-effort. */ }
+        var readTask = _readTask;
+        var writeTask = _writeTask;
+        if (readTask is not null && writeTask is not null)
+        {
+            try { await Task.WhenAll(readTask, writeTask).WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); }
+            catch { /* Shutdown is best-effort. */ }
+        }
         _lifecycle.Dispose();
     }
 
@@ -340,7 +366,13 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         try
         {
             await _transport.RunReceiveLoopAsync(DispatchMessage, OnOtherLine, OnOversizedLine, _lifecycle.Token).ConfigureAwait(false);
-            Close(new AcpConnectionClosedException("ACP transport closed."));
+            Volatile.Write(ref _eofObserved, 1);
+            string? closeDescription = null;
+            if (_handlers.DescribeEofCloseAsync is { } describeEof)
+            {
+                closeDescription = await DescribeEofCloseSafelyAsync(describeEof).ConfigureAwait(false);
+            }
+            Close(new AcpConnectionClosedException(string.IsNullOrWhiteSpace(closeDescription) ? "ACP transport closed." : closeDescription));
         }
         catch (OperationCanceledException)
         {
@@ -349,6 +381,122 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         catch (Exception ex)
         {
             Close(new AcpConnectionClosedException($"ACP read failed: {ex.Message}", ex));
+        }
+    }
+
+
+    private async Task<string?> DescribeEofCloseSafelyAsync(Func<CancellationToken, Task<string?>> describeEof)
+    {
+        var timeout = _handlers.EofDescriptionTimeout;
+        if (timeout <= TimeSpan.Zero) timeout = TimeSpan.FromMilliseconds(250);
+        var eofCancel = new EofDescriptionCancellation();
+
+        Task<string?> descriptionTask;
+        try
+        {
+            var token = eofCancel.Token;
+            descriptionTask = Task.Run(() => describeEof(token), token);
+        }
+        catch (OperationCanceledException)
+        {
+            eofCancel.Release();
+            return null;
+        }
+        catch (Exception ex)
+        {
+            eofCancel.Release();
+            Diagnose($"ACP EOF description failed: {ex.Message}");
+            return null;
+        }
+
+        _ = descriptionTask.ContinueWith(
+            static (task, state) =>
+            {
+                _ = task.Exception;
+                ((EofDescriptionCancellation)state!).Release();
+            },
+            eofCancel,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        try
+        {
+            return await descriptionTask.WaitAsync(timeout, _lifecycle.Token).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            Diagnose("ACP EOF description timed out; closing transport with the fallback reason.");
+            CancelEofDescriptionOffReadLoop(eofCancel);
+        }
+        catch (OperationCanceledException)
+        {
+            CancelEofDescriptionOffReadLoop(eofCancel);
+        }
+        catch (Exception ex)
+        {
+            Diagnose($"ACP EOF description failed: {ex.Message}");
+        }
+        return null;
+    }
+
+    private static void CancelEofDescriptionOffReadLoop(EofDescriptionCancellation eofCancel)
+    {
+        if (!eofCancel.TryAddRef()) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                eofCancel.Cancel();
+            }
+            finally
+            {
+                eofCancel.Release();
+            }
+        });
+    }
+
+    private sealed class EofDescriptionCancellation
+    {
+        private readonly CancellationTokenSource _cts = new();
+        private readonly object _gate = new();
+        private int _references = 1;
+        private bool _disposed;
+
+        public CancellationToken Token => _cts.Token;
+
+        public bool TryAddRef()
+        {
+            lock (_gate)
+            {
+                if (_disposed || _references <= 0) return false;
+                _references++;
+                return true;
+            }
+        }
+
+        public void Cancel()
+        {
+            try { _cts.Cancel(); }
+            catch { }
+        }
+
+        public void Release()
+        {
+            var shouldDispose = false;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                if (--_references == 0)
+                {
+                    _disposed = true;
+                    shouldDispose = true;
+                }
+            }
+            if (shouldDispose)
+            {
+                try { _cts.Dispose(); } catch { }
+            }
         }
     }
 

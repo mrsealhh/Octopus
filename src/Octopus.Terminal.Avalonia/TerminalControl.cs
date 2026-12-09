@@ -116,6 +116,21 @@ public sealed class TerminalControl : Decorator
         IsVisible = false,
         IsHitTestVisible = false,
     };
+    private readonly TextBlock _dropOverlayHintText = new()
+    {
+        FontSize = 12,
+        FontWeight = FontWeight.SemiBold,
+        TextWrapping = TextWrapping.Wrap,
+    };
+    private readonly Border _dropOverlayPill = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center,
+        Padding = new Thickness(12, 6),
+        CornerRadius = new CornerRadius(6),
+        BorderThickness = new Thickness(1),
+        IsVisible = false,
+    };
     private readonly Border _messageBar;
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Border _recoveryBar;
@@ -174,6 +189,8 @@ public sealed class TerminalControl : Decorator
         _view.Layers.Add(_inlineImagesBelow);
         _view.Layers.Add(_inlineImagesAbove);
         _view.Layers.Add(_commandBlocksLayer);
+        _dropOverlayPill.Child = _dropOverlayHintText;
+        _dropOverlay.Child = _dropOverlayPill;
         _overlay = new SelectionOverlay(_view);
         _messageBar = new Border
         {
@@ -316,6 +333,7 @@ public sealed class TerminalControl : Decorator
 
     /// <summary>A link was followed with the link modifier held. The argument is an http or https URL.</summary>
     public event EventHandler<string>? LinkActivated;
+    public event EventHandler<TerminalLinkActivatedEventArgs>? LinkActivatedDetails;
 
     /// <summary>
     /// A file path was followed with the link modifier held: the full path of an existing file or folder, and the line and
@@ -570,13 +588,30 @@ public sealed class TerminalControl : Decorator
     public void SendText(string text) => _session?.Send(text);
 
     /// <summary>
+    /// Optional handler invoked when local files or folders are dropped onto the terminal (for example, to upload to a
+    /// remote host instead of pasting local machine paths). When null, paths are inserted directly via <see cref="DropPaths"/>.
+    /// </summary>
+    public Func<IReadOnlyList<string>, Task<bool>>? ExternalFileDropHandler { get; set; }
+
+    /// <summary>Optional hint text displayed inside the drag-over overlay.</summary>
+    public string? DropOverlayHint
+    {
+        get => _dropOverlayHintText.Text;
+        set
+        {
+            _dropOverlayHintText.Text = value ?? "";
+            _dropOverlayPill.IsVisible = !string.IsNullOrWhiteSpace(value);
+        }
+    }
+
+    /// <summary>
     /// Inserts dropped file or folder paths into the running terminal as shell-safe absolute paths (honoring
     /// bracketed paste) and focuses the terminal. Returns false when nothing is running or no valid path was given.
     /// </summary>
-    public bool DropPaths(IEnumerable<string> paths)
+    public bool DropPaths(IEnumerable<string> paths, bool? isWindows = null)
     {
         if (!IsRunning || _router is null) return false;
-        var formatted = TerminalFileDrop.FormatPaths(paths);
+        var formatted = TerminalFileDrop.FormatPaths(paths, isWindows);
         if (string.IsNullOrEmpty(formatted)) return false;
         ReclaimSize();
         _router.PasteText(formatted);
@@ -1203,7 +1238,9 @@ public sealed class TerminalControl : Decorator
 
     private void OnPointer(object? sender, TerminalPointerEventArgs e)
     {
-        var held = (e.Mouse.Mods & ModifierMask) == Keymap.LinkModifier;
+        var linkMods = e.Mouse.Mods & ModifierMask;
+        var forceExternal = (linkMods & KeyMods.Shift) != 0;
+        var held = (linkMods & ~KeyMods.Shift) == Keymap.LinkModifier;
         switch (e.Kind)
         {
             case TerminalPointerKind.Move:
@@ -1249,6 +1286,7 @@ public sealed class TerminalControl : Decorator
                     }
                     else if (TerminalLinks.IsWebUrl(url))
                     {
+                        LinkActivatedDetails?.Invoke(this, new TerminalLinkActivatedEventArgs(url, forceExternal));
                         LinkActivated?.Invoke(this, url);
                     }
                 }
@@ -1397,6 +1435,9 @@ public sealed class TerminalControl : Decorator
         _background.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(ToColor(palette.Background), bgOpacity);
         _dropOverlay.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg, 0.06);
         _dropOverlay.BorderBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg, 0.45);
+        _dropOverlayPill.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(ToColor(palette.Background), 0.92);
+        _dropOverlayPill.BorderBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg, 0.45);
+        _dropOverlayHintText.Foreground = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg);
         _messageBar.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg, 0.14);
         _message.Foreground = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg);
         _recoveryBar.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(ToColor(palette.Background));
@@ -1425,8 +1466,33 @@ public sealed class TerminalControl : Decorator
             return;
         }
         var paths = TerminalFileDrop.ExtractLocalPaths(e.DataTransfer);
-        e.DragEffects = paths.Count > 0 && DropPaths(paths) ? DragDropEffects.Copy : DragDropEffects.None;
+        if (paths.Count == 0)
+        {
+            e.DragEffects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+        if (ExternalFileDropHandler is { } externalHandler)
+        {
+            e.DragEffects = DragDropEffects.Copy;
+            e.Handled = true;
+            _ = HandleExternalDropAsync(externalHandler, paths);
+            return;
+        }
+        e.DragEffects = DropPaths(paths) ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
+    }
+
+    private static async Task HandleExternalDropAsync(Func<IReadOnlyList<string>, Task<bool>> handler, IReadOnlyList<string> paths)
+    {
+        try
+        {
+            await handler(paths);
+        }
+        catch
+        {
+            // Handler surfaces errors via UI notifications; avoid unobserved fire-and-forget exceptions.
+        }
     }
 
     private static Color ToColor(TerminalRgb rgb) => Color.FromRgb(rgb.R, rgb.G, rgb.B);
@@ -1492,6 +1558,14 @@ public sealed class TerminalControl : Decorator
     private Task SetClipboardTextAsync(string text) =>
         TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard ? clipboard.SetTextAsync(text) : Task.CompletedTask;
 
+}
+
+/// <summary>A web URL followed in the terminal (see <see cref="TerminalControl.LinkActivatedDetails"/>).</summary>
+public sealed class TerminalLinkActivatedEventArgs(string url, bool forceExternal) : EventArgs
+{
+    public string Url { get; } = url;
+    /// <summary>True when the user held Shift alongside the link modifier to force opening in the system browser.</summary>
+    public bool ForceExternal { get; } = forceExternal;
 }
 
 /// <summary>A file path followed in the terminal (see <see cref="TerminalControl.PathActivated"/>).</summary>

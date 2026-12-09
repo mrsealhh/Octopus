@@ -1,0 +1,119 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:dialogs="using:Octopus.App.Dialogs"
+             x:Class="Octopus.App.Dialogs.FanOutDispatchDialog"
+             x:DataType="dialogs:FanOutDispatchViewModel">
+    <StackPanel Spacing="14">
+        <arc:Alert Tone="Danger"
+                   IsOpen="{Binding HasError}"
+                   Title="{Binding Error}" />
+
+        <!-- Shared prompt -->
+        <StackPanel Spacing="6">
+            <TextBlock Classes="caption" Text="{l:AppLangResource CollabFanOutPromptLabel}" />
+            <TextBox Text="{Binding Prompt, Mode=TwoWay}"
+                     PlaceholderText="{l:AppLangResource CollabFanOutPromptPlaceholder}"
+                     AcceptsReturn="True"
+                     TextWrapping="Wrap"
+                     MinHeight="88"
+                     MaxHeight="180"
+                     IsEnabled="{Binding !IsSubmitting}" />
+        </StackPanel>
+
+        <!-- Optional batch title -->
+        <StackPanel Spacing="4">
+            <arc:Input Size="Small"
+                       Label="{l:AppLangResource CollabFanOutTitleLabel}"
+                       Placeholder="{l:AppLangResource CollabFanOutTitlePlaceholder}"
+                       Text="{Binding BatchTitle, Mode=TwoWay}"
+                       IsEnabled="{Binding !IsSubmitting}" />
+        </StackPanel>
+
+        <!-- Candidate seats (2-4) -->
+        <StackPanel Spacing="8">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Classes="caption" VerticalAlignment="Center" Text="{l:AppLangResource CollabFanOutSeatsLabel}" />
+                <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                            IsEnabled="{Binding CanAddSeat}"
+                            Command="{Binding AddSeatCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <lucide:LucideIcon Kind="Plus" Size="12" VerticalAlignment="Center" />
+                        <TextBlock Text="{l:AppLangResource CollabFanOutAddSeat}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+            </Grid>
+
+            <ItemsControl ItemsSource="{Binding Seats}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Spacing="8" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="dialogs:FanOutSeatRowViewModel">
+                        <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                BorderThickness="1"
+                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                Background="{arc:ArcDesignTokenResource Surface}"
+                                Padding="10,8">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                    <arc:Badge Grid.Column="0" Size="Small" Tone="Info"
+                                               VerticalAlignment="Center"
+                                               Content="{Binding SeatBadge}" />
+                                    <arc:Select Grid.Column="1" Size="Small" AutoScrollToSelectedItem="False"
+                                                Label="{l:AppLangResource CollabFanOutSeatAgent}"
+                                                ItemsSource="{Binding AgentOptions}"
+                                                SelectedValue="{Binding SelectedAgentId, Mode=TwoWay}" />
+                                    <arc:Button Grid.Column="2" Variant="Ghost" Size="Small" Classes="icon"
+                                                VerticalAlignment="Bottom"
+                                                IsVisible="{Binding CanRemove}"
+                                                Command="{Binding RemoveCommand}"
+                                                AutomationProperties.Name="{l:AppLangResource CollabFanOutRemoveSeat}"
+                                                arc:Tooltip.Tip="{l:AppLangResource CollabFanOutRemoveSeat}">
+                                        <lucide:LucideIcon Kind="Trash2" Size="13" />
+                                    </arc:Button>
+                                </Grid>
+
+                                <Grid ColumnDefinitions="*,120" ColumnSpacing="8">
+                                    <arc:Input Grid.Column="0" Size="Small"
+                                               Label="{l:AppLangResource CollabFanOutSeatModel}"
+                                               Placeholder="{l:AppLangResource CollabFanOutSeatModelPlaceholder}"
+                                               Text="{Binding ModelId, Mode=TwoWay}" />
+                                    <arc:Select Grid.Column="1" Size="Small" AutoScrollToSelectedItem="False"
+                                                Label="{l:AppLangResource CollabFanOutSeatEffort}"
+                                                ItemsSource="{Binding EffortOptions}"
+                                                SelectedValue="{Binding SelectedEffort, Mode=TwoWay}" />
+                                </Grid>
+
+                                <arc:Select Size="Small" AutoScrollToSelectedItem="False"
+                                            IsVisible="{Binding HasAccounts}"
+                                            Label="{l:AppLangResource CollabFanOutSeatAccount}"
+                                            ItemsSource="{Binding AccountOptions}"
+                                            SelectedValue="{Binding SelectedAccountId, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <!-- Snapshot toggle -->
+        <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                BorderThickness="1"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                Padding="10,8">
+            <StackPanel Spacing="4">
+                <CheckBox IsChecked="{Binding IncludeUncommittedChanges, Mode=TwoWay}"
+                          IsEnabled="{Binding !IsSubmitting}"
+                          Content="{l:AppLangResource CollabFanOutIncludeUncommitted}" />
+                <TextBlock Classes="hint" Margin="26,0,0,0" TextWrapping="Wrap"
+                           Text="{l:AppLangResource CollabFanOutIncludeUncommittedHint}" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

@@ -3,8 +3,10 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.Appearance;
+using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Plugins;
 using Octopus.App.Workspace;
@@ -42,6 +44,9 @@ public partial class DetachedSessionWindow : ArcWindow
     private bool _reattachOnClose = true;
     private bool _closingHandled;
     private bool _updatingGlass;
+    private bool _pendingFocusContentOnActivate;
+    private bool _pendingRestoreFocus;
+    private int _focusGeneration;
 
     // Saved geometry for smooth round-trip between Normal Window <-> Floating Mini Capsule.
     private PixelPoint _savedNormalPosition;
@@ -101,9 +106,18 @@ public partial class DetachedSessionWindow : ArcWindow
             ApplyWindowGlass();
             FocusHostedContent();
         };
-        Activated += (_, _) => ApplyWindowGlass();
+        Activated += (_, _) =>
+        {
+            ApplyWindowGlass();
+            if (_pendingFocusContentOnActivate)
+            {
+                _pendingFocusContentOnActivate = false;
+                FocusHostedContent();
+            }
+        };
         Deactivated += (_, _) => ApplyWindowGlass();
         PropertyChanged += OnWindowPropertyChanged;
+        Shell.WindowsMinimizeRestoreGuard.Attach(this);
     }
 
     public DetachedSessionWindowViewModel Model { get; }
@@ -120,6 +134,10 @@ public partial class DetachedSessionWindow : ArcWindow
     /// <summary>Brings this window to the front, restoring from minimized or expanding from Floating Mini Capsule mode.</summary>
     public void ActivateAndExpand()
     {
+        if (_closingHandled)
+        {
+            return;
+        }
         if (Model.IsMiniCapsule)
         {
             Model.ExpandFromCapsuleCommand.Execute(null);
@@ -128,9 +146,50 @@ public partial class DetachedSessionWindow : ArcWindow
         {
             WindowState = WindowState.Normal;
         }
-        Show();
-        Activate();
+        if (!IsVisible)
+        {
+            Show();
+        }
+        RaiseAndActivate();
         FocusHostedContent();
+        _pendingFocusContentOnActivate = !IsActive;
+        _pendingRestoreFocus = WindowState == WindowState.Minimized;
+
+        // Re-activate after the originating window's pointer release / click unwinds and any minimize-restore
+        // or mini-capsule decoration change settles on macOS, Windows, and Linux.
+        var generation = ++_focusGeneration;
+        UiContext.PostToUi(() =>
+        {
+            if (_closingHandled || generation != _focusGeneration || !IsVisible)
+            {
+                return;
+            }
+            if (WindowState == WindowState.Minimized)
+            {
+                WindowState = WindowState.Normal;
+            }
+            RaiseAndActivate();
+            FocusHostedContent();
+            if (IsActive)
+            {
+                _pendingFocusContentOnActivate = false;
+            }
+            if (WindowState != WindowState.Minimized)
+            {
+                _pendingRestoreFocus = false;
+            }
+        }, DispatcherPriority.Input);
+    }
+
+    private void RaiseAndActivate()
+    {
+        Shell.WindowsMinimizeRestoreGuard.EnsureRestoredAndForeground(this);
+        Activate();
+        if (!OperatingSystem.IsMacOS() && !Topmost)
+        {
+            Topmost = true;
+            Topmost = false;
+        }
     }
 
     /// <summary>Closes this window programmatically, optionally skipping re-attachment to the main dock (e.g. shutdown or item deleted).</summary>
@@ -354,10 +413,19 @@ public partial class DetachedSessionWindow : ArcWindow
         {
             ApplyWindowGlass();
         }
-        else if (e.Property == WindowStateProperty && _hostedContent is ITabContent tabContent)
+        else if (e.Property == WindowStateProperty)
         {
             var visible = WindowState != WindowState.Minimized;
-            tabContent.SetHostVisible(visible);
+            if (_hostedContent is ITabContent tabContent)
+            {
+                tabContent.SetHostVisible(visible);
+            }
+            if (visible && _pendingRestoreFocus && !_closingHandled)
+            {
+                _pendingRestoreFocus = false;
+                RaiseAndActivate();
+                FocusHostedContent();
+            }
         }
     }
 
@@ -426,6 +494,9 @@ public partial class DetachedSessionWindow : ArcWindow
         base.OnClosed(e);
         if (_closingHandled) return;
         _closingHandled = true;
+        _focusGeneration++;
+        _pendingFocusContentOnActivate = false;
+        _pendingRestoreFocus = false;
 
         _theme.DensityChanged -= OnDensityChanged;
         PluginThemes.ActiveEffectsChanged -= OnThemeEffectsChanged;

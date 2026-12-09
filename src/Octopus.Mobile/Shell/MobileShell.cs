@@ -11,6 +11,7 @@ using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Files;
 using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Localization;
+using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Projects;
 using Octopus.Mobile.Sessions;
@@ -42,8 +43,12 @@ public sealed class MobileShell : ContentControl, INavigator
     private (bool IsSignedIn, bool IsLocalOnly, string SignedInServer) _lastAccountState;
     private Uri? _pendingSignedInDeepLink;
     private string? _wakingMirroredKey;
+    private CancellationTokenSource? _sessionDeepLinkCts;
 
     internal Task? PendingMirroredWakeTask { get; private set; }
+    internal Task? PendingSessionDeepLinkTask { get; private set; }
+    internal string? LastNoticeMessage { get; private set; }
+    internal TimeSpan SessionDeepLinkSyncTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     protected override Type StyleKeyOverride => typeof(ContentControl);
 
@@ -102,6 +107,7 @@ public sealed class MobileShell : ContentControl, INavigator
     protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        CancelPendingSessionDeepLink();
         UnsubscribeAccount();
         MobilePreferences.Current.Changed -= OnPreferencesChanged;
         MobileHost.DeepLinkReceived -= OnDeepLinkReceived;
@@ -140,7 +146,21 @@ public sealed class MobileShell : ContentControl, INavigator
         var isPair = string.Equals(uri.Host, "pair", StringComparison.OrdinalIgnoreCase);
         var isBotImport = string.Equals(uri.Host, "bot", StringComparison.OrdinalIgnoreCase)
             && string.Equals(uri.AbsolutePath.Trim('/'), "import", StringComparison.OrdinalIgnoreCase);
-        if (!isPair && !isBotImport) return;
+        var isSession = string.Equals(uri.Host, "session", StringComparison.OrdinalIgnoreCase);
+        if (!isPair && !isBotImport && !isSession) return;
+
+        if (isSession)
+        {
+            if (!SessionDeepLink.TryParse(uri, out var sessionTarget) || sessionTarget is null) return;
+            CancelDeliveredSessionNotifications(sessionTarget);
+            if (!_account.IsSignedIn)
+            {
+                _pendingSignedInDeepLink = uri;
+                return;
+            }
+            BeginSessionDeepLinkRouting(sessionTarget);
+            return;
+        }
 
         if (!_account.IsSignedIn)
         {
@@ -426,7 +446,13 @@ public sealed class MobileShell : ContentControl, INavigator
     public void ShowSession(RemoteSession session)
     {
         if (TryWakeMirroredCloudSession(session, replace: false, forceConversation: false)) return;
-        ShowResolvedSession(ResolveExecutableSession(session));
+        var originalHostId = session.Project.Host.Id;
+        var resolved = ResolveExecutableSession(session);
+        if (!string.Equals(originalHostId, resolved.Project.Host.Id, StringComparison.Ordinal))
+        {
+            MobileSessionReadStore.Current.MarkRead(originalHostId, session.Id);
+        }
+        ShowResolvedSession(resolved);
     }
 
     public void ReplaceSession(RemoteSession session)
@@ -443,6 +469,7 @@ public sealed class MobileShell : ContentControl, INavigator
 
     private void ShowResolvedSession(RemoteSession session)
     {
+        MobileSessionReadStore.Current.MarkRead(session.Project.Host.Id, session.Id);
         if (IsShowingSession(session)) return;
         Push(CreateSessionPage(session));
     }
@@ -625,6 +652,7 @@ public sealed class MobileShell : ContentControl, INavigator
 
     private void NotifyCurrentPage(string message, bool isError)
     {
+        LastNoticeMessage = message;
         switch (Top)
         {
             case HostPage { DataContext: HostViewModel hostVm }:
@@ -636,16 +664,226 @@ public sealed class MobileShell : ContentControl, INavigator
             case TerminalPage { DataContext: TerminalViewModel termVm }:
                 termVm.Actions.ShowNotice(message);
                 break;
+            case SessionDetailPage { DataContext: SessionDetailViewModel detailVm }:
+                detailVm.Actions.ShowNotice(message);
+                break;
+            case BotHomePage botHome:
+                botHome.ShowNotice(message);
+                break;
             case HostsPage { DataContext: HostsViewModel hostsVm } when isError:
                 hostsVm.ShowCloudError(message);
                 break;
         }
     }
 
+    private static void CancelDeliveredSessionNotifications(SessionDeepLink target)
+    {
+        if (string.IsNullOrWhiteSpace(target.ItemId)) return;
+        MobileHost.Notifications.Cancel(SessionDeepLink.BuildNotificationIdentifier(target.HostId, target.ItemId, target.EntryId, target.Kind));
+        if (!string.IsNullOrWhiteSpace(target.EntryId))
+        {
+            MobileHost.Notifications.Cancel(SessionDeepLink.BuildNotificationIdentifier(target.HostId, target.ItemId, entryId: null, MobileNotificationCategory.Approval));
+        }
+        MobileHost.NotificationMonitor?.CancelForSession(target.HostId, target.ItemId);
+    }
+
+    private void CancelPendingSessionDeepLink()
+    {
+        var previous = Interlocked.Exchange(ref _sessionDeepLinkCts, null);
+        if (previous is null) return;
+        try { previous.Cancel(); }
+        catch (ObjectDisposedException) { }
+        try { previous.Dispose(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void BeginSessionDeepLinkRouting(SessionDeepLink target)
+    {
+        CancelPendingSessionDeepLink();
+        var cts = new CancellationTokenSource();
+        _sessionDeepLinkCts = cts;
+        var task = RouteSessionDeepLinkAsync(target, cts.Token);
+        PendingSessionDeepLinkTask = task;
+        task.SafeFireAndForget("LINK");
+    }
+
+    private async Task RouteSessionDeepLinkAsync(SessionDeepLink target, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Trigger foreground reconnect & refresh before resolving the target host/session.
+            MobileHost.NotifyForegrounded();
+            _workspace.OnAppForegrounded();
+            try
+            {
+                await _workspace.RefreshAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException)
+            {
+                if (cancellationToken.IsCancellationRequested) return;
+            }
+
+            if (cancellationToken.IsCancellationRequested) return;
+
+            var (host, project, session) = await ResolveSessionTargetWithWaitAsync(target, cancellationToken).ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested) return;
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_stack is null || cancellationToken.IsCancellationRequested) return;
+                if (session is not null)
+                {
+                    ShowSession(session);
+                }
+                else if (host is { IsOnline: true, IsPaired: true })
+                {
+                    ShowHost(host, initialProjectGroupKey: null, initialExpandedProjectId: project?.Id ?? target.ProjectId);
+                    if (!string.IsNullOrWhiteSpace(target.ItemId) && string.IsNullOrWhiteSpace(target.EntryId))
+                    {
+                        NotifyCurrentPage(MobileLangResources.Get(MobileLangResourceKind.NotificationSessionClosed), isError: false);
+                    }
+                }
+                else if (host is not null && !host.IsOnline && string.IsNullOrWhiteSpace(target.EntryId))
+                {
+                    NotifyCurrentPage(MobileLangResources.Format(MobileLangResourceKind.NotificationHostOffline, host.Name), isError: false);
+                }
+            });
+
+            // Mandatory stale-approval security rule: NEVER auto-approve or act on cached notification payload.
+            // Re-query fresh state from the host; if entryId is no longer pending (handled, cancelled, or host offline),
+            // display a clear informational notice and never permit stale decisions.
+            if (!string.IsNullOrWhiteSpace(target.EntryId))
+            {
+                var stillPending = await RevalidatePendingApprovalAsync(host, session, target, cancellationToken).ConfigureAwait(false);
+                if (!stillPending && !cancellationToken.IsCancellationRequested)
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (_stack is null || cancellationToken.IsCancellationRequested) return;
+                        NotifyCurrentPage(MobileLangResources.Get(MobileLangResourceKind.NotificationApprovalExpired), isError: false);
+                    });
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            MobileDiagnostics.Warn("LINK", $"Session deep-link routing failed: {ex.Message}");
+        }
+    }
+
+    private async Task<(RemoteHost? Host, RemoteProject? Project, RemoteSession? Session)> ResolveSessionTargetWithWaitAsync(
+        SessionDeepLink target,
+        CancellationToken cancellationToken)
+    {
+        var deadline = DateTimeOffset.UtcNow + SessionDeepLinkSyncTimeout;
+        var loadedWithoutSessionChecks = 0;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var resolved = await Dispatcher.UIThread.InvokeAsync(() => TryResolveSessionTarget(target));
+            if (resolved.Session is not null) return resolved;
+            if (string.IsNullOrWhiteSpace(target.ItemId) && resolved.Host is not null) return resolved;
+
+            var host = resolved.Host;
+            if (host is not null && !host.IsOnline && !_workspace.IsResuming)
+            {
+                return resolved;
+            }
+            if (host is { IsOnline: true, IsPaired: false } && !_workspace.IsResuming)
+            {
+                return resolved;
+            }
+            if (host is { IsOnline: true, IsPaired: true } && host.Projects.Count > 0 && !_workspace.IsResuming)
+            {
+                if (++loadedWithoutSessionChecks >= 4)
+                {
+                    return resolved;
+                }
+            }
+
+            if (DateTimeOffset.UtcNow >= deadline) return resolved;
+            await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+        }
+
+        return (null, null, null);
+    }
+
+    private (RemoteHost? Host, RemoteProject? Project, RemoteSession? Session) TryResolveSessionTarget(SessionDeepLink target)
+    {
+        var host = _workspace.Hosts.FirstOrDefault(h => string.Equals(h.Id, target.HostId, StringComparison.Ordinal));
+        if (host is null) return (null, null, null);
+
+        var project = !string.IsNullOrWhiteSpace(target.ProjectId)
+            ? host.Projects.FirstOrDefault(p => string.Equals(p.Id, target.ProjectId, StringComparison.Ordinal))
+            : null;
+
+        RemoteSession? session = null;
+        if (!string.IsNullOrWhiteSpace(target.ItemId))
+        {
+            session = project?.Sessions.FirstOrDefault(s => string.Equals(s.Id, target.ItemId, StringComparison.Ordinal))
+                ?? FindSessionOnHost(host, target.ItemId);
+            if (session is not null)
+            {
+                project = session.Project;
+            }
+        }
+
+        return (host, project, session);
+    }
+
+    private async Task<bool> RevalidatePendingApprovalAsync(
+        RemoteHost? host,
+        RemoteSession? session,
+        SessionDeepLink target,
+        CancellationToken cancellationToken)
+    {
+        if (host is not { IsOnline: true, IsPaired: true } || string.IsNullOrWhiteSpace(target.EntryId))
+        {
+            return false;
+        }
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(5));
+
+        try
+        {
+            if (_workspace.SupportsAcpInbox(host))
+            {
+                var pending = await _workspace.ListPendingApprovalsAsync(host, limit.Token).ConfigureAwait(false);
+                return pending.Any(a =>
+                    string.Equals(a.EntryId, target.EntryId, StringComparison.Ordinal)
+                    && (string.IsNullOrWhiteSpace(target.ItemId) || string.Equals(a.ItemId, target.ItemId, StringComparison.Ordinal)));
+            }
+
+            if (session is { IsGui: true } && _workspace.SupportsConversations(host))
+            {
+                using var conversation = await _workspace.OpenConversationAsync(session, limit.Token).ConfigureAwait(false);
+                return await Dispatcher.UIThread.InvokeAsync(() => conversation.Entries.Any(entry =>
+                    string.Equals(entry.Id, target.EntryId, StringComparison.Ordinal)
+                    && ((entry is ConversationPermissionEntry perm && perm.IsOpen)
+                        || (entry is ConversationQuestionEntry question && question.IsOpen))));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            return false;
+        }
+
+        return false;
+    }
+
     public void ShowConversation(RemoteSession session)
     {
         if (TryWakeMirroredCloudSession(session, replace: false, forceConversation: true)) return;
+        var originalHostId = session.Project.Host.Id;
         session = ResolveExecutableSession(session);
+        MobileSessionReadStore.Current.MarkRead(session.Project.Host.Id, session.Id);
+        if (!string.Equals(originalHostId, session.Project.Host.Id, StringComparison.Ordinal))
+        {
+            MobileSessionReadStore.Current.MarkRead(originalHostId, session.Id);
+        }
         if (Top is ConversationPage { DataContext: ConversationViewModel existing } && ReferenceEquals(existing.Session, session)) return;
         Push(new ConversationPage(new ConversationViewModel(session, _workspace, this, _openBrowser)));
     }
@@ -875,6 +1113,7 @@ public sealed class MobileShell : ContentControl, INavigator
 
     private void CloseAll()
     {
+        CancelPendingSessionDeepLink();
         if (_stack is not null)
         {
             _stack.Settle();

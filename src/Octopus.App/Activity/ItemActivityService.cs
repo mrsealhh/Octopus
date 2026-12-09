@@ -317,6 +317,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
     public void ReportCancelled(string itemId) => RunOnUi(() =>
     {
         TurnCancelled?.Invoke(this, itemId);
+        _projects.RecordItemCompletion(itemId, DateTimeOffset.UtcNow, SessionOutcome.Cancelled);
         Set(itemId, ItemActivity.Idle, finished: false);
     });
 
@@ -328,24 +329,42 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         }
     });
 
-    /// <param name="finished">Going from working to idle is a finished turn, unless the item is on screen.</param>
+    /// <param name="finished">Going from working/waiting to idle is a finished turn; completion is always recorded, while the unread dot only shows when off-screen.</param>
     private void Set(string itemId, ItemActivity activity, bool finished = true, bool touchActivity = true)
     {
         var before = Of(itemId);
+        var now = DateTimeOffset.UtcNow;
+        var recordedCompletion = false;
         if (finished && activity == ItemActivity.Idle)
         {
-            // A repeated "idle" must not wipe the mark; the end of a turn nobody watched sets it.
+            // A repeated "idle" must not wipe the unread dot; finishing a turn from Working/Waiting always records completion.
             if (before == ItemActivity.Done) return;
-            if (before == ItemActivity.Working && !IsViewed(itemId)) activity = ItemActivity.Done;
+            if (before is ItemActivity.Working or ItemActivity.Waiting)
+            {
+                if (touchActivity)
+                {
+                    _projects.RecordItemCompletion(itemId, now, SessionOutcome.Completed);
+                    recordedCompletion = true;
+                }
+                if (!IsViewed(itemId))
+                {
+                    activity = ItemActivity.Done;
+                }
+            }
+        }
+        else if (touchActivity && activity == ItemActivity.Error && before != ItemActivity.Error)
+        {
+            _projects.RecordItemCompletion(itemId, now, SessionOutcome.Error);
+            recordedCompletion = true;
         }
         if (before == activity)
         {
             return;
         }
         _activity[itemId] = activity;
-        if (touchActivity && activity is ItemActivity.Working or ItemActivity.Waiting or ItemActivity.Done)
+        if (touchActivity && !recordedCompletion && activity is ItemActivity.Working or ItemActivity.Waiting or ItemActivity.Done)
         {
-            _projects.TouchItemActivity(itemId, DateTimeOffset.UtcNow);
+            _projects.TouchItemActivity(itemId, now);
         }
         Changed?.Invoke(this, itemId);
     }

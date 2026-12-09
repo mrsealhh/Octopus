@@ -39,6 +39,7 @@ public static class ShortcutCatalog
         ReadOnly(AppCommand.EditorGoToLine, () => PluginText.Get("跳转到行", "Go to line")),
         ReadOnly(AppCommand.EditorAddNextOccurrence, () => PluginText.Get("多光标：选中下一个相同词", "Multi-cursor: add next match")),
         ReadOnly(AppCommand.EditorSelectAllOccurrences, () => PluginText.Get("多光标：选中所有相同词", "Multi-cursor: select all matches")),
+        ReadOnly(AppCommand.EditorInlineAi, () => AppLangResources.Get(AppLangResourceKind.InlineAiShortcutTitle)),
     ];
 
     public static IReadOnlyList<ShortcutEntry> For(IAppKeymap keymap) =>

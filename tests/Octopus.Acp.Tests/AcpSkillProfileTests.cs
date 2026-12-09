@@ -64,4 +64,31 @@ public sealed class AcpSkillProfileTests
         Assert.Equal("compact", commands[1].Name);
         Assert.False(commands[1].IsSkill);
     }
+
+    [Fact]
+    public void Codex_v2_session_start_parses_inline_availableCommands_and_withholds_blocked_ones()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "sessionId": "sess-v2-1",
+              "availableCommands": [
+                { "name": "/init", "description": "Generate AGENTS.md" },
+                { "name": "compact", "description": "Compact context" },
+                { "name": "$deploy-skill", "description": "Deploy skill" },
+                { "name": "clear", "description": "Withheld in Codex" }
+              ]
+            }
+            """);
+
+        var started = AcpProtocolParser.ParseSessionStart("new", null, doc.RootElement, new CodexAdapterDialect());
+
+        Assert.NotNull(started.AvailableCommands);
+        Assert.Equal(3, started.AvailableCommands!.Count);
+        Assert.Equal("init", started.AvailableCommands[0].Name);
+        Assert.False(started.AvailableCommands[0].IsSkill);
+        Assert.Equal("compact", started.AvailableCommands[1].Name);
+        Assert.False(started.AvailableCommands[1].IsSkill);
+        Assert.Equal("deploy-skill", started.AvailableCommands[2].Name);
+        Assert.True(started.AvailableCommands[2].IsSkill);
+    }
 }

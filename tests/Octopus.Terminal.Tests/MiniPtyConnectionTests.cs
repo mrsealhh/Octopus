@@ -121,6 +121,38 @@ public class MiniPtyConnectionTests
     }
 
     [Fact]
+    public async Task Windows_preserves_device_attribute_queries_that_pi_uses_for_its_color_handshake()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var bundledConPty = global::MiniPty.ConPtyLibrary.TryLoadFromApplicationDirectory();
+        Assert.NotNull(bundledConPty);
+        Assert.True(bundledConPty!.HasConsoleHost, "OpenConsole.exe must be staged beside conpty.dll.");
+
+        // Node's process.stdout is a socket in ConPTY, so these writes reach the child without Console's
+        // VT-input filtering. This is the same DA1 + color-query burst that pi-tui sends at startup.
+        var env = new Dictionary<string, string>();
+        foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            env[(string)entry.Key] = (string?)entry.Value ?? "";
+        var node = env.TryGetValue("PATH", out var path)
+            ? (path ?? "").Split(Path.PathSeparator).Select(dir => Path.Combine(dir.Trim('"'), "node.exe")).FirstOrDefault(File.Exists)
+            : null;
+        if (node is null) Assert.Skip("node.exe is not installed on PATH.");
+        await using var connection = new MiniPtyConnectionFactory().Start(Spec(node, ["-e", """
+            process.stdout.write('\x1b[c\x1b]10;?\x07\x1b]11;?\x07' + Array.from({length: 16}, (_, i) => `\x1b]4;${i};?\x07`).join(''));
+            setTimeout(() => process.exit(0), 1000);
+            """], env: env), 80, 24);
+        var output = new StringBuilder();
+        var reading = Collect(connection, output);
+        var exit = await connection.Exited.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken: TestContext.Current.CancellationToken);
+        await reading.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(0, exit.ExitCode);
+        var text = output.ToString();
+        Assert.Contains("\x1b[c", text, StringComparison.Ordinal);
+        for (var i = 0; i < 16; i++)
+            Assert.Contains($"\x1b]4;{i};?\x07", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Dispose_ends_running_process()
     {
         var spec = OperatingSystem.IsWindows()

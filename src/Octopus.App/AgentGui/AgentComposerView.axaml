@@ -104,6 +104,15 @@
                                     <lucide:LucideIcon Kind="ImagePlus" Size="14" />
                                 </arc:Button>
 
+                                <arc:Button x:Name="FanOutComposerButton"
+                                            Classes="icon composerIcon" Variant="Ghost"
+                                            IsVisible="{Binding ShowFanOutDispatch}"
+                                            Command="{Binding OpenFanOutDispatchCommand}"
+                                            AutomationProperties.Name="{l:AppLangResource CollabFanOutTip}"
+                                            arc:Tooltip.Tip="{l:AppLangResource CollabFanOutTip}">
+                                    <lucide:LucideIcon Kind="GitFork" Size="14" />
+                                </arc:Button>
+
                                 <!-- Dynamic Mode Selector (upward popover) -->
                                 <arc:Popover x:Name="ModePickerPopover"
                                              VerticalAlignment="Center"
@@ -490,5 +499,8 @@
                                                   CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                   IsAgentWorking="{Binding IsTurnActive}"
                                                   IsTargetFocused="{Binding #ComposerCard.IsKeyboardFocusWithin}" />
+                <appearance:ThemeSnowOverlay x:Name="ComposerSnowOverlay"
+                                             CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
+                                             IsAgentWorking="{Binding IsTurnActive}" />
                 </Panel>
 </UserControl>

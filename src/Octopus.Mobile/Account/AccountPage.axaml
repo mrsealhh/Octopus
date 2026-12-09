@@ -429,14 +429,48 @@
                         </StackPanel>
                     </ScrollViewer>
                     <Border Grid.Row="2" Classes="sheetFooter">
-                        <arcm:Button Variant="Filled"
-                                     HorizontalAlignment="Stretch"
-                                     HorizontalContentAlignment="Center"
-                                     Content="{Binding Updater.PrimaryModalActionText}"
-                                     Command="{Binding Updater.ActCommand}"
-                                     IsVisible="{Binding Updater.HasPrimaryModalAction}" />
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="0" IsVisible="{Binding Updater.HasPrimaryModalAction}">
+                            <arcm:Button Name="AccountNotesDeferButton"
+                                         Grid.Column="0"
+                                         Margin="0,0,10,0"
+                                         Variant="Tinted"
+                                         HorizontalContentAlignment="Center"
+                                         Content="{l:MobileLangResource UpdateDefer}"
+                                         Command="{Binding Updater.OpenDeferCommand}"
+                                         IsVisible="{Binding Updater.CanDefer}" />
+                            <arcm:Button Grid.Column="1"
+                                         Variant="Filled"
+                                         HorizontalAlignment="Stretch"
+                                         HorizontalContentAlignment="Center"
+                                         Content="{Binding Updater.PrimaryModalActionText}"
+                                         Command="{Binding Updater.ActCommand}" />
+                        </Grid>
                     </Border>
                 </Grid>
+            </arcm:Sheet>
+
+            <arcm:Sheet Name="AccountUpdateDeferSheet"
+                        IsOpen="{Binding Updater.IsDeferOpen, Mode=TwoWay}"
+                        Title="{l:MobileLangResource UpdateDeferTitle}">
+                <StackPanel Margin="0,4,0,20" Spacing="10">
+                    <arcm:ListGroup>
+                        <arcm:ListItem Content="{l:MobileLangResource UpdateDefer1Day}"
+                                       Command="{Binding Updater.DeferCommand}"
+                                       CommandParameter="1" />
+                        <arcm:ListItem Content="{l:MobileLangResource UpdateDefer3Days}"
+                                       Command="{Binding Updater.DeferCommand}"
+                                       CommandParameter="3" />
+                        <arcm:ListItem Content="{l:MobileLangResource UpdateDefer7Days}"
+                                       Command="{Binding Updater.DeferCommand}"
+                                       CommandParameter="7" />
+                    </arcm:ListGroup>
+                    <arcm:Button Margin="16,0"
+                                 Variant="Tinted"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 Content="{l:MobileLangResource Cancel}"
+                                 Command="{Binding Updater.CloseDeferCommand}" />
+                </StackPanel>
             </arcm:Sheet>
         </Panel>
     </arcm:Page.Overlay>

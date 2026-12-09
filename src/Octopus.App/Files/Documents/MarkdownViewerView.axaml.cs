@@ -3,9 +3,12 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Octopus.App.AgentGui;
+using Octopus.App.Composition;
+using Octopus.App.Preview;
 using Octopus.App.Services;
 using Octopus.Core.Common;
 using StreamMark.Avalonia.Extensions;
+using StreamMark.Avalonia.Rendering;
 using TKCode.Arc;
 
 namespace Octopus.App.Files.Documents;
@@ -21,8 +24,8 @@ public partial class MarkdownViewerView : UserControl, IFileViewerView
     /// <summary>Hide the source editor's minimap below this width so prose keeps room in narrow splits.</summary>
     private const double MinimapMinWidth = 520;
 
-    /// <summary>Arc's Markdown defaults, plus <c>```mermaid</c> blocks drawn as diagrams (with a toggle back to the source).</summary>
-    private static readonly MarkdownServices PreviewServices = AgentMarkdownLinks.DefaultServices;
+    /// <summary>Arc's Markdown defaults, Mermaid diagrams, and local file link resolution.</summary>
+    private static readonly MarkdownServices PreviewServices = AgentMarkdownLinks.Services;
 
     private MarkdownViewerModel? _model;
     private int _loadedId;
@@ -33,8 +36,23 @@ public partial class MarkdownViewerView : UserControl, IFileViewerView
     {
         InitializeComponent();
         Preview.Services = MarkdownImageCacheService.TryCurrent?.PreviewServices ?? PreviewServices;
+        Preview.AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnPreviewLinkClicked);
         Source.TextChanged += OnSourceTextChanged;
         Source.SizeChanged += OnSourceSizeChanged;
+    }
+
+    private void OnPreviewLinkClicked(object? sender, LinkClickedEventArgs e)
+    {
+        if (_model?.RemoteCopy is not null) return;
+        if (AgentMarkdownLinks.ResolveTarget(e.Url, _model?.FolderPath) is not { } target) return;
+        e.Handled = true;
+        if (!File.Exists(target.Path)) return;
+        if (AppHost.Services.GetService(typeof(IItemOpener)) is not IItemOpener opener) return;
+        if (target.Line is null && PreviewUrlPolicy.IsHtmlFilePath(target.Path) && opener.OpenWebPreview(target.Path) is not null)
+        {
+            return;
+        }
+        opener.OpenFile(target.Path, target.Line, target.Column);
     }
 
     /// <summary>The rich text editor of the document that is open; null while the file is read-only or not loaded.</summary>

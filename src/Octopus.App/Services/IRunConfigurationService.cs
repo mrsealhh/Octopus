@@ -9,6 +9,12 @@ namespace Octopus.App.Services;
 public interface IRunConfigurationService
 {
     /// <summary>
+    /// Returns effective Run/Test configurations for <paramref name="project"/>, merging local
+    /// <c>project.RunConfigurations</c> with trusted <c>.octopus/team.json</c> entries (local overrides team).
+    /// </summary>
+    IReadOnlyList<ProjectRunConfiguration> GetEffectiveConfigurations(Project project, string? workspaceId = null);
+
+    /// <summary>
     /// Validates and persists a Run/Test configuration on <paramref name="project"/>. Secret values supplied in
     /// <paramref name="secretValues"/> (non-null entries for keys in <see cref="ProjectRunConfiguration.SecretEnvKeys"/>)
     /// are stored in <c>ISecretStore</c> and never written to <c>projects.json</c>. Passing a <c>null</c> value for an

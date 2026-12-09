@@ -8,8 +8,8 @@
              x:DataType="vm:ProjectPanelViewModel">
     <Grid x:Name="PanelRoot" RowDefinitions="Auto,Auto,*,Auto" Background="Transparent">
         <!-- Option B device echo pill: complements the circular rail badge with the full device name & status. -->
-        <StackPanel Grid.Row="0" IsVisible="{Binding ShowDeviceHeader}" Margin="10,8,10,0">
-            <Button x:Name="DeviceEchoButton" Classes="row" HorizontalAlignment="Left" Padding="6,3"
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding ShowDeviceHeader}" Margin="10,8,10,0">
+            <Button x:Name="DeviceEchoButton" Grid.Column="0" Classes="row" HorizontalAlignment="Left" Padding="6,3"
                     Click="OnDeviceEchoClick"
                     AutomationProperties.Name="{l:AppLangResource DeviceSwitchHeader}"
                     arc:Tooltip.Tip="{l:AppLangResource DeviceSwitchHeader}" arc:Tooltip.Side="Bottom">
@@ -31,7 +31,21 @@
                     <lucide:LucideIcon Kind="ChevronDown" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
-        </StackPanel>
+            <arc:Button x:Name="ConfigureRemoteHostHeaderButton"
+                        Grid.Column="1"
+                        Classes="icon"
+                        Variant="Ghost"
+                        Width="24"
+                        Height="24"
+                        VerticalAlignment="Center"
+                        IsVisible="{Binding Devices.CurrentDevice.CanConfigureHost}"
+                        Command="{Binding Devices.ConfigureCurrentRemoteHostCommand}"
+                        AutomationProperties.Name="{l:AppLangResource RemoteHostSettingsConfigureTip}"
+                        arc:Tooltip.Tip="{l:AppLangResource RemoteHostSettingsConfigureTip}"
+                        arc:Tooltip.Side="Bottom">
+                <lucide:LucideIcon Kind="Settings" Size="13" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+            </arc:Button>
+        </Grid>
 
         <!-- Offline remote host banner with quick reconnect -->
         <Border Grid.Row="1" IsVisible="{Binding ShowOfflineBanner}" Margin="10,6,10,0" Padding="8,7"
@@ -68,7 +82,7 @@
         </StackPanel>
 
         <Panel Grid.Row="2" ClipToBounds="True">
-        <Grid x:Name="ProjectContentRoot" IsVisible="{Binding HasProject}" RowDefinitions="Auto,Auto,Auto,Auto,*">
+        <Grid x:Name="ProjectContentRoot" IsVisible="{Binding HasProject}" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
             <!-- The group the project is in: the rail shows a group's name only in its tooltip. -->
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5" HorizontalAlignment="Left" Margin="{DynamicResource OctopusPanelGroupMargin}" IsVisible="{Binding HasGroup}">
                 <TextBlock Grid.Column="0" Classes="caption" Text="{Binding GroupName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -184,10 +198,58 @@
                              Label="{l:AppLangResource SearchInProject}"
                              Placeholder="{l:AppLangResource SearchInProject}"
                              Text="{Binding Filter, Mode=TwoWay}" />
-            <arc:ScrollArea Grid.Row="4">
+            <!-- Quick status filter 3-segment pill bar (#266): visible once the project has at least one session -->
+            <Border x:Name="StatusFilterBar"
+                    Grid.Row="4"
+                    Classes="status-filter-bar"
+                    Height="26"
+                    Margin="10,0,10,6"
+                    IsVisible="{Binding ShowStatusFilter}">
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="2">
+                    <Button x:Name="StatusFilterAllButton"
+                            Grid.Column="0"
+                            Classes="status-filter-pill"
+                            Classes.active="{Binding IsStatusFilterAll}"
+                            Command="{Binding SelectAllFilterCommand}"
+                            AutomationProperties.Name="{l:AppLangResource SidebarFilterAll}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="{l:AppLangResource SidebarFilterAll}" VerticalAlignment="Center" />
+                            <TextBlock Classes="status-filter-count" Text="{Binding AllCount}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="StatusFilterWorkingButton"
+                            Grid.Column="1"
+                            Classes="status-filter-pill"
+                            Classes.active="{Binding IsStatusFilterWorking}"
+                            Command="{Binding SelectWorkingFilterCommand}"
+                            AutomationProperties.Name="{l:AppLangResource SidebarFilterWorking}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Ellipse x:Name="StatusFilterWaitingDot"
+                                     Width="5" Height="5"
+                                     Fill="{arc:ArcDesignTokenResource Warning}"
+                                     IsVisible="{Binding HasWaiting}"
+                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{l:AppLangResource SidebarFilterWorking}" VerticalAlignment="Center" />
+                            <TextBlock Classes="status-filter-count" Text="{Binding WorkingCount}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="StatusFilterCompletedButton"
+                            Grid.Column="2"
+                            Classes="status-filter-pill"
+                            Classes.active="{Binding IsStatusFilterCompleted}"
+                            Command="{Binding SelectCompletedFilterCommand}"
+                            AutomationProperties.Name="{l:AppLangResource SidebarFilterCompleted}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="{l:AppLangResource SidebarFilterCompleted}" VerticalAlignment="Center" />
+                            <TextBlock Classes="status-filter-count" Text="{Binding CompletedCount}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+            <arc:ScrollArea Grid.Row="5">
                 <StackPanel Margin="{DynamicResource OctopusPanelListMargin}" Spacing="1">
                     <!-- Header: single list when no worktrees exist; workspace tree with "+ New branch" (Scheme C) once a git project has worktrees. -->
-                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="2" Margin="{DynamicResource OctopusPanelHeaderMargin}">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="2" Margin="{DynamicResource OctopusPanelHeaderMargin}">
                         <TextBlock Classes="caption" VerticalAlignment="Center" Text="{Binding SectionHeaderText}" TextTrimming="CharacterEllipsis" />
                         <arc:Button x:Name="NewBranchButton" Grid.Column="1" Variant="Ghost" Size="Small"
                                     IsVisible="{Binding CanCreateWorkspace}"
@@ -202,21 +264,28 @@
                                            Text="{l:AppLangResource WorkspaceNewBranch}" VerticalAlignment="Center" />
                             </StackPanel>
                         </arc:Button>
-                        <arc:Button x:Name="WorktreeConvergenceButton" Grid.Column="2" Classes="icon" Variant="Ghost"
+                        <arc:Button x:Name="FanOutDispatchButton" Grid.Column="2" Classes="icon" Variant="Ghost"
+                                    IsVisible="{Binding CanDispatchFanOut}"
+                                    Command="{Binding OpenFanOutDispatchCommand}"
+                                    AutomationProperties.Name="{Binding FanOutTooltip}"
+                                    arc:Tooltip.Tip="{Binding FanOutTooltip}">
+                            <lucide:LucideIcon Kind="GitFork" Size="13" />
+                        </arc:Button>
+                        <arc:Button x:Name="WorktreeConvergenceButton" Grid.Column="3" Classes="icon" Variant="Ghost"
                                     IsVisible="{Binding HasWorkspaces}"
                                     Command="{Binding OpenWorktreeConvergenceCommand}"
                                     AutomationProperties.Name="{Binding ConvergenceTooltip}"
                                     arc:Tooltip.Tip="{Binding ConvergenceTooltip}">
                             <lucide:LucideIcon Kind="GitMerge" Size="13" />
                         </arc:Button>
-                        <arc:Button x:Name="AddItemButton" Grid.Column="3" Classes="icon" Variant="Ghost"
+                        <arc:Button x:Name="AddItemButton" Grid.Column="4" Classes="icon" Variant="Ghost"
                                     IsVisible="{Binding ShowFlatList}"
                                     Click="OnAddItemClick"
                                     AutomationProperties.Name="{l:AppLangResource NewItem}"
                                     arc:Tooltip.Tip="{l:AppLangResource NewItem}">
                             <lucide:LucideIcon Kind="Plus" Size="14" />
                         </arc:Button>
-                        <arc:Button x:Name="WorkspaceCleanupButton" Grid.Column="3" Classes="icon" Variant="Ghost"
+                        <arc:Button x:Name="WorkspaceCleanupButton" Grid.Column="4" Classes="icon" Variant="Ghost"
                                     IsVisible="{Binding HasWorkspaces}"
                                     Command="{Binding OpenWorkspaceCleanupCommand}"
                                     AutomationProperties.Name="{l:AppLangResource WorkspaceCleanupOpenSettingsTip}"
@@ -249,6 +318,22 @@
                             <DataTemplate x:DataType="vm:WorkspaceGroupViewModel"><vm:WorkspaceGroupView /></DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <StackPanel x:Name="FilteredEmptyState"
+                                IsVisible="{Binding ShowFilteredEmptyState}"
+                                Margin="10,16"
+                                Spacing="8"
+                                HorizontalAlignment="Center">
+                        <TextBlock Classes="hint"
+                                   Text="{Binding FilteredEmptyMessage}"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center" />
+                        <arc:Button x:Name="ResetStatusFilterButton"
+                                    Size="Small"
+                                    Variant="Secondary"
+                                    HorizontalAlignment="Center"
+                                    Content="{l:AppLangResource SidebarFilterShowAll}"
+                                    Command="{Binding ResetStatusFilterCommand}" />
+                    </StackPanel>
                     <TextBlock Classes="hint" Margin="10,2" Text="{l:AppLangResource GroupEmpty}" IsVisible="{Binding NoItems}" />
                 </StackPanel>
             </arc:ScrollArea>

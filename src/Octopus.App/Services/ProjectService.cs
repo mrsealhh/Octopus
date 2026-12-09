@@ -93,6 +93,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     {
         ProjectItemKind.Terminal => true,
         ProjectItemKind.Agent => !RestoreAgentsEnabled || ProjectLocation.IsOnRemoteHost(project),
+        ProjectItemKind.WebPreview => false,
         _ => false,
     };
 
@@ -1104,6 +1105,24 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                 item.FilePath = remapped;
             }
         }
+        else if (item.Kind == ProjectItemKind.WebPreview
+            && !string.IsNullOrWhiteSpace(item.PreviewFilePath))
+        {
+            var normalizedFile = TryFullPathOrRaw(item.PreviewFilePath);
+            if (!paths.IsUnderOrEqual(oldRoot, normalizedFile))
+            {
+                return;
+            }
+            if (newIsInsideOld && paths.IsUnderOrEqual(newRoot, normalizedFile))
+            {
+                return;
+            }
+            var remapped = RemapSubpath(oldRoot, newRoot, normalizedFile);
+            if (remapped is not null && File.Exists(remapped))
+            {
+                item.PreviewFilePath = remapped;
+            }
+        }
     }
 
     private void MigrateProjectBudgetLimit(string previousPath, string newPath)
@@ -1300,6 +1319,42 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         {
             Raise(ProjectChangeKind.ProjectAccounts, project);
         }
+    }
+
+    public void SetItemBackendRef(string itemId, string? backendRef)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null)
+        {
+            return;
+        }
+        var value = string.IsNullOrWhiteSpace(backendRef) ? null : backendRef.Trim();
+        var isRemote = ProjectLocation.IsOnRemoteHost(project)
+            || (!string.IsNullOrWhiteSpace(item.WorkspaceId)
+                && project.Workspaces.Any(w => w.Id == item.WorkspaceId && w.IsOnOtherDevice()));
+        var remoteMapChanged = false;
+        if (isRemote)
+        {
+            project.RemoteItemBackends ??= [];
+            if (value is null)
+            {
+                remoteMapChanged = project.RemoteItemBackends.Remove(item.Id);
+            }
+            else if (!project.RemoteItemBackends.TryGetValue(item.Id, out var existing) || existing != value)
+            {
+                project.RemoteItemBackends[item.Id] = value;
+                remoteMapChanged = true;
+            }
+        }
+        var launchChanged = !string.Equals(item.Launch?.BackendRef, value, StringComparison.Ordinal);
+        if (!launchChanged && !remoteMapChanged)
+        {
+            return;
+        }
+        item.Launch ??= new Octopus.Core.Agents.AgentLaunchOptions();
+        item.Launch.BackendRef = value;
+        Raise(ProjectChangeKind.Items, project, item);
     }
 
     public void SetProjectSandbox(string projectId, Octopus.Core.Sandboxes.ProjectSandboxConfig? sandbox)
@@ -1869,6 +1924,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
         var position = project.Items.IndexOf(item);
         project.Items.Remove(item);
+        project.RemoteItemBackends?.Remove(itemId);
         if (!ProjectLocation.IsOnRemoteHost(project))
         {
             ProjectItemOrder.TrackRemovedItem(project, itemId);
@@ -1986,6 +2042,45 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             return;
         }
         if (shouldSave)
+        {
+            ScheduleSave();
+        }
+    }
+
+    public void RecordItemCompletion(string itemId, DateTimeOffset timestamp, SessionOutcome outcome)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null || ProjectLocation.IsOnRemoteHost(project) || !ProjectItemOrder.IsSession(item))
+        {
+            return;
+        }
+
+        var changed = item.LastOutcome != outcome;
+        item.LastOutcome = outcome;
+
+        if (outcome is SessionOutcome.Completed or SessionOutcome.Error)
+        {
+            if (item.LastCompletedAt is null || timestamp > item.LastCompletedAt.Value)
+            {
+                item.LastCompletedAt = timestamp;
+                changed = true;
+            }
+            if (item.LastActivityAt is null || timestamp > item.LastActivityAt.Value)
+            {
+                item.LastActivityAt = timestamp;
+                changed = true;
+            }
+        }
+
+        if (project.ItemSortMode == ProjectItemSortMode.Auto
+            && ProjectItemOrder.ReapplyAutoOrder(project))
+        {
+            Raise(ProjectChangeKind.Order, project, item, save: true);
+            return;
+        }
+
+        if (changed)
         {
             ScheduleSave();
         }
@@ -2432,6 +2527,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             ManualItemOrder = project.ManualItemOrder.Where(savedIds.Contains).ToList(),
             AgentAccounts = new Dictionary<string, string>(project.AgentAccounts, StringComparer.Ordinal),
             AgentBackends = new Dictionary<string, string>(project.AgentBackends, StringComparer.Ordinal),
+            RemoteItemBackends = new Dictionary<string, string>(project.RemoteItemBackends, StringComparer.Ordinal),
             Sandbox = project.Sandbox,
             CreatedAt = project.CreatedAt,
         };

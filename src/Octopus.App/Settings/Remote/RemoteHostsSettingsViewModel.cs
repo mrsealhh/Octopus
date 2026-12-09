@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Services;
+using Octopus.App.Shell;
 using Octopus.Remote.Client;
 using Octopus.Remote.Security;
 
@@ -34,14 +35,20 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
     private CancellationTokenSource? _pairing;
 
     private readonly Octopus.App.Remote.DeviceWorkspaces? _deviceWorkspaces;
+    private readonly ISettingsNavigator? _navigator;
+    private readonly RemoteHostSettingsBridge? _remoteHostSettings;
 
     public RemoteHostsSettingsViewModel(
         RemoteClientRuntime runtime,
         IProjectService projects,
         RemoteProjects? remoteProjects = null,
-        Octopus.App.Remote.DeviceWorkspaces? deviceWorkspaces = null)
+        Octopus.App.Remote.DeviceWorkspaces? deviceWorkspaces = null,
+        ISettingsNavigator? navigator = null,
+        RemoteHostSettingsBridge? remoteHostSettings = null)
     {
         _deviceWorkspaces = deviceWorkspaces;
+        _navigator = navigator;
+        _remoteHostSettings = remoteHostSettings;
         _runtime = runtime;
         _projects = projects;
         _remoteProjects = remoteProjects;
@@ -64,6 +71,7 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
     public bool HasSas => !string.IsNullOrEmpty(Sas);
     public bool HasError => !string.IsNullOrEmpty(ErrorText);
     public bool IsConnecting => IsPairing && !HasSas;
+    public bool CanConfigureHost => _navigator is not null;
 
     /// <summary>The pairing in progress, for tests to wait on.</summary>
     internal Task Pairing { get; private set; } = Task.CompletedTask;
@@ -96,6 +104,14 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
         if (row is null) return;
         await _runtime.DisconnectAsync(row.Id);
         Refresh();
+    }
+
+    [RelayCommand]
+    private void Configure(RemoteHostRow? row)
+    {
+        if (row is null || _navigator is null) return;
+        _remoteHostSettings?.Publish(row.Id);
+        _navigator.OpenSettings("remote-host-settings");
     }
 
     [RelayCommand]

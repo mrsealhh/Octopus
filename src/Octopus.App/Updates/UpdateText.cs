@@ -53,5 +53,14 @@ internal static class UpdateText
 
     public static string Percent(DownloadProgress progress) => progress.Fraction.ToString("P0", ArcLanguage.Culture);
 
+    /// <summary>Formats a deferred-until timestamp as a compact local date (or date + time when within 24 hours).</summary>
+    public static string DeferredUntil(DateTimeOffset until, DateTimeOffset? now = null)
+    {
+        var local = until.ToLocalTime();
+        var reference = (now ?? DateTimeOffset.Now).ToLocalTime();
+        var fmt = local - reference < TimeSpan.FromHours(24) ? "g" : "d";
+        return local.ToString(fmt, ArcLanguage.Culture);
+    }
+
     private static string Megabytes(long bytes) => (bytes / 1024d / 1024d).ToString("0.0", CultureInfo.InvariantCulture);
 }

@@ -18,6 +18,7 @@ public sealed class DefaultAppKeymap : AppKeymapBase
         AddHint(AppCommand.EditorGoToLine, Key.G, ctrl);
         AddHint(AppCommand.EditorAddNextOccurrence, Key.D, ctrl);
         AddHint(AppCommand.EditorSelectAllOccurrences, Key.L, ctrl | KeyModifiers.Shift);
+        AddHint(AppCommand.EditorInlineAi, Key.K, ctrl);
         Add(AppCommand.NewTerminal, Key.T, ctrl | KeyModifiers.Shift);
         Add(AppCommand.NewDefaultAgent, Key.T, ctrl | KeyModifiers.Alt);
         Add(AppCommand.CloseTab, Key.W, ctrl | KeyModifiers.Shift);

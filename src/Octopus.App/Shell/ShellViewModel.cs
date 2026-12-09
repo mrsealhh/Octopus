@@ -18,6 +18,7 @@ using Octopus.App.Shell.Chrome;
 using Octopus.App.Shell.Keymap;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
+using Octopus.Core.Projects;
 using Octopus.Storage;
 
 namespace Octopus.App.Shell;
@@ -48,7 +49,13 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     private readonly WorkbenchLayoutService? _layout;
     private readonly Activity.IItemActivityService? _activity;
     private readonly Octopus.Agents.IAgentCatalog? _agentCatalog;
+    private readonly ITeamConfigService? _teamConfig;
+    private readonly HashSet<string> _dismissedTeamBanners = new(StringComparer.Ordinal);
+    private string? _pendingTeamTrustKey;
+    private string? _pendingTeamTrustHash;
+    private string? _pendingTeamDismissToken;
     private string? _lastProjectId;
+    private bool _isSettingsOverlayOpen;
 
     public ShellViewModel(
         ISettingsStore settings,
@@ -85,7 +92,10 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         RunConfigsViewModel? runConfigs = null,
         Activity.IItemActivityService? activity = null,
         Octopus.Agents.IAgentCatalog? agentCatalog = null,
-        Octopus.App.Onboarding.OnboardingViewModel? onboarding = null)
+        Octopus.App.Onboarding.OnboardingViewModel? onboarding = null,
+        ITeamConfigService? teamConfig = null,
+        TeamSpaceBarViewModel? teamSpace = null,
+        Octopus.App.Bots.Calendar.BotCalendarViewModel? botCalendar = null)
     {
         _settings = settings;
         _theme = theme;
@@ -103,10 +113,13 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         _layout = layout;
         _activity = activity;
         _agentCatalog = agentCatalog;
+        _teamConfig = teamConfig;
+        TeamSpace = teamSpace;
         CodexSidebar = codexSidebar;
         PluginMarketplace = pluginMarketplace;
         _layout?.Changed += OnLayoutOrSettingsChanged;
         _settings.Changed += OnLayoutOrSettingsChanged;
+        _teamConfig?.Changed += OnTeamConfigChanged;
         _keymap.Changed += OnKeymapChanged;
         _activity?.Changed += OnActivityChanged;
         if (PluginMarketplace is not null)
@@ -126,6 +139,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         BotPanel = botPanel;
         BotRightPanel = botRightPanel;
         BotGroupRightPanel = botGroupRightPanel;
+        BotCalendar = botCalendar;
         SharedBots = sharedBots;
         if (sharedBots is not null) BotRightPanel?.UseSharedBots(sharedBots, hostFiles);
         SharedBots?.PropertyChanged += (_, e) =>
@@ -162,6 +176,11 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         StarPrompt = starPrompt;
         CoWorkPrompt = coWorkPrompt;
         Onboarding = onboarding;
+        if (Onboarding is not null)
+        {
+            Onboarding.PropertyChanged += OnOnboardingPropertyChanged;
+            SyncPromptSuppression();
+        }
         QuickJump = quickJump ?? new QuickJump.QuickJumpViewModel(
             projects,
             keymap,
@@ -185,6 +204,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     }
 
     private void OnLayoutOrSettingsChanged(object? sender, EventArgs e) => UiContext.Run(SyncLayoutState);
+
+    private void OnTeamConfigChanged(object? sender, EventArgs e) => UiContext.Run(RefreshTeamConfigBanner);
 
     private void OnKeymapChanged(object? sender, EventArgs e) => UiContext.Run(NotifyShortcutHintsChanged);
 
@@ -235,7 +256,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         {
             PluginMarketplace?.SetActive(false);
         }
-        if (e.Kind is BotChangeKind.Mode or BotChangeKind.CurrentBot or BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.ActiveChat)
+        if (e.Kind is BotChangeKind.Mode or BotChangeKind.CurrentBot or BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.ActiveChat or BotChangeKind.Calendar)
         {
             UiContext.Run(RefreshBotModeState);
         }
@@ -272,10 +293,32 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         }
     }
 
+    private void OnOnboardingPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is null or nameof(Octopus.App.Onboarding.OnboardingViewModel.IsOpen))
+        {
+            SyncPromptSuppression();
+        }
+    }
+
+    public void SetSettingsOverlayOpen(bool isOpen)
+    {
+        _isSettingsOverlayOpen = isOpen;
+        SyncPromptSuppression();
+    }
+
+    private void SyncPromptSuppression()
+    {
+        var suppressed = _isSettingsOverlayOpen || (Onboarding?.IsOpen == true);
+        StarPrompt.SetSettingsOpen(suppressed);
+        CoWorkPrompt.SetSettingsOpen(suppressed);
+    }
+
     public void Dispose()
     {
         _layout?.Changed -= OnLayoutOrSettingsChanged;
         _settings.Changed -= OnLayoutOrSettingsChanged;
+        _teamConfig?.Changed -= OnTeamConfigChanged;
         _keymap.Changed -= OnKeymapChanged;
         _activity?.Changed -= OnActivityChanged;
         PluginMarketplace?.ActiveChanged -= OnPluginMarketplaceActiveChanged;
@@ -289,6 +332,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         DeviceSwitcher.Changed -= OnDeviceSwitcherChanged;
         Account.PropertyChanged -= OnAccountChanged;
         Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
+        Onboarding?.PropertyChanged -= OnOnboardingPropertyChanged;
         QuickJump.Dispose();
         WeakReferenceMessenger.Default.UnregisterAll(this);
     }
@@ -296,6 +340,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public QuickJump.QuickJumpViewModel QuickJump { get; }
 
     public DeviceSwitcherViewModel DeviceSwitcher { get; }
+    /// <summary>Sidebar Personal / Team Space context switcher and shared team cloud machines panel.</summary>
+    public TeamSpaceBarViewModel? TeamSpace { get; }
     /// <summary>Top-bar account capsule, centered sign-in dialog, and account menu (Scheme B).</summary>
     public Account.AccountViewModel Account { get; }
     public ProjectRailViewModel Rail { get; }
@@ -304,6 +350,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public PluginMarketplaceViewModel? PluginMarketplace { get; }
     public BotPanelViewModel? BotPanel { get; }
     public BotRightPanelViewModel? BotRightPanel { get; }
+    public Octopus.App.Bots.Calendar.BotCalendarViewModel? BotCalendar { get; }
     public BotGroupRightPanelViewModel? BotGroupRightPanel { get; }
     public SharedBotsViewModel? SharedBots { get; }
     public WorkspaceViewModel Workspace { get; }
@@ -315,11 +362,11 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public Octopus.App.StarPrompt.StarPromptViewModel StarPrompt { get; }
     /// <summary>The non-intrusive CoWork binding reminder pill at the bottom right.</summary>
     public Octopus.App.CoWorkPrompt.CoWorkPromptViewModel CoWorkPrompt { get; }
-    /// <summary>The first-run setup guide, drawn over the workspace while open (issue #141).</summary>
+    /// <summary>The first-run setup guide, drawn fullscreen over the shell while open (issue #141).</summary>
     public Octopus.App.Onboarding.OnboardingViewModel? Onboarding { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowProjectSidebar), nameof(ShowClassicProjectSidebar), nameof(ShowCodexProjectSidebar), nameof(ShowPluginSidebarLayout), nameof(ShowBotSidebar), nameof(ShowLocalBotPanel), nameof(ShowRunConfigsButton), nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(HasCurrentWorkspaceBranch), nameof(StatusModeText))]
+    [NotifyPropertyChangedFor(nameof(ShowProjectSidebar), nameof(ShowClassicProjectSidebar), nameof(ShowCodexProjectSidebar), nameof(ShowPluginSidebarLayout), nameof(ShowBotSidebar), nameof(ShowLocalBotPanel), nameof(ShowRunConfigsButton), nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowCalendarRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(HasCurrentWorkspaceBranch), nameof(StatusModeText))]
     public partial bool IsBotMode { get; private set; }
 
     [ObservableProperty]
@@ -327,8 +374,12 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public partial bool IsPluginMarketplaceMode { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(StatusModeText))]
+    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowCalendarRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(StatusModeText))]
     public partial bool IsBotGroupActive { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowCalendarRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(StatusModeText))]
+    public partial bool IsBotCalendarActive { get; private set; }
 
     public bool ShowPrimarySidebar => _layout?.ShowPrimarySidebar ?? true;
     public bool ShowProjectSidebar => !IsBotMode && !IsPluginMarketplaceMode && ShowPrimarySidebar;
@@ -369,7 +420,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public bool ShowStatusSettingsButton => _layout?.IsStatusBarItemVisible(WorkbenchLayoutService.StatusItemSettings) ?? true;
     public bool ShowWorkspaceToolbar => Workspace.ShowDockLayout && !IsPluginMarketplaceMode;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowLocalBotPanel))]
+    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowCalendarRightPanel), nameof(ShowLocalBotPanel))]
     public partial bool IsSharedBotMode { get; private set; }
 
     public bool ShowLocalBotPanel => IsBotMode && !IsSharedBotMode;
@@ -380,8 +431,9 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         && _projects.Current is { } current
         && Octopus.Core.Projects.ProjectLocation.IsOnThisComputer(current);
     public string RunConfigsButtonTip => RunConfigText.Get("运行 / 测试配置", "Run / Test Configurations");
-    public bool ShowSingleBotRightPanel => IsBotMode && !IsBotGroupActive;
-    public bool ShowGroupRightPanel => IsBotMode && IsBotGroupActive;
+    public bool ShowSingleBotRightPanel => IsBotMode && !IsBotGroupActive && !IsBotCalendarActive;
+    public bool ShowGroupRightPanel => IsBotMode && IsBotGroupActive && !IsBotCalendarActive;
+    public bool ShowCalendarRightPanel => IsBotMode && IsBotCalendarActive && BotCalendar is not null;
     public BotGroupRightPanelViewModel? ActiveGroupRightPanel => IsSharedBotMode ? SharedBots?.NativeGroupRightPanel : BotGroupRightPanel;
 
     private void SyncLayoutState()
@@ -416,7 +468,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     {
         IsBotMode = _bots?.IsBotMode == true;
         IsSharedBotMode = IsBotMode && SharedBots?.HasRemoteSelection == true;
-        IsBotGroupActive = IsBotMode && (IsSharedBotMode ? SharedBots?.HasSelectedGroup == true
+        IsBotCalendarActive = IsBotMode && !IsSharedBotMode && _bots?.IsCalendarActive == true && BotCalendar is not null;
+        IsBotGroupActive = IsBotMode && !IsBotCalendarActive && (IsSharedBotMode ? SharedBots?.HasSelectedGroup == true
             : _botGroups?.CurrentGroup is not null && BotGroupRightPanel is not null);
         OnPropertyChanged(nameof(ActiveGroupRightPanel));
         OnPropertyChanged(nameof(StatusContextName));
@@ -447,6 +500,11 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         if (IsPluginMarketplaceMode)
         {
             title = AppLangResources.Get(AppLangResourceKind.PluginMarketplace);
+        }
+        else if (IsBotCalendarActive)
+        {
+            title = AppLangResources.Get(AppLangResourceKind.BotCalendarTitle);
+            subtitle = "Bot";
         }
         else if (IsBotGroupActive)
         {
@@ -501,6 +559,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
             }
             case Octopus.Core.Projects.ProjectItemKind.Plugin:
                 return "Plugin";
+            case Octopus.Core.Projects.ProjectItemKind.WebPreview:
+                return "Preview";
             default:
                 return "";
         }
@@ -540,6 +600,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     {
         IsFullScreen = isFullScreen;
         LeftInset = isFullScreen ? 0 : _baseLeftInset;
+        Onboarding?.SetFullScreen(isFullScreen);
     }
 
     [ObservableProperty] public partial bool IsSidebarCollapsed { get; set; }
@@ -577,7 +638,9 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
 
     /// <summary>Active project, bot, or bot group name shown in the bottom status bar.</summary>
     public string? StatusContextName => IsBotMode
-        ? (IsBotGroupActive ? _botGroups?.CurrentGroup?.Name : _bots?.CurrentBot?.Name)
+        ? (IsBotCalendarActive
+            ? AppLangResources.Get(AppLangResourceKind.BotCalendarTitle)
+            : (IsBotGroupActive ? _botGroups?.CurrentGroup?.Name : _bots?.CurrentBot?.Name))
         : CurrentProjectName;
 
     public bool HasStatusContext => !string.IsNullOrWhiteSpace(StatusContextName);
@@ -620,6 +683,107 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
 
     [RelayCommand]
     private void OpenBudgetSettings() => _navigator.OpenSettings("budget");
+
+    [ObservableProperty] public partial bool ShowTeamConfigBanner { get; private set; }
+    [ObservableProperty] public partial bool ShowTeamConfigTrustAction { get; private set; }
+    [ObservableProperty] public partial string TeamConfigBannerText { get; private set; } = "";
+    public string TeamConfigTrustLabel => AppLangResources.Get(AppLangResourceKind.TeamConfigTrustAndEnable);
+    public string TeamConfigDismissLabel => AppLangResources.Get(AppLangResourceKind.TeamConfigDismiss);
+
+    public void RefreshTeamConfigBanner()
+    {
+        var project = _projects.Current;
+        if (_teamConfig is null || IsBotMode || project is null || !ProjectLocation.IsOnThisComputer(project))
+        {
+            HideTeamConfigBanner();
+            return;
+        }
+
+        var loaded = _teamConfig.Load(project, CurrentProjectPath);
+        if (!loaded.Exists || !loaded.IsValid)
+        {
+            HideTeamConfigBanner();
+            return;
+        }
+
+        if (loaded.RequiresTrust && !string.IsNullOrWhiteSpace(loaded.TrustKey) && !string.IsNullOrWhiteSpace(loaded.ExecutableHash))
+        {
+            var token = $"trust:{loaded.TrustKey}:{loaded.ExecutableHash}";
+            if (_dismissedTeamBanners.Contains(token))
+            {
+                HideTeamConfigBanner();
+                return;
+            }
+            _pendingTeamTrustKey = loaded.TrustKey;
+            _pendingTeamTrustHash = loaded.ExecutableHash;
+            _pendingTeamDismissToken = token;
+            var summary = AppLangResources.Format(
+                AppLangResourceKind.TeamConfigTrustBannerSummary,
+                loaded.ExecutableMcpCount,
+                loaded.ExecutableRunConfigCount);
+            if (loaded.HasSecretWarnings)
+            {
+                summary += " " + AppLangResources.Get(AppLangResourceKind.TeamConfigTrustBannerSecretSuffix);
+            }
+            TeamConfigBannerText = summary;
+            ShowTeamConfigTrustAction = true;
+            ShowTeamConfigBanner = true;
+            return;
+        }
+
+        if (loaded.HasSecretWarnings && !string.IsNullOrWhiteSpace(loaded.TrustKey))
+        {
+            var warnCount = loaded.Warnings.Count(w => w.Kind == TeamConfigWarningKind.SecretDetected);
+            var token = $"secret:{loaded.TrustKey}:{loaded.FilePath}:{warnCount}";
+            if (_dismissedTeamBanners.Contains(token))
+            {
+                HideTeamConfigBanner();
+                return;
+            }
+            _pendingTeamTrustKey = null;
+            _pendingTeamTrustHash = null;
+            _pendingTeamDismissToken = token;
+            TeamConfigBannerText = AppLangResources.Get(AppLangResourceKind.TeamConfigSecretIgnoredBanner);
+            ShowTeamConfigTrustAction = false;
+            ShowTeamConfigBanner = true;
+            return;
+        }
+
+        HideTeamConfigBanner();
+    }
+
+    private void HideTeamConfigBanner()
+    {
+        ShowTeamConfigBanner = false;
+        ShowTeamConfigTrustAction = false;
+        TeamConfigBannerText = "";
+        _pendingTeamTrustKey = null;
+        _pendingTeamTrustHash = null;
+        _pendingTeamDismissToken = null;
+    }
+
+    [RelayCommand]
+    private void TrustTeamConfig()
+    {
+        if (_teamConfig is null
+            || string.IsNullOrWhiteSpace(_pendingTeamTrustKey)
+            || string.IsNullOrWhiteSpace(_pendingTeamTrustHash))
+        {
+            return;
+        }
+        _teamConfig.ApproveTrust(_pendingTeamTrustKey, _pendingTeamTrustHash);
+        RefreshTeamConfigBanner();
+    }
+
+    [RelayCommand]
+    private void DismissTeamConfigBanner()
+    {
+        if (!string.IsNullOrWhiteSpace(_pendingTeamDismissToken))
+        {
+            _dismissedTeamBanners.Add(_pendingTeamDismissToken);
+        }
+        HideTeamConfigBanner();
+    }
 
     public GridLength RightColumnWidth => IsRightPanelOpen ? new GridLength(RightPanelWidth) : new GridLength(0);
     public string ToggleRightPanelHint => _keymap.Hint(AppCommand.ToggleRightPanel);
@@ -771,6 +935,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         CurrentProjectSshHost = project?.SshHost;
         OnPropertyChanged(nameof(ShowRunConfigsButton));
         RefreshCollapsedLead();
+        RefreshTeamConfigBanner();
 
         if (forceContextNotify
             || !string.Equals(prevRootPath, CurrentProjectRootPath, StringComparison.Ordinal)

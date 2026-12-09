@@ -546,6 +546,18 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool HasAnyContent { get; private set; }
     [ObservableProperty] public partial bool IsEmpty { get; private set; }
     [ObservableProperty] public partial bool HasAnyChannelError { get; private set; }
+    [ObservableProperty] public partial bool IsCalendarSelected { get; private set; }
+    [ObservableProperty] public partial string CalendarTodayBadgeText { get; private set; } = "";
+    [ObservableProperty] public partial bool HasCalendarTodayBadge { get; private set; }
+    [ObservableProperty] public partial string CalendarAlertCountText { get; private set; } = "";
+    [ObservableProperty] public partial bool HasCalendarAlert { get; private set; }
+
+    [RelayCommand]
+    private void OpenCalendar()
+    {
+        _sharedBots?.ClearRemoteSelection();
+        _bots.OpenCalendar(null);
+    }
 
     public bool ShowNewGroupButton => _botGroups is not null;
     public string NewBotShortcutHint => _keymap.Hint(AppCommand.NewBot);
@@ -868,6 +880,43 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         RebuildSidebarGroups();
     }
 
+    private void UpdateCalendarBadges(IReadOnlyList<BotDefinition> all)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var tz = TimeZoneInfo.Local;
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, tz).DateTime);
+        var todayCount = 0;
+        var alertCount = 0;
+        foreach (var bot in all)
+        {
+            foreach (var item in bot.Items)
+            {
+                if (item.IsClosed) continue;
+                var overdue = BotCalendarProjector.IsOverdue(item, now);
+                if (overdue || item.Status == BotWorkItemStatus.NeedsYou)
+                {
+                    alertCount++;
+                }
+                if (item.HasScheduleDates)
+                {
+                    var (s, e) = BotCalendarProjector.ResolveEffectiveRange(item, now);
+                    var sDay = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(s, tz).DateTime);
+                    var eDay = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(e, tz).DateTime);
+                    if ((today >= sDay && today <= eDay) || overdue)
+                    {
+                        todayCount++;
+                    }
+                }
+            }
+        }
+        HasCalendarTodayBadge = todayCount > 0;
+        CalendarTodayBadgeText = todayCount > 0
+            ? AppLangResources.Format(AppLangResourceKind.BotCalendarTodayCount, todayCount)
+            : "";
+        HasCalendarAlert = alertCount > 0;
+        CalendarAlertCountText = alertCount > 99 ? "99+" : alertCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     private void UpdateBotSelectionInPlace()
     {
         var hasActiveGroup = _sharedBots?.HasRemoteSelection == true || !string.IsNullOrWhiteSpace(_botGroups?.CurrentGroup?.Id);
@@ -892,8 +941,12 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowLocalHeading));
         UpdateContentState();
 
+        var isCalendarActive = _bots.IsCalendarActive && _sharedBots?.HasRemoteSelection != true;
+        IsCalendarSelected = isCalendarActive;
+        UpdateCalendarBadges(all);
+
         var query = SearchQuery.Trim();
-        var hasActiveGroup = _sharedBots?.HasRemoteSelection == true || !string.IsNullOrWhiteSpace(_botGroups?.CurrentGroup?.Id);
+        var hasActiveGroup = _sharedBots?.HasRemoteSelection == true || !string.IsNullOrWhiteSpace(_botGroups?.CurrentGroup?.Id) || isCalendarActive;
         var activeBotId = hasActiveGroup ? null : _bots.CurrentBot?.Id;
         var activeChatId = hasActiveGroup ? null : _bots.CurrentChat?.Id;
 
@@ -1069,6 +1122,14 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         }
         if (!string.Equals(_botGroups.CurrentGroup?.Id, node.GroupId, StringComparison.Ordinal))
         {
+            if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForBotGroup(node.GroupId, null)) == true)
+            {
+                if (!node.IsExpanded)
+                {
+                    _botGroups.SetGroupExpanded(node.GroupId, true);
+                }
+                return;
+            }
             _botGroups.SelectGroup(node.GroupId);
             if (!node.IsExpanded)
             {

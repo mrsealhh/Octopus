@@ -6,6 +6,10 @@ namespace Octopus.Terminal.MiniPty;
 /// <summary>Starts terminal processes with MiniPty.</summary>
 public sealed class MiniPtyConnectionFactory : ITerminalConnectionFactory
 {
+    private static readonly Lazy<ConPtyLibrary?> BundledConPty = new(
+        () => OperatingSystem.IsWindows() ? ConPtyLibrary.TryLoadFromApplicationDirectory() : null,
+        LazyThreadSafetyMode.ExecutionAndPublication);
+
     /// <inheritdoc />
     public ITerminalConnection Start(LaunchSpec spec, int columns, int rows)
     {
@@ -34,6 +38,10 @@ public sealed class MiniPtyConnectionFactory : ITerminalConnectionFactory
             InheritEnvironment = false,
             Environment = environment,
             TerminalName = spec.Environment.TryGetValue("TERM", out var term) && term.Length > 0 ? term : "xterm-256color",
+            // The in-box ConPTY renders output and drops some queries (including DA1), which makes Pi miss its
+            // terminal-color handshake and feed the late color replies into the editor. Windows Terminal's
+            // out-of-band ConPTY preserves the child's VT stream, including those queries.
+            ConPty = BundledConPty.Value,
             // ConPTY owns console lifetime. A forced job-list attribute prevents packaged shells
             // (including Microsoft Store PowerShell) from starting with ERROR_ACCESS_DENIED.
             KillProcessTree = false,

@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
+using Octopus.App.Preview;
 using Octopus.App.Services;
 
 namespace Octopus.App.Files.Code;
@@ -46,6 +47,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     private bool _fileIsUtf8;
     private byte[]? _rawNonUtf8Bytes;
     private bool _convertedToUtf8PendingSave;
+    private (int Line, int? Column)? _pendingNavigation;
 
     public CodeViewerModel(FileViewerContext context) : base(context)
     {
@@ -55,6 +57,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
         FontSize = context.FontSize;
         UseCodeEditor = context.Settings?.Current.Experiments.CodeEditor ?? true;
         UseLanguageServer = ComputeUseLanguageServer(UseCodeEditor);
+        UseDebugger = ComputeUseDebugger(UseCodeEditor);
         if (context.Settings is { } settings) settings.Changed += OnSettingsChanged;
     }
 
@@ -84,6 +87,9 @@ public sealed partial class CodeViewerModel : FileViewerModel
     /// <summary>Controlled by <c>Experiments.LanguageServer</c> (local files only, requires <see cref="UseCodeEditor"/>).</summary>
     [ObservableProperty] public partial bool UseLanguageServer { get; private set; }
 
+    /// <summary>Controlled by <c>Experiments.Debugger</c> (local files only, requires <see cref="UseCodeEditor"/>).</summary>
+    [ObservableProperty] public partial bool UseDebugger { get; private set; }
+
     /// <summary>The file's text as loaded from disk (line endings normalized to LF).</summary>
     [ObservableProperty] public partial string Text { get; private set; } = "";
     [ObservableProperty] public partial int LineCount { get; private set; }
@@ -110,6 +116,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
 
     public bool HasCursorStatus => ShowCodeEditor && CursorStatusText.Length > 0;
     public bool ShowEditorTools => ShowCodeEditor;
+    public bool ShowHtmlPreview => Context.Remote is null && PreviewUrlPolicy.IsHtmlFilePath(Path);
     public bool CanConvertToUtf8 => Banner == CodeBanner.ReadOnlyNotUtf8 && UseCodeEditor && !_fileIsUtf8;
 
     public string FindTooltip => PluginText.Get("查找 (⌘F / Ctrl+F)", "Find (⌘F / Ctrl+F)");
@@ -123,6 +130,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     public event Action? ReplaceRequested;
     public event Action? GoToLineOpened;
     public event Action<int, int?>? GoToLineRequested;
+    public event Action? PreviewHtmlRequested;
 
     public bool ShowCodeEditor => HasContent && UseCodeEditor;
     public bool ShowReadOnlyFallback => HasContent && !UseCodeEditor;
@@ -146,6 +154,15 @@ public sealed partial class CodeViewerModel : FileViewerModel
     private void RequestReplace() => ReplaceRequested?.Invoke();
 
     [RelayCommand]
+    private void PreviewHtml()
+    {
+        if (ShowHtmlPreview)
+        {
+            PreviewHtmlRequested?.Invoke();
+        }
+    }
+
+    [RelayCommand]
     private void OpenGoToLine()
     {
         if (!ShowCodeEditor) return;
@@ -167,6 +184,33 @@ public sealed partial class CodeViewerModel : FileViewerModel
         IsGoToLineOpen = false;
         GoToLineInput = "";
         GoToLineRequested?.Invoke(line, column);
+    }
+
+    public override void NavigateToLine(int line, int? column = null)
+    {
+        if (Disposed || line < 1) return;
+        var col = column is >= 1 ? column : null;
+        if (ShowCodeEditor && LoadId > 0 && GoToLineRequested is not null)
+        {
+            _pendingNavigation = null;
+            GoToLineRequested.Invoke(line, col);
+            return;
+        }
+        _pendingNavigation = (line, col);
+    }
+
+    internal bool TryConsumePendingNavigation(out int line, out int? column)
+    {
+        if (_pendingNavigation is { } target)
+        {
+            _pendingNavigation = null;
+            line = target.Line;
+            column = target.Column;
+            return true;
+        }
+        line = 0;
+        column = null;
+        return false;
     }
 
     /// <summary>Converts a non-UTF-8 file in memory to UTF-8 and enables editing (writes only when the user saves).</summary>
@@ -247,6 +291,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     {
         OnPropertyChanged(nameof(ShowCodeEditor));
         OnPropertyChanged(nameof(ShowEditorTools));
+        OnPropertyChanged(nameof(ShowInlineAiButton));
         OnPropertyChanged(nameof(HasCursorStatus));
         OnPropertyChanged(nameof(ShowReadOnlyFallback));
         OnPropertyChanged(nameof(ShowSave));
@@ -258,6 +303,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     {
         OnPropertyChanged(nameof(ShowCodeEditor));
         OnPropertyChanged(nameof(ShowEditorTools));
+        OnPropertyChanged(nameof(ShowInlineAiButton));
         OnPropertyChanged(nameof(HasCursorStatus));
         OnPropertyChanged(nameof(ShowReadOnlyFallback));
     }
@@ -267,6 +313,12 @@ public sealed partial class CodeViewerModel : FileViewerModel
         && (Context.Settings?.Current.Experiments.LanguageServer ?? false)
         && Context.Remote is null
         && !Context.IsReadOnly
+        && !string.IsNullOrWhiteSpace(Path);
+
+    private bool ComputeUseDebugger(bool codeEditorEnabled) =>
+        codeEditorEnabled
+        && (Context.Settings?.Current.Experiments.Debugger ?? false)
+        && Context.Remote is null
         && !string.IsNullOrWhiteSpace(Path);
 
     private void OnSettingsChanged(object? sender, EventArgs e)
@@ -297,18 +349,22 @@ public sealed partial class CodeViewerModel : FileViewerModel
                 }
             }
             UseLanguageServer = ComputeUseLanguageServer(UseCodeEditor);
+            UseDebugger = ComputeUseDebugger(UseCodeEditor);
         });
     }
 
     public override void Dispose()
     {
+        DisposeInlineAi();
         if (Context.Settings is { } settings) settings.Changed -= OnSettingsChanged;
         base.Dispose();
     }
 
     partial void OnIsEditingChanged(bool value)
     {
+        if (!value && IsInlineAiOpen) DiscardInlineAi();
         OnPropertyChanged(nameof(IsReadOnly));
+        OnPropertyChanged(nameof(ShowInlineAiButton));
         OnPropertyChanged(nameof(ShowUnsaved));
         OnPropertyChanged(nameof(ShowSave));
         OnPropertyChanged(nameof(HasUnsavedChanges));
@@ -458,12 +514,14 @@ public sealed partial class CodeViewerModel : FileViewerModel
         _baseline = loadedText;
         _editorLoading = false;
         IsDirty = _convertedToUtf8PendingSave;
+        OnDocumentModifiedForInlineAi();
     }
 
     /// <summary>The editor's content changed (typing, paste, undo, redo).</summary>
     public void EditorChanged()
     {
         if (_editorLoading || _baseline is null || !IsEditing) return;
+        OnDocumentModifiedForInlineAi();
         if (Banner == CodeBanner.SaveFailed) SetBanner(CodeBanner.None, "");
         if (Text.Length <= ExactDirtyLimit)
         {

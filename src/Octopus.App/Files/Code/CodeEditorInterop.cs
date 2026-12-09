@@ -1,4 +1,7 @@
 using System.Runtime.CompilerServices;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
 using TKCode.Arc;
 using TKCode.Arc.Editor;
 
@@ -6,8 +9,8 @@ namespace Octopus.App.Files.Code;
 
 /// <summary>
 /// NativeAOT-safe accessors for Arc's internal Monaco <see cref="CodeEditor"/> actions, cursor selections,
-/// find widget state, and go-to-line helper (same .NET 10 <see cref="UnsafeAccessorTypeAttribute"/> pattern
-/// used in <see cref="AppSetup"/>).
+/// find widget state, go-to-line helper, gutter columns, and model decorations (using .NET 10/11
+/// <see cref="UnsafeAccessorTypeAttribute"/> with zero reflection).
 /// </summary>
 internal static class CodeEditorInterop
 {
@@ -17,6 +20,17 @@ internal static class CodeEditorInterop
     internal const string ActionSelectAllOccurrences = "editor.action.selectHighlights";
     internal const string ActionInsertCursorAbove = "editor.action.insertCursorAbove";
     internal const string ActionInsertCursorBelow = "editor.action.insertCursorBelow";
+
+    /// <summary>Stable decoration owner id reserved for Octopus debug paused-line decorations.</summary>
+    internal const int DebugDecorationOwnerId = 9072;
+
+    /// <summary>Gutter column id for Octopus debug breakpoints.</summary>
+    internal const string BreakpointGutterColumnId = "octopus.debug.breakpoints";
+
+    /// <summary>Order below 0 places the column before line numbers (<c>IsBeforeLineNumbers == true</c>).</summary>
+    internal const double BreakpointGutterColumnOrder = -150;
+
+    internal const double BreakpointGutterColumnWidth = 18;
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetAction")]
     [return: UnsafeAccessorType("TKCode.Arc.CodeEditorAction, TKCode.Arc.Editor.Controls")]
@@ -35,6 +49,29 @@ internal static class CodeEditorInterop
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "SetSelection")]
     internal static extern void SetSelection(CodeEditor editor, TextSelection selection, string source);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    [return: UnsafeAccessorType("TKCode.Arc.Editor.Commands.ReplaceCommand, TKCode.Arc.Editor")]
+    private static extern object CreateReplaceCommandCore(TextRange range, string? text, bool insertsAutoWhitespace);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ExecuteCommand")]
+    private static extern void ExecuteActionHostCommandCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Contrib.EditorActionHostExtensions, TKCode.Arc.Editor")] object? target,
+        [UnsafeAccessorType("TKCode.Arc.Editor.Contrib.IEditorActionHost, TKCode.Arc.Editor")] object host,
+        string source,
+        [UnsafeAccessorType("TKCode.Arc.Editor.Commands.ICommand, TKCode.Arc.Editor")] object command);
+
+    internal static bool ExecuteSingleEdit(
+        CodeEditor editor,
+        string source,
+        TextRange range,
+        string? text)
+    {
+        if (editor.IsReadOnly) return false;
+        var command = CreateReplaceCommandCore(range, text, insertsAutoWhitespace: false);
+        ExecuteActionHostCommandCore(null, editor, source, command);
+        return true;
+    }
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GoToLine")]
     private static extern void GoToLineCore(
@@ -61,6 +98,122 @@ internal static class CodeEditorInterop
     private static extern bool IsWidgetReplaceVisibleCore(
         [UnsafeAccessorType("TKCode.Arc.CodeEditorFindWidget, TKCode.Arc.Editor.Controls")] object widget);
 
+    // ---- Gutter column & view hit-testing accessors ------------------------------------------------------------
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Gutter")]
+    [return: UnsafeAccessorType("TKCode.Arc.CodeEditorGutter, TKCode.Arc.Editor.Controls")]
+    private static extern object GetGutterCore(CodeEditor editor);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    [return: UnsafeAccessorType("TKCode.Arc.CodeEditorGutterColumn, TKCode.Arc.Editor.Controls")]
+    private static extern object CreateGutterColumnCore(string id, double order, double width, bool isVisible);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Add")]
+    private static extern IDisposable AddGutterColumnCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorGutter, TKCode.Arc.Editor.Controls")] object gutter,
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorGutterColumn, TKCode.Arc.Editor.Controls")] object column);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IsBeforeLineNumbers")]
+    private static extern bool GetGutterColumnIsBeforeLineNumbersCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorGutterColumn, TKCode.Arc.Editor.Controls")] object column);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Width")]
+    private static extern double GetGutterColumnWidthCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorGutterColumn, TKCode.Arc.Editor.Controls")] object column);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_IsVisible")]
+    private static extern void SetGutterColumnIsVisibleCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorGutterColumn, TKCode.Arc.Editor.Controls")] object column,
+        bool value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IsVisible")]
+    private static extern bool GetGutterColumnIsVisibleCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorGutterColumn, TKCode.Arc.Editor.Controls")] object column);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_Cursor")]
+    private static extern void SetGutterColumnCursorCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorGutterColumn, TKCode.Arc.Editor.Controls")] object column,
+        Cursor? value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "Invalidate")]
+    private static extern void InvalidateGutterColumnCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorGutterColumn, TKCode.Arc.Editor.Controls")] object column);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_View")]
+    [return: UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")]
+    private static extern Control? GetEditorViewCore(CodeEditor editor);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_GutterLeadingPadding")]
+    private static extern double GetGutterLeadingPaddingCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")] Control view);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetMouseTargetAt")]
+    [return: UnsafeAccessorType("TKCode.Arc.CodeEditorMouseTarget, TKCode.Arc.Editor.Controls")]
+    private static extern object GetMouseTargetAtCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")] Control view,
+        Point point);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Detail")]
+    private static extern string? GetMouseTargetDetailCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorMouseTarget, TKCode.Arc.Editor.Controls")] object target);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Position")]
+    private static extern TextPosition? GetMouseTargetPositionCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorMouseTarget, TKCode.Arc.Editor.Controls")] object target);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetScrolledVisiblePosition")]
+    private static extern (double Top, double Left, double Height)? GetScrolledVisiblePositionCore(CodeEditor editor, TextPosition position);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "add_DidLayoutChange")]
+    private static extern void AddDidLayoutChangeCore(CodeEditor editor, Action<Size> handler);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "remove_DidLayoutChange")]
+    private static extern void RemoveDidLayoutChangeCore(CodeEditor editor, Action<Size> handler);
+
+    // ---- TextModel decoration accessors ------------------------------------------------------------------------
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Model")]
+    [return: UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")]
+    private static extern object? GetModelCore(CodeEditor editor);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    [return: UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel+ModelDecorationsChangeAccessor, TKCode.Arc.Editor")]
+    private static extern object CreateDecorationsAccessorCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model,
+        int ownerId);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    [return: UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")]
+    private static extern object CreateDecorationOptionsCore(string description);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_IsWholeLine")]
+    private static extern void SetDecorationIsWholeLineCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")] object options,
+        bool value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ClassName")]
+    private static extern void SetDecorationClassNameCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")] object options,
+        string? value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "AddDecoration")]
+    private static extern string AddDecorationCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel+ModelDecorationsChangeAccessor, TKCode.Arc.Editor")] object accessor,
+        TextRange range,
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")] object options);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "RemoveAllDecorationsWithOwnerId")]
+    private static extern void RemoveAllDecorationsWithOwnerIdCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model,
+        int ownerId);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetDecorationRange")]
+    private static extern TextRange? GetDecorationRangeCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model,
+        string decorationId);
+
+    // ---- Public internal wrappers ------------------------------------------------------------------------------
+
     internal static bool RunAction(CodeEditor editor, string actionId)
     {
         var action = GetActionCore(editor, actionId);
@@ -86,5 +239,110 @@ internal static class CodeEditorInterop
         if (controller is null) return false;
         var widget = GetFindWidgetCore(controller);
         return widget is not null && IsWidgetReplaceVisibleCore(widget);
+    }
+
+    internal static GutterColumnHandle RegisterBreakpointGutterColumn(CodeEditor editor, bool isVisible)
+    {
+        var gutter = GetGutterCore(editor);
+        var column = CreateGutterColumnCore(
+            BreakpointGutterColumnId,
+            BreakpointGutterColumnOrder,
+            BreakpointGutterColumnWidth,
+            isVisible);
+        SetGutterColumnCursorCore(column, new Cursor(StandardCursorType.Hand));
+        var registration = AddGutterColumnCore(gutter, column);
+        return new GutterColumnHandle(column, registration);
+    }
+
+    internal static Control? GetEditorView(CodeEditor editor) => GetEditorViewCore(editor);
+
+    internal static double GetGutterLeadingPadding(CodeEditor editor)
+    {
+        var view = GetEditorViewCore(editor);
+        return view is null ? 0 : GetGutterLeadingPaddingCore(view);
+    }
+
+    internal static bool TryHitTestBreakpointGutter(CodeEditor editor, PointerEventArgs e, out int modelLineNumber)
+    {
+        modelLineNumber = 0;
+        var view = GetEditorViewCore(editor);
+        if (view is null) return false;
+        var point = e.GetPosition(view);
+        var target = GetMouseTargetAtCore(view, point);
+        if (!string.Equals(GetMouseTargetDetailCore(target), BreakpointGutterColumnId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var position = GetMouseTargetPositionCore(target);
+        if (position is not { LineNumber: >= 1 } pos) return false;
+        modelLineNumber = pos.LineNumber;
+        return true;
+    }
+
+    internal static (double Top, double Left, double Height)? GetScrolledLinePosition(CodeEditor editor, int lineNumber)
+    {
+        if (lineNumber < 1) return null;
+        try
+        {
+            return GetScrolledVisiblePositionCore(editor, new TextPosition(lineNumber, 1));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    internal static void SubscribeDidLayoutChange(CodeEditor editor, Action<Size> handler) =>
+        AddDidLayoutChangeCore(editor, handler);
+
+    internal static void UnsubscribeDidLayoutChange(CodeEditor editor, Action<Size> handler) =>
+        RemoveDidLayoutChangeCore(editor, handler);
+
+    internal static string? SetPausedLineDecoration(CodeEditor editor, int? lineNumber)
+    {
+        var model = GetModelCore(editor);
+        if (model is null) return null;
+        RemoveAllDecorationsWithOwnerIdCore(model, DebugDecorationOwnerId);
+        if (lineNumber is not { } line || line < 1) return null;
+
+        var options = CreateDecorationOptionsCore("octopus-debug-paused-line");
+        SetDecorationIsWholeLineCore(options, true);
+        SetDecorationClassNameCore(options, "octopus-debug-paused-line");
+        var accessor = CreateDecorationsAccessorCore(model, DebugDecorationOwnerId);
+        return AddDecorationCore(accessor, new TextRange(line, 1, line, 1), options);
+    }
+
+    internal static TextRange? GetDecorationRange(CodeEditor editor, string? decorationId)
+    {
+        if (string.IsNullOrEmpty(decorationId)) return null;
+        var model = GetModelCore(editor);
+        return model is null ? null : GetDecorationRangeCore(model, decorationId);
+    }
+
+    internal sealed class GutterColumnHandle(object column, IDisposable registration) : IDisposable
+    {
+        private int _disposed;
+
+        public bool IsBeforeLineNumbers => GetGutterColumnIsBeforeLineNumbersCore(column);
+        public double Width => GetGutterColumnWidthCore(column);
+        public bool IsVisible
+        {
+            get => GetGutterColumnIsVisibleCore(column);
+            set
+            {
+                if (GetGutterColumnIsVisibleCore(column) != value)
+                {
+                    SetGutterColumnIsVisibleCore(column, value);
+                }
+            }
+        }
+
+        public void Invalidate() => InvalidateGutterColumnCore(column);
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            registration.Dispose();
+        }
     }
 }

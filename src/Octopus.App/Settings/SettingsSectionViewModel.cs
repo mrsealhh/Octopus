@@ -16,17 +16,18 @@ public sealed partial class SettingsSectionViewModel : ObservableObject
     [ObservableProperty]
     private bool _isSelected;
 
-    public SettingsSectionViewModel(string key, LucideIconKind icon, AppLangResourceKind title, Func<object> createPage)
+    public SettingsSectionViewModel(string key, LucideIconKind icon, AppLangResourceKind title, Func<object> createPage, bool isDeviceScoped = true)
     {
         Key = key;
         Icon = icon;
         _title = title;
         _createPage = createPage;
+        IsDeviceScoped = isDeviceScoped;
     }
 
     /// <summary>A section whose title is not in the app's string tables (the plugin pages while plugins are a preview).</summary>
-    public SettingsSectionViewModel(string key, LucideIconKind icon, Func<string> title, Func<object> createPage)
-        : this(key, icon, default(AppLangResourceKind), createPage)
+    public SettingsSectionViewModel(string key, LucideIconKind icon, Func<string> title, Func<object> createPage, bool isDeviceScoped = true)
+        : this(key, icon, default(AppLangResourceKind), createPage, isDeviceScoped)
     {
         _titleText = title;
     }
@@ -35,6 +36,9 @@ public sealed partial class SettingsSectionViewModel : ObservableObject
     public string Key { get; }
 
     public LucideIconKind Icon { get; }
+
+    /// <summary>True when this section configures the selected target device (local or remote); false for client-local UI and account-global pages.</summary>
+    public bool IsDeviceScoped { get; }
 
     public string Title => _titleText?.Invoke() ?? AppLangResources.Get(_title);
 

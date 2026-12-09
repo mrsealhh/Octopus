@@ -20,7 +20,7 @@ public sealed class ProcessRunner : IProcessRunner
         string? workingDirectory = null,
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
-        RunCoreAsync(fileName, arguments, environment, workingDirectory, null, timeout, cancellationToken);
+        RunCoreAsync(fileName, arguments, environment, workingDirectory, null, null, null, timeout, cancellationToken);
 
     public Task<ProcessResult> RunWithInputAsync(
         string fileName,
@@ -28,7 +28,19 @@ public sealed class ProcessRunner : IProcessRunner
         ReadOnlyMemory<byte> input,
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
-        RunCoreAsync(fileName, arguments, null, null, input, timeout, cancellationToken);
+        RunCoreAsync(fileName, arguments, null, null, input, null, null, timeout, cancellationToken);
+
+    public Task<ProcessResult> RunWithInputStreamAsync(
+        string fileName,
+        IEnumerable<string> arguments,
+        Stream input,
+        IProgress<long>? bytesWritten = null,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return RunCoreAsync(fileName, arguments, null, null, null, input, bytesWritten, timeout, cancellationToken);
+    }
 
     private async Task<ProcessResult> RunCoreAsync(
         string fileName,
@@ -36,6 +48,8 @@ public sealed class ProcessRunner : IProcessRunner
         IReadOnlyDictionary<string, string>? environment,
         string? workingDirectory,
         ReadOnlyMemory<byte>? input,
+        Stream? inputStream,
+        IProgress<long>? bytesWritten,
         TimeSpan? timeout,
         CancellationToken cancellationToken)
     {
@@ -67,16 +81,20 @@ public sealed class ProcessRunner : IProcessRunner
             return new ProcessResult(-1, "", e.Message, false);
         }
 
-        // Read both pipes concurrently: a child that fills one pipe while we wait on the other would block forever.
-        var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
-        // The input (when there is some) is written while the child runs; without input the pipe is closed at once.
-        var writing = input is { } data ? WriteInputAsync(process, data) : Task.Run(() => CloseInput(process));
-
         using var timeoutSource = new CancellationTokenSource();
         if (timeout is { } limit)
             timeoutSource.CancelAfter(limit);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
+
+        // Read both pipes concurrently: a child that fills one pipe while we wait on the other would block forever.
+        var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        // The input (when there is some) is written while the child runs; without input the pipe is closed at once.
+        var writing = inputStream is not null
+            ? WriteInputStreamAsync(process, inputStream, bytesWritten, linked.Token)
+            : input is { } data
+                ? WriteInputAsync(process, data)
+                : Task.Run(() => CloseInput(process));
 
         var timedOut = false;
         try
@@ -87,13 +105,18 @@ public sealed class ProcessRunner : IProcessRunner
         {
             KillTree(process);
             await DrainAsync(process, stdout, stderr).ConfigureAwait(false);
+            try { await writing.WaitAsync(DrainGrace).ConfigureAwait(false); }
+            catch (Exception) { }
             if (cancellationToken.IsCancellationRequested)
                 throw;
             timedOut = true;
         }
 
-        try { await writing.WaitAsync(DrainGrace).ConfigureAwait(false); }
-        catch (TimeoutException) { }
+        if (!timedOut)
+        {
+            try { await writing.WaitAsync(DrainGrace).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+        }
 
         var output = await WithGrace(stdout).ConfigureAwait(false);
         var error = await WithGrace(stderr).ConfigureAwait(false);
@@ -103,7 +126,7 @@ public sealed class ProcessRunner : IProcessRunner
     private static void CloseInput(Process process)
     {
         try { process.StandardInput.Close(); }
-        catch (IOException) { }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { }
     }
 
     private static async Task WriteInputAsync(Process process, ReadOnlyMemory<byte> data)
@@ -119,6 +142,58 @@ public sealed class ProcessRunner : IProcessRunner
         }
         finally
         {
+            CloseInput(process);
+        }
+    }
+
+    private static async Task WriteInputStreamAsync(Process process, Stream input, IProgress<long>? bytesWritten, CancellationToken cancellationToken)
+    {
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(64 * 1024);
+        long total = 0;
+        try
+        {
+            var destination = process.StandardInput.BaseStream;
+            while (true)
+            {
+                int read;
+                try
+                {
+                    read = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception)
+                {
+                    KillTree(process);
+                    throw;
+                }
+                if (read == 0) break;
+                try
+                {
+                    await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
+                {
+                    // The child ended early (broken pipe) or the transfer was cancelled; WaitForExitAsync handles the outcome.
+                    return;
+                }
+                total += read;
+                bytesWritten?.Report(total);
+            }
+            try
+            {
+                await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
+            {
+                // The child ended early or the transfer was cancelled; WaitForExitAsync handles the outcome.
+            }
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
             CloseInput(process);
         }
     }

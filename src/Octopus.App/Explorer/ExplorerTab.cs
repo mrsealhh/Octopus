@@ -8,6 +8,10 @@ public enum ExplorerTab
     Tunnels,
     /// <summary>The agents' saved sessions of the project's folder (design/ui/会话管理方案.html).</summary>
     Sessions,
+    /// <summary>Read-only collaboration runtime diagnostics (batches, tasks, approvals, cancel/resume).</summary>
+    Collab,
+    /// <summary>Integrated local DAP debugger panel (Issue #72 P0).</summary>
+    Debug,
     /// <summary>Dynamic singleton message panel for inspecting an active or finished subagent (Scheme A).</summary>
     Subagent
 }

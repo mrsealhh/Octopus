@@ -63,6 +63,7 @@ public sealed partial class UpdateCardViewModel : ObservableObject
     public bool IsReady => State == UpdateCardState.Ready;
     public bool IsFailed => State == UpdateCardState.Failed;
     public bool ShowSkip => State == UpdateCardState.Available;
+    public bool ShowDefer => State is UpdateCardState.Available or UpdateCardState.Unsupported or UpdateCardState.Ready;
     public bool ShowDownload => State == UpdateCardState.Available;
     public bool ShowLater => State is UpdateCardState.Available or UpdateCardState.Unsupported or UpdateCardState.Ready;
     public bool ShowCancel => State == UpdateCardState.Downloading;
@@ -77,6 +78,7 @@ public sealed partial class UpdateCardViewModel : ObservableObject
         OnPropertyChanged(nameof(IsReady));
         OnPropertyChanged(nameof(IsFailed));
         OnPropertyChanged(nameof(ShowSkip));
+        OnPropertyChanged(nameof(ShowDefer));
         OnPropertyChanged(nameof(ShowDownload));
         OnPropertyChanged(nameof(ShowLater));
         OnPropertyChanged(nameof(ShowCancel));
@@ -155,6 +157,15 @@ public sealed partial class UpdateCardViewModel : ObservableObject
 
     [RelayCommand]
     private void Skip() => _updates.SkipOffered();
+
+    [RelayCommand]
+    private void Defer(string? daysText)
+    {
+        var days = int.TryParse(daysText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed
+            : 7;
+        _updates.Defer(TimeSpan.FromDays(days));
+    }
 
     [RelayCommand]
     private void Download() => _ = _updates.DownloadAsync();

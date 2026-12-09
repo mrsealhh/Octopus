@@ -738,6 +738,8 @@ public sealed partial class AgentGuiTabViewModel
                 };
 
                 _definition = targetDefinition;
+                _promptSuggestionsEnabled = _settings.Current.Agents.IsPromptSuggestionsEnabled(targetDefinition.Id);
+                _sessionStartedWithPromptSuggestions = false;
                 _sessionAgentIds.Add(targetDefinition.Id);
                 _desiredModelId = targetModel;
                 _desiredEffortId = targetEffort;
@@ -753,6 +755,7 @@ public sealed partial class AgentGuiTabViewModel
                 OnPropertyChanged(nameof(ContextUsagePercent));
                 OnPropertyChanged(nameof(ContextUsageTooltip));
                 NotifyUsagePresentationProperties();
+                NotifyPromptSuggestionSettingsChanged();
 
                 // Replace Composer capabilities so Model / Mode / Effort / Permission / SlashCommands match the new agent.
                 Composer = new AgentComposerCapabilities(
@@ -778,6 +781,19 @@ public sealed partial class AgentGuiTabViewModel
                     effectiveResumeId,
                     previousSegment,
                     activeSegment);
+
+                // Keep BotChat persistence in sync so subsequent model/effort/backend updates never restore the old agent's config.
+                _bots?.UpdateChatLaunch(_item.Id, chat =>
+                {
+                    chat.AgentId = targetDefinition.Id;
+                    chat.Model = targetModel;
+                    chat.Effort = targetEffort;
+                    chat.Fast = targetFast;
+                    chat.Permission = targetPermission;
+                    chat.AccountId = null;
+                    chat.BackendRef = null;
+                    chat.AcpSessionId = effectiveResumeId;
+                });
 
                 // Also update in-memory _item directly in case a lightweight test mock ignores SwitchItemAgent.
                 _item.AgentId = targetDefinition.Id;

@@ -29,6 +29,12 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     public const int TabHosts = 2;
     public const int TabAccount = 3;
 
+    public const int RecentTabWorking = 0;
+    public const int RecentTabCompleted = 1;
+    public const int CollapsedRecentlyCompletedCount = 5;
+    public const int MaxRecentlyCompletedCount = 20;
+    private static readonly TimeSpan RecentlyCompletedWindow = TimeSpan.FromDays(7);
+
     private readonly IRemoteWorkspace _workspace;
     private readonly IAccountSession _account;
     private readonly INavigator _navigator;
@@ -38,9 +44,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private readonly List<RemoteSession> _watchedSessions = [];
     private readonly Dictionary<RemoteHost, HostRowViewModel> _hostRows = [];
     private readonly Dictionary<RemoteSession, ActivitySessionRowViewModel> _activityRows = [];
+    private readonly Dictionary<RemoteSession, RecentCompletedSessionRowViewModel> _recentCompletedRows = [];
     private readonly Dictionary<RemoteHost, DeviceSwitcherRowViewModel> _deviceSwitcherRows = [];
     private readonly Dictionary<string, WorkspaceQuickChipViewModel> _quickChips = new(StringComparer.Ordinal);
     private string? _activeWorkspaceHostId;
+    private bool _userPickedRecentTab;
     private CoWorkIntegrationStatus? _walletStatus;
     private bool _walletLoadedOnce;
     private int _walletRefreshing;
@@ -70,6 +78,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         if (_walletStatus is not null) _walletLoadedOnce = true;
         MobileDiagnostics.PendingNoticeChanged += OnDiagnosticsNoticeChanged;
         MobileDiagnostics.CollectionEnabledChanged += OnDiagnosticsConsentChanged;
+        MobileSessionReadStore.Current.Changed += OnReadStoreChanged;
         IsResuming = workspace.IsResuming;
         SyncCrashNotice(MobileDiagnostics.PendingNotice);
         RebuildAll();
@@ -120,6 +129,101 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void ToggleAttentionExpanded() => IsAttentionExpanded = !IsAttentionExpanded;
+
+    // ---- Cross-host "In Progress / Recently Completed" compact module (#197) ----
+
+    /// <summary>Deduplicated 7-day completed/errored sessions across online paired hosts (top 5 collapsed, up to 20 expanded).</summary>
+    public ObservableCollection<RecentCompletedSessionRowViewModel> RecentlyCompletedSessions { get; } = [];
+
+    [ObservableProperty] public partial bool IsRecentActivityExpanded { get; set; } = true;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRecentWorkingTab), nameof(IsRecentCompletedTab), nameof(ShowRecentWorkingList), nameof(ShowRecentWorkingEmpty), nameof(ShowRecentCompletedList), nameof(ShowRecentCompletedEmpty), nameof(ShowMarkAllReadAction))]
+    public partial int SelectedRecentTab { get; set; } = RecentTabWorking;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RecentCompletedExpandToggleText))]
+    public partial bool IsRecentCompletedShowAll { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRecentActivityModule), nameof(HasRecentlyCompleted), nameof(CanExpandRecentlyCompleted), nameof(RecentCompletedTabLabel), nameof(RecentCompletedExpandToggleText), nameof(ShowRecentCompletedList), nameof(ShowRecentCompletedEmpty))]
+    public partial int TotalRecentlyCompletedCount { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUnreadCompleted), nameof(UnreadCompletedBadgeText), nameof(ShowMarkAllReadAction))]
+    public partial int UnreadCompletedCount { get; private set; }
+
+    public bool HasRecentActivityModule => WorkingSessions.Count > 0 || TotalRecentlyCompletedCount > 0;
+    public bool HasRecentlyCompleted => TotalRecentlyCompletedCount > 0;
+    public bool IsRecentWorkingTab => SelectedRecentTab == RecentTabWorking;
+    public bool IsRecentCompletedTab => SelectedRecentTab == RecentTabCompleted;
+    public bool ShowRecentWorkingList => IsRecentWorkingTab && WorkingSessions.Count > 0;
+    public bool ShowRecentWorkingEmpty => IsRecentWorkingTab && WorkingSessions.Count == 0;
+    public bool ShowRecentCompletedList => IsRecentCompletedTab && RecentlyCompletedSessions.Count > 0;
+    public bool ShowRecentCompletedEmpty => IsRecentCompletedTab && RecentlyCompletedSessions.Count == 0;
+    public bool CanExpandRecentlyCompleted => TotalRecentlyCompletedCount > CollapsedRecentlyCompletedCount;
+    public bool HasUnreadCompleted => UnreadCompletedCount > 0;
+    public bool ShowMarkAllReadAction => IsRecentCompletedTab && HasUnreadCompleted;
+    public string RecentWorkingTabLabel => $"{MobileLangResources.Get(MobileLangResourceKind.RecentActivityWorkingTab)} {WorkingSessions.Count}";
+    public string RecentCompletedTabLabel => $"{MobileLangResources.Get(MobileLangResourceKind.RecentActivityCompletedTab)} {TotalRecentlyCompletedCount}";
+    public string UnreadCompletedBadgeText => MobileLangResources.Format(MobileLangResourceKind.RecentActivityUnreadBadge, UnreadCompletedCount);
+    public string RecentCompletedExpandToggleText => IsRecentCompletedShowAll
+        ? MobileLangResources.Get(MobileLangResourceKind.RecentActivityShowLess)
+        : MobileLangResources.Format(MobileLangResourceKind.RecentActivityShowMore, TotalRecentlyCompletedCount);
+
+    [RelayCommand]
+    private void ToggleRecentActivityExpanded() => IsRecentActivityExpanded = !IsRecentActivityExpanded;
+
+    [RelayCommand]
+    private void SelectRecentWorkingTab()
+    {
+        _userPickedRecentTab = true;
+        SelectedRecentTab = RecentTabWorking;
+    }
+
+    [RelayCommand]
+    private void SelectRecentCompletedTab()
+    {
+        _userPickedRecentTab = true;
+        SelectedRecentTab = RecentTabCompleted;
+    }
+
+    [RelayCommand]
+    private void ToggleRecentCompletedShowAll()
+    {
+        IsRecentCompletedShowAll = !IsRecentCompletedShowAll;
+        RebuildActivity(updateWorkspace: false);
+    }
+
+    [RelayCommand]
+    private void MarkAllCompletedRead() => MobileSessionReadStore.Current.MarkAllRead();
+
+    /// <summary>Refreshes relative timestamps and 7-day window membership when the page returns to view.</summary>
+    public void RefreshRelativeTimes(DateTimeOffset? now = null)
+    {
+        if (_disposed) return;
+        var current = now ?? DateTimeOffset.UtcNow;
+        RebuildActivity(updateWorkspace: false, now: current);
+        foreach (var row in RecentlyCompletedSessions)
+        {
+            row.RefreshRelativeTime(current);
+        }
+    }
+
+    private void OnReadStoreChanged()
+    {
+        if (_disposed) return;
+        void Apply()
+        {
+            if (_disposed) return;
+            var now = DateTimeOffset.UtcNow;
+            RebuildActivity(updateWorkspace: false, now: now);
+        }
+        if (Avalonia.Application.Current is null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess()) Apply();
+        else Avalonia.Threading.Dispatcher.UIThread.Post(Apply);
+    }
+
+    private void OpenRecentCompletedSession(RemoteSession session)
+    {
+        MobileSessionReadStore.Current.MarkRead(session.Project.Host.Id, session.Id);
+        _navigator.ShowSession(session);
+    }
 
     [ObservableProperty] public partial RemoteHost? ActiveWorkspaceHost { get; private set; }
     [ObservableProperty] public partial bool IsDeviceSwitcherOpen { get; set; }
@@ -1112,6 +1216,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         _workspace.WalletChanged -= OnWalletChanged;
         MobileDiagnostics.PendingNoticeChanged -= OnDiagnosticsNoticeChanged;
         MobileDiagnostics.CollectionEnabledChanged -= OnDiagnosticsConsentChanged;
+        MobileSessionReadStore.Current.Changed -= OnReadStoreChanged;
         Updater.PropertyChanged -= OnUpdaterChanged;
         Bots.SummaryChanged -= OnBotsSummaryChanged;
         MobileHost.Voice.Changed -= OnVoiceChanged;
@@ -1201,7 +1306,13 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(RemoteSession.Activity)) RebuildActivity();
+        if (e.PropertyName is nameof(RemoteSession.Activity)
+            or nameof(RemoteSession.LastCompletedAt)
+            or nameof(RemoteSession.LastOutcome)
+            or nameof(RemoteSession.ExecutionHostId))
+        {
+            RebuildActivity();
+        }
     }
 
     private void RebuildAll()
@@ -1473,11 +1584,15 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         else _navigator.ShowPairing(host);
     }
 
-    private void RebuildActivity(bool updateWorkspace = true)
+    private void RebuildActivity(bool updateWorkspace = true, DateTimeOffset? now = null)
     {
+        var currentNow = now ?? DateTimeOffset.UtcNow;
         var nextAttention = new List<ActivitySessionRowViewModel>();
-        var nextWorking = new List<ActivitySessionRowViewModel>();
-        var seen = new HashSet<RemoteSession>();
+        var workingCandidates = new Dictionary<string, RemoteSession>(StringComparer.Ordinal);
+        var completedCandidates = new Dictionary<string, RemoteSession>(StringComparer.Ordinal);
+        var seenActivity = new HashSet<RemoteSession>();
+        var seenCompleted = new HashSet<RemoteSession>();
+
         foreach (var host in _workspace.Hosts)
         {
             if (!host.IsPaired || !host.IsOnline) continue;
@@ -1487,34 +1602,134 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
                 {
                     if (session.Activity is SessionActivity.Waiting or SessionActivity.Error)
                     {
-                        seen.Add(session);
+                        seenActivity.Add(session);
                         nextAttention.Add(GetOrCreateActivityRow(session));
                     }
                     else if (session.Activity == SessionActivity.Working)
                     {
-                        seen.Add(session);
-                        nextWorking.Add(GetOrCreateActivityRow(session));
+                        PreferCanonicalSession(workingCandidates, session);
+                    }
+
+                    if (session.Activity is not (SessionActivity.Working or SessionActivity.Waiting)
+                        && session.LastCompletedAt is { } completedAt
+                        && session.LastOutcome != SessionOutcome.Cancelled
+                        && currentNow - completedAt <= RecentlyCompletedWindow)
+                    {
+                        PreferCanonicalSession(completedCandidates, session);
                     }
                 }
             }
         }
+
+        // Order working sessions newest-first (by max timestamp, falling back to host order).
+        var orderedWorking = MobileSessionOrder.OrderSessions([.. workingCandidates.Values], MobileSessionSortOrder.NewestFirst);
+        var nextWorking = new List<ActivitySessionRowViewModel>(orderedWorking.Count);
+        foreach (var session in orderedWorking)
+        {
+            seenActivity.Add(session);
+            nextWorking.Add(GetOrCreateActivityRow(session));
+        }
+
+        // Order recently completed sessions by LastCompletedAt descending, capped at 20 (top 5 when collapsed).
+        var orderedCompleted = completedCandidates.Values
+            .OrderByDescending(s => s.LastCompletedAt!.Value)
+            .ThenBy(s => s.Id, StringComparer.Ordinal)
+            .Take(MaxRecentlyCompletedCount)
+            .ToList();
+
+        var unreadCount = 0;
+        foreach (var s in orderedCompleted)
+        {
+            if (MobileSessionReadStore.Current.IsUnread(s.Project.Host.Id, s.Id, s.LastCompletedAt))
+            {
+                unreadCount++;
+            }
+        }
+
+        var visibleLimit = IsRecentCompletedShowAll ? MaxRecentlyCompletedCount : CollapsedRecentlyCompletedCount;
+        var nextCompleted = new List<RecentCompletedSessionRowViewModel>(Math.Min(orderedCompleted.Count, visibleLimit));
+        for (var i = 0; i < orderedCompleted.Count && i < visibleLimit; i++)
+        {
+            var session = orderedCompleted[i];
+            seenCompleted.Add(session);
+            var row = GetOrCreateRecentCompletedRow(session);
+            row.RefreshState(currentNow);
+            nextCompleted.Add(row);
+        }
+
         MobileCollectionSync.SyncByReference(AttentionSessions, nextAttention);
         MobileCollectionSync.SyncByReference(WorkingSessions, nextWorking);
-        foreach (var session in _activityRows.Keys.Where(s => !seen.Contains(s)).ToList())
+        MobileCollectionSync.SyncByReference(RecentlyCompletedSessions, nextCompleted);
+
+        foreach (var session in _activityRows.Keys.Where(s => !seenActivity.Contains(s)).ToList())
         {
             _activityRows[session].Dispose();
             _activityRows.Remove(session);
         }
+        foreach (var session in _recentCompletedRows.Keys.Where(s => !seenCompleted.Contains(s)).ToList())
+        {
+            _recentCompletedRows[session].Dispose();
+            _recentCompletedRows.Remove(session);
+        }
+
         HasAttention = AttentionSessions.Count > 0;
         HasWorking = WorkingSessions.Count > 0;
+        TotalRecentlyCompletedCount = orderedCompleted.Count;
+        UnreadCompletedCount = unreadCount;
+
+        // Smart default tab until the user manually taps a tab: Working if any are running, else Recently Completed.
+        if (!_userPickedRecentTab)
+        {
+            SelectedRecentTab = WorkingSessions.Count > 0 ? RecentTabWorking : RecentTabCompleted;
+        }
+
         OnPropertyChanged(nameof(AttentionCount));
         OnPropertyChanged(nameof(ActivityTabLabel));
         OnPropertyChanged(nameof(ActivityTabBadge));
         OnPropertyChanged(nameof(ActivityTabBadgeCount));
         OnPropertyChanged(nameof(IsActivityAllClear));
+        OnPropertyChanged(nameof(HasRecentActivityModule));
+        OnPropertyChanged(nameof(RecentWorkingTabLabel));
+        OnPropertyChanged(nameof(RecentCompletedTabLabel));
+        OnPropertyChanged(nameof(ShowRecentWorkingList));
+        OnPropertyChanged(nameof(ShowRecentWorkingEmpty));
+        OnPropertyChanged(nameof(ShowRecentCompletedList));
+        OnPropertyChanged(nameof(ShowRecentCompletedEmpty));
+        OnPropertyChanged(nameof(ShowMarkAllReadAction));
         SyncAttentionBanner();
         RebuildCloudProjectChips();
         if (updateWorkspace) RebuildActiveWorkspace();
+    }
+
+    /// <summary>Deduplicates cross-host mirrors sharing the same <see cref="RemoteSession.Id"/>, preferring the non-remote execution host (<c>!IsExecutedRemotely</c>).</summary>
+    private static void PreferCanonicalSession(Dictionary<string, RemoteSession> map, RemoteSession candidate)
+    {
+        if (!map.TryGetValue(candidate.Id, out var existing))
+        {
+            map[candidate.Id] = candidate;
+            return;
+        }
+        if (existing.IsExecutedRemotely && !candidate.IsExecutedRemotely)
+        {
+            map[candidate.Id] = candidate;
+            return;
+        }
+        if (existing.IsExecutedRemotely == candidate.IsExecutedRemotely
+            && candidate.LastCompletedAt is { } candTs
+            && (existing.LastCompletedAt is null || candTs > existing.LastCompletedAt.Value))
+        {
+            map[candidate.Id] = candidate;
+        }
+    }
+
+    private RecentCompletedSessionRowViewModel GetOrCreateRecentCompletedRow(RemoteSession session)
+    {
+        if (!_recentCompletedRows.TryGetValue(session, out var row))
+        {
+            row = new RecentCompletedSessionRowViewModel(session, OpenRecentCompletedSession);
+            _recentCompletedRows[session] = row;
+        }
+        return row;
     }
 
     private void SyncAttentionBanner()
@@ -1547,8 +1762,10 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     {
         foreach (var row in _hostRows.Values) row.Dispose();
         foreach (var row in _activityRows.Values) row.Dispose();
+        foreach (var row in _recentCompletedRows.Values) row.Dispose();
         _hostRows.Clear();
         _activityRows.Clear();
+        _recentCompletedRows.Clear();
         _deviceSwitcherRows.Clear();
         _quickChips.Clear();
         Online.Clear();
@@ -1559,9 +1776,111 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         AttentionSessions.Clear();
         AttentionOnlySessions.Clear();
         WorkingSessions.Clear();
+        RecentlyCompletedSessions.Clear();
         CloudProjectChips.Clear();
         DeviceSwitcherRows.Clear();
         WorkspaceQuickChips.Clear();
+    }
+}
+
+/// <summary>One cross-host session row in the "Recently Completed" tab of the Mobile Home module (#197).</summary>
+public sealed partial class RecentCompletedSessionRowViewModel : ObservableObject, IDisposable
+{
+    private readonly Action<RemoteSession> _open;
+
+    public RecentCompletedSessionRowViewModel(RemoteSession session, Action<RemoteSession> open)
+    {
+        Session = session;
+        _open = open;
+        var agent = session.AgentId is null ? null : session.Project.Host.Agents.FirstOrDefault(a => a.Id == session.AgentId);
+        IsAgent = session.Kind == SessionKind.Agent;
+        AgentId = session.AgentId;
+        AgentName = agent?.Name ?? session.AgentId;
+        Initial = agent?.Initial ?? (IsAgent ? "A" : "");
+        Tint = agent is not null && Color.TryParse(agent.Color, out var color) ? new SolidColorBrush(color) : null;
+        RefreshState(DateTimeOffset.UtcNow);
+        session.PropertyChanged += OnSessionChanged;
+    }
+
+    public RemoteSession Session { get; }
+    public bool IsAgent { get; }
+    public bool IsTerminal => !IsAgent;
+    public string? AgentId { get; }
+    public string? AgentName { get; }
+    public string Initial { get; }
+    public IBrush? Tint { get; }
+    public string Title => Session.Title;
+    public string HostName => Session.IsExecutedRemotely ? Session.ExecutionHostName! : Session.Project.Host.Name;
+    public bool HostIsCloud => Session.IsExecutedRemotely ? Session.ExecutionHostIsCloud : Session.Project.Host.IsCloud;
+    public Geometry HostIcon => HostIsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
+    public string ProjectBranchLabel
+    {
+        get
+        {
+            var shortBranch = ProjectWorkspace.FormatShortBranchName(Session.WorkspaceBranch);
+            return string.IsNullOrEmpty(shortBranch)
+                ? Session.Project.Name
+                : $"{Session.Project.Name} / {shortBranch}";
+        }
+    }
+    public bool IsErrorOutcome => Session.LastOutcome == SessionOutcome.Error || Session.Activity == SessionActivity.Error;
+    public bool IsCompletedOutcome => !IsErrorOutcome;
+    public string OutcomeText => MobileLangResources.Get(
+        IsErrorOutcome ? MobileLangResourceKind.StatusError : MobileLangResourceKind.RecentActivityOutcomeCompleted);
+
+    [ObservableProperty] public partial bool IsUnread { get; private set; }
+    [ObservableProperty] public partial string RelativeTimeText { get; private set; } = "";
+
+    public void RefreshState(DateTimeOffset now)
+    {
+        IsUnread = MobileSessionReadStore.Current.IsUnread(Session.Project.Host.Id, Session.Id, Session.LastCompletedAt);
+        RefreshRelativeTime(now);
+    }
+
+    public void RefreshRelativeTime(DateTimeOffset now)
+    {
+        RelativeTimeText = Session.LastCompletedAt is { } ts ? FormatRelativeTime(ts, now) : "";
+    }
+
+    public static string FormatRelativeTime(DateTimeOffset completedAt, DateTimeOffset now)
+    {
+        var ago = now - completedAt;
+        if (ago < TimeSpan.FromMinutes(1)) return MobileLangResources.Get(MobileLangResourceKind.RecentActivityTimeJustNow);
+        if (ago < TimeSpan.FromHours(1)) return MobileLangResources.Format(MobileLangResourceKind.RecentActivityTimeMinutes, (int)ago.TotalMinutes);
+        if (ago < TimeSpan.FromDays(1)) return MobileLangResources.Format(MobileLangResourceKind.RecentActivityTimeHours, (int)ago.TotalHours);
+        return MobileLangResources.Format(MobileLangResourceKind.RecentActivityTimeDays, Math.Max(1, (int)ago.TotalDays));
+    }
+
+    [RelayCommand]
+    private void Open() => _open(Session);
+
+    public void Dispose() => Session.PropertyChanged -= OnSessionChanged;
+
+    private void OnSessionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(RemoteSession.Title):
+                OnPropertyChanged(nameof(Title));
+                break;
+            case nameof(RemoteSession.WorkspaceBranch):
+            case nameof(RemoteSession.ExecutionHostId):
+            case nameof(RemoteSession.ExecutionHostName):
+            case nameof(RemoteSession.ExecutionHostIsCloud):
+                OnPropertyChanged(nameof(HostName));
+                OnPropertyChanged(nameof(HostIsCloud));
+                OnPropertyChanged(nameof(HostIcon));
+                OnPropertyChanged(nameof(ProjectBranchLabel));
+                break;
+            case nameof(RemoteSession.Activity):
+            case nameof(RemoteSession.LastCompletedAt):
+            case nameof(RemoteSession.LastOutcome):
+                OnPropertyChanged(nameof(IsErrorOutcome));
+                OnPropertyChanged(nameof(IsCompletedOutcome));
+                OnPropertyChanged(nameof(OutcomeText));
+                RefreshState(DateTimeOffset.UtcNow);
+                break;
+        }
     }
 }
 

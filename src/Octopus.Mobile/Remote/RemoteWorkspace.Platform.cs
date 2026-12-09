@@ -28,6 +28,11 @@ internal sealed partial class RemoteWorkspace
         }
     }
 
+    public Task<IReadOnlyList<RemotePendingApproval>> ListPendingApprovalsByHostIdAsync(string hostId, CancellationToken cancellationToken = default) =>
+        _knownHosts.TryGetValue(hostId, out var host)
+            ? ListPendingApprovalsAsync(host, cancellationToken)
+            : Task.FromResult<IReadOnlyList<RemotePendingApproval>>([]);
+
     public async Task RespondPendingApprovalAsync(RemotePendingApproval approval, string optionId, CancellationToken cancellationToken = default)
     {
         try

@@ -262,4 +262,47 @@ public class ConversationMentionTests
         Assert.Equal("@Mac mini/Codex", sentMention.Text);
         Assert.Equal("codex", sentMention.AgentId);
     }
+
+    [AvaloniaFact]
+    public async Task Remote_wire_matches_agy_mentions_by_id_name_and_chinese_alias()
+    {
+        await using var relay = new FakeRelay();
+        await using var studio = await Computer.StartAsync(relay, advertiseAcpMentions: true);
+        var project = studio.Workspace.AddProject("Octopus", "/home/ada/code/Octopus");
+        var item = studio.Workspace.AddItem(project, "主会话", "claude", surface: ItemSurfaces.Gui);
+        studio.Workspace.MentionTargets.Add(new AcpMentionTargetMessage
+        {
+            Kind = CollabMentionKinds.Agent,
+            TargetId = "agy",
+            Name = "Antigravity CLI",
+            AgentId = "agy",
+            Subtitle = "gui",
+            Aliases = ["agy", "antigravity", "antigravity-cli", "反重力", "反重力cli"],
+        });
+
+        using var phone = new RealPhone(relay);
+        phone.SignIn(relay);
+        phone.Pair(studio);
+        phone.Model<HostsViewModel>().Online.Single().OpenCommand.Execute(null);
+        Assert.True(Phone.Until(() => phone.Shell.Top is HostPage));
+        var host = phone.Model<HostViewModel>().Host;
+        Assert.True(Phone.Until(() => host.Projects.Count == 1 && host.Projects[0].Sessions.Count == 1));
+        phone.Shell.ShowSession(host.Projects[0].Sessions.Single());
+        Assert.True(Phone.Until(() => phone.Shell.Top is ConversationPage));
+        var vm = phone.Model<ConversationViewModel>();
+        Assert.True(Phone.Until(() => vm.IsLoaded && vm.SupportsMentions));
+
+        vm.PromptText = "@";
+        vm.PromptCaretIndex = 1;
+        Assert.True(Phone.Until(() => vm.IsMentionStripOpen && vm.MentionSuggestions.Any(t => t.TargetId == "agy")));
+
+        foreach (var query in new[] { "@agy", "@antigravity", "@反重力" })
+        {
+            vm.PromptText = query;
+            vm.PromptCaretIndex = query.Length;
+            Phone.Pump();
+            Assert.True(vm.IsMentionStripOpen, $"Expected mention strip open for {query}");
+            Assert.Contains(vm.MentionSuggestions, t => t.Kind == CollabMentionKinds.Agent && t.TargetId == "agy");
+        }
+    }
 }

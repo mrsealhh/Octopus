@@ -41,15 +41,23 @@
                            Foreground="{arc:ArcDesignTokenResource Foreground}"
                            Text="{Binding HeaderTitle}" VerticalAlignment="Center" />
             </StackPanel>
-            <arc:Button x:Name="AddConfigButton" Grid.Column="1" Variant="Secondary" Size="Small"
-                        IsVisible="{Binding IsListMode}"
-                        IsEnabled="{Binding CanManage}"
-                        Command="{Binding StartAddCommand}">
-                <StackPanel Orientation="Horizontal" Spacing="4">
-                    <lucide:LucideIcon Kind="Plus" Size="12" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding AddButtonLabel}" VerticalAlignment="Center" />
-                </StackPanel>
-            </arc:Button>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" IsVisible="{Binding IsListMode}">
+                <arc:Button x:Name="ExportTeamConfigButton" Variant="Ghost" Size="Small"
+                            IsVisible="{Binding CanExportTeamConfig}"
+                            Command="{Binding ExportTeamConfigCommand}"
+                            AutomationProperties.Name="{Binding ExportTeamConfigLabel}"
+                            arc:Tooltip.Tip="{Binding ExportTeamConfigLabel}">
+                    <lucide:LucideIcon Kind="Share2" Size="12" VerticalAlignment="Center" />
+                </arc:Button>
+                <arc:Button x:Name="AddConfigButton" Variant="Secondary" Size="Small"
+                            IsEnabled="{Binding CanManage}"
+                            Command="{Binding StartAddCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <lucide:LucideIcon Kind="Plus" Size="12" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding AddButtonLabel}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+            </StackPanel>
         </Grid>
 
         <!-- Active Worktree / Target Workspace Scope Banner -->
@@ -109,6 +117,30 @@
                 <TextBlock Classes="hint" IsVisible="{Binding !CanManage}" TextWrapping="Wrap" Margin="2,4"
                            Text="{Binding UnsupportedHint}" />
 
+                <!-- Untrusted .octopus/team.json run configs notice -->
+                <Border IsVisible="{Binding ShowUntrustedTeamNotice}" Padding="8,6"
+                        CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                        Background="{arc:ArcDesignTokenResource WarningSubtle}"
+                        BorderBrush="{arc:ArcDesignTokenResource Warning}" BorderThickness="1">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Grid.Column="0" FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                   Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                   Text="{Binding UntrustedTeamNoticeText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                                    Content="{Binding TrustAndEnableLabel}"
+                                    Command="{Binding TrustTeamConfigCommand}" />
+                    </Grid>
+                </Border>
+
+                <!-- Export notice -->
+                <Border IsVisible="{Binding HasExportNotice}" Padding="8,6"
+                        CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        BorderBrush="{arc:ArcDesignTokenResource AccentStrong}" BorderThickness="1">
+                    <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}" Foreground="{arc:ArcDesignTokenResource Foreground}"
+                               Text="{Binding ExportNotice}" TextWrapping="Wrap" />
+                </Border>
+
                 <!-- List mode error -->
                 <Border IsVisible="{Binding HasError}" Padding="8,6"
                         CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
@@ -145,17 +177,23 @@
                             <DataTemplate x:DataType="vm:RunConfigRowViewModel">
                                 <Border Classes="rc-card">
                                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="3">
-                                        <Grid Grid.Row="0" Grid.Column="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <Grid Grid.Row="0" Grid.Column="0" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6" HorizontalAlignment="Left" VerticalAlignment="Center">
                                             <TextBlock Grid.Column="0" FontSize="{arc:ArcDesignTokenResource TypeSM}" FontWeight="SemiBold"
                                                        Foreground="{arc:ArcDesignTokenResource Foreground}"
                                                        Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                            <Border Grid.Column="1" IsVisible="{Binding HasEnvBadge}" Padding="5,1"
+                                            <Border Grid.Column="1" IsVisible="{Binding IsTeamSourced}" Padding="5,1"
+                                                    CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                                    Background="{arc:ArcDesignTokenResource AccentSubtle}">
+                                                <TextBlock FontSize="10" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                           Text="{Binding TeamBadgeText}" />
+                                            </Border>
+                                            <Border Grid.Column="2" IsVisible="{Binding HasEnvBadge}" Padding="5,1"
                                                     CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
                                                     Background="{arc:ArcDesignTokenResource Surface}">
                                                 <TextBlock FontSize="10" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                                            Text="{Binding EnvBadgeText}" />
                                             </Border>
-                                            <Border Grid.Column="2" IsVisible="{Binding HasSecretBadge}" Padding="5,1"
+                                            <Border Grid.Column="3" IsVisible="{Binding HasSecretBadge}" Padding="5,1"
                                                     CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
                                                     Background="{arc:ArcDesignTokenResource AccentSubtle}">
                                                 <StackPanel Orientation="Horizontal" Spacing="3">
@@ -181,6 +219,7 @@
                                                 <lucide:LucideIcon Kind="Pencil" Size="12" />
                                             </arc:Button>
                                             <arc:Button Classes="icon" Variant="Ghost" Size="Small" Width="26" Height="26"
+                                                        IsVisible="{Binding CanDelete}"
                                                         Command="{Binding DeleteCommand}"
                                                         AutomationProperties.Name="{Binding DeleteTip}"
                                                         arc:Tooltip.Tip="{Binding DeleteTip}">

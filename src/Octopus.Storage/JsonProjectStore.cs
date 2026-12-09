@@ -105,6 +105,7 @@ public sealed class JsonProjectStore(IAppPaths paths) : IProjectStore
                 Tunnels = p.Tunnels,
                 AgentAccounts = p.AgentAccounts,
                 AgentBackends = p.AgentBackends,
+                RemoteItemBackends = p.RemoteItemBackends,
                 Sandbox = p.Sandbox,
                 RunConfigurations = p.RunConfigurations is null ? [] : p.RunConfigurations.Select(c => c.Clone()).ToList(),
                 ItemSortMode = p.ItemSortMode,

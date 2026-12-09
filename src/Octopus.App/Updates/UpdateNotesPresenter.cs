@@ -14,7 +14,7 @@ namespace Octopus.App.Updates;
 /// </summary>
 internal sealed class UpdateNotesPresenter(IUpdateService updates, UpdateCardViewModel card, IWindowAccessor windows, IFileOpener opener)
 {
-    private const string Later = "later", Skip = "skip", Download = "download", Restart = "restart", Page = "page";
+    private const string Later = "later", Skip = "skip", Defer = "defer", Download = "download", Restart = "restart", Page = "page";
 
     /// <summary>The versions whose notes were already shown in this run.</summary>
     private readonly HashSet<string> _shown = [];
@@ -53,21 +53,25 @@ internal sealed class UpdateNotesPresenter(IUpdateService updates, UpdateCardVie
         try
         {
             var later = new DialogAction(AppLangResources.Get(AppLangResourceKind.UpdateLater), Later, ButtonVariant.Secondary);
+            var defer = new DialogAction(AppLangResources.Get(AppLangResourceKind.UpdateDefer7Days), Defer, ButtonVariant.Secondary);
             DialogAction[] actions = UpdateCardViewModel.StateOf(updates.Current) switch
             {
                 UpdateCardState.Available =>
                 [
                     new DialogAction(AppLangResources.Get(AppLangResourceKind.UpdateSkip), Skip, ButtonVariant.Secondary),
+                    defer,
                     later,
                     new DialogAction(AppLangResources.Get(AppLangResourceKind.UpdateDownload), Download, ButtonVariant.Primary),
                 ],
                 UpdateCardState.Unsupported =>
                 [
+                    defer,
                     later,
                     new DialogAction(AppLangResources.Get(AppLangResourceKind.UpdateOpenPage), Page, ButtonVariant.Primary),
                 ],
                 UpdateCardState.Ready =>
                 [
+                    defer,
                     later,
                     new DialogAction(AppLangResources.Get(AppLangResourceKind.UpdateRestart), Restart, ButtonVariant.Primary),
                 ],
@@ -87,6 +91,7 @@ internal sealed class UpdateNotesPresenter(IUpdateService updates, UpdateCardVie
             switch (result as string)
             {
                 case Skip: card.SkipCommand.Execute(null); break;
+                case Defer: card.DeferCommand.Execute("7"); break;
                 case Download: card.DownloadCommand.Execute(null); break;
                 case Restart: card.RestartCommand.Execute(null); break;
                 case Page: card.OpenPageCommand.Execute(null); break;

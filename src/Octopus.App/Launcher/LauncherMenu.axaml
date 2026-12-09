@@ -45,6 +45,13 @@
                     <TextBlock Grid.Column="1" Classes="body" VerticalAlignment="Center" Text="{l:AppLangResource OpenFileMenu}" />
                 </Grid>
             </Button>
+            <Button Classes="row plain" Height="{DynamicResource OctopusLauncherRowHeight}" Command="{Binding NewWebPreviewCommand}"
+                    AutomationProperties.Name="{l:AppLangResource NewWebPreview}">
+                <Grid ColumnDefinitions="Auto,*" Margin="8,0">
+                    <lucide:LucideIcon Kind="Globe" Size="{DynamicResource OctopusItemIconSize}" Margin="0,0,8,0" />
+                    <TextBlock Grid.Column="1" Classes="body" VerticalAlignment="Center" Text="{l:AppLangResource NewWebPreview}" />
+                </Grid>
+            </Button>
             <Border Height="1" Margin="4,3" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
 
             <!-- Scheme C: Pinned quick-launch presets -->

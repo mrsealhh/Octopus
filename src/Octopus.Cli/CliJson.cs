@@ -95,6 +95,72 @@ internal sealed record PairedDeviceOutput(
 
 internal sealed record SimpleOkOutput(bool Ok, string Message);
 
+internal sealed record TeamSummaryOutput(
+    string Id,
+    string Name,
+    string? Slug,
+    string Role,
+    string? Plan,
+    int? MemberCount,
+    DateTimeOffset? CreatedAt);
+
+internal sealed record TeamMachineOutput(
+    string Id,
+    string Name,
+    string? Region,
+    string State,
+    bool Online,
+    string AccessLevel,
+    string? DeviceId,
+    string? PlanId,
+    string? ImageVersion);
+
+internal sealed record TeamUsageRollupOutput(
+    string Day,
+    string? AccountId,
+    string? DisplayName,
+    string? Model,
+    long RequestCount,
+    long InputTokens,
+    long OutputTokens,
+    long CachedTokens,
+    long TotalTokens,
+    double CostUsd);
+
+internal sealed record TeamUsageRequestOutput(
+    string? Id,
+    string? AccountId,
+    string? DisplayName,
+    string? Model,
+    string? AgentId,
+    string? MachineId,
+    long InputTokens,
+    long OutputTokens,
+    double CostUsd,
+    string? Status,
+    DateTimeOffset? CreatedAt);
+
+internal sealed record TeamUsageOutput(
+    string TeamId,
+    string FromDay,
+    string ToDay,
+    long TotalRequests,
+    long TotalInputTokens,
+    long TotalOutputTokens,
+    double TotalCostUsd,
+    IReadOnlyList<TeamUsageRollupOutput> DailyRollups,
+    IReadOnlyList<TeamUsageRequestOutput> RecentRequests);
+
+internal sealed record TeamAuditEventOutput(
+    string Id,
+    string Action,
+    string? ActorAccountId,
+    string? ActorName,
+    string? TargetType,
+    string? TargetId,
+    string? Summary,
+    DateTimeOffset? CreatedAt);
+
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -110,6 +176,10 @@ internal sealed record SimpleOkOutput(bool Ok, string Message);
 [JsonSerializable(typeof(ServiceStatusOutput))]
 [JsonSerializable(typeof(PairedDeviceOutput[]))]
 [JsonSerializable(typeof(SimpleOkOutput))]
+[JsonSerializable(typeof(TeamSummaryOutput[]))]
+[JsonSerializable(typeof(TeamMachineOutput[]))]
+[JsonSerializable(typeof(TeamUsageOutput))]
+[JsonSerializable(typeof(TeamAuditEventOutput[]))]
 [JsonSerializable(typeof(DaemonStatusPayload))]
 [JsonSerializable(typeof(ControlRequest))]
 [JsonSerializable(typeof(ControlResponse))]

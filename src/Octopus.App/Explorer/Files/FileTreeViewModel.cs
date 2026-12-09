@@ -25,7 +25,11 @@ public sealed partial class FileTreeViewModel : ObservableObject
     private IFileTreeService _service;
     private readonly IFileOpener _opener;
     private readonly IDialogService _dialogs;
+    private readonly IPickerService? _pickers;
+    private readonly FileUploadService _uploader;
     private readonly PathComparer _paths;
+    private readonly SemaphoreSlim _uploadGate = new(1, 1);
+    private CancellationTokenSource? _uploadCts;
     private readonly Dictionary<string, FileNodeViewModel> _nodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FileNodeViewModel> _nodesByRelativePath = new(StringComparer.Ordinal);
     private readonly HashSet<FileNodeViewModel> _decoratedNodes = new(ReferenceEqualityComparer.Instance);
@@ -49,9 +53,17 @@ public sealed partial class FileTreeViewModel : ObservableObject
 
     private readonly BatchObservableCollection<FileNodeViewModel> _roots = [];
 
-    public FileTreeViewModel(IFileTreeService service, IFileOpener opener, PathComparer paths, IDialogService dialogs)
+    public FileTreeViewModel(
+        IFileTreeService service,
+        IFileOpener opener,
+        PathComparer paths,
+        IDialogService dialogs,
+        IPickerService? pickers = null,
+        FileUploadService? uploader = null)
     {
         _dialogs = dialogs;
+        _pickers = pickers;
+        _uploader = uploader ?? new FileUploadService();
         _local = service;
         _service = service;
         _opener = opener;
@@ -74,6 +86,31 @@ public sealed partial class FileTreeViewModel : ObservableObject
     /// <summary>Hidden files (names that start with a dot) are shown, in the secondary text color.</summary>
     [ObservableProperty] public partial bool ShowHidden { get; set; } = true;
 
+    /// <summary>True while external files are dragged over the root of the tree (not a specific subfolder).</summary>
+    [ObservableProperty] public partial bool IsDropTargetRoot { get; set; }
+
+    /// <summary>Non-empty destination hint while external files are hovered over the tree.</summary>
+    [ObservableProperty] public partial string DropHintText { get; set; } = "";
+
+    public bool HasDropHint => !string.IsNullOrEmpty(DropHintText);
+
+    partial void OnDropHintTextChanged(string value) => OnPropertyChanged(nameof(HasDropHint));
+
+    /// <summary>True while an upload or local copy batch is active.</summary>
+    [ObservableProperty] public partial bool IsUploading { get; private set; }
+
+    /// <summary>Primary line of the active upload progress bar (current file and counts).</summary>
+    [ObservableProperty] public partial string UploadTitleText { get; private set; } = "";
+
+    /// <summary>Secondary line of the active upload progress bar (bytes transferred / total).</summary>
+    [ObservableProperty] public partial string UploadDetailText { get; private set; } = "";
+
+    /// <summary>Upload progress percentage (0–100).</summary>
+    [ObservableProperty] public partial double UploadProgressValue { get; private set; }
+
+    /// <summary>True while scanning folders or uploading zero-byte items before byte progress is known.</summary>
+    [ObservableProperty] public partial bool IsUploadIndeterminate { get; private set; }
+
     /// <summary>Raised with the absolute path of a file to open.</summary>
     public event EventHandler<string>? OpenRequested;
 
@@ -82,6 +119,11 @@ public sealed partial class FileTreeViewModel : ObservableObject
 
     /// <summary>Raised when every folder should close.</summary>
     public event EventHandler? CollapseAllRequested;
+
+    /// <summary>Raised when an upload/copy batch finishes, is cancelled, or fails, so the view can show a toast.</summary>
+    public event EventHandler<(string Message, bool IsError, bool IsWarning)>? UploadNotification;
+
+    partial void OnIsUploadingChanged(bool value) => CancelUploadCommand.NotifyCanExecuteChanged();
 
     partial void OnShowHiddenChanged(bool value) => Reload();
 
@@ -95,6 +137,10 @@ public sealed partial class FileTreeViewModel : ObservableObject
         CopyContextRelativePathCommand.NotifyCanExecuteChanged();
         NewFileHereCommand.NotifyCanExecuteChanged();
         NewFolderHereCommand.NotifyCanExecuteChanged();
+        UploadFilesHereCommand.NotifyCanExecuteChanged();
+        UploadFoldersHereCommand.NotifyCanExecuteChanged();
+        UploadFilesToRootCommand.NotifyCanExecuteChanged();
+        UploadFoldersToRootCommand.NotifyCanExecuteChanged();
         RenameContextCommand.NotifyCanExecuteChanged();
         DeleteContextCommand.NotifyCanExecuteChanged();
     }
@@ -151,6 +197,8 @@ public sealed partial class FileTreeViewModel : ObservableObject
         _readAheadDirs.Clear();
         SelectedNode = null;
         ContextNode = null;
+        IsDropTargetRoot = false;
+        DropHintText = "";
         Root = snapshot.Root;
         _service = _local;
         IsRemote = false;
@@ -209,6 +257,8 @@ public sealed partial class FileTreeViewModel : ObservableObject
         _appliedChanges = null;
         SelectedNode = null;
         ContextNode = null;
+        IsDropTargetRoot = false;
+        DropHintText = "";
         _changedFiles = new(StringComparer.Ordinal);
         _changedFolders = new(StringComparer.Ordinal);
         Root = root;
@@ -435,11 +485,251 @@ public sealed partial class FileTreeViewModel : ObservableObject
 
     private bool HasContextRow => ContextNode is not null;
 
+    private bool CanCancelUpload() => IsUploading;
+
     [RelayCommand(CanExecute = nameof(CanCreate))]
     private Task NewFileHereAsync() => CreateAsync(isDirectory: false);
 
     [RelayCommand(CanExecute = nameof(CanCreate))]
     private Task NewFolderHereAsync() => CreateAsync(isDirectory: true);
+
+    [RelayCommand(CanExecute = nameof(CanCreate))]
+    private async Task UploadFilesHereAsync()
+    {
+        if (_pickers is null || CreationFolder is not { } target) return;
+        var picked = await _pickers.PickFilesAsync(
+            AppLangResources.Get(AppLangResourceKind.ExplorerUploadFilesTitle),
+            IsRemote ? null : target);
+        if (picked.Count > 0) await UploadPathsAsync(picked, target);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCreate))]
+    private async Task UploadFoldersHereAsync()
+    {
+        if (_pickers is null || CreationFolder is not { } target) return;
+        var picked = await _pickers.PickFoldersAsync(AppLangResources.Get(AppLangResourceKind.ExplorerUploadFoldersTitle));
+        if (picked.Count > 0) await UploadPathsAsync(picked, target);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCreate))]
+    private async Task UploadFilesToRootAsync()
+    {
+        if (_pickers is null || Root is not { } target) return;
+        var picked = await _pickers.PickFilesAsync(
+            AppLangResources.Get(AppLangResourceKind.ExplorerUploadFilesTitle),
+            IsRemote ? null : target);
+        if (picked.Count > 0) await UploadPathsAsync(picked, target);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCreate))]
+    private async Task UploadFoldersToRootAsync()
+    {
+        if (_pickers is null || Root is not { } target) return;
+        var picked = await _pickers.PickFoldersAsync(AppLangResources.Get(AppLangResourceKind.ExplorerUploadFoldersTitle));
+        if (picked.Count > 0) await UploadPathsAsync(picked, target);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCancelUpload))]
+    public void CancelUpload()
+    {
+        try { _uploadCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>
+    /// Resolves where files dropped on <paramref name="hoveredNode"/> (or empty space when null) should land,
+    /// along with the folder node to highlight (null means highlight the whole tree root) and display label.
+    /// </summary>
+    public (string TargetDirectory, FileNodeViewModel? HighlightNode, string DisplayName)? ResolveDropTarget(FileNodeViewModel? hoveredNode)
+    {
+        if (Root is not { } root) return null;
+        if (hoveredNode is { IsDirectory: true })
+        {
+            var label = string.IsNullOrEmpty(hoveredNode.RelativePath) ? hoveredNode.Name : hoveredNode.RelativePath;
+            return (hoveredNode.FullPath, hoveredNode, label);
+        }
+        if (hoveredNode is { IsDirectory: false, Parent: { } parentFolder })
+        {
+            var label = string.IsNullOrEmpty(parentFolder.RelativePath) ? parentFolder.Name : parentFolder.RelativePath;
+            return (parentFolder.FullPath, parentFolder, label);
+        }
+        return (root, null, DisplayFolderName(root, IsRemote));
+    }
+
+    /// <summary>
+    /// Uploads (or copies locally) <paramref name="localPaths"/> into <paramref name="targetDirectory"/> (defaulting
+    /// to <see cref="Root"/>), updating progress properties, handling name conflicts, and refreshing affected folders.
+    /// </summary>
+    public async Task<FileUploadResult?> UploadPathsAsync(IReadOnlyList<string> localPaths, string? targetDirectory = null)
+    {
+        if (localPaths.Count == 0 || Root is not { } root) return null;
+        var destination = string.IsNullOrWhiteSpace(targetDirectory) ? root : targetDirectory;
+        var service = _service;
+        var isRemote = IsRemote;
+        var generation = _generation;
+
+        await _uploadGate.WaitAsync();
+        using var cts = new CancellationTokenSource();
+        _uploadCts = cts;
+        IsUploading = true;
+        IsUploadIndeterminate = true;
+        UploadProgressValue = 0;
+        UploadTitleText = AppLangResources.Get(AppLangResourceKind.ExplorerUploadScanning);
+        UploadDetailText = "";
+
+        try
+        {
+            var progress = new Progress<FileUploadProgress>(p => ApplyUploadProgress(p, cts));
+            var result = await _uploader.UploadAsync(
+                localPaths,
+                destination,
+                service,
+                isRemote,
+                (fileName, folder, hasMore) => _dialogs.AskFileConflictAsync(fileName, DisplayFolderName(folder, isRemote), hasMore),
+                progress,
+                cts.Token);
+
+            if (generation == _generation)
+            {
+                await RefreshUploadedDirectoriesAsync(result.AffectedDirectories, destination);
+            }
+
+            NotifyUploadOutcome(result, destination, isRemote);
+            return result;
+        }
+        catch (InvalidOperationException e) when (e.Message == "SELF_COPY")
+        {
+            var msg = AppLangResources.Get(AppLangResourceKind.ExplorerUploadSelfCopy);
+            if (UploadNotification is { } notify)
+            {
+                notify(this, (msg, true, false));
+            }
+            else
+            {
+                await ReportAsync(msg);
+            }
+            return null;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            var msg = AppLangResources.Format(AppLangResourceKind.ExplorerUploadFailed, e.Message);
+            if (UploadNotification is { } notify)
+            {
+                notify(this, (msg, true, false));
+            }
+            else
+            {
+                await ReportAsync(e.Message);
+            }
+            return null;
+        }
+        finally
+        {
+            _uploadCts = null;
+            IsUploading = false;
+            IsUploadIndeterminate = false;
+            UploadProgressValue = 0;
+            UploadTitleText = "";
+            UploadDetailText = "";
+            _uploadGate.Release();
+        }
+    }
+
+    private void ApplyUploadProgress(FileUploadProgress p, CancellationTokenSource cts)
+    {
+        if (!IsUploading || !ReferenceEquals(_uploadCts, cts)) return;
+        if (p.IsScanning)
+        {
+            IsUploadIndeterminate = true;
+            UploadProgressValue = 0;
+            UploadTitleText = AppLangResources.Get(AppLangResourceKind.ExplorerUploadScanning);
+            UploadDetailText = "";
+            return;
+        }
+        IsUploadIndeterminate = p.TotalBytes == 0 && p.TotalFiles == 0;
+        UploadProgressValue = p.Fraction * 100.0;
+        var activeIndex = p.TotalFiles == 0 ? 0 : Math.Min(p.CompletedFiles + 1, p.TotalFiles);
+        UploadTitleText = AppLangResources.Format(AppLangResourceKind.ExplorerUploadInProgress, p.CurrentFileName, activeIndex, p.TotalFiles);
+        UploadDetailText = p.TotalBytes > 0
+            ? $"{FileUploadService.FormatBytes(p.TotalTransferredBytes)} / {FileUploadService.FormatBytes(p.TotalBytes)}"
+            : "";
+    }
+
+    private async Task RefreshUploadedDirectoriesAsync(IReadOnlyList<string> directories, string primaryTarget)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (seen.Add(primaryTarget))
+        {
+            await RefreshDirectoryAsync(primaryTarget);
+        }
+        foreach (var dir in directories)
+        {
+            if (seen.Add(dir))
+            {
+                await RefreshDirectoryAsync(dir);
+            }
+        }
+    }
+
+    private void NotifyUploadOutcome(FileUploadResult result, string destination, bool isRemote)
+    {
+        if (result.WasCancelled)
+        {
+            UploadNotification?.Invoke(this, (
+                AppLangResources.Format(AppLangResourceKind.ExplorerUploadCancelled, result.UploadedCount, result.TotalFiles),
+                false,
+                true));
+            return;
+        }
+        if (result.Failures.Count > 0)
+        {
+            var firstError = result.Failures[0].Message;
+            var msg = result.UploadedCount > 0
+                ? AppLangResources.Format(AppLangResourceKind.ExplorerUploadPartialFailed, result.UploadedCount, result.Failures.Count, firstError)
+                : AppLangResources.Format(AppLangResourceKind.ExplorerUploadFailed, firstError);
+            UploadNotification?.Invoke(this, (msg, true, false));
+            return;
+        }
+        if (result.UploadedCount == 0 && result.CreatedDirectoryCount == 0 && result.SkippedCount == 0)
+        {
+            UploadNotification?.Invoke(this, (AppLangResources.Get(AppLangResourceKind.ExplorerUploadNothing), false, true));
+            return;
+        }
+        if (result.SkippedCount > 0)
+        {
+            UploadNotification?.Invoke(this, (
+                AppLangResources.Format(AppLangResourceKind.ExplorerUploadDoneWithSkipped, result.UploadedCount, result.SkippedCount),
+                false,
+                false));
+            return;
+        }
+        var count = result.UploadedCount > 0 ? result.UploadedCount : result.CreatedDirectoryCount;
+        UploadNotification?.Invoke(this, (
+            AppLangResources.Format(AppLangResourceKind.ExplorerUploadDone, count, DisplayFolderName(destination, isRemote)),
+            false,
+            false));
+    }
+
+    private static string DisplayFolderName(string path, bool isRemote)
+    {
+        var isWindows = isRemote ? FileUploadService.IsWindowsPath(path) : OperatingSystem.IsWindows();
+        string trimmed;
+        if (isWindows)
+        {
+            trimmed = path.Length > 3 ? path.TrimEnd('\\', '/') : path;
+            if (trimmed.Length == 3 && char.IsLetter(trimmed[0]) && trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/'))
+            {
+                return trimmed;
+            }
+        }
+        else
+        {
+            trimmed = path.TrimEnd('/');
+            if (string.IsNullOrEmpty(trimmed)) return "/";
+        }
+        var idx = isWindows ? trimmed.LastIndexOfAny(['\\', '/']) : trimmed.LastIndexOf('/');
+        return idx >= 0 && idx < trimmed.Length - 1 ? trimmed[(idx + 1)..] : trimmed;
+    }
 
     [RelayCommand(CanExecute = nameof(HasContextRow))]
     private Task RenameContextAsync() => RenameAsync(ContextNode!);

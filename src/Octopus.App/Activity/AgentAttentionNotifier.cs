@@ -26,7 +26,8 @@ internal sealed class AgentAttentionNotifier(
     IProjectService projects,
     IWindowAccessor windows,
     Shell.TrayService tray,
-    IBotService? bots = null)
+    IBotService? bots = null,
+    Windows.IDetachedWindowService? detachedWindows = null)
 {
     private static readonly TimeSpan Duration = TimeSpan.FromSeconds(12);
     private readonly Dictionary<string, ItemActivity> _lastActivity = new(StringComparer.Ordinal);
@@ -296,6 +297,10 @@ internal sealed class AgentAttentionNotifier(
 
     private void Go(string projectId, string itemId)
     {
+        if (detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(itemId)) == true)
+        {
+            return;
+        }
         if (projects.Current?.Id != projectId) projects.SetCurrent(projectId);
         projects.ActivateItem(itemId);
         // The window may be hidden in the tray or minimized.
@@ -322,10 +327,18 @@ internal sealed class AgentAttentionNotifier(
         if (bots is null) return;
         if (chat is { Kind: BotChatKind.GroupMember, GroupId: { Length: > 0 } groupId })
         {
+            if (detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForBotGroup(groupId, chat.GroupThreadId)) == true)
+            {
+                return;
+            }
             bots.SelectGroup(groupId, chat.GroupThreadId);
         }
         else if (chat is not null)
         {
+            if (detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(chat.Id)) == true)
+            {
+                return;
+            }
             bots.OpenChat(botId, chat.Id);
         }
         else

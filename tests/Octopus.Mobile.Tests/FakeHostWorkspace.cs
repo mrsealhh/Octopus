@@ -504,8 +504,14 @@ internal sealed class FakeHostWorkspace : IHostWorkspace
         }
     }
 
-    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated)
+    public ConcurrentQueue<(string ItemId, bool Reconnect)> AttachCalls { get; } = new();
+
+    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated) =>
+        AttachConversationAsync(itemId, updated, tunnelProvider: null, reconnect: false);
+
+    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider, bool reconnect)
     {
+        AttachCalls.Enqueue((itemId, reconnect));
         lock (_gate)
         {
             var item = _items.FirstOrDefault(known => known.Id == itemId)

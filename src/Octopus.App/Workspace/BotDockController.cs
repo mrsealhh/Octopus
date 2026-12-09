@@ -273,6 +273,27 @@ public sealed class BotDockController : IDisposable
         return trimmed;
     }
 
+    /// <summary>Detaches every hidden/inactive agent view while preserving the visible front pane of the active bot dock.</summary>
+    public int TrimInactiveForIdle()
+    {
+        if (_disposed) return 0;
+        StopInactiveDetachTimer();
+        _warmHiddenAgentIds.Clear();
+        var trimmed = 0;
+        foreach (var id in _panes.Keys.ToList())
+        {
+            if (_detachedPlaceholders.ContainsKey(id)) continue;
+            if (!_panes.TryGetValue(id, out var pane) || !IsDetachableAgentView(pane.Content)) continue;
+            if (_active && (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane)))
+            {
+                continue;
+            }
+            DetachAgentView(id, allowActive: true);
+            trimmed++;
+        }
+        return trimmed;
+    }
+
     private static bool IsPaneVisibleInGroup(DockPane pane) =>
         pane.Group is null || ReferenceEquals(pane.Group.ActivePane, pane);
 
@@ -593,7 +614,7 @@ public sealed class BotDockController : IDisposable
         }
         Dispatcher.UIThread.Post(() =>
         {
-            if (IsEffectivelyActive && !_disposed && ReferenceEquals(Layout.ActivePane, pane))
+            if (IsEffectivelyActive && !_disposed && ReferenceEquals(Layout.ActivePane, pane) && !_detachedPlaceholders.ContainsKey(pane.Id))
             {
                 _registry.Find(pane.Id)?.FocusContent();
             }
@@ -865,6 +886,9 @@ public sealed class BotDockController : IDisposable
         {
             Id = item.Id,
             Title = item.DisplayTitle,
+            Icon = item.Kind == ProjectItemKind.WebPreview
+                ? TKCode.Arc.Icons.Lucide.Lucide.Geometry(TKCode.Arc.Icons.Lucide.LucideIconKind.Globe)
+                : null,
             CanFloat = false,
             Content = resolved,
         };

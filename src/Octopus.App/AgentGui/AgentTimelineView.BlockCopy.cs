@@ -23,7 +23,9 @@ public partial class AgentTimelineView
 {
     private const double BlockCopyEdgePad = 6.0;
     private const double ScrollbarReserveRightPx = 14.0;
-    private const double TableFullscreenButtonReservePx = 28.0;
+    private const double TableActionBarHeight = 26.0;
+    private const double TableCopyEdgePad = 3.0;
+    private const double TableIconButtonFallbackWidth = 26.0;
     internal const double CodeBlockNativeHeaderHeight = 34.0;
 
     private BlockView? _hoveredBlockView;
@@ -37,7 +39,16 @@ public partial class AgentTimelineView
     private void InitializeBlockCopy()
     {
         AddHandler(PointerMovedEvent, OnBlockCopyPointerMoved, RoutingStrategies.Bubble, handledEventsToo: true);
+        BlockCopyOverlayButton.Copied += OnBlockCopyCopied;
         BlockCopyOverlayButton.FeedbackEnded += OnBlockCopyFeedbackEnded;
+    }
+
+    private void OnBlockCopyCopied(object? sender, StandaloneBlockCopyResult e)
+    {
+        if (BlockCopyOverlay.IsVisible && _hoveredBlockView is not null)
+        {
+            RefreshBlockCopyOverlayPosition();
+        }
     }
 
     internal bool IsInsideBlockCopyOverlay(object? source) =>
@@ -76,7 +87,8 @@ public partial class AgentTimelineView
 
     private void OnBlockCopyPointerMoved(object? sender, PointerEventArgs e)
     {
-        _lastPointerPositionInTimeline = e.GetPosition(this);
+        var pointerPos = e.GetPosition(this);
+        _lastPointerPositionInTimeline = pointerPos;
 
         if (_selectionPointerDown || _crossDragging)
         {
@@ -90,7 +102,19 @@ public partial class AgentTimelineView
             return;
         }
 
-        var blockView = FindOverlayEligibleBlockView(e.Source as Visual);
+        var sourceVisual = e.Source as Visual;
+        var blockView = FindOverlayEligibleBlockView(sourceVisual);
+        if (blockView is null or QuoteBlockView or AlertBlockView)
+        {
+            // TableBlockView does not fill body-row cell padding or its top 26px action strip, so moving
+            // across cell gaps or up toward the overlay falls through to MarkdownView (or an enclosing quote).
+            // Fall back to geometric bounds lookup so the button never flickers off on internal gaps.
+            var hitAtPoint = FindOverlayEligibleBlockViewAtPoint(sourceVisual, pointerPos);
+            if (hitAtPoint is not null)
+            {
+                blockView = hitAtPoint;
+            }
+        }
         _trackedPointerBlockView = blockView;
         if (blockView is null)
         {
@@ -130,7 +154,7 @@ public partial class AgentTimelineView
         }
 
         var overOverlay = BlockCopyOverlay.IsVisible && TryGetTargetRect(BlockCopyOverlay, out var overlayRect) && overlayRect.Contains(ptrPos);
-        var overBlock = TryGetTargetRect(target, out var blockRect) && blockRect.Contains(ptrPos);
+        var overBlock = TryGetBlockInteractiveRect(target, out var blockRect) && blockRect.Contains(ptrPos);
         if (!overOverlay && !overBlock)
         {
             HideBlockCopyOverlay();
@@ -244,31 +268,71 @@ public partial class AgentTimelineView
         BlockCopyOverlayButton.CopyProvider = () => Task.FromResult(StandaloneBlockCopy.ExtractMarkdownBlock(capturedView.Block));
 
         BlockCopyOverlay.IsVisible = true;
-        BlockCopyOverlay.Measure(Size.Infinity);
-        var size = BlockCopyOverlay.DesiredSize;
+        var size = MeasureMarginFreeSize(BlockCopyOverlay);
 
         var rightAnchor = Math.Min(blockRect.Right, viewportRect.Right) - BlockCopyEdgePad;
         if (blockView is TableBlockView tableView)
         {
-            rightAnchor = SuppressDuplicateTableCopyAndComputeRightAnchor(tableView, rightAnchor);
+            rightAnchor = SuppressDuplicateTableCopyAndComputeRightAnchor(tableView, blockRect, viewportRect);
         }
 
         var minX = Math.Max(BlockCopyEdgePad, viewportRect.Left + BlockCopyEdgePad);
         var maxX = Math.Max(minX, Math.Min(Bounds.Width, viewportRect.Right) - size.Width - BlockCopyEdgePad);
-        var x = Math.Clamp(rightAnchor - size.Width, minX, maxX);
+        var x = Math.Clamp(Math.Round(Math.Clamp(rightAnchor - size.Width, minX, maxX)), minX, maxX);
 
         var minY = Math.Max(BlockCopyEdgePad, viewportRect.Top + 4.0);
         var maxY = Math.Max(minY, Math.Min(blockRect.Bottom, viewportRect.Bottom) - size.Height - 4.0);
-        var preferredY = blockView is TableBlockView ? blockRect.Top + 2.0 : blockRect.Top + 4.0;
-        var y = Math.Clamp(preferredY, minY, maxY);
+        var preferredY = blockView is TableBlockView
+            ? blockRect.Top + Math.Max(0.0, TableActionBarHeight - size.Height - 2.0)
+            : blockRect.Top + 4.0;
+        var y = Math.Clamp(Math.Round(Math.Clamp(preferredY, minY, maxY)), minY, maxY);
 
-        BlockCopyOverlay.Margin = new Thickness(x, y, 0, 0);
+        var nextMargin = new Thickness(x, y, 0, 0);
+        if (Math.Abs(BlockCopyOverlay.Margin.Left - nextMargin.Left) > 0.5
+            || Math.Abs(BlockCopyOverlay.Margin.Top - nextMargin.Top) > 0.5
+            || BlockCopyOverlay.Margin.Right != 0
+            || BlockCopyOverlay.Margin.Bottom != 0)
+        {
+            BlockCopyOverlay.Margin = nextMargin;
+        }
     }
 
-    private double SuppressDuplicateTableCopyAndComputeRightAnchor(TableBlockView tableView, double defaultRightAnchor)
+    /// <summary>
+    /// Measures a floating overlay <see cref="Border"/> without its positioning <see cref="Layoutable.Margin"/>.
+    /// In Avalonia, <see cref="Layoutable.DesiredSize"/> includes <see cref="Layoutable.Margin"/>, so reading
+    /// <see cref="Layoutable.DesiredSize"/> directly when positioning with <c>Margin</c> causes coordinates to
+    /// collapse and oscillate on subsequent updates.
+    /// </summary>
+    internal static Size MeasureMarginFreeSize(Border overlay)
     {
-        var rightAnchor = defaultRightAnchor;
+        overlay.Measure(Size.Infinity);
+        if (overlay.Child is { } child)
+        {
+            var chrome = overlay.Padding + overlay.BorderThickness;
+            var width = Math.Max(child.DesiredSize.Width + chrome.Left + chrome.Right, overlay.MinWidth);
+            var height = Math.Max(child.DesiredSize.Height + chrome.Top + chrome.Bottom, overlay.MinHeight);
+            return new Size(width, height);
+        }
+
+        var measured = overlay.DesiredSize;
+        var margin = overlay.Margin;
+        return new Size(
+            Math.Max(0.0, measured.Width - margin.Left - margin.Right),
+            Math.Max(0.0, measured.Height - margin.Top - margin.Bottom));
+    }
+
+    private double SuppressDuplicateTableCopyAndComputeRightAnchor(TableBlockView tableView, Rect blockRect, Rect viewportRect)
+    {
+        TryGetTableVisualHorizontalBounds(tableView, blockRect, out _, out var tableVisualRight, out var isHorizontallyScrollable);
+
+        // Anchor to the actual rendered table grid right edge (clamped to the visible viewport) rather than
+        // TableBlockView.Bounds.Right, which MarkdownView stretches to the full message column width.
+        var tableRight = Math.Min(tableVisualRight, viewportRect.Right);
+        var rightAnchor = tableRight - TableCopyEdgePad;
         var hasUnarrangedExpandButton = false;
+
+        IconButton? nativeCopyButton = null;
+        IconButton? expandButton = null;
 
         foreach (var child in tableView.GetVisualChildren())
         {
@@ -278,6 +342,7 @@ public partial class AgentTimelineView
             // TSV + rich HTML copy button without duplicate icons or overlap.
             if (ReferenceEquals(btn.Icon, MarkdownIcons.Copy) || ReferenceEquals(btn.Icon, MarkdownIcons.Check))
             {
+                nativeCopyButton = btn;
                 if (btn.Opacity != 0.0) btn.Opacity = 0.0;
                 if (btn.IsHitTestVisible) btn.IsHitTestVisible = false;
                 if (btn.Focusable) btn.Focusable = false;
@@ -286,14 +351,36 @@ public partial class AgentTimelineView
 
             if (ReferenceEquals(btn.Icon, MarkdownIcons.Expand))
             {
-                if (btn.IsVisible && btn.Bounds.Width > 0 && TryGetTargetRect(btn, out var expandRect))
-                {
-                    rightAnchor = Math.Min(rightAnchor, expandRect.Left - 4.0);
-                }
-                else if (btn.IsVisible)
+                expandButton = btn;
+                continue;
+            }
+
+            if (btn.IsVisible && btn.Bounds.Width > 0 && TryGetTargetRect(btn, out var extraRect))
+            {
+                rightAnchor = Math.Min(rightAnchor, extraRect.Left - 4.0);
+            }
+        }
+
+        if (expandButton is not null)
+        {
+            var tableHasFullscreen = expandButton.IsVisible
+                || isHorizontallyScrollable
+                || (tableView.Block is StreamMark.Core.Model.TableBlock { Rows.Length: > 8 });
+
+            if (expandButton.IsVisible && expandButton.Bounds.Width > 0 && TryGetTargetRect(expandButton, out var expandRect))
+            {
+                rightAnchor = Math.Min(rightAnchor, expandRect.Left - 4.0);
+            }
+            else if (tableHasFullscreen)
+            {
+                // Matches TableBlockView.ArrangeOverride:
+                // fullscreen.Left = tableRight - copy.DesiredSize.Width - fullscreen.DesiredSize.Width - 5.0
+                var copyW = nativeCopyButton is { DesiredSize.Width: > 0 } ? nativeCopyButton.DesiredSize.Width : TableIconButtonFallbackWidth;
+                var expandW = expandButton.DesiredSize.Width > 0 ? expandButton.DesiredSize.Width : TableIconButtonFallbackWidth;
+                rightAnchor = Math.Min(rightAnchor, tableRight - copyW - expandW - 9.0);
+                if (expandButton.IsVisible)
                 {
                     hasUnarrangedExpandButton = true;
-                    rightAnchor = Math.Min(rightAnchor, defaultRightAnchor - TableFullscreenButtonReservePx);
                 }
             }
         }
@@ -315,6 +402,106 @@ public partial class AgentTimelineView
         }
 
         return rightAnchor;
+    }
+
+    private static bool TryGetTableVisualHorizontalBounds(
+        TableBlockView tableView,
+        Rect blockRect,
+        out double tableLeft,
+        out double tableRight,
+        out bool isHorizontallyScrollable)
+    {
+        const double cellPaddingX = 10.0;
+        var minCellLeft = double.PositiveInfinity;
+        var maxCellRight = double.NegativeInfinity;
+
+        foreach (var child in tableView.GetVisualChildren())
+        {
+            if (child is TextSegmentView cell && cell.Bounds.Width > 0)
+            {
+                var left = cell.Bounds.Left - cellPaddingX;
+                var right = cell.Bounds.Right + cellPaddingX;
+                if (left < minCellLeft) minCellLeft = left;
+                if (right > maxCellRight) maxCellRight = right;
+            }
+        }
+
+        if (double.IsFinite(minCellLeft) && double.IsFinite(maxCellRight) && maxCellRight > minCellLeft)
+        {
+            isHorizontallyScrollable = minCellLeft < -0.5 || maxCellRight > blockRect.Width + 1.0;
+            var clampedLeft = Math.Clamp(minCellLeft, 0.0, blockRect.Width);
+            var clampedRight = Math.Clamp(maxCellRight + 1.0, clampedLeft, blockRect.Width);
+            tableLeft = blockRect.Left + clampedLeft;
+            tableRight = blockRect.Left + clampedRight;
+            return true;
+        }
+
+        isHorizontallyScrollable = false;
+        var desiredWidth = tableView.DesiredSize.Width;
+        if (desiredWidth > 0 && desiredWidth < blockRect.Width)
+        {
+            tableLeft = blockRect.Left;
+            tableRight = blockRect.Left + desiredWidth;
+            return true;
+        }
+
+        tableLeft = blockRect.Left;
+        tableRight = blockRect.Right;
+        return false;
+    }
+
+    private bool TryGetBlockInteractiveRect(BlockView blockView, out Rect rect)
+    {
+        if (!TryGetTargetRect(blockView, out var blockRect) || blockRect.Width <= 0 || blockRect.Height <= 0)
+        {
+            rect = default;
+            return false;
+        }
+
+        if (blockView is TableBlockView tableView)
+        {
+            TryGetTableVisualHorizontalBounds(tableView, blockRect, out var tableLeft, out var tableRight, out _);
+            rect = new Rect(tableLeft, blockRect.Top, Math.Max(0.0, tableRight - tableLeft), blockRect.Height);
+            return rect.Width > 0 && rect.Height > 0;
+        }
+
+        rect = blockRect;
+        return true;
+    }
+
+    private BlockView? FindOverlayEligibleBlockViewAtPoint(Visual? source, Point timelinePoint)
+    {
+        var markdownView = source as MarkdownView ?? source?.FindAncestorOfType<MarkdownView>();
+        if (markdownView is null) return null;
+
+        BlockView? hitLeafBlock = null;
+        BlockView? hitOutermostQuote = null;
+
+        foreach (var blockView in markdownView.GetVisualDescendants().OfType<BlockView>())
+        {
+            if (!blockView.IsEffectivelyVisible || !TryGetBlockInteractiveRect(blockView, out var rect))
+            {
+                continue;
+            }
+
+            switch (blockView)
+            {
+                case TableBlockView or CodeBlockView or DiffBlockView:
+                    if (rect.Contains(timelinePoint))
+                    {
+                        hitLeafBlock = blockView;
+                    }
+                    break;
+                case QuoteBlockView or AlertBlockView:
+                    if (hitOutermostQuote is null && rect.Contains(timelinePoint))
+                    {
+                        hitOutermostQuote = blockView;
+                    }
+                    break;
+            }
+        }
+
+        return hitLeafBlock ?? hitOutermostQuote;
     }
 
     private BlockView? FindOverlayEligibleBlockView(Visual? source)
@@ -439,6 +626,7 @@ public partial class AgentTimelineView
 
             ShowBlockCopyOverlayFor(blockView, forceForCodeBlock: true);
             BlockCopyOverlayButton.ShowCopiedFeedback(result.IsPartial);
+            RefreshBlockCopyOverlayPosition();
             return result;
         }
 

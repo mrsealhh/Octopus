@@ -17,6 +17,9 @@ public sealed class BotScheduler : IDisposable
     public static readonly TimeSpan MaxLateness = TimeSpan.FromHours(12);
     public static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(20);
     public const int MaxSchedulesPerBot = 50;
+    public const int MaxRecentRuns = 30;
+    public const int MaxCompletedSchedulesPerBot = 100;
+    public static readonly TimeSpan CompletedRetention = TimeSpan.FromDays(90);
     public const string MemoryMaintenanceCron = "0 3 * * *";
 
     internal const string LookAroundPrompt =
@@ -82,7 +85,7 @@ public sealed class BotScheduler : IDisposable
                 for (var i = 0; i < bot.Schedules.Count; i++)
                 {
                     var s = bot.Schedules[i];
-                    if (!s.Enabled) continue;
+                    if (!s.Enabled || s.IsCompleted) continue;
                     if (s.NextRunAt is null || (s.NextRunAt <= now && !bot.IsPaused))
                     {
                         needsMutation = true;
@@ -91,45 +94,53 @@ public sealed class BotScheduler : IDisposable
                 }
                 if (!needsMutation) continue;
 
-                var due = new List<BotSchedule>();
+                var due = new List<(BotSchedule Schedule, DateTimeOffset RunAt)>();
                 _bots.MutateSchedules(bot.Id, list =>
                 {
                     var changed = false;
                     foreach (var s in list.ToList())
                     {
-                        if (!s.Enabled) continue;
+                        if (!s.Enabled || s.IsCompleted) continue;
                         if (s.NextRunAt is null)
                         {
-                            s.NextRunAt = ComputeNext(s, now);
+                            s.NextRunAt = ComputeNext(s, now, _time.LocalTimeZone);
                             if (s.NextRunAt is null)
                             {
-                                // A cron that never matches, or a one-shot without a time: nothing to wait for.
                                 s.Enabled = false;
+                                if (!s.IsBuiltIn) s.IsCompleted = true;
                             }
                             changed = true;
                             continue;
                         }
                         if (s.NextRunAt > now || bot.IsPaused) continue;
 
-                        var late = now - s.NextRunAt.Value;
+                        var scheduledAt = s.NextRunAt.Value;
+                        var late = now - scheduledAt;
                         s.LastRunAt = now;
                         if (!s.IsBuiltIn && late > MaxLateness)
                         {
                             s.LastRunStatus = BotScheduleRunStatus.Missed;
                             s.LastRunError = null;
+                            AppendRunRecord(s, scheduledAt, now, BotScheduleRunStatus.Missed, summary: null, error: null);
                         }
                         else
                         {
                             s.LastRunStatus = BotScheduleRunStatus.Sent;
                             s.LastRunError = null;
                             s.RunCount++;
-                            due.Add(s);
+                            AppendRunRecord(s, scheduledAt, now, BotScheduleRunStatus.Sent, summary: null, error: null);
+                            due.Add((s, now));
                         }
 
                         if (s.IsRecurring)
                         {
                             // Missed occurrences collapse into this one run.
-                            s.NextRunAt = ComputeNext(s, now);
+                            s.NextRunAt = ComputeNext(s, now, _time.LocalTimeZone);
+                            if (s.NextRunAt is null)
+                            {
+                                s.Enabled = false;
+                                if (!s.IsBuiltIn) s.IsCompleted = true;
+                            }
                         }
                         else
                         {
@@ -137,20 +148,21 @@ public sealed class BotScheduler : IDisposable
                             s.Enabled = false;
                             if (s.LastRunStatus == BotScheduleRunStatus.Sent)
                             {
-                                list.Remove(s);
+                                s.IsCompleted = true;
                             }
                         }
                         changed = true;
                     }
+                    changed |= PruneCompletedHistory(list, now);
                     return changed;
                 });
 
-                foreach (var schedule in due)
+                foreach (var (schedule, executedAt) in due)
                 {
-                    var (ok, error) = await DeliverAsync(bot.Id, schedule).ConfigureAwait(true);
+                    var (ok, error) = await DeliverAsync(bot.Id, schedule, executedAt).ConfigureAwait(true);
                     if (!ok)
                     {
-                        RecordFailure(bot.Id, schedule, error);
+                        RecordFailure(bot.Id, schedule, error, executedAt);
                     }
                 }
             }
@@ -170,7 +182,12 @@ public sealed class BotScheduler : IDisposable
         string? title = null,
         string? chatId = null,
         string createdBy = "agent",
-        string? deliverToChannel = null)
+        string? deliverToChannel = null,
+        string? workItemId = null,
+        DateTimeOffset? startsAt = null,
+        DateTimeOffset? endsAt = null,
+        int? maxRuns = null,
+        bool stopWhenWorkItemClosed = true)
     {
         if (string.IsNullOrWhiteSpace(prompt)) throw new ArgumentException("prompt is required.");
         var hasCron = !string.IsNullOrWhiteSpace(cron);
@@ -185,6 +202,18 @@ public sealed class BotScheduler : IDisposable
         {
             throw new ArgumentException("run_at is in the past.");
         }
+        if (startsAt is { } sAt && endsAt is { } eAt && eAt < sAt)
+        {
+            throw new ArgumentException("ends_at must be on or after starts_at.");
+        }
+        if (hasCron && endsAt is { } end && end <= now)
+        {
+            throw new ArgumentException("ends_at is in the past.");
+        }
+        if (maxRuns is <= 0)
+        {
+            throw new ArgumentException("max_runs must be a positive integer.");
+        }
 
         var schedule = new BotSchedule
         {
@@ -195,15 +224,21 @@ public sealed class BotScheduler : IDisposable
             RunAt = runAt,
             ChatId = string.IsNullOrWhiteSpace(chatId) ? null : chatId,
             DeliverToChannel = string.IsNullOrWhiteSpace(deliverToChannel) ? null : deliverToChannel.Trim(),
+            WorkItemId = string.IsNullOrWhiteSpace(workItemId) ? null : workItemId.Trim(),
+            StartsAt = hasCron ? startsAt : null,
+            EndsAt = hasCron ? endsAt : null,
+            MaxRuns = hasCron ? maxRuns : null,
+            StopWhenWorkItemClosed = stopWhenWorkItemClosed,
             CreatedBy = createdBy,
             CreatedAt = now,
         };
-        schedule.NextRunAt = ComputeNext(schedule, now) ?? throw new ArgumentException($"'{cron}' never matches a date.");
+        schedule.NextRunAt = ComputeNext(schedule, now, _time.LocalTimeZone)
+            ?? throw new ArgumentException($"'{cron}' never matches a date within the configured time window.");
 
         var full = false;
         var added = _bots.MutateSchedules(botId, list =>
         {
-            if (list.Count(s => !s.IsBuiltIn) >= MaxSchedulesPerBot)
+            if (list.Count(s => !s.IsBuiltIn && !s.IsCompleted) >= MaxSchedulesPerBot)
             {
                 full = true;
                 return false;
@@ -215,9 +250,110 @@ public sealed class BotScheduler : IDisposable
             list.Add(schedule);
             return true;
         });
-        if (full) throw new ArgumentException($"This bot already has {MaxSchedulesPerBot} schedules. Delete some first.");
+        if (full) throw new ArgumentException($"This bot already has {MaxSchedulesPerBot} active schedules. Delete or complete some first.");
         if (!added) throw new ArgumentException("Unknown bot.");
         return schedule;
+    }
+
+    /// <summary>Updates an existing custom schedule in place, preserving its execution history.</summary>
+    public BotSchedule Update(
+        string botId,
+        string scheduleId,
+        string? title = null,
+        bool updateTitle = false,
+        string? prompt = null,
+        string? cron = null,
+        bool updateCron = false,
+        DateTimeOffset? runAt = null,
+        bool updateRunAt = false,
+        DateTimeOffset? startsAt = null,
+        bool updateStartsAt = false,
+        DateTimeOffset? endsAt = null,
+        bool updateEndsAt = false,
+        int? maxRuns = null,
+        bool updateMaxRuns = false,
+        bool? enabled = null,
+        string? workItemId = null,
+        bool updateWorkItemId = false,
+        bool? stopWhenWorkItemClosed = null,
+        string? deliverToChannel = null,
+        bool updateDeliverToChannel = false)
+    {
+        var bot = _bots.Bots.FirstOrDefault(b => b.Id == botId)
+            ?? throw new ArgumentException("Unknown bot.");
+        var existing = bot.Schedules.FirstOrDefault(s => s.Id == scheduleId)
+            ?? throw new ArgumentException($"No schedule with id {scheduleId}.");
+        if (existing.IsBuiltIn)
+        {
+            throw new ArgumentException("Built-in automations are controlled via bot settings.");
+        }
+
+        var nextPrompt = prompt is not null ? prompt.Trim() : existing.Prompt;
+        if (string.IsNullOrWhiteSpace(nextPrompt)) throw new ArgumentException("prompt cannot be empty.");
+
+        var nextCron = updateCron ? (string.IsNullOrWhiteSpace(cron) ? null : cron.Trim()) : existing.Cron;
+        var nextRunAt = updateRunAt ? runAt : existing.RunAt;
+        if (updateCron && !string.IsNullOrWhiteSpace(nextCron) && !updateRunAt) nextRunAt = null;
+        if (updateRunAt && nextRunAt.HasValue && !updateCron) nextCron = null;
+
+        var hasCron = !string.IsNullOrWhiteSpace(nextCron);
+        if (hasCron == nextRunAt.HasValue)
+        {
+            throw new ArgumentException("Schedule must have exactly one of cron (recurring) or run_at (one-shot).");
+        }
+        if (hasCron && !CronExpression.TryParse(nextCron, out _))
+        {
+            throw new ArgumentException($"'{nextCron}' is not a valid 5-field cron expression.");
+        }
+
+        var nextStartsAt = hasCron ? (updateStartsAt ? startsAt : existing.StartsAt) : null;
+        var nextEndsAt = hasCron ? (updateEndsAt ? endsAt : existing.EndsAt) : null;
+        var nextMaxRuns = hasCron ? (updateMaxRuns ? maxRuns : existing.MaxRuns) : null;
+        if (nextStartsAt is { } sAt && nextEndsAt is { } eAt && eAt < sAt)
+        {
+            throw new ArgumentException("ends_at must be on or after starts_at.");
+        }
+        if (nextMaxRuns is <= 0)
+        {
+            throw new ArgumentException("max_runs must be a positive integer.");
+        }
+
+        var now = _time.GetUtcNow();
+        BotSchedule? updated = null;
+        _bots.MutateSchedules(botId, list =>
+        {
+            if (list.FirstOrDefault(s => s.Id == scheduleId) is not { } target) return false;
+            if (updateTitle) target.Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+            target.Prompt = nextPrompt;
+            target.Cron = nextCron;
+            target.RunAt = nextRunAt;
+            target.StartsAt = nextStartsAt;
+            target.EndsAt = nextEndsAt;
+            target.MaxRuns = nextMaxRuns;
+            if (updateWorkItemId) target.WorkItemId = string.IsNullOrWhiteSpace(workItemId) ? null : workItemId.Trim();
+            if (stopWhenWorkItemClosed is { } stop) target.StopWhenWorkItemClosed = stop;
+            if (updateDeliverToChannel) target.DeliverToChannel = string.IsNullOrWhiteSpace(deliverToChannel) ? null : deliverToChannel.Trim();
+            if (enabled is { } nextEnabled) target.Enabled = nextEnabled;
+
+            if (target.Enabled)
+            {
+                target.IsCompleted = false;
+                target.NextRunAt = ComputeNext(target, now, _time.LocalTimeZone);
+                if (target.NextRunAt is null)
+                {
+                    target.Enabled = false;
+                    target.IsCompleted = true;
+                }
+            }
+            else
+            {
+                target.NextRunAt = null;
+            }
+            updated = target;
+            return true;
+        });
+
+        return updated ?? existing;
     }
 
     /// <summary>Removes a bot-made or owner-made schedule. Built-in automations are switched off instead.</summary>
@@ -243,11 +379,23 @@ public sealed class BotScheduler : IDisposable
         var now = _time.GetUtcNow();
         _bots.MutateSchedules(botId, list =>
         {
-            if (list.FirstOrDefault(s => s.Id == scheduleId) is not { } s || s.Enabled == enabled) return false;
+            if (list.FirstOrDefault(s => s.Id == scheduleId) is not { } s || (s.Enabled == enabled && !(enabled && s.IsCompleted))) return false;
             s.Enabled = enabled;
-            // Re-enabling starts from now: runs missed while it was off are not made up.
-            s.NextRunAt = enabled ? ComputeNext(s, now) : null;
-            if (enabled && s.NextRunAt is null) s.Enabled = false;
+            if (enabled)
+            {
+                s.IsCompleted = false;
+                // Re-enabling starts from now: runs missed while it was off are not made up.
+                s.NextRunAt = ComputeNext(s, now, _time.LocalTimeZone);
+                if (s.NextRunAt is null)
+                {
+                    s.Enabled = false;
+                    s.IsCompleted = true;
+                }
+            }
+            else
+            {
+                s.NextRunAt = null;
+            }
             return true;
         });
     }
@@ -265,19 +413,31 @@ public sealed class BotScheduler : IDisposable
             s.LastRunStatus = BotScheduleRunStatus.Sent;
             s.LastRunError = null;
             s.RunCount++;
+            AppendRunRecord(s, now, now, BotScheduleRunStatus.Sent, summary: null, error: null);
             return true;
         });
-        var (ok, error) = await DeliverAsync(botId, schedule).ConfigureAwait(true);
-        if (!ok) RecordFailure(botId, schedule, error);
+        var (ok, error) = await DeliverAsync(botId, schedule, now).ConfigureAwait(true);
+        if (!ok) RecordFailure(botId, schedule, error, now);
         return ok;
     }
 
     /// <summary>The next due time strictly after <paramref name="now"/>; null when there is none.</summary>
-    public static DateTimeOffset? ComputeNext(BotSchedule schedule, DateTimeOffset now)
+    public static DateTimeOffset? ComputeNext(BotSchedule schedule, DateTimeOffset now, TimeZoneInfo? timeZone = null)
     {
+        if (schedule.IsCompleted) return null;
         if (schedule.IsRecurring)
         {
-            return CronExpression.TryParse(schedule.Cron, out var expr) ? expr!.Next(now) : null;
+            if (schedule.MaxRuns is { } max && schedule.RunCount >= max) return null;
+            if (!CronExpression.TryParse(schedule.Cron, out var expr) || expr is null) return null;
+            var tz = timeZone ?? TimeZoneInfo.Local;
+            var anchor = schedule.StartsAt is { } start && start > now ? start.AddMinutes(-1) : now;
+            var next = expr.Next(anchor, tz);
+            if (next is { } c && schedule.StartsAt is { } startBound && c < startBound)
+            {
+                next = expr.Next(c, tz);
+            }
+            if (next is { } n && schedule.EndsAt is { } end && n > end) return null;
+            return next;
         }
         return schedule.RunAt is { } at && at > now ? at : null;
     }
@@ -296,7 +456,7 @@ public sealed class BotScheduler : IDisposable
         return bot.Chats.FirstOrDefault()?.Id;
     }
 
-    internal static string BuildEnvelope(BotSchedule schedule)
+    internal static string BuildEnvelope(BotSchedule schedule, BotDefinition? bot = null, DateTimeOffset? now = null, TimeZoneInfo? timeZone = null)
     {
         var label = schedule.Kind switch
         {
@@ -304,16 +464,46 @@ public sealed class BotScheduler : IDisposable
             BotScheduleKinds.MemoryMaintenance => "memory maintenance",
             _ => string.IsNullOrWhiteSpace(schedule.Title) ? $"schedule {schedule.Id}" : $"schedule {schedule.Id} “{schedule.Title}”",
         };
+        if (!string.IsNullOrWhiteSpace(schedule.WorkItemId)
+            && bot?.Items.FirstOrDefault(i => string.Equals(i.Id, schedule.WorkItemId, StringComparison.Ordinal)) is { } wi)
+        {
+            var tz = timeZone ?? TimeZoneInfo.Local;
+            var parts = new List<string> { $"status={wi.Status.ToString().ToLowerInvariant()}" };
+            if (wi.DueAt is { } due)
+            {
+                var localDue = TimeZoneInfo.ConvertTime(due, tz).ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+                parts.Add($"due={localDue}");
+                if (now is { } current)
+                {
+                    var delta = due - current;
+                    parts.Add(delta < TimeSpan.Zero
+                        ? $"overdue={FormatCompactSpan(-delta)}"
+                        : $"remaining={FormatCompactSpan(delta)}");
+                }
+            }
+            if (wi.Progress is { } prog)
+            {
+                parts.Add($"progress={prog}%");
+            }
+            label += $" | Linked WorkItem #{wi.Number} “{wi.Title}” ({string.Join(", ", parts)})";
+        }
         return $"[Octopus scheduled run: {label}]\n{schedule.Prompt}";
     }
 
-    private async Task<(bool Ok, string? Error)> DeliverAsync(string botId, BotSchedule schedule)
+    private static string FormatCompactSpan(TimeSpan span)
+    {
+        if (span.TotalDays >= 1) return $"{(int)span.TotalDays}d {span.Hours}h";
+        if (span.TotalHours >= 1) return $"{(int)span.TotalHours}h {span.Minutes}m";
+        return $"{Math.Max(1, (int)span.TotalMinutes)}m";
+    }
+
+    private async Task<(bool Ok, string? Error)> DeliverAsync(string botId, BotSchedule schedule, DateTimeOffset executedAt)
     {
         var bot = _bots.Bots.FirstOrDefault(b => b.Id == botId);
         if (bot is null) return (false, "The bot no longer exists.");
         var chatId = ResolveTargetChatId(bot, schedule);
         if (chatId is null) return (false, "The bot has no chat to run in.");
-        var text = BuildEnvelope(schedule);
+        var text = BuildEnvelope(schedule, bot, executedAt, _time.LocalTimeZone);
 
         try
         {
@@ -332,24 +522,31 @@ public sealed class BotScheduler : IDisposable
                 return (false, "This chat runs in a terminal; scheduled runs need a chat in the Octopus conversation view.");
             }
 
-            if (!string.IsNullOrWhiteSpace(schedule.DeliverToChannel)
-                && control.DataContext is AgentGui.AgentGuiTabViewModel guiVm
-                && _channelRuntime?.Invoke() is { } runtime)
+            if (control.DataContext is AgentGui.AgentGuiTabViewModel guiVm)
             {
                 var opId = $"sched_{schedule.Id}_{Guid.NewGuid():N}"[..20];
-                var deliverTarget = schedule.DeliverToChannel!;
+                var deliverTarget = string.IsNullOrWhiteSpace(schedule.DeliverToChannel) ? null : schedule.DeliverToChannel;
+                var runtime = deliverTarget is not null ? _channelRuntime?.Invoke() : null;
+
                 void OnFinished(string finishedItemId, string? finishedOpId, string? finalMarkdown, bool aborted, string? turnError)
                 {
                     if (!string.Equals(finishedOpId, opId, StringComparison.Ordinal)) return;
                     guiVm.TurnFinished -= OnFinished;
-                    if (!string.IsNullOrWhiteSpace(finalMarkdown))
+
+                    var summary = SummarizeReply(finalMarkdown);
+                    if (!string.IsNullOrWhiteSpace(summary) || !string.IsNullOrWhiteSpace(turnError))
+                    {
+                        Dispatcher.UIThread.Post(() => RecordRunSummary(botId, schedule.Id, executedAt, summary, turnError));
+                    }
+
+                    if (deliverTarget is not null && runtime is not null && !string.IsNullOrWhiteSpace(finalMarkdown))
                     {
                         _ = Task.Run(async () =>
                         {
                             var (sent, err) = await runtime.SendProactiveMessageAsync(botId, finalMarkdown, deliverTarget).ConfigureAwait(false);
                             if (!sent && !string.IsNullOrWhiteSpace(err))
                             {
-                                Dispatcher.UIThread.Post(() => RecordFailure(botId, schedule, $"Channel push failed: {err}"));
+                                Dispatcher.UIThread.Post(() => RecordFailure(botId, schedule, $"Channel push failed: {err}", executedAt));
                             }
                         });
                     }
@@ -370,22 +567,111 @@ public sealed class BotScheduler : IDisposable
         }
     }
 
-    private void RecordFailure(string botId, BotSchedule schedule, string? error)
+    private void RecordRunSummary(string botId, string scheduleId, DateTimeOffset executedAt, string? summary, string? error)
+    {
+        _bots.MutateSchedules(botId, list =>
+        {
+            var target = list.FirstOrDefault(s => s.Id == scheduleId);
+            if (target is null) return false;
+            var record = target.RecentRuns.LastOrDefault(r => r.ExecutedAt == executedAt)
+                ?? target.RecentRuns.LastOrDefault();
+            if (record is null) return false;
+            var changed = false;
+            if (!string.IsNullOrWhiteSpace(summary) && !string.Equals(record.Summary, summary, StringComparison.Ordinal))
+            {
+                record.Summary = summary;
+                changed = true;
+            }
+            if (!string.IsNullOrWhiteSpace(error))
+            {
+                record.Status = BotScheduleRunStatus.Failed;
+                record.Error = error;
+                target.LastRunStatus = BotScheduleRunStatus.Failed;
+                target.LastRunError = error;
+                changed = true;
+            }
+            return changed;
+        });
+    }
+
+    internal static string? SummarizeReply(string? markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown)) return null;
+        var lines = markdown.Replace("\r\n", "\n")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var raw in lines)
+        {
+            if (raw.StartsWith("```", StringComparison.Ordinal)) continue;
+            var clean = raw.TrimStart('#', '-', '*', '>', ' ').Replace("**", "", StringComparison.Ordinal).Replace("`", "", StringComparison.Ordinal).Trim();
+            if (clean.Length == 0) continue;
+            return clean.Length > 200 ? clean[..200] + "…" : clean;
+        }
+        return null;
+    }
+
+    private void RecordFailure(string botId, BotSchedule schedule, string? error, DateTimeOffset executedAt)
     {
         _bots.MutateSchedules(botId, list =>
         {
             var target = list.FirstOrDefault(s => s.Id == schedule.Id);
             if (target is null)
             {
-                // A one-shot is removed once sent; keep it (switched off) so the failure stays visible.
                 target = schedule;
                 target.Enabled = false;
                 list.Add(target);
             }
+            target.IsCompleted = false;
             target.LastRunStatus = BotScheduleRunStatus.Failed;
             target.LastRunError = error;
+            var record = target.RecentRuns.LastOrDefault(r => r.ExecutedAt == executedAt);
+            if (record is not null)
+            {
+                record.Status = BotScheduleRunStatus.Failed;
+                record.Error = error;
+            }
+            else
+            {
+                AppendRunRecord(target, executedAt, executedAt, BotScheduleRunStatus.Failed, summary: null, error: error);
+            }
             return true;
         });
+    }
+
+    private static void AppendRunRecord(
+        BotSchedule schedule,
+        DateTimeOffset scheduledAt,
+        DateTimeOffset executedAt,
+        string status,
+        string? summary,
+        string? error)
+    {
+        schedule.RecentRuns.Add(new BotScheduleRunRecord
+        {
+            ScheduledAt = scheduledAt,
+            ExecutedAt = executedAt,
+            Status = status,
+            Summary = summary,
+            Error = error,
+        });
+        while (schedule.RecentRuns.Count > MaxRecentRuns)
+        {
+            schedule.RecentRuns.RemoveAt(0);
+        }
+    }
+
+    private static bool PruneCompletedHistory(List<BotSchedule> list, DateTimeOffset now)
+    {
+        var cutoff = now - CompletedRetention;
+        var removed = list.RemoveAll(s => !s.IsBuiltIn && s.IsCompleted && (s.LastRunAt ?? s.CreatedAt) < cutoff) > 0;
+        var completed = list.Where(s => !s.IsBuiltIn && s.IsCompleted)
+            .OrderByDescending(s => s.LastRunAt ?? s.CreatedAt)
+            .ToList();
+        if (completed.Count > MaxCompletedSchedulesPerBot)
+        {
+            var toDrop = completed.Skip(MaxCompletedSchedulesPerBot).Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
+            removed |= list.RemoveAll(s => toDrop.Contains(s.Id)) > 0;
+        }
+        return removed;
     }
 
     private void OnBotsChanged(object? sender, BotChangedEventArgs e)

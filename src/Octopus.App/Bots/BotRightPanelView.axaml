@@ -196,9 +196,16 @@
                 </StackPanel>
 
                 <StackPanel IsVisible="{Binding HasWorkItems}" Spacing="6">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
                         <TextBlock Classes="caption" Text="{l:AppLangResource BotHomeItemsHeading}" VerticalAlignment="Center" />
-                        <arc:Button x:Name="NewWorkItemButton" Grid.Column="1" Classes="ex-icon" Variant="Ghost"
+                        <arc:Button Grid.Column="1" Classes="ex-icon" Variant="Ghost"
+                                    IsVisible="{Binding IsLocal}"
+                                    Command="{Binding OpenBotCalendarCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource BotCalendarOpenInCalendar}"
+                                    arc:Tooltip.Tip="{l:AppLangResource BotCalendarOpenInCalendar}">
+                            <lucide:LucideIcon Kind="CalendarRange" Size="14" />
+                        </arc:Button>
+                        <arc:Button x:Name="NewWorkItemButton" Grid.Column="2" Classes="ex-icon" Variant="Ghost"
                                     IsVisible="{Binding ShowWorkItemActions}"
                                     IsEnabled="{Binding CanManageWorkItems}"
                                     Command="{Binding CreateWorkItemCommand}"
@@ -267,6 +274,25 @@
                                                 <lucide:LucideIcon Kind="Ellipsis" Size="14" />
                                             </arc:Button>
                                         </Grid>
+                                        <WrapPanel Orientation="Horizontal" ItemSpacing="5" LineSpacing="4" IsVisible="{Binding ShowScheduleRow}">
+                                            <Border IsVisible="{Binding HasScheduleBadge}" Padding="6,2" CornerRadius="5"
+                                                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                    <lucide:LucideIcon Kind="Calendar" Size="11" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                                                    <TextBlock Classes="hint" FontSize="10.5" IsVisible="{Binding !IsOverdue}" Text="{Binding ScheduleBadgeText}" VerticalAlignment="Center" />
+                                                    <TextBlock FontSize="10.5" FontWeight="SemiBold" IsVisible="{Binding IsOverdue}"
+                                                               Foreground="{arc:ArcDesignTokenResource Danger}" Text="{Binding ScheduleBadgeText}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Border>
+                                            <Border IsVisible="{Binding HasFollowUpBadge}" Padding="6,2" CornerRadius="5"
+                                                    Background="{arc:ArcDesignTokenResource AccentSubtle}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                    <lucide:LucideIcon Kind="Repeat" Size="11" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
+                                                    <TextBlock FontSize="10.5" Foreground="{arc:ArcDesignTokenResource AccentStrong}" Text="{Binding FollowUpBadgeText}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Border>
+                                        </WrapPanel>
                                         <TextBlock Classes="hint" TextWrapping="Wrap" IsVisible="{Binding HasQuestion}" Text="{Binding Question}" />
                                         <TextBlock Classes="hint" FontSize="11" TextWrapping="Wrap" IsVisible="{Binding HasMeta}" Text="{Binding Meta}" />
                                         <ItemsControl ItemsSource="{Binding Options}" IsVisible="{Binding ShowOptions}">
@@ -290,7 +316,16 @@
 
                 <!-- Schedules the bot (via the octopus-bot MCP tools) or its owner made; Octopus fires them -->
                 <StackPanel IsVisible="{Binding HasScheduledTasks}" Spacing="6">
-                    <TextBlock Classes="caption" Text="{l:AppLangResource BotScheduledTasksHeading}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <TextBlock Classes="caption" Text="{l:AppLangResource BotScheduledTasksHeading}" VerticalAlignment="Center" />
+                        <arc:Button Grid.Column="1" Classes="ex-icon" Variant="Ghost"
+                                    IsVisible="{Binding IsLocal}"
+                                    Command="{Binding OpenBotCalendarCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource BotCalendarOpenInCalendar}"
+                                    arc:Tooltip.Tip="{l:AppLangResource BotCalendarOpenInCalendar}">
+                            <lucide:LucideIcon Kind="CalendarRange" Size="14" />
+                        </arc:Button>
+                    </Grid>
                     <Border Classes="bot-settings-group">
                         <ItemsControl ItemsSource="{Binding ScheduledTasks}">
                             <ItemsControl.ItemTemplate>
@@ -437,6 +472,11 @@
                                                              EnableSearch="True" Alignment="End"
                                                              ItemsSource="{Binding PermissionOptions}"
                                                              IsEnabled="{Binding CanChangeExtendedSettings}" SelectedValue="{Binding SelectedPermissionMode, Mode=TwoWay}" />
+                                </Grid>
+                                <Border Classes="bot-settings-sep" IsVisible="{Binding IsLocal}" />
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="12,6" IsVisible="{Binding IsLocal}">
+                                    <TextBlock Classes="body" TextWrapping="Wrap" Text="{l:AppLangResource BotSettingsAllowLocalBotDelegation}" VerticalAlignment="Center" />
+                                    <arc:Switch Grid.Column="1" IsEnabled="{Binding CanChangeSettings}" IsChecked="{Binding AllowLocalBotDelegation, Mode=TwoWay}" VerticalAlignment="Center" />
                                 </Grid>
                                 <Border Classes="bot-settings-sep" />
                                 <Grid IsVisible="{Binding IsLocal}" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10" Margin="12,6">

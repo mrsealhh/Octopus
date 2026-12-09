@@ -117,6 +117,7 @@ internal static class Program
 
     private static async Task StartHostAsync(CloudHostOptions options, AccountDeviceTrust deviceTrust, Action requestHotReload, CancellationToken cancellationToken)
     {
+        var paths = AppHost.Get<IAppPaths>();
         var settings = AppHost.Get<ISettingsStore>();
         var relay = AppHost.Get<RelayAccess>();
         var cowork = AppHost.Get<CoWorkIntegrationService>();
@@ -129,27 +130,25 @@ internal static class Program
         // source ~/.bashrc (where manual CLI installers typically append PATH exports).
         EnsureShellProfileFiles();
 
-        // Cloud hosts default to GUI (ACP) conversations and full-access permissions for mobile & desktop Bots.
-        if (settings.Current.Agents.DefaultSurface != Octopus.Core.Agents.AgentSurface.Gui
-            || !string.Equals(settings.Current.Agents.DefaultPermission, Octopus.Core.Agents.PermissionModes.Full, StringComparison.OrdinalIgnoreCase))
-        {
-            settings.Update(s =>
-            {
-                s.Agents.DefaultSurface = Octopus.Core.Agents.AgentSurface.Gui;
-                s.Agents.DefaultPermission = Octopus.Core.Agents.PermissionModes.Full;
-            });
-        }
+        // Cloud hosts default to GUI (ACP) conversations; personal cloud hosts default to full-access permissions on
+        // initial provisioning, whereas team cloud hosts keep Default permission so Team Enforced Policy governs.
+        ApplyFirstBootAgentDefaultsIfNeeded(settings, paths.DataDirectory, isTeamHost: options.TeamMode);
 
         // Ensure projects are loaded and provision a default ~/workspace project on brand-new cloud machines
         // so desktop & mobile clients can immediately open terminals and run agents without manual setup.
-        await EnsureDefaultWorkspaceProjectAsync(projects).ConfigureAwait(false);
+        await EnsureDefaultWorkspaceProjectAsync(projects, options.TeamId).ConfigureAwait(false);
 
         // Wire trust policy and logging before touching relay/settings so background relay activation triggered by
         // RelayAccess.Changed never accepts peers without AutoTrustPeer configured.
-        if (options.TrustAccountDevices)
+        if (options.TrustAccountDevices && !options.TeamMode)
         {
             hostRuntime.AutoTrustPeer = deviceTrust.IsTrustedAsync;
         }
+
+        hostRuntime.RelayTeamMemberRevoked += (teamId, accountId) =>
+        {
+            Console.WriteLine($"[octopus-host] team member revoked: team={teamId} account={accountId}");
+        };
 
         hostRuntime.RelayDeviceRemoved += deviceId =>
         {
@@ -204,38 +203,125 @@ internal static class Program
             await EnrollWithRetryAsync(relay, options, cancellationToken).ConfigureAwait(false);
         }
 
-        // Ensure CoWork managed providers (cowork-anthropic, cowork-openai-responses, cowork-openai-chat) are synced
-        // with retry on transient relay/gateway errors. Give a fresh machine a brief bounded wait so the first Codex/Claude
-        // launch immediately inherits CoWork instead of falling back to unauthenticated default CLI state.
-        var coworkSyncTask = SyncCoWorkProvidersWithRetryAsync(cowork, providers, cancellationToken);
-        if (relay.Account is not null && !HasSyncedCoWorkProviders(providers))
+        // Team shared cloud hosts MUST NOT sync the owner's personal CoWork wallet; they route through TeamGatewayLoopbackProxy.
+        if (!options.TeamMode)
         {
-            await Task.WhenAny(coworkSyncTask, Task.Delay(TimeSpan.FromSeconds(3), cancellationToken)).ConfigureAwait(false);
+            // Ensure CoWork managed providers (cowork-anthropic, cowork-openai-responses, cowork-openai-chat) are synced
+            // with retry on transient relay/gateway errors. Give a fresh machine a brief bounded wait so the first Codex/Claude
+            // launch immediately inherits CoWork instead of falling back to unauthenticated default CLI state.
+            var coworkSyncTask = SyncCoWorkProvidersWithRetryAsync(cowork, providers, cancellationToken);
+            if (relay.Account is not null && !HasSyncedCoWorkProviders(providers))
+            {
+                await Task.WhenAny(coworkSyncTask, Task.Delay(TimeSpan.FromSeconds(3), cancellationToken)).ConfigureAwait(false);
+            }
         }
 
-        if (!string.IsNullOrWhiteSpace(options.AccessPassword))
+        if (!string.IsNullOrWhiteSpace(options.AccessPassword) && !options.TeamMode)
         {
             await hostRuntime.ChangeAccessPasswordAsync(options.AccessPassword, revokeOld: false).ConfigureAwait(false);
         }
 
         var service = await hostRuntime.GetAsync().ConfigureAwait(false);
-        await hostRuntime.ApplyAsync().ConfigureAwait(false);
-
-        Console.WriteLine($"[octopus-host] ready deviceId={service.Identity.Id} name=\"{hostRuntime.DeviceName}\" version={updater.CurrentVersion} hotUpdate={updater.HotUpdateSupported} baseImage={updater.BaseImageVersion ?? "legacy"} relay={relay.Url} account={relay.Account?.Id ?? "unsigned"} trustAccount={options.TrustAccountDevices}");
-        if (options.PrintAccessPassword)
+        Octopus.Remote.Host.HostTeamAuthenticator? teamAuthenticator = null;
+        Octopus.Remote.Host.TeamGatewayLoopbackProxy? teamProxy = null;
+        TeamConfigSyncService? teamConfigSync = null;
+        Action<string, string?>? onPolicyHashObserved = null;
+        try
         {
-            var password = await hostRuntime.GetAccessPasswordAsync().ConfigureAwait(false);
-            Console.WriteLine($"[octopus-host] accessPassword={password}");
+            if (options.TeamMode)
+            {
+                Uri? signingKeysUri = null;
+                if (!string.IsNullOrWhiteSpace(options.SigningKeysUrl) && Uri.TryCreate(options.SigningKeysUrl, UriKind.Absolute, out var explicitUri))
+                {
+                    signingKeysUri = explicitUri;
+                }
+                else if (!string.IsNullOrWhiteSpace(options.ServerUrl) && Uri.TryCreate(options.ServerUrl.TrimEnd('/') + "/v1/teams/signing-keys", UriKind.Absolute, out var derivedUri))
+                {
+                    signingKeysUri = derivedUri;
+                }
+
+                teamAuthenticator = new Octopus.Remote.Host.HostTeamAuthenticator(service.Identity.Id, options.TeamId, signingKeysUri);
+                await teamAuthenticator.RefreshSigningKeysAsync(force: true, cancellationToken).ConfigureAwait(false);
+                hostRuntime.TeamAuthenticator = teamAuthenticator;
+
+                Uri? serverUri = null;
+                if (!string.IsNullOrWhiteSpace(options.ServerUrl)
+                    && Uri.TryCreate(options.ServerUrl, UriKind.Absolute, out var parsedServerUri))
+                {
+                    serverUri = parsedServerUri;
+                }
+
+                if (!string.IsNullOrWhiteSpace(options.TeamId) && serverUri is not null)
+                {
+                    teamProxy = new Octopus.Remote.Host.TeamGatewayLoopbackProxy(serverUri, options.TeamId, options.MachineId);
+                    teamProxy.EnsureStarted();
+                    hostRuntime.TeamGatewayProxy = teamProxy;
+                }
+
+                if (!string.IsNullOrWhiteSpace(options.TeamId))
+                {
+                    var teamConfig = AppHost.Get<Octopus.Core.Projects.ITeamConfigService>();
+                    teamConfigSync = new TeamConfigSyncService(
+                        options.TeamId,
+                        teamConfig,
+                        ct => relay.GetAsync(cancellationToken: ct),
+                        serverBaseUrlOverride: serverUri);
+                    onPolicyHashObserved = (observedTeamId, policyHash) =>
+                        teamConfigSync.NotifyPolicyHashObserved(observedTeamId, policyHash);
+                    hostRuntime.TeamPolicyHashObserved += onPolicyHashObserved;
+                    await teamConfigSync.SyncOnceAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                Console.WriteLine($"[octopus-host] team mode active teamId={options.TeamId ?? "any"} signingKeys={signingKeysUri?.AbsoluteUri ?? "none"} loopbackPort={teamProxy?.Port ?? 0}");
+            }
+
+            await hostRuntime.ApplyAsync().ConfigureAwait(false);
+
+            Console.WriteLine($"[octopus-host] ready deviceId={service.Identity.Id} name=\"{hostRuntime.DeviceName}\" version={updater.CurrentVersion} arch={updater.HostArch} hotUpdate={updater.HotUpdateSupported} baseImage={updater.BaseImageVersion ?? "legacy"} relay={relay.Url} account={relay.Account?.Id ?? "unsigned"} trustAccount={options.TrustAccountDevices}");
+            if (options.PrintAccessPassword)
+            {
+                var password = await hostRuntime.GetAccessPasswordAsync().ConfigureAwait(false);
+                Console.WriteLine($"[octopus-host] accessPassword={password}");
+            }
+
+            // Install the octopus-preview agent skill (~/.agents/skills & friends) in the background; never blocks startup.
+            _ = CloudPreviewSkillWriter.WriteWithRetryAsync(relay, options.MachineId, cancellationToken);
+
+            // Keep the 30-day refresh token rotating, keep team policy synced, and report activity heartbeats while up.
+            using var activityReporter = new CloudActivityReporter(hostRuntime, service, updater);
+            List<Task> backgroundTasks =
+            [
+                relay.KeepFreshAsync(TimeSpan.FromHours(12), cancellationToken),
+                activityReporter.RunAsync(cancellationToken),
+            ];
+            if (teamConfigSync is not null)
+            {
+                backgroundTasks.Add(teamConfigSync.RunPeriodicLoopAsync(cancellationToken));
+            }
+
+            await Task.WhenAll(backgroundTasks).ConfigureAwait(false);
         }
-
-        // Install the octopus-preview agent skill (~/.agents/skills & friends) in the background; never blocks startup.
-        _ = CloudPreviewSkillWriter.WriteWithRetryAsync(relay, options.MachineId, cancellationToken);
-
-        // Keep the 30-day refresh token rotating and report activity heartbeats while the cloud host stays up.
-        using var activityReporter = new CloudActivityReporter(hostRuntime, service, updater);
-        await Task.WhenAll(
-            relay.KeepFreshAsync(TimeSpan.FromHours(12), cancellationToken),
-            activityReporter.RunAsync(cancellationToken)).ConfigureAwait(false);
+        finally
+        {
+            if (onPolicyHashObserved is not null)
+            {
+                hostRuntime.TeamPolicyHashObserved -= onPolicyHashObserved;
+            }
+            if (ReferenceEquals(hostRuntime.TeamAuthenticator, teamAuthenticator))
+            {
+                hostRuntime.TeamAuthenticator = null;
+            }
+            if (ReferenceEquals(hostRuntime.TeamGatewayProxy, teamProxy))
+            {
+                hostRuntime.TeamGatewayProxy = null;
+            }
+            teamConfigSync?.Dispose();
+            if (teamProxy is not null)
+            {
+                await teamProxy.DisposeAsync().ConfigureAwait(false);
+            }
+            teamAuthenticator?.Dispose();
+        }
     }
 
     private static async Task<bool> EnsureSessionUsableAsync(RelayAccess relay, CloudHostOptions options, CancellationToken cancellationToken)
@@ -289,6 +375,48 @@ internal static class Program
         }
     }
 
+    internal const string FirstBootDefaultsMarkerFileName = ".cloud-defaults-applied";
+
+    internal static bool ApplyFirstBootAgentDefaultsIfNeeded(ISettingsStore settings, string dataDirectory, bool isTeamHost = false)
+    {
+        var markerPath = Path.Combine(dataDirectory, FirstBootDefaultsMarkerFileName);
+        if (File.Exists(markerPath))
+        {
+            return false;
+        }
+
+        var settingsPath = Path.Combine(dataDirectory, "settings.json");
+        var hadExistingSettings = File.Exists(settingsPath);
+        if (!hadExistingSettings)
+        {
+            var desiredPermission = isTeamHost
+                ? Octopus.Core.Agents.PermissionModes.Default
+                : Octopus.Core.Agents.PermissionModes.Full;
+            if (settings.Current.Agents.DefaultSurface != Octopus.Core.Agents.AgentSurface.Gui
+                || !string.Equals(settings.Current.Agents.DefaultPermission, desiredPermission, StringComparison.OrdinalIgnoreCase))
+            {
+                settings.Update(s =>
+                {
+                    s.Agents.DefaultSurface = Octopus.Core.Agents.AgentSurface.Gui;
+                    s.Agents.DefaultPermission = desiredPermission;
+                });
+                settings.Flush();
+            }
+        }
+
+        try
+        {
+            Directory.CreateDirectory(dataDirectory);
+            File.WriteAllText(markerPath, "1\n");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"[octopus-host] failed to write first-boot defaults marker: {ex.Message}");
+        }
+
+        return !hadExistingSettings;
+    }
+
     private static void EnsureShellProfileFiles()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -318,12 +446,36 @@ internal static class Program
         }
     }
 
-    private static async Task EnsureDefaultWorkspaceProjectAsync(Octopus.App.Services.IProjectService projects)
+    private static async Task EnsureDefaultWorkspaceProjectAsync(Octopus.App.Services.IProjectService projects, string? teamId = null)
     {
         try
         {
             await projects.LoadAsync().ConfigureAwait(false);
-            if (projects.Projects.Count > 0) return;
+            if (projects.Projects.Count > 0)
+            {
+                if (!string.IsNullOrWhiteSpace(teamId))
+                {
+                    var normalizedTeamId = teamId.Trim();
+                    var updated = false;
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        foreach (var existing in projects.Projects)
+                        {
+                            if (Octopus.Core.Projects.ProjectLocation.IsOnThisComputer(existing)
+                                && string.IsNullOrWhiteSpace(existing.TeamId))
+                            {
+                                existing.TeamId = normalizedTeamId;
+                                updated = true;
+                            }
+                        }
+                    });
+                    if (updated)
+                    {
+                        await projects.FlushAsync().ConfigureAwait(false);
+                    }
+                }
+                return;
+            }
 
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             if (string.IsNullOrWhiteSpace(home)) home = "/home/octo";
@@ -334,7 +486,11 @@ internal static class Program
             {
                 if (projects.Projects.Count == 0)
                 {
-                    projects.AddProject(workspaceDir, "workspace", activate: true);
+                    var project = projects.AddProject(workspaceDir, "workspace", activate: true);
+                    if (!string.IsNullOrWhiteSpace(teamId))
+                    {
+                        project.TeamId = teamId.Trim();
+                    }
                 }
             });
             await projects.FlushAsync().ConfigureAwait(false);

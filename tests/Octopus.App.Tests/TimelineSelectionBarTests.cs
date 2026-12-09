@@ -84,6 +84,10 @@ public sealed class TimelineSelectionBarTests
 
             Select(m, 0, 5);
             Assert.True(m.BarVisible);
+            // Showing the bar a second time must keep the same margin-free size and not drift/collapse due to previous Margin.
+            var secondBar = new Rect(m.Bar.Margin.Left, m.Bar.Margin.Top, m.Bar.Bounds.Width, m.Bar.Bounds.Height);
+            Assert.InRange(Math.Abs(secondBar.Left - bar.Left), 0, 1.0);
+            Assert.InRange(Math.Abs(secondBar.Top - bar.Top), 0, 1.0);
             m.Timeline.FindControl<Button>("SideQuestSelectionButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Assert.Equal("hello", sideQuest);
             Assert.False(m.BarVisible);

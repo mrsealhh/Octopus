@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Messaging;
 using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Services;
@@ -13,10 +14,11 @@ namespace Octopus.App.Files;
 /// the changes the file watcher reports. What the viewer shows and does (read-only code, an editable document, a
 /// picture) lives in the viewer's own model; the tab only passes on what the window around it needs: unsaved edits.
 /// </summary>
-public sealed class FileTabViewModel : ObservableObject, IDisposable
+public sealed class FileTabViewModel : ObservableObject, IRecipient<FileLineNavigationMessage>, IDisposable
 {
     private readonly UiContext _ui = new();
     private readonly IFileTreeService _files;
+    private readonly string _itemId;
     private IDisposable? _watch;
     private bool _disposed;
 
@@ -24,6 +26,7 @@ public sealed class FileTabViewModel : ObservableObject, IDisposable
         IDialogService? dialogs = null, FileViewerContext? viewerContext = null, bool watchFile = true)
     {
         _files = files;
+        _itemId = item.Id;
         Path = item.FilePath ?? "";
         FileName = System.IO.Path.GetFileName(Path);
         var project = (AppHost.Services.GetService(typeof(IProjectService)) as IProjectService)?.FindProjectOf(item.Id);
@@ -53,7 +56,22 @@ public sealed class FileTabViewModel : ObservableObject, IDisposable
         {
             _watch = _files.WatchFile(Path, () => _ui.Post(() => _ = Viewer.OnFileChangedAsync()), TimeSpan.FromMilliseconds(300));
         }
+        WeakReferenceMessenger.Default.Register(this);
+        if (FileLineNavigation.TryConsumePending(_itemId, out var pendingNav))
+        {
+            Viewer.NavigateToLine(pendingNav.Line, pendingNav.Column);
+        }
         _ = Viewer.LoadAsync();
+    }
+
+    public void Receive(FileLineNavigationMessage message)
+    {
+        if (_disposed || !string.Equals(message.ItemId, _itemId, StringComparison.Ordinal)) return;
+        FileLineNavigation.ClearPending(_itemId);
+        _ui.Post(() =>
+        {
+            if (!_disposed) Viewer.NavigateToLine(message.Line, message.Column);
+        });
     }
 
     public string Path { get; private set; }
@@ -105,6 +123,7 @@ public sealed class FileTabViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        WeakReferenceMessenger.Default.UnregisterAll(this);
         _watch?.Dispose();
         Viewer.Dispose();
     }

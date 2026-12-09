@@ -1392,4 +1392,119 @@ public class RemoteAgentGuiTests
         Assert.Contains(vm.MentionTokens, t => t.Kind == Octopus.App.Common.Mentions.MentionText.SkillKind && t.TargetId == "test-skill");
     }
 
+    [AvaloniaFact]
+    public async Task SetItemBackendRef_persists_tunnel_binding_even_when_item_is_already_active_and_remote_vm_reflects_project_fallback()
+    {
+        var store = new InMemoryProjectStore();
+        var projects = new ProjectService(store, AppHost.Get<PathComparer>());
+        var project = projects.AddRemoteProject("cloud-1", "rp-1", "/home/octo/workspace", "workspace");
+        var item = new ProjectItem
+        {
+            Id = "item-cloud-tunnel-1",
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Claude Code",
+            Surface = AgentSurface.Gui,
+            Launch = new AgentLaunchOptions { Surface = AgentSurface.Gui },
+        };
+        projects.AddItem(project, item, activate: true);
+        Assert.Equal(item.Id, project.ActiveItemId);
+
+        // Even when the item is already active and remote project items are transient on disk,
+        // SetItemBackendRef must persist the item's tunnel binding in project.RemoteItemBackends.
+        projects.SetItemBackendRef(item.Id, AgentBackendRefs.Tunnel("custom-gw"));
+        await projects.FlushAsync();
+
+        var reloaded = new ProjectService(store, AppHost.Get<PathComparer>());
+        await reloaded.LoadAsync();
+        var reloadedProject = Assert.Single(reloaded.Projects, p => p.Id == project.Id);
+        Assert.Equal("tunnel:custom-gw", reloadedProject.RemoteItemBackends[item.Id]);
+
+        // RemoteAgentGuiTabViewModel also recognizes project-level tunnel fallback when item BackendRef is absent.
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var projectWithFallback = new Project
+        {
+            Name = "workspace",
+            Path = "/home/octo/workspace",
+            RemoteHost = "cloud-1",
+            RemoteId = "rp-1",
+            AgentBackends = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["claude"] = AgentBackendRefs.Tunnel("custom-gw"),
+            },
+        };
+        var unpinnedItem = new ProjectItem
+        {
+            Id = "item-cloud-fallback-1",
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Claude Code",
+            Surface = AgentSurface.Gui,
+            Launch = new AgentLaunchOptions { Surface = AgentSurface.Gui },
+        };
+        using var vm = new RemoteAgentGuiTabViewModel(projectWithFallback, unpinnedItem, runtime, isCloudHost: true);
+        Assert.True(vm.HasTunnelBadge);
+        Assert.Equal(
+            Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.RemoteModelSourceTunnel),
+            vm.ModelSourceDetail);
+    }
+
+    [AvaloniaFact]
+    public async Task Remote_gui_unified_engine_capsule_and_reload_reconnects_auth_required_host_conversation()
+    {
+        var fakes = AppHost.Get<FakeAcpSessionFactory>();
+        var connectAttempt = 0;
+        fakes.ConfigureNext = session =>
+        {
+            var attempt = ++connectAttempt;
+            session.Models = new AcpSessionModelState
+            {
+                CurrentModelId = "default",
+                AvailableModels =
+                [
+                    new AcpModelInfo { ModelId = "default", Name = "Default (recommended)" },
+                    new AcpModelInfo { ModelId = "opus", Name = "Opus" },
+                ],
+            };
+            if (attempt == 1)
+            {
+                session.StartHandler = (_, _) => throw new Octopus.Acp.Transport.AcpAuthRequiredException("Authentication required", []);
+            }
+        };
+
+        await using var other = new RemoteHostFixture();
+        var hostId = await PairAsync(other);
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var remoteProjects = AppHost.Get<RemoteProjects>();
+        var folder = Path.Combine(Directory.CreateTempSubdirectory("octopus-remote-reconnect-").FullName, "workspace");
+        Directory.CreateDirectory(folder);
+        var project = await Wait(remoteProjects.AddAsync(hostId, folder, "workspace"));
+        await Until(() => runtime.AgentsOf(hostId).Count > 0, "remote agent catalog loaded");
+
+        var remoteItem = await Wait(remoteProjects.CreateItemAsync(project, "claude", new AgentLaunchOptions { Surface = AgentSurface.Gui }));
+        Assert.NotNull(remoteItem);
+
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var view = Assert.IsType<RemoteAgentGuiTabView>(tabs.GetOrCreate(project, remoteItem!));
+        var vm = Assert.IsType<RemoteAgentGuiTabViewModel>(view.DataContext);
+
+        vm.EnsureStarted();
+        await Until(() => vm.State == AgentGuiState.Error && !string.IsNullOrWhiteSpace(vm.ErrorBanner),
+            $"initial auth failure propagated to remote view (state={vm.State}, error={vm.ErrorBanner})");
+
+        // Unified engine capsule hosts both AgentPickerPopover and ModelPickerPopover on remote tabs.
+        var capsule = view.FindControl<Avalonia.Controls.Border>("SplitModelCapsule");
+        Assert.NotNull(capsule);
+        var agentPopover = view.FindControl<TKCode.Arc.Popover>("AgentPickerPopover");
+        Assert.NotNull(agentPopover);
+        Assert.True(vm.CanSwitchAgent,
+            $"expected >1 switchable agents (count={vm.SwitchableAgents.Count}, agents=[{string.Join(",", vm.SwitchableAgents.Select(a => a.AgentId))}], state={vm.State}, err={vm.ErrorBanner})");
+        Assert.True(vm.ShowEngineCapsule);
+
+        // Clicking Reconnect (ReloadCommand) must send reconnect=true so the host restarts its errored ACP session.
+        await Wait(vm.ReloadAsync());
+        await Until(() => vm.State == AgentGuiState.Ready && connectAttempt >= 2,
+            $"reload reconnected host ACP session (state={vm.State}, attempts={connectAttempt}, error={vm.ErrorBanner})");
+    }
+
 }

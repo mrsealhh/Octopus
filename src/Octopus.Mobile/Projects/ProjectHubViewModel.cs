@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Core.Common;
@@ -120,6 +121,7 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
 
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
+    private readonly List<RemoteSession> _watchedSessions = [];
     private bool _filesLoaded;
     private bool _changesLoaded;
     private bool _disposed;
@@ -138,6 +140,7 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
         ];
         project.Sessions.CollectionChanged += OnSessionsChanged;
         project.Workspaces.CollectionChanged += OnWorkspacesChanged;
+        MobilePreferences.Current.Changed += OnPreferencesChanged;
         RebuildSessions();
         RebuildWorkspaces();
         SelectedTab = Math.Clamp(initialTab, TabSessions, TabWorkspaces);
@@ -206,6 +209,17 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
 
     public bool HasSessions => Sessions.Count > 0;
     public bool IsSessionsEmpty => Sessions.Count == 0;
+    public MobileSessionSortOrder SessionSortOrder => MobilePreferences.Current.SessionSortOrder;
+    public bool IsNewestFirst => SessionSortOrder == MobileSessionSortOrder.NewestFirst;
+    public Avalonia.Media.Geometry SessionSortIcon => IsNewestFirst ? ArcIcons.ArrowDown : ArcIcons.ArrowUp;
+    public string SessionSortLabel => MobileLangResources.Get(
+        IsNewestFirst ? MobileLangResourceKind.SessionSortNewest : MobileLangResourceKind.SessionSortOldest);
+
+    [RelayCommand]
+    private void ToggleSessionSortOrder() =>
+        MobilePreferences.Current.SessionSortOrder = IsNewestFirst
+            ? MobileSessionSortOrder.OldestFirst
+            : MobileSessionSortOrder.NewestFirst;
     public bool HasFiles => Files.Count > 0;
     public bool IsFilesEmpty => CanBrowseFiles && _filesLoaded && !IsLoadingFiles && !HasFilesError && Files.Count == 0;
     public bool HasFilesError => !string.IsNullOrWhiteSpace(FilesError);
@@ -401,13 +415,58 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
     private void OnSessionsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildSessions();
     private void OnWorkspacesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildWorkspaces();
 
+    private void OnPreferencesChanged()
+    {
+        if (_disposed) return;
+        void Apply()
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(SessionSortOrder));
+            OnPropertyChanged(nameof(IsNewestFirst));
+            OnPropertyChanged(nameof(SessionSortIcon));
+            OnPropertyChanged(nameof(SessionSortLabel));
+            RebuildSessions();
+        }
+        if (Avalonia.Application.Current is null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess()) Apply();
+        else Avalonia.Threading.Dispatcher.UIThread.Post(Apply);
+    }
+
+    private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(RemoteSession.LastActivityAt)
+            or nameof(RemoteSession.LastCompletedAt)
+            or nameof(RemoteSession.CreatedAt)
+            or nameof(RemoteSession.IsPinned)
+            or nameof(RemoteSession.ParentItemId))
+        {
+            RebuildSessions();
+        }
+    }
+
+    private void UnwatchSessions()
+    {
+        foreach (var s in _watchedSessions) s.PropertyChanged -= OnSessionPropertyChanged;
+        _watchedSessions.Clear();
+    }
+
     private void RebuildSessions()
     {
+        UnwatchSessions();
         foreach (var row in _sessions) row.Dispose();
-        List<SessionRowViewModel> next = [with(capacity: Project.Sessions.Count)];
         foreach (var session in Project.Sessions)
         {
-            next.Add(new SessionRowViewModel(session, _navigator.ShowSession));
+            session.PropertyChanged += OnSessionPropertyChanged;
+            _watchedSessions.Add(session);
+        }
+        var orderedGroups = MobileSessionOrder.BuildOrderedGroups(Project.Sessions, MobilePreferences.Current.SessionSortOrder);
+        List<SessionRowViewModel> next = [with(capacity: Project.Sessions.Count)];
+        foreach (var group in orderedGroups)
+        {
+            next.Add(new SessionRowViewModel(group.Root, _navigator.ShowSession));
+            foreach (var child in group.Children)
+            {
+                next.Add(new SessionRowViewModel(child, _navigator.ShowSession, isChildRow: true));
+            }
         }
         _sessions.ReplaceAll(next);
         OnPropertyChanged(nameof(HasSessions));
@@ -638,6 +697,8 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
         _disposed = true;
         Project.Sessions.CollectionChanged -= OnSessionsChanged;
         Project.Workspaces.CollectionChanged -= OnWorkspacesChanged;
+        MobilePreferences.Current.Changed -= OnPreferencesChanged;
+        UnwatchSessions();
         foreach (var row in Sessions) row.Dispose();
         Sessions.Clear();
     }

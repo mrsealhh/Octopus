@@ -163,14 +163,26 @@ public sealed class TunnelRefMessage
 
 public sealed class HostSettingsSnapshotMessage
 {
+    // Host Identity & Runtime Info
+    public string? DeviceName { get; set; }
+    public string? AppVersion { get; set; }
+    public string? Platform { get; set; }
+    public bool IsHeadless { get; set; }
+    public string? DataDirectory { get; set; }
+    public bool LanEnabled { get; set; }
+    public int LanPort { get; set; } = 47600;
+    public bool RelayHostEnabled { get; set; }
+
     // General & Appearance
     public string Theme { get; set; } = "system";
     public string Density { get; set; } = "compact";
     public string? Language { get; set; }
     public bool LaunchAtLogin { get; set; }
+    public bool StartInTray { get; set; }
     public bool CloseToTray { get; set; }
     public string UpdateMode { get; set; } = "notify";
     public string UpdateChannel { get; set; } = "stable";
+    public int UpdateDeferDays { get; set; }
 
     // Terminal
     public double TerminalFontSize { get; set; } = 13;
@@ -180,26 +192,46 @@ public sealed class HostSettingsSnapshotMessage
     public bool RestoreItemsOnStartup { get; set; }
     public bool ResumeAgentsOnRestart { get; set; }
     public bool ConfirmMultilinePaste { get; set; } = true;
+    public bool EnableShellIntegration { get; set; } = true;
 
-    // Agents & Collaboration
+    // Agents, ACP & Collaboration
     public string? DefaultAgentId { get; set; }
     public string DefaultSurface { get; set; } = "gui";
     public string DefaultPermission { get; set; } = "default";
+    public string? DefaultModel { get; set; }
+    public string AcpAdapterPolicy { get; set; } = "use_local_runners";
+    public bool AcpEnableFormElicitation { get; set; } = true;
+    public bool AcpEnableUrlElicitation { get; set; } = true;
+    public bool AcpEnableClientFileSystem { get; set; }
+    public bool AcpEnableClientTerminal { get; set; }
     public bool UseSystemProxy { get; set; }
     public bool CollabEnabled { get; set; }
+    public string CollabDefaultIsolation { get; set; } = "shared";
+    public bool CollabEnableTerminalBridge { get; set; } = true;
     public bool AllowRemoteHosts { get; set; }
     public List<HostAgentSettingMessage> Agents { get; set; } = [];
 
     // Model Providers
     public List<HostProviderSummaryMessage> Providers { get; set; } = [];
 
+    // MCP Servers
+    public List<HostMcpServerMessage> McpServers { get; set; } = [];
+
+    // Usage Budget
+    public HostBudgetSettingsMessage? Budget { get; set; }
+
     // Workspace Cleanup
+    public string? WorkspaceRootDirectory { get; set; }
     public bool CleanupDeleteMerged { get; set; }
+    public bool CleanupDeleteMergedBranch { get; set; } = true;
     public bool CleanupDeleteUnchanged { get; set; }
     public bool CleanupDeleteInactive { get; set; }
     public int CleanupInactiveDays { get; set; } = 14;
     public int CleanupCandidateCount { get; set; }
     public string? CleanupLastSummary { get; set; }
+
+    // SSH Hosts (read-only snapshot; testing uses ssh/host/test)
+    public List<SshHostMessage> SshHosts { get; set; } = [];
 
     // Plugins
     public List<HostPluginSummaryMessage> Plugins { get; set; } = [];
@@ -230,6 +262,43 @@ public sealed class HostProviderSummaryMessage
     public bool AllowRemoteTunnel { get; set; }
 }
 
+public sealed class HostProviderUpsertMessage
+{
+    public string? Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Protocol { get; set; } = "anthropic";
+    public string BaseUrl { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public bool AllowRemoteTunnel { get; set; }
+    public string? ApiKey { get; set; }
+    public string? AuthEnvPreference { get; set; }
+    public List<string> ModelIds { get; set; } = [];
+}
+
+public sealed class HostMcpServerMessage
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Description { get; set; }
+    public string Transport { get; set; } = "stdio";
+    public string? Command { get; set; }
+    public List<string> Args { get; set; } = [];
+    public string? Url { get; set; }
+    public bool Enabled { get; set; } = true;
+    public string AssignMode { get; set; } = "all";
+    public List<string> AssignedAgentIds { get; set; } = [];
+}
+
+public sealed class HostBudgetSettingsMessage
+{
+    public bool Enabled { get; set; }
+    public double? DailyLimitUsd { get; set; }
+    public double? WeeklyLimitUsd { get; set; }
+    public double? MonthlyLimitUsd { get; set; }
+    public string Action { get; set; } = "pause_all";
+    public string? FallbackModelId { get; set; }
+}
+
 public sealed class HostPluginSummaryMessage
 {
     public string Id { get; set; } = "";
@@ -243,30 +312,61 @@ public sealed class HostPluginSummaryMessage
 
 public sealed class UpdateHostSettingsMessage
 {
+    public string? DeviceName { get; set; }
     public string? Theme { get; set; }
     public string? Density { get; set; }
     public bool? LaunchAtLogin { get; set; }
+    public bool? StartInTray { get; set; }
     public bool? CloseToTray { get; set; }
+    public string? UpdateMode { get; set; }
+    public string? UpdateChannel { get; set; }
+    public int? UpdateDeferDays { get; set; }
     public double? TerminalFontSize { get; set; }
+    public int? ScrollbackLines { get; set; }
+    public string? Shell { get; set; }
+    public bool? ClearShell { get; set; }
     public bool? RestoreItemsOnStartup { get; set; }
     public bool? ResumeAgentsOnRestart { get; set; }
     public bool? ConfirmMultilinePaste { get; set; }
+    public bool? EnableShellIntegration { get; set; }
     public string? DefaultAgentId { get; set; }
     public string? DefaultSurface { get; set; }
     public string? DefaultPermission { get; set; }
+    public string? DefaultModel { get; set; }
+    public bool? ClearDefaultModel { get; set; }
+    public string? AcpAdapterPolicy { get; set; }
+    public bool? AcpEnableFormElicitation { get; set; }
+    public bool? AcpEnableUrlElicitation { get; set; }
+    public bool? AcpEnableClientFileSystem { get; set; }
+    public bool? AcpEnableClientTerminal { get; set; }
     public bool? UseSystemProxy { get; set; }
     public bool? CollabEnabled { get; set; }
+    public string? CollabDefaultIsolation { get; set; }
+    public bool? CollabEnableTerminalBridge { get; set; }
     public bool? AllowRemoteHosts { get; set; }
+    public string? WorkspaceRootDirectory { get; set; }
+    public bool? ClearWorkspaceRootDirectory { get; set; }
     public bool? CleanupDeleteMerged { get; set; }
+    public bool? CleanupDeleteMergedBranch { get; set; }
     public bool? CleanupDeleteUnchanged { get; set; }
     public bool? CleanupDeleteInactive { get; set; }
     public int? CleanupInactiveDays { get; set; }
 
-    // Optional targeted toggles
+    // Optional targeted toggles & edits
     public string? ToggleAgentId { get; set; }
     public bool? ToggleAgentEnabled { get; set; }
+    public string? SetAgentModelId { get; set; }
+    public string? SetAgentModelValue { get; set; }
     public string? ToggleProviderId { get; set; }
     public bool? ToggleProviderEnabled { get; set; }
+    public string? ToggleProviderTunnelId { get; set; }
+    public bool? ToggleProviderTunnelEnabled { get; set; }
+    public bool? SyncCoWorkProviders { get; set; }
+    public List<HostProviderUpsertMessage>? UpsertProviders { get; set; }
+    public string? ToggleMcpServerId { get; set; }
+    public bool? ToggleMcpServerEnabled { get; set; }
+    public List<HostMcpServerMessage>? UpsertMcpServers { get; set; }
+    public HostBudgetSettingsMessage? Budget { get; set; }
     public string? TogglePluginId { get; set; }
     public bool? TogglePluginEnabled { get; set; }
 }
@@ -276,4 +376,104 @@ public sealed class CleanupRunResultMessage
     public int RemovedCount { get; set; }
     public int SkippedCount { get; set; }
     public string Summary { get; set; } = "";
+}
+
+// ---- Selective Secret-Free Config Snapshot Push (host/config/*) ----
+
+public sealed class ConfigUploadStreamMessage
+{
+    public uint Channel { get; set; }
+    public long Size { get; set; }
+}
+
+public sealed class ConfigUploadFinishedMessage
+{
+    public string UploadId { get; set; } = "";
+    public long Size { get; set; }
+}
+
+public sealed class ConfigPreviewRequestMessage
+{
+    public string UploadId { get; set; } = "";
+}
+
+public sealed class ConfigSectionFilterMessage
+{
+    public bool Settings { get; set; } = true;
+    public bool Providers { get; set; } = true;
+    public bool AgentDefinitions { get; set; } = true;
+    public bool Plugins { get; set; } = true;
+    public bool Projects { get; set; }
+    public bool Accounts { get; set; }
+    public bool Sandboxes { get; set; }
+    public bool Bots { get; set; }
+    public bool BotGroups { get; set; }
+}
+
+public sealed class ConfigSectionCountsMessage
+{
+    public int Projects { get; set; }
+    public int ProjectGroups { get; set; }
+    public int Workspaces { get; set; }
+    public int Tunnels { get; set; }
+    public int AgentDefinitions { get; set; }
+    public int Providers { get; set; }
+    public int PinnedPresets { get; set; }
+    public int Accounts { get; set; }
+    public int Bots { get; set; }
+    public int BotConnectors { get; set; }
+    public int BotGroups { get; set; }
+    public int Plugins { get; set; }
+    public int Sandboxes { get; set; }
+    public int McpServers { get; set; }
+    public int AcpMcpServers { get; set; }
+}
+
+public sealed class ConfigLocalPathMessage
+{
+    public string Section { get; set; } = "";
+    public string ItemName { get; set; } = "";
+    public string Path { get; set; } = "";
+    public string Kind { get; set; } = "";
+}
+
+public sealed class ConfigReauthItemMessage
+{
+    public string Category { get; set; } = "";
+    public string Id { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string Reason { get; set; } = "";
+}
+
+public sealed class ConfigPreviewResponseMessage
+{
+    public bool IsValid { get; set; }
+    public bool ChecksumValid { get; set; }
+    public string? ValidationError { get; set; }
+    public int SchemaVersion { get; set; }
+    public DateTimeOffset? CreatedAtUtc { get; set; }
+    public string? SourceDeviceName { get; set; }
+    public ConfigSectionCountsMessage Counts { get; set; } = new();
+    public List<ConfigLocalPathMessage> MachineLocalPaths { get; set; } = [];
+    public List<ConfigReauthItemMessage> ReauthorizationItems { get; set; } = [];
+}
+
+public sealed class ConfigApplyRequestMessage
+{
+    public string UploadId { get; set; } = "";
+    /// <summary><c>"merge"</c> or <c>"overwrite"</c>.</summary>
+    public string Mode { get; set; } = "merge";
+    public ConfigSectionFilterMessage? Sections { get; set; }
+    /// <summary>Always enforced true on remote/cloud hosts so host network identity, workspace root, and shell are preserved.</summary>
+    public bool PreserveHostIdentity { get; set; } = true;
+}
+
+public sealed class ConfigApplyResponseMessage
+{
+    public bool Success { get; set; }
+    public string Mode { get; set; } = "merge";
+    public string? Error { get; set; }
+    public ConfigSectionCountsMessage RestoredCounts { get; set; } = new();
+    public List<ConfigLocalPathMessage> MachineLocalPaths { get; set; } = [];
+    public List<ConfigReauthItemMessage> ReauthorizationItems { get; set; } = [];
 }

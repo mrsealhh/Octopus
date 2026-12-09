@@ -77,12 +77,12 @@
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
                         <lucide:LucideIcon Kind="Search" Size="13" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
                         <TextBox Grid.Column="1"
+                                 Classes="inline-name"
                                  Text="{Binding SearchText}"
                                  PlaceholderText="{Binding SearchPlaceholder}"
-                                 Background="Transparent"
-                                 BorderThickness="0"
                                  Padding="0"
                                  FontSize="12"
+                                 VerticalAlignment="Stretch"
                                  VerticalContentAlignment="Center" />
                     </Grid>
                 </Border>
@@ -194,7 +194,8 @@
                                                                                            VerticalAlignment="Center" />
                                                                             </Grid>
                                                                         </Button>
-                                                                        <TextBox IsVisible="{Binding IsRenaming}"
+                                                                        <TextBox Classes="chat-rename-input"
+                                                                                 IsVisible="{Binding IsRenaming}"
                                                                                  FontSize="12" MinHeight="26" Padding="6,2"
                                                                                  VerticalContentAlignment="Center"
                                                                                  DataContextChanged="OnSessionRenameInputDataContextChanged"
@@ -281,7 +282,8 @@
                                                                 <TextBlock Grid.Column="2" Text="{Binding ProjectName}" FontSize="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
                                                             </Grid>
                                                         </Button>
-                                                        <TextBox IsVisible="{Binding IsRenaming}"
+                                                        <TextBox Classes="chat-rename-input"
+                                                                 IsVisible="{Binding IsRenaming}"
                                                                  FontSize="12" MinHeight="26" Padding="6,2"
                                                                  VerticalContentAlignment="Center"
                                                                  DataContextChanged="OnSessionRenameInputDataContextChanged"

@@ -9,6 +9,7 @@ using Octopus.Core.Updates;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Settings;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Workspace;
 using Octopus.Updates;
@@ -29,6 +30,7 @@ public sealed class UpdaterTests : IDisposable
 
     public void Dispose()
     {
+        MobilePreferences.Current.ResetToDefaults();
         if (Directory.Exists(_folder)) Directory.Delete(_folder, recursive: true);
     }
 
@@ -362,6 +364,118 @@ public sealed class UpdaterTests : IDisposable
         Assert.Contains(para.Inlines, i => i is { Kind: MarkdownInlineKind.Italic, Text: "italic" });
         Assert.Contains(para.Inlines, i => i is { Kind: MarkdownInlineKind.Strikethrough, Text: "old" });
         Assert.Contains(para.Inlines, i => i.Kind == MarkdownInlineKind.Text && i.Text.Contains("snake_case_name") && i.Text.Contains("*literal*"));
+    }
+
+    [AvaloniaFact]
+    public void Explicit_deferral_hides_banner_skips_quiet_check_and_manual_tap_overrides_it()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero));
+        var prefs = new MobilePreferences();
+        var platform = new FakePlatform("1.3.1120", _folder);
+        var feed = new FakeFeed { Offer = Offer("1.4.1124", AndroidAsset(Apk)) };
+        var updater = new MobileUpdater(platform, feed, new UpdateDownloader(Serving(Apk)), _ => { }, prefs, clock);
+        using var phone = new Phone(updater: updater);
+        var page = phone.Top<HostsPage>();
+
+        Assert.True(Phone.Until(() => { _ = updater.CheckQuietlyAsync(); return updater.State == MobileUpdateState.Available; }));
+        Phone.Pump();
+        Assert.True(updater.CanDefer);
+        Assert.True(updater.IsBannerVisible);
+
+        updater.OpenDeferCommand.Execute(null);
+        Phone.Pump();
+        Assert.True(updater.IsDeferOpen);
+
+        updater.DeferCommand.Execute("3");
+        Phone.Pump();
+        Assert.False(updater.IsDeferOpen);
+        Assert.False(updater.IsBannerVisible);
+        Assert.Equal(MobileUpdateState.Idle, updater.State);
+        Assert.True(updater.IsDeferred);
+        Assert.Equal(clock.GetUtcNow().AddDays(3), updater.EffectiveDeferredUntil);
+        Assert.Contains("推迟", updater.StatusText);
+
+        // Quiet startup check on a fresh updater during deferral skips network entirely.
+        clock.Advance(TimeSpan.FromDays(1));
+        var feed2 = new FakeFeed { Offer = Offer("1.4.1125", AndroidAsset(Apk)) };
+        var updater2 = new MobileUpdater(platform, feed2, new UpdateDownloader(Serving(Apk)), _ => { }, prefs, clock);
+        _ = updater2.CheckQuietlyAsync();
+        Phone.Pump();
+        Assert.Equal(0, feed2.Calls);
+        Assert.Equal(MobileUpdateState.Idle, updater2.State);
+
+        // Tapping the update row manually bypasses deferral immediately.
+        updater2.ActCommand.Execute(null);
+        Assert.True(Phone.Until(() => updater2.State == MobileUpdateState.Available));
+        Assert.Equal(1, feed2.Calls);
+        Assert.False(updater2.IsDeferred);
+    }
+
+    [AvaloniaFact]
+    public void Periodic_deferral_throttles_quiet_checks_and_resets_after_app_upgrades()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero));
+        var prefs = new MobilePreferences();
+        prefs.SetUpdateDeferDays(UpdateSettingValues.Defer7Days, clock.GetUtcNow());
+
+        var platform = new FakePlatform("1.3.1120", _folder);
+        var feed = new FakeFeed { Offer = Offer("1.4.1124", AndroidAsset(Apk)) };
+        var updater = new MobileUpdater(platform, feed, new UpdateDownloader(Serving(Apk)), _ => { }, prefs, clock);
+
+        // Before 7 days have passed, quiet check does not call the feed.
+        clock.Advance(TimeSpan.FromDays(6));
+        _ = updater.CheckQuietlyAsync();
+        Phone.Pump();
+        Assert.Equal(0, feed.Calls);
+        Assert.True(updater.IsDeferred);
+
+        // At 7 days, quiet check runs and offers the update.
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.True(Phone.Until(() => { _ = updater.CheckQuietlyAsync(); return updater.State == MobileUpdateState.Available; }));
+        Assert.Equal(1, feed.Calls);
+
+        // Once the upgraded version launches, cooldown resets for another 7 days.
+        clock.Advance(TimeSpan.FromHours(1));
+        var upgradedFeed = new FakeFeed { Offer = Offer("1.4.1130", AndroidAsset(Apk)) };
+        var upgraded = new MobileUpdater(new FakePlatform("1.4.1124", _folder), upgradedFeed, new UpdateDownloader(Serving(Apk)), _ => { }, prefs, clock);
+        Assert.Equal(clock.GetUtcNow().AddDays(7), upgraded.EffectiveDeferredUntil);
+        _ = upgraded.CheckQuietlyAsync();
+        Phone.Pump();
+        Assert.Equal(0, upgradedFeed.Calls);
+    }
+
+    [AvaloniaFact]
+    public void Settings_page_shows_update_delay_only_when_supported_and_persists_choice()
+    {
+        MobilePreferences.Current.ResetToDefaults();
+        var platform = new FakePlatform("1.3.1120", _folder);
+        var feed = new FakeFeed();
+        var updater = new MobileUpdater(platform, feed, new UpdateDownloader(Serving(Apk)), _ => { });
+        using var phone = new Phone(updater: updater);
+        var vm = new SettingsViewModel(phone.Workspace, phone.Account, phone.Shell, null, updater);
+        Assert.True(vm.IsUpdateSupported);
+        Assert.Equal(0, vm.SelectedUpdateDeferIndex);
+
+        vm.SelectedUpdateDeferIndex = 2; // 7 days
+        Assert.Equal(UpdateSettingValues.Defer7Days, MobilePreferences.Current.UpdateDeferDays);
+
+        vm.ResetDefaultsCommand.Execute(null);
+        Phone.Pump();
+        Assert.Equal(UpdateSettingValues.DeferImmediate, MobilePreferences.Current.UpdateDeferDays);
+        Assert.Equal(0, vm.SelectedUpdateDeferIndex);
+        vm.Dispose();
+
+        // Unsupported platforms (e.g. iOS) hide the mobile update delay section.
+        var unsupportedVm = new SettingsViewModel(phone.Workspace, phone.Account, phone.Shell, null, MobileUpdater.Unsupported);
+        Assert.False(unsupportedVm.IsUpdateSupported);
+        unsupportedVm.Dispose();
+    }
+
+    private sealed class FakeClock(DateTimeOffset start) : TimeProvider
+    {
+        private DateTimeOffset _now = start;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan delta) => _now += delta;
     }
 
     private static UpdateAsset AndroidAsset(byte[] content) => new()

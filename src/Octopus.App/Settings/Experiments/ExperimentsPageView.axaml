@@ -30,6 +30,11 @@
                             IsChecked="{Binding LanguageServer, Mode=TwoWay}"
                             IsEnabled="{Binding CanConfigureLanguageServer}" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsExpDebugger}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsExpDebuggerHint}">
+                <arc:Switch x:Name="DebuggerSwitch"
+                            IsChecked="{Binding Debugger, Mode=TwoWay}" />
+            </arc:SettingsRow>
         </arc:SettingsGroup>
 
         <StackPanel Spacing="8">

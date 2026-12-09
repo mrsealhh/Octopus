@@ -375,7 +375,7 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid RowDefinitions="Auto,Auto,Auto,*" Background="Transparent">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*" Background="Transparent">
         <!-- Header: Bots + count -->
         <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="12,8,8,2" ColumnSpacing="6">
             <TextBlock Text="{l:AppLangResource BotsTitle}" FontSize="14"
@@ -391,26 +391,26 @@
             </arc:Button>
         </Grid>
 
-        <!-- Always-at-top "+ New Bot" + "+ New Group" + Import from link -->
+        <!-- Always-at-top "+ New Bot" + compact icon actions (New Group, New Category, Import from link) -->
         <Border Grid.Row="1" Padding="10,6,10,4">
             <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="5">
-                <arc:Button x:Name="NewBotButton" Variant="Primary" Size="Small" HorizontalAlignment="Stretch"
+                <arc:Button x:Name="NewBotButton" Variant="Primary" Size="Small" Padding="10,0"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                             Command="{Binding NewBotCommand}"
-                            AutomationProperties.Name="{l:AppLangResource BotNewButton}">
-                    <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            AutomationProperties.Name="{l:AppLangResource BotNewButton}"
+                            arc:Tooltip.Tip="{l:AppLangResource BotNewButton}">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <lucide:LucideIcon Kind="Plus" Size="14" VerticalAlignment="Center" />
-                        <TextBlock Text="{l:AppLangResource BotNewButton}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    </StackPanel>
+                        <TextBlock Grid.Column="1" Text="{l:AppLangResource BotNewButton}" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </Grid>
                 </arc:Button>
-                <arc:Button x:Name="NewGroupButton" Grid.Column="1" Variant="Secondary" Size="Small" Padding="8,0"
+                <arc:Button x:Name="NewGroupButton" Grid.Column="1" Variant="Secondary" Size="Small" Padding="7,0" MinWidth="28"
                             IsVisible="{Binding ShowNewGroupButton}"
                             Command="{Binding NewGroupCommand}"
                             AutomationProperties.Name="{l:AppLangResource BotGroupNewButton}"
                             arc:Tooltip.Tip="{l:AppLangResource BotGroupNewButton}">
-                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <lucide:LucideIcon Kind="Users" Size="13" VerticalAlignment="Center" />
-                        <TextBlock Text="{l:AppLangResource BotGroupNewButton}" FontWeight="Medium" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <lucide:LucideIcon Kind="Users" Size="14" VerticalAlignment="Center" />
                 </arc:Button>
                 <arc:Button x:Name="NewCategoryButton" Grid.Column="2" Variant="Secondary" Size="Small" Padding="7,0" MinWidth="28"
                             IsVisible="{Binding ShowNewGroupButton}"
@@ -428,8 +428,32 @@
             </Grid>
         </Border>
 
+        <!-- Pinned Bot Task Calendar entry -->
+        <Border Grid.Row="2" Padding="10,2,10,4" IsVisible="{Binding HasBots}">
+            <Button x:Name="BotCalendarEntryButton" Classes="row" Classes.selected="{Binding IsCalendarSelected}"
+                    Padding="8,6" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                    Command="{Binding OpenCalendarCommand}"
+                    AutomationProperties.Name="{l:AppLangResource BotCalendarTitle}">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="7">
+                    <lucide:LucideIcon Kind="CalendarRange" Size="14" VerticalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                    <TextBlock Grid.Column="1" Classes="body" FontSize="12.5" FontWeight="SemiBold"
+                               Text="{l:AppLangResource BotCalendarTitle}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Classes="hint" FontSize="11"
+                               IsVisible="{Binding HasCalendarTodayBadge}"
+                               Text="{Binding CalendarTodayBadgeText}" VerticalAlignment="Center" />
+                    <Border Grid.Column="3" IsVisible="{Binding HasCalendarAlert}"
+                            MinWidth="16" Height="16" Padding="4,0" CornerRadius="8" VerticalAlignment="Center"
+                            Background="{arc:ArcDesignTokenResource Danger}">
+                        <TextBlock Text="{Binding CalendarAlertCountText}" FontSize="10" FontWeight="Bold"
+                                   Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                </Grid>
+            </Button>
+        </Border>
+
         <!-- Search box (shown when there is at least one bot or group) -->
-        <Border Grid.Row="2" Padding="10,4,10,6" IsVisible="{Binding HasAnyContent}">
+        <Border Grid.Row="3" Padding="10,4,10,6" IsVisible="{Binding HasAnyContent}">
             <arc:SearchField Size="Small" IsLabelVisible="False"
                 Label="{l:AppLangResource BotSearchPlaceholder}"
                 Placeholder="{l:AppLangResource BotSearchPlaceholder}"
@@ -437,7 +461,7 @@
         </Border>
 
         <!-- Empty state with quick templates -->
-        <arc:ScrollArea Grid.Row="3" IsVisible="{Binding IsEmpty}" OverlayScrollbarMode="Auto" FadeLength="0">
+        <arc:ScrollArea Grid.Row="4" IsVisible="{Binding IsEmpty}" OverlayScrollbarMode="Auto" FadeLength="0">
             <StackPanel Margin="10,6,10,16" Spacing="10">
                 <Border Padding="12" CornerRadius="{arc:ArcDesignTokenResource RadiusPanel}"
                     Background="{arc:ArcDesignTokenResource Surface}"
@@ -485,7 +509,7 @@
         </arc:ScrollArea>
 
         <!-- Scheme A: Groups + Bot Tree list -->
-        <arc:ScrollArea Grid.Row="3" IsVisible="{Binding HasAnyContent}" OverlayScrollbarMode="Auto" FadeLength="0">
+        <arc:ScrollArea Grid.Row="4" IsVisible="{Binding HasAnyContent}" OverlayScrollbarMode="Auto" FadeLength="0">
             <StackPanel Name="SidebarContent" Margin="6,2,6,12" Spacing="4">
                 <!-- Channel error alert banner -->
                 <Border IsVisible="{Binding HasAnyChannelError}" Margin="4,0,4,4" Padding="8,6" CornerRadius="7"

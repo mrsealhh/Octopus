@@ -461,15 +461,18 @@ public sealed class CollabKeyedReportConcurrencyTests
         var peerDone = await f.Report(threadId, "Finish D2", "agreed", "peer-d2", d2);
         Assert.Equal(d2, Str(peerDone, "delivery_id"));
 
-        var leadWakes = f.ParentBridge.Deliveries.Count;
+        var leadWakes = f.ParentBridge.DeliveredPrompts.Count;
         f.Restart();
+        for (var i = 0; i < 250 && f.ParentBridge.DeliveredPrompts.Count == leadWakes; i++) await Task.Delay(20, ct);
+        var wakesAfterRestart = f.ParentBridge.DeliveredPrompts.Count;
+        Assert.Equal(leadWakes + 1, wakesAfterRestart);
         var otherReplay = await f.Report(threadId, "mutated after restart", "agreed", "other");
         var ownerReplay = await f.Report(threadId, "mutated owner", "blocked", "owner");
         Assert.True(otherReplay["deduplicated"]!.GetValue<bool>());
         Assert.Null(otherReplay["delivery_id"]);
         Assert.Equal(peer.Id, Str(otherReplay, "recipient_session_id"));
         Assert.Equal(d1, Str(ownerReplay, "delivery_id"));
-        Assert.Equal(leadWakes, f.ParentBridge.Deliveries.Count);
+        Assert.Equal(wakesAfterRestart, f.ParentBridge.DeliveredPrompts.Count);
     }
 
     [AvaloniaTheory, FreshApp]

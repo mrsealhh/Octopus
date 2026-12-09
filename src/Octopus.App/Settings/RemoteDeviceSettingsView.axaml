@@ -1,0 +1,666 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:local="using:Octopus.App.Settings"
+             x:Class="Octopus.App.Settings.RemoteDeviceSettingsView"
+             x:DataType="local:RemoteDeviceSettingsViewModel">
+    <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+
+        <!-- ==================== 1. Cloud Wake Gate ==================== -->
+        <Border IsVisible="{Binding ShowWakeGate}"
+                MaxWidth="520"
+                HorizontalAlignment="Center"
+                Margin="0,32,0,0"
+                Padding="28,24"
+                CornerRadius="14"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1">
+            <StackPanel Spacing="14" HorizontalAlignment="Center">
+                <Border Width="52" Height="52" CornerRadius="14"
+                        HorizontalAlignment="Center"
+                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        BorderThickness="1">
+                    <lucide:LucideIcon Kind="Cloud" Size="24"
+                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Classes="title" HorizontalAlignment="Center" TextAlignment="Center"
+                           Text="{Binding DeviceName}" />
+                <TextBlock Classes="subtitle" HorizontalAlignment="Center" TextAlignment="Center"
+                           Text="{Binding WakeStageText}" />
+                <arc:Alert Tone="Danger" IsVisible="{Binding HasError}" Content="{Binding ErrorMessage}" />
+                <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                    <arc:ArcSpinner Width="14" Height="14" VerticalAlignment="Center"
+                                    IsVisible="{Binding IsWakingOrConnecting}" />
+                    <arc:Button x:Name="WakeCloudButton" Variant="Primary" Size="Small"
+                                IsEnabled="{Binding !IsWakingOrConnecting}"
+                                Content="{Binding WakeButtonLabel}"
+                                Command="{Binding WakeOrConnectCommand}" />
+                    <arc:Button Variant="Secondary" Size="Small"
+                                Content="{Binding SwitchBackLabel}"
+                                Command="{Binding SwitchToLocalCommand}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- ==================== 2. Offline Peer Gate ==================== -->
+        <Border IsVisible="{Binding ShowOfflineGate}"
+                MaxWidth="520"
+                HorizontalAlignment="Center"
+                Margin="0,32,0,0"
+                Padding="28,24"
+                CornerRadius="14"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1">
+            <StackPanel Spacing="14" HorizontalAlignment="Center">
+                <Border Width="52" Height="52" CornerRadius="14"
+                        HorizontalAlignment="Center"
+                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        BorderThickness="1">
+                    <lucide:LucideIcon Kind="Monitor" Size="24"
+                                       Foreground="{arc:ArcDesignTokenResource Warning}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Classes="title" HorizontalAlignment="Center" TextAlignment="Center"
+                           Text="{Binding OfflineGateTitle}" />
+                <TextBlock Classes="subtitle" HorizontalAlignment="Center" TextAlignment="Center"
+                           Text="{Binding OfflineGateBody}" />
+                <TextBlock Classes="hint" HorizontalAlignment="Center" TextAlignment="Center"
+                           Text="{Binding DeviceSubtitle}" />
+                <arc:Alert Tone="Danger" IsVisible="{Binding HasError}" Content="{Binding ErrorMessage}" />
+                <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                    <arc:ArcSpinner Width="14" Height="14" VerticalAlignment="Center"
+                                    IsVisible="{Binding IsWakingOrConnecting}" />
+                    <arc:Button x:Name="ReconnectRemoteButton" Variant="Primary" Size="Small"
+                                IsEnabled="{Binding !IsWakingOrConnecting}"
+                                Content="{Binding ReconnectLabel}"
+                                Command="{Binding WakeOrConnectCommand}" />
+                    <arc:Button Variant="Secondary" Size="Small"
+                                Content="{Binding SwitchBackLabel}"
+                                Command="{Binding SwitchToLocalCommand}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- ==================== 3. Loading State ==================== -->
+        <StackPanel IsVisible="{Binding ShowLoading}"
+                    Spacing="10" Margin="0,40,0,0" HorizontalAlignment="Center">
+            <arc:ArcSpinner Width="20" Height="20" HorizontalAlignment="Center" />
+            <TextBlock Classes="subtitle" HorizontalAlignment="Center" Text="{Binding LoadingText}" />
+        </StackPanel>
+
+        <!-- ==================== 4. Legacy Host Unsupported ==================== -->
+        <arc:Alert IsVisible="{Binding ShowUnsupportedBanner}"
+                   Tone="Warning"
+                   Title="{Binding UnsupportedTitle}"
+                   Content="{Binding UnsupportedBody}" />
+
+        <!-- ==================== 5. Connected Live Remote Settings ==================== -->
+        <StackPanel IsVisible="{Binding ShowConnectedContent}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+            <arc:Alert Tone="Danger" IsVisible="{Binding HasError}" Content="{Binding ErrorMessage}" />
+
+            <!-- ==================== Section: Agents ==================== -->
+            <StackPanel IsVisible="{Binding IsAgentsSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="title" Text="智能体" />
+                        <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='远程配置 {0} 上的默认打开方式、权限、ACP 能力、多智能体协作与已安装智能体。'}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <arc:ArcSpinner Width="12" Height="12" VerticalAlignment="Center" IsVisible="{Binding IsScanningAgents}" />
+                        <arc:Button Variant="Secondary" Size="Small"
+                                    Content="{Binding RescanAgentsLabel}"
+                                    Command="{Binding RescanAgentsCommand}" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Visual Default Surface Cards -->
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                    <Button Grid.Column="0" Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                            Background="Transparent" BorderThickness="0" Command="{Binding SelectGuiSurfaceCommand}">
+                        <Border Padding="14" CornerRadius="10"
+                                Background="{arc:ArcDesignTokenResource Surface}"
+                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1.5">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <lucide:LucideIcon Kind="MessageSquare" Size="14" VerticalAlignment="Center" />
+                                        <TextBlock Classes="name" Text="GUI (ACP 对话界面)" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <arc:Badge Grid.Column="1" Size="Small" Tone="Success" Content="当前默认" IsVisible="{Binding IsGuiDefault}" />
+                                </Grid>
+                                <TextBlock Classes="hint" Text="结构化卡片、权限确认弹窗与多设备同步对话" />
+                            </StackPanel>
+                        </Border>
+                    </Button>
+                    <Button Grid.Column="1" Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                            Background="Transparent" BorderThickness="0" Command="{Binding SelectTerminalSurfaceCommand}">
+                        <Border Padding="14" CornerRadius="10"
+                                Background="{arc:ArcDesignTokenResource Surface}"
+                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1.5">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <lucide:LucideIcon Kind="SquareTerminal" Size="14" VerticalAlignment="Center" />
+                                        <TextBlock Classes="name" Text="终端 (CLI)" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <arc:Badge Grid.Column="1" Size="Small" Tone="Success" Content="当前默认" IsVisible="{Binding IsTerminalDefault}" />
+                                </Grid>
+                                <TextBlock Classes="hint" Text="原生命令行交互，兼容全部 CLI 智能体" />
+                            </StackPanel>
+                        </Border>
+                    </Button>
+                </Grid>
+
+                <arc:SettingsGroup Appearance="Plain" LabelWidth="250" ContentAlignment="Stretch">
+                    <arc:SettingsRow Header="默认权限">
+                        <arc:Select Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                    ItemsSource="{Binding PermissionOptions}"
+                                    SelectedValue="{Binding DefaultPermission, Mode=TwoWay}" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="全局默认模型">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <arc:Input Grid.Column="0" Size="Small" IsLabelVisible="False"
+                                       Placeholder="留空表示跟随智能体自身默认"
+                                       Text="{Binding DefaultModel, Mode=TwoWay}" />
+                            <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                                        Content="{Binding SaveLabel}" Command="{Binding SaveDefaultModelCommand}" />
+                        </Grid>
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="使用系统代理">
+                        <arc:Switch IsChecked="{Binding UseSystemProxy, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                </arc:SettingsGroup>
+
+                <StackPanel Spacing="6">
+                    <TextBlock Classes="group" Text="ACP 协议能力与多智能体协作" />
+                    <arc:SettingsGroup Appearance="Plain" LabelWidth="250" ContentAlignment="Stretch">
+                        <arc:SettingsRow Header="ACP 适配器策略">
+                            <arc:Select Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                        ItemsSource="{Binding AcpPolicyOptions}"
+                                        SelectedValue="{Binding AcpAdapterPolicy, Mode=TwoWay}" />
+                        </arc:SettingsRow>
+                        <arc:SettingsRow Header="交互式表单提问 (Elicitation)">
+                            <arc:Switch IsChecked="{Binding AcpEnableFormElicitation, Mode=TwoWay}" HorizontalAlignment="Right" />
+                        </arc:SettingsRow>
+                        <arc:SettingsRow Header="URL 授权弹窗 (ACP)">
+                            <arc:Switch IsChecked="{Binding AcpEnableUrlElicitation, Mode=TwoWay}" HorizontalAlignment="Right" />
+                        </arc:SettingsRow>
+                        <arc:SettingsRow Header="客户端托管文件读写 (ACP fs/*)">
+                            <arc:Switch IsChecked="{Binding AcpEnableClientFileSystem, Mode=TwoWay}" HorizontalAlignment="Right" />
+                        </arc:SettingsRow>
+                        <arc:SettingsRow Header="客户端托管终端执行 (ACP terminal/*)">
+                            <arc:Switch IsChecked="{Binding AcpEnableClientTerminal, Mode=TwoWay}" HorizontalAlignment="Right" />
+                        </arc:SettingsRow>
+                        <arc:SettingsRow Header="多智能体协作与跨会话交涉">
+                            <arc:Switch IsChecked="{Binding CollabEnabled, Mode=TwoWay}" HorizontalAlignment="Right" />
+                        </arc:SettingsRow>
+                        <arc:SettingsRow Header="派活默认工作区策略">
+                            <arc:Select Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                        ItemsSource="{Binding CollabIsolationOptions}"
+                                        SelectedValue="{Binding CollabDefaultIsolation, Mode=TwoWay}" />
+                        </arc:SettingsRow>
+                        <arc:SettingsRow Header="终端 CLI 协作桥接">
+                            <arc:Switch IsChecked="{Binding CollabEnableTerminalBridge, Mode=TwoWay}" HorizontalAlignment="Right" />
+                        </arc:SettingsRow>
+                        <arc:SettingsRow Header="允许委托到其他电脑">
+                            <arc:Switch IsChecked="{Binding AllowRemoteHosts, Mode=TwoWay}" HorizontalAlignment="Right" />
+                        </arc:SettingsRow>
+                    </arc:SettingsGroup>
+                </StackPanel>
+
+                <StackPanel Spacing="8" IsVisible="{Binding HasAgents}">
+                    <TextBlock Classes="group" Text="目标设备智能体列表" />
+                    <ItemsControl ItemsSource="{Binding Agents}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><StackPanel Spacing="6" /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="local:RemoteAgentRowViewModel">
+                                <Border Padding="12,10" CornerRadius="10"
+                                        Background="{arc:ArcDesignTokenResource Surface}"
+                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
+                                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <TextBlock Classes="name" Text="{Binding Name}" VerticalAlignment="Center" />
+                                                <arc:Badge Size="Small" Tone="{Binding VersionTone}" Content="{Binding VersionBadge}" VerticalAlignment="Center" />
+                                                <arc:Badge Size="Small" Tone="Info" Content="ACP" IsVisible="{Binding SupportsAcp}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <TextBlock Classes="mono" Text="{Binding Id}" />
+                                        </StackPanel>
+                                        <arc:Input Grid.Column="1" Width="170" Size="Small" IsLabelVisible="False"
+                                                   Placeholder="{Binding ModelPlaceholder}"
+                                                   Text="{Binding DefaultModelText, Mode=TwoWay}" VerticalAlignment="Center" />
+                                        <arc:Button Grid.Column="2" Variant="Ghost" Size="Small"
+                                                    Content="{Binding SaveModelLabel}" Command="{Binding SaveModelCommand}" VerticalAlignment="Center" />
+                                        <arc:Switch Grid.Column="3" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+
+            <!-- ==================== Section: Providers ==================== -->
+            <StackPanel IsVisible="{Binding IsProvidersSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="title" Text="模型提供商" />
+                        <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='管理 {0} 上已配置的模型提供商、加密 API 密钥与 CoWork 托管模型。'}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <arc:Button Variant="Secondary" Size="Small" Content="{Binding SyncCoWorkLabel}" Command="{Binding SyncCoWorkCommand}" />
+                        <arc:Button Variant="Secondary" Size="Small" Content="{Binding PushFromLocalLabel}" Command="{Binding OpenSyncFromLocalCommand}" />
+                        <arc:Button Variant="Primary" Size="Small" Content="{Binding AddProviderLabel}" Command="{Binding ToggleAddProviderCommand}" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Inline Add Provider Card -->
+                <Border IsVisible="{Binding IsAddingProvider}"
+                        Padding="14" CornerRadius="10"
+                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <TextBlock Classes="name" Text="在目标设备新增模型提供商" />
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                            <arc:Input Grid.Column="0" Size="Small" IsLabelVisible="False" Placeholder="名称（如 Anthropic / DeepSeek）" Text="{Binding NewProviderName, Mode=TwoWay}" />
+                            <arc:Select Grid.Column="1" Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                        ItemsSource="{Binding ProviderProtocolOptions}" SelectedValue="{Binding NewProviderProtocol, Mode=TwoWay}" />
+                        </Grid>
+                        <arc:Input Size="Small" IsLabelVisible="False" Placeholder="Base URL（如 https://api.anthropic.com）" Text="{Binding NewProviderBaseUrl, Mode=TwoWay}" />
+                        <arc:Input Size="Small" IsLabelVisible="False" Placeholder="API Key（通过端到端加密通道直写远端密钥库）" Text="{Binding NewProviderApiKey, Mode=TwoWay}" />
+                        <arc:Input Size="Small" IsLabelVisible="False" Placeholder="模型列表（逗号分隔，可选）" Text="{Binding NewProviderModels, Mode=TwoWay}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                            <arc:Button Variant="Ghost" Size="Small" Content="{Binding CancelLabel}" Command="{Binding ToggleAddProviderCommand}" />
+                            <arc:Button Variant="Primary" Size="Small" Content="{Binding SaveLabel}" Command="{Binding SaveNewProviderCommand}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <arc:Alert Tone="Info" IsVisible="{Binding HasNoProviders}"
+                           Content="目标设备尚未配置模型提供商。可点击上方「从本机推送配置」一键复用本机提供商，或手动新增。" />
+
+                <ItemsControl ItemsSource="{Binding Providers}" IsVisible="{Binding HasProviders}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="local:RemoteProviderRowViewModel">
+                            <Border Padding="12,10" CornerRadius="10"
+                                    Background="{arc:ArcDesignTokenResource Surface}"
+                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Classes="name" Text="{Binding Name}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Neutral" Content="{Binding Protocol}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="{Binding SecretTone}" Content="{Binding SecretBadge}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Classes="mono" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                                                IsVisible="{Binding CanToggleTunnel}"
+                                                Content="{Binding TunnelButtonText}" Command="{Binding ToggleTunnelCommand}" VerticalAlignment="Center" />
+                                    <arc:Switch Grid.Column="2" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <!-- ==================== Section: MCP ==================== -->
+            <StackPanel IsVisible="{Binding IsMcpSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="title" Text="MCP 服务" />
+                        <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='管理运行在 {0} 上的 Model Context Protocol 服务。'}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <arc:Button Variant="Secondary" Size="Small" Content="{Binding PushFromLocalLabel}" Command="{Binding OpenSyncFromLocalCommand}" />
+                        <arc:Button Variant="Primary" Size="Small" Content="{Binding AddMcpLabel}" Command="{Binding ToggleAddMcpCommand}" />
+                    </StackPanel>
+                </Grid>
+
+                <arc:SettingsGroup Appearance="Plain" LabelWidth="250" ContentAlignment="Stretch">
+                    <arc:SettingsRow Header="内置 Octopus Collab Bus MCP" Description="向目标设备的智能体暴露多智能体协作总线工具">
+                        <arc:Switch IsChecked="{Binding CollabEnabled, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                </arc:SettingsGroup>
+
+                <Border IsVisible="{Binding IsAddingMcp}"
+                        Padding="14" CornerRadius="10"
+                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <TextBlock Classes="name" Text="在目标设备新增 MCP 服务" />
+                        <Grid ColumnDefinitions="*,160" ColumnSpacing="10">
+                            <arc:Input Grid.Column="0" Size="Small" IsLabelVisible="False" Placeholder="服务名称（如 GitHub MCP）" Text="{Binding NewMcpName, Mode=TwoWay}" />
+                            <arc:Select Grid.Column="1" Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                        ItemsSource="{Binding McpTransportOptions}" SelectedValue="{Binding NewMcpTransport, Mode=TwoWay}" />
+                        </Grid>
+                        <arc:Input Size="Small" IsLabelVisible="False" Placeholder="stdio 命令（如 npx -y @modelcontextprotocol/server-github）" Text="{Binding NewMcpCommand, Mode=TwoWay}" />
+                        <arc:Input Size="Small" IsLabelVisible="False" Placeholder="HTTP / SSE URL（仅 HTTP/SSE 传输时填写）" Text="{Binding NewMcpUrl, Mode=TwoWay}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                            <arc:Button Variant="Ghost" Size="Small" Content="{Binding CancelLabel}" Command="{Binding ToggleAddMcpCommand}" />
+                            <arc:Button Variant="Primary" Size="Small" Content="{Binding SaveLabel}" Command="{Binding SaveNewMcpCommand}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <arc:Alert Tone="Info" IsVisible="{Binding HasNoMcpServers}"
+                           Content="目标设备暂未添加自定义 MCP 服务。可点击「从本机推送配置」直接同步本机 MCP 清单。" />
+
+                <ItemsControl ItemsSource="{Binding McpServers}" IsVisible="{Binding HasMcpServers}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="local:RemoteMcpRowViewModel">
+                            <Border Padding="12,10" CornerRadius="10"
+                                    Background="{arc:ArcDesignTokenResource Surface}"
+                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Classes="name" Text="{Binding Name}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Neutral" Content="{Binding Transport}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Info" Content="{Binding AssignBadge}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Classes="mono" Text="{Binding TargetText}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <arc:Switch Grid.Column="1" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <!-- ==================== Section: Budget ==================== -->
+            <StackPanel IsVisible="{Binding IsBudgetSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="title" Text="用量预算" />
+                    <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='配置 {0} 的日/周/月硬预算上限与超限熔断策略。'}" />
+                </StackPanel>
+                <arc:SettingsGroup Appearance="Plain" LabelWidth="250" ContentAlignment="Stretch">
+                    <arc:SettingsRow Header="启用硬预算熔断">
+                        <arc:Switch IsChecked="{Binding BudgetEnabled, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="每日预算上限 (USD)">
+                        <arc:Input Width="160" HorizontalAlignment="Right" Size="Small" IsLabelVisible="False" Placeholder="留空不限" Text="{Binding BudgetDailyText, Mode=TwoWay}" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="每周预算上限 (USD)">
+                        <arc:Input Width="160" HorizontalAlignment="Right" Size="Small" IsLabelVisible="False" Placeholder="留空不限" Text="{Binding BudgetWeeklyText, Mode=TwoWay}" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="每月预算上限 (USD)">
+                        <arc:Input Width="160" HorizontalAlignment="Right" Size="Small" IsLabelVisible="False" Placeholder="留空不限" Text="{Binding BudgetMonthlyText, Mode=TwoWay}" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="到达上限时的动作">
+                        <arc:Select Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                    ItemsSource="{Binding BudgetActionOptions}" SelectedValue="{Binding BudgetAction, Mode=TwoWay}" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="降级目标模型" IsVisible="{Binding ShowBudgetFallbackModel}">
+                        <arc:Input Size="Small" IsLabelVisible="False" Placeholder="如 claude-haiku-4-5" Text="{Binding BudgetFallbackModel, Mode=TwoWay}" />
+                    </arc:SettingsRow>
+                </arc:SettingsGroup>
+                <arc:Button Variant="Primary" Size="Small" HorizontalAlignment="Left" Content="{Binding SaveLabel}" Command="{Binding SaveBudgetCommand}" />
+            </StackPanel>
+
+            <!-- ==================== Section: Workspaces ==================== -->
+            <StackPanel IsVisible="{Binding IsWorkspacesSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="title" Text="工作区" />
+                        <TextBlock Classes="subtitle" Text="{Binding CleanupSummaryLine}" />
+                    </StackPanel>
+                    <arc:Button Grid.Column="1" Variant="Primary" Size="Small" VerticalAlignment="Center"
+                                IsEnabled="{Binding CanRunCleanup}"
+                                Content="{Binding RunCleanupLabel}" Command="{Binding RunCleanupNowCommand}" />
+                </Grid>
+
+                <arc:SettingsGroup Appearance="Plain" LabelWidth="250" ContentAlignment="Stretch">
+                    <arc:SettingsRow Header="Worktree 存储根目录">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <arc:Input Grid.Column="0" Size="Small" IsLabelVisible="False"
+                                       Placeholder="~/.octopus/workspaces"
+                                       Text="{Binding WorkspaceRootDirectory, Mode=TwoWay}" />
+                            <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                                        Content="{Binding SaveLabel}" Command="{Binding SaveWorkspaceRootCommand}" />
+                        </Grid>
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="自动清理已合并分支工作区">
+                        <arc:Switch IsChecked="{Binding CleanupDeleteMerged, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="同时删除已合并的本地分支">
+                        <arc:Switch IsChecked="{Binding CleanupDeleteMergedBranch, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="自动清理无修改工作区">
+                        <arc:Switch IsChecked="{Binding CleanupDeleteUnchanged, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="自动清理长期不活跃工作区">
+                        <arc:Switch IsChecked="{Binding CleanupDeleteInactive, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="不活跃天数阈值">
+                        <arc:NumberField Value="{Binding CleanupInactiveDays, Mode=TwoWay}" Minimum="1" Maximum="365" Step="1"
+                                         Size="Small" Width="130" HorizontalAlignment="Right" IsLabelVisible="False" />
+                    </arc:SettingsRow>
+                </arc:SettingsGroup>
+            </StackPanel>
+
+            <!-- ==================== Section: Terminal ==================== -->
+            <StackPanel IsVisible="{Binding IsTerminalSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="title" Text="终端（设备侧参数）" />
+                    <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='配置 {0} 上的 Shell、缓冲与集成行为。'}" />
+                </StackPanel>
+                <arc:SettingsGroup Appearance="Plain" LabelWidth="250" ContentAlignment="Stretch">
+                    <arc:SettingsRow Header="默认 Shell 路径">
+                        <arc:Input Size="Small" IsLabelVisible="False" Placeholder="留空自动检测默认 Shell" Text="{Binding ShellPath, Mode=TwoWay}" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="回看行数 (Scrollback)">
+                        <arc:NumberField Value="{Binding ScrollbackLines, Mode=TwoWay}" Minimum="100" Maximum="100000" Step="500" UseGrouping="False"
+                                         Size="Small" Width="150" HorizontalAlignment="Right" IsLabelVisible="False" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="多行粘贴确认">
+                        <arc:Switch IsChecked="{Binding ConfirmMultilinePaste, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="Shell 集成（OSC 133/633 命令块）">
+                        <arc:Switch IsChecked="{Binding EnableShellIntegration, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                </arc:SettingsGroup>
+                <arc:Button Variant="Secondary" Size="Small" HorizontalAlignment="Left" Content="{Binding SaveLabel}" Command="{Binding SaveShellAndScrollbackCommand}" />
+
+                <Border Padding="14" CornerRadius="10"
+                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <TextBlock Classes="subtitle" VerticalAlignment="Center"
+                                   Text="终端字体、字号、配色方案与内联图片渲染属于当前桌面客户端的本地显示偏好，渲染远程终端时会自动沿用本机设置。" />
+                        <arc:Button Grid.Column="1" Variant="Secondary" Size="Small" VerticalAlignment="Center"
+                                    Content="{Binding OpenLocalTerminalLabel}" Command="{Binding OpenLocalTerminalCommand}" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+            <!-- ==================== Section: SSH Hosts ==================== -->
+            <StackPanel IsVisible="{Binding IsSshSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="title" Text="SSH 主机" />
+                    <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='查看并测试 {0} 上 ~/.ssh/config 中配置的主机连通性。'}" />
+                </StackPanel>
+                <arc:Alert Tone="Info" IsVisible="{Binding HasNoSshHosts}" Content="目标设备的 ~/.ssh/config 中未检测到已配置的 SSH 主机。" />
+                <ItemsControl ItemsSource="{Binding SshHosts}" IsVisible="{Binding HasSshHosts}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="local:RemoteSshHostRowViewModel">
+                            <Border Padding="12,10" CornerRadius="10"
+                                    Background="{arc:ArcDesignTokenResource Surface}"
+                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Classes="name" Text="{Binding Alias}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Neutral" Content="{Binding Protocol}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Classes="mono" Text="{Binding AddressText}" />
+                                        <TextBlock Classes="hint" Text="{Binding TestStatus}" IsVisible="{Binding HasTestStatus}" />
+                                    </StackPanel>
+                                    <arc:Button Grid.Column="1" Variant="Secondary" Size="Small" VerticalAlignment="Center"
+                                                IsEnabled="{Binding !IsTesting}"
+                                                Content="{Binding TestButtonLabel}" Command="{Binding TestCommand}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <!-- ==================== Section: Plugins ==================== -->
+            <StackPanel IsVisible="{Binding IsPluginsSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="title" Text="插件" />
+                    <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='管理安装在 {0} 上的插件启停状态。'}" />
+                </StackPanel>
+                <arc:Alert Tone="Info" IsVisible="{Binding HasNoPlugins}" Content="目标设备未检测到已安装的插件。" />
+                <ItemsControl ItemsSource="{Binding Plugins}" IsVisible="{Binding HasPlugins}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="local:RemotePluginRowViewModel">
+                            <Border Padding="12,10" CornerRadius="10"
+                                    Background="{arc:ArcDesignTokenResource Surface}"
+                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Classes="name" Text="{Binding Name}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Neutral" Content="{Binding Version}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Classes="hint" Text="{Binding Subtitle}" />
+                                    </StackPanel>
+                                    <arc:Switch Grid.Column="1" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <!-- ==================== Section: General ==================== -->
+            <StackPanel IsVisible="{Binding IsGeneralSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="title" Text="通用" />
+                    <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='管理 {0} 的启动恢复与宿主运行选项。'}" />
+                </StackPanel>
+                <arc:Alert Tone="Info" IsVisible="{Binding IsHeadless}"
+                           Title="无界面宿主已自动精简"
+                           Content="检测到目标设备运行在无界面模式（Octopus.Host / Cloud），桌面专属项（登录时自启、系统托盘、界面语言）已自动隐藏。" />
+                <arc:SettingsGroup Appearance="Plain" LabelWidth="250" ContentAlignment="Stretch">
+                    <arc:SettingsRow Header="启动时恢复打开的项目与会话">
+                        <arc:Switch IsChecked="{Binding RestoreItemsOnStartup, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="重启后自动续接智能体会话">
+                        <arc:Switch IsChecked="{Binding ResumeAgentsOnRestart, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="登录时自动启动 Octopus" IsVisible="{Binding ShowDesktopOnlyGeneral}">
+                        <arc:Switch IsChecked="{Binding LaunchAtLogin, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="关闭窗口时最小化到托盘" IsVisible="{Binding ShowDesktopOnlyGeneral}">
+                        <arc:Switch IsChecked="{Binding CloseToTray, Mode=TwoWay}" HorizontalAlignment="Right" />
+                    </arc:SettingsRow>
+                </arc:SettingsGroup>
+            </StackPanel>
+
+            <!-- ==================== Section: Remote Access (Safety-Guarded) ==================== -->
+            <StackPanel IsVisible="{Binding IsRemoteAccessSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="title" Text="宿主与共享" />
+                    <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='修改 {0} 的设备显示名称并查看其网络接入状态。'}" />
+                </StackPanel>
+                <arc:Alert Tone="Warning"
+                           Title="安全护栏已启用"
+                           Content="为防止误操作导致远端设备失联，局域网监听开关、中继宿主开关与访问密码仅可在目标设备本机修改；此处支持远程修改设备显示名称。" />
+                <arc:SettingsGroup Appearance="Plain" LabelWidth="250" ContentAlignment="Stretch">
+                    <arc:SettingsRow Header="设备显示名称">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <arc:Input Grid.Column="0" Size="Small" IsLabelVisible="False" Text="{Binding HostDeviceName, Mode=TwoWay}" />
+                            <arc:Button Grid.Column="1" Variant="Secondary" Size="Small" Content="{Binding SaveLabel}" Command="{Binding SaveDeviceNameCommand}" />
+                        </Grid>
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="局域网直连状态（只读）">
+                        <TextBlock Classes="name" Text="{Binding HostLanStatusText}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="中继宿主状态（只读）">
+                        <TextBlock Classes="name" Text="{Binding HostRelayStatusText}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    </arc:SettingsRow>
+                </arc:SettingsGroup>
+            </StackPanel>
+
+            <!-- ==================== Section: About This Device ==================== -->
+            <StackPanel IsVisible="{Binding IsAboutSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <StackPanel Spacing="3">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Classes="title" Text="{Binding DeviceName, StringFormat='关于 {0}'}" VerticalAlignment="Center" />
+                        <arc:Badge Size="Small" Tone="Info" Content="{Binding HostModeBadge}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Classes="subtitle" Text="查看目标设备的运行版本、系统平台、数据目录与更新策略。" />
+                </StackPanel>
+                <arc:SettingsGroup Appearance="Plain" LabelWidth="250" ContentAlignment="Stretch">
+                    <arc:SettingsRow Header="Octopus 宿主版本">
+                        <TextBlock Classes="mono" Text="{Binding HostAppVersion}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="运行平台">
+                        <TextBlock Classes="mono" Text="{Binding HostPlatform}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="数据目录">
+                        <TextBlock Classes="mono" Text="{Binding HostDataDirectory}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="自动更新模式" IsVisible="{Binding ShowDesktopOnlyGeneral}">
+                        <arc:Select Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                    ItemsSource="{Binding UpdateModeOptions}" SelectedValue="{Binding UpdateMode, Mode=TwoWay}" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="更新通道" IsVisible="{Binding ShowDesktopOnlyGeneral}">
+                        <arc:Select Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                    ItemsSource="{Binding UpdateChannelOptions}" SelectedValue="{Binding UpdateChannel, Mode=TwoWay}" />
+                    </arc:SettingsRow>
+                    <arc:SettingsRow Header="延迟更新" IsVisible="{Binding ShowDesktopOnlyGeneral}">
+                        <arc:Select Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                    ItemsSource="{Binding UpdateDeferOptions}" SelectedValue="{Binding UpdateDeferDays, Mode=TwoWay}" />
+                    </arc:SettingsRow>
+                </arc:SettingsGroup>
+            </StackPanel>
+
+            <!-- ==================== Section: Skills & Sandboxes (Info Placeholder for P2) ==================== -->
+            <StackPanel IsVisible="{Binding IsSkillsSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="title" Text="技能与记忆" />
+                    <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='目标设备：{0}'}" />
+                </StackPanel>
+                <arc:Alert Tone="Info"
+                           Title="目标设备技能目录"
+                           Content="技能库 (SKILL.md) 与共享记忆存储在目标设备的文件系统中。远程图形化技能编辑器将在后续阶段补齐；当前可通过目标设备上的工作区或终端直接管理 ~/.octopus/skills 目录。" />
+            </StackPanel>
+
+            <StackPanel IsVisible="{Binding IsSandboxesSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+                <StackPanel Spacing="3">
+                    <TextBlock Classes="title" Text="沙盒" />
+                    <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='目标设备：{0}'}" />
+                </StackPanel>
+                <arc:Alert Tone="Info"
+                           Title="目标设备沙盒环境"
+                           Content="容器运行时检测与远程沙盒档案编辑将在后续阶段补齐；云主机本身已在隔离容器环境中运行。" />
+            </StackPanel>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

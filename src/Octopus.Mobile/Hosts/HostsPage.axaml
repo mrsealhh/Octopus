@@ -125,6 +125,78 @@
             </arcm:ListItem>
         </DataTemplate>
 
+        <!-- Cross-host recently completed session row inside DevicesRecentActivityCard (#197). -->
+        <DataTemplate x:Key="RecentCompletedSessionRow" x:DataType="vm:RecentCompletedSessionRowViewModel">
+            <arcm:ListItem ShowChevron="True" Command="{Binding OpenCommand}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,4">
+                    <Panel Grid.Column="0" VerticalAlignment="Top" Margin="0,2,0,0">
+                        <Border Classes="badge"
+                                Classes.tinted="{Binding Tint, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                Background="{Binding Tint}"
+                                IsVisible="{Binding IsAgent}">
+                            <TextBlock Text="{Binding Initial}" />
+                        </Border>
+                        <Border Classes="badge" IsVisible="{Binding IsTerminal}">
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Terminal}" Size="15"
+                                          Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <Border Classes="recentUnreadDot"
+                                IsVisible="{Binding IsUnread}"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Margin="0,-2,-2,0" />
+                    </Panel>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <TextBlock Grid.Column="0"
+                                       Classes="sessionTitle"
+                                       Text="{Binding Title}"
+                                       VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <Border Classes="pill compact"
+                                        Classes.success="{Binding IsCompletedOutcome}"
+                                        Classes.error="{Binding IsErrorOutcome}">
+                                    <TextBlock Text="{Binding OutcomeText}" />
+                                </Border>
+                                <TextBlock Classes="secondary"
+                                           FontSize="10.5"
+                                           Text="{Binding RelativeTimeText}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                            <Border Grid.Column="0"
+                                    CornerRadius="5"
+                                    Padding="5,1"
+                                    Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                    VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="3">
+                                    <arc:ArcGlyph Data="{Binding HostIcon}" Size="10"
+                                                  Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                  VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding HostName}"
+                                               FontSize="10.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{arc:ArcDesignTokenResource Accent}"
+                                               MaxWidth="112"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Grid.Column="1"
+                                       Classes="secondary"
+                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                       FontSize="11.5"
+                                       Text="{Binding ProjectBranchLabel}"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </arcm:ListItem>
+        </DataTemplate>
+
         <!-- Shared 1-tap colored project quick chip inside Cloud Hero & online computer cards. -->
         <DataTemplate x:Key="ProjectQuickChipTemplate" x:DataType="vm:WorkspaceQuickChipViewModel">
             <Button Classes="chipBtn" Command="{Binding OpenCommand}">
@@ -305,16 +377,25 @@
                                      Maximum="100"
                                      Value="{Binding Updater.ProgressPercent}"
                                      IsVisible="{Binding Updater.IsDownloading}" />
-                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                            <arcm:Button Name="UpdateBannerNotesButton"
+                        <Grid ColumnDefinitions="Auto,*,*" ColumnSpacing="0">
+                            <arcm:Button Name="UpdateBannerDeferButton"
                                          Grid.Column="0"
+                                         Margin="0,0,8,0"
+                                         Variant="Tinted"
+                                         HorizontalContentAlignment="Center"
+                                         Content="{l:MobileLangResource UpdateDefer}"
+                                         Command="{Binding Updater.OpenDeferCommand}"
+                                         IsVisible="{Binding Updater.CanDefer}" />
+                            <arcm:Button Name="UpdateBannerNotesButton"
+                                         Grid.Column="1"
+                                         Margin="0,0,8,0"
                                          Variant="Tinted"
                                          HorizontalAlignment="Stretch"
                                          HorizontalContentAlignment="Center"
                                          Content="{l:MobileLangResource UpdateNotes}"
                                          Command="{Binding Updater.OpenNotesCommand}"
                                          IsVisible="{Binding Updater.HasOffer}" />
-                            <Panel Grid.Column="1">
+                            <Panel Grid.Column="2">
                                 <arcm:Button Name="UpdateBannerPrimaryButton"
                                              Variant="Filled"
                                              HorizontalAlignment="Stretch"
@@ -477,6 +558,101 @@
                                             ItemsSource="{Binding AttentionOnlySessions}"
                                             ItemTemplate="{StaticResource ActivitySessionRow}"
                                             IsVisible="{Binding HasAttentionOnlySessions}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- 1b. Cross-Host Compact Collapsible In-Progress / Recently Completed Module (#197) -->
+                <Border Name="DevicesRecentActivityCard"
+                        Classes="recentActivityCard"
+                        Margin="16,0"
+                        IsVisible="{Binding HasRecentActivityModule}">
+                    <StackPanel>
+                        <Button Name="RecentActivityHeaderButton"
+                                Classes="recentActivityHeaderBtn"
+                                Command="{Binding ToggleRecentActivityExpandedCommand}">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                                <arc:ArcGlyph Grid.Column="0"
+                                              Data="{x:Static arc:ArcIcons.Clock}"
+                                              Size="15"
+                                              Foreground="{arc:ArcDesignTokenResource Accent}"
+                                              VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Text="{l:MobileLangResource RecentActivityTitle}"
+                                           FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" />
+                                <Border Grid.Column="2"
+                                        Name="RecentUnreadBadge"
+                                        Classes="pill compact success"
+                                        IsVisible="{Binding HasUnreadCompleted}"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding UnreadCompletedBadgeText}" />
+                                </Border>
+                                <arc:ArcGlyph Grid.Column="3"
+                                              Classes="disclosure-chevron"
+                                              Classes.expanded="{Binding IsRecentActivityExpanded}"
+                                              Data="{x:Static arc:ArcIcons.ChevronDown}"
+                                              Size="15"
+                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                              VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+
+                        <StackPanel Spacing="8" Margin="10,8,10,10" IsVisible="{Binding IsRecentActivityExpanded}">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
+                                    <Button Name="RecentWorkingTabButton"
+                                            Classes="chipBtn"
+                                            Classes.active="{Binding IsRecentWorkingTab}"
+                                            Command="{Binding SelectRecentWorkingTabCommand}">
+                                        <TextBlock Text="{Binding RecentWorkingTabLabel}" />
+                                    </Button>
+                                    <Button Name="RecentCompletedTabButton"
+                                            Classes="chipBtn"
+                                            Classes.active="{Binding IsRecentCompletedTab}"
+                                            Command="{Binding SelectRecentCompletedTabCommand}">
+                                        <TextBlock Text="{Binding RecentCompletedTabLabel}" />
+                                    </Button>
+                                </StackPanel>
+                                <Button Name="MarkAllCompletedReadButton"
+                                        Grid.Column="1"
+                                        Classes="inlineLinkBtn"
+                                        VerticalAlignment="Center"
+                                        Content="{l:MobileLangResource RecentActivityMarkAllRead}"
+                                        Command="{Binding MarkAllCompletedReadCommand}"
+                                        IsVisible="{Binding ShowMarkAllReadAction}" />
+                            </Grid>
+
+                            <arcm:ListGroup Name="RecentWorkingGroup"
+                                            Margin="-10,0"
+                                            ItemsSource="{Binding WorkingSessions}"
+                                            ItemTemplate="{StaticResource ActivitySessionRow}"
+                                            IsVisible="{Binding ShowRecentWorkingList}" />
+                            <TextBlock Name="RecentWorkingEmptyText"
+                                       Classes="muted"
+                                       Margin="4,6"
+                                       Text="{l:MobileLangResource RecentActivityEmptyWorking}"
+                                       IsVisible="{Binding ShowRecentWorkingEmpty}" />
+
+                            <arcm:ListGroup Name="RecentCompletedGroup"
+                                            Margin="-10,0"
+                                            ItemsSource="{Binding RecentlyCompletedSessions}"
+                                            ItemTemplate="{StaticResource RecentCompletedSessionRow}"
+                                            IsVisible="{Binding ShowRecentCompletedList}" />
+                            <TextBlock Name="RecentCompletedEmptyText"
+                                       Classes="muted"
+                                       Margin="4,6"
+                                       Text="{l:MobileLangResource RecentActivityEmptyCompleted}"
+                                       IsVisible="{Binding ShowRecentCompletedEmpty}" />
+                            <Button Name="ToggleRecentCompletedExpandButton"
+                                    Classes="inlineLinkBtn"
+                                    HorizontalAlignment="Center"
+                                    Content="{Binding RecentCompletedExpandToggleText}"
+                                    Command="{Binding ToggleRecentCompletedShowAllCommand}"
+                                    IsVisible="{Binding CanExpandRecentlyCompleted}" />
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -995,16 +1171,54 @@
                                                  Content="{l:MobileLangResource Cancel}"
                                                  Command="{Binding Updater.CancelDownloadCommand}" />
                                 </Grid>
-                                <arcm:Button Name="NotesPrimaryActionButton"
-                                             Variant="Filled"
-                                             HorizontalAlignment="Stretch"
-                                             HorizontalContentAlignment="Center"
-                                             Content="{Binding Updater.PrimaryModalActionText}"
-                                             Command="{Binding Updater.ActCommand}"
-                                             IsVisible="{Binding Updater.HasPrimaryModalAction}" />
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="0" IsVisible="{Binding Updater.HasPrimaryModalAction}">
+                                    <arcm:Button Name="NotesDeferButton"
+                                                 Grid.Column="0"
+                                                 Margin="0,0,10,0"
+                                                 Variant="Tinted"
+                                                 HorizontalContentAlignment="Center"
+                                                 Content="{l:MobileLangResource UpdateDefer}"
+                                                 Command="{Binding Updater.OpenDeferCommand}"
+                                                 IsVisible="{Binding Updater.CanDefer}" />
+                                    <arcm:Button Name="NotesPrimaryActionButton"
+                                                 Grid.Column="1"
+                                                 Variant="Filled"
+                                                 HorizontalAlignment="Stretch"
+                                                 HorizontalContentAlignment="Center"
+                                                 Content="{Binding Updater.PrimaryModalActionText}"
+                                                 Command="{Binding Updater.ActCommand}" />
+                                </Grid>
                             </StackPanel>
                         </Border>
                     </Grid>
+                </arcm:Sheet>
+
+                <!-- Update deferral picker sheet -->
+                <arcm:Sheet Name="UpdateDeferSheet"
+                            IsOpen="{Binding Updater.IsDeferOpen, Mode=TwoWay}"
+                            Title="{l:MobileLangResource UpdateDeferTitle}">
+                    <StackPanel Margin="0,4,0,20" Spacing="10">
+                        <arcm:ListGroup>
+                            <arcm:ListItem Name="Defer1DayRow"
+                                           Content="{l:MobileLangResource UpdateDefer1Day}"
+                                           Command="{Binding Updater.DeferCommand}"
+                                           CommandParameter="1" />
+                            <arcm:ListItem Name="Defer3DaysRow"
+                                           Content="{l:MobileLangResource UpdateDefer3Days}"
+                                           Command="{Binding Updater.DeferCommand}"
+                                           CommandParameter="3" />
+                            <arcm:ListItem Name="Defer7DaysRow"
+                                           Content="{l:MobileLangResource UpdateDefer7Days}"
+                                           Command="{Binding Updater.DeferCommand}"
+                                           CommandParameter="7" />
+                        </arcm:ListGroup>
+                        <arcm:Button Margin="16,0"
+                                     Variant="Tinted"
+                                     HorizontalAlignment="Stretch"
+                                     HorizontalContentAlignment="Center"
+                                     Content="{l:MobileLangResource Cancel}"
+                                     Command="{Binding Updater.CloseDeferCommand}" />
+                    </StackPanel>
                 </arcm:Sheet>
             </Panel>
         </Panel>

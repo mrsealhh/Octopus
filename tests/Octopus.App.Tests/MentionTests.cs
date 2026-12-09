@@ -283,4 +283,87 @@ public sealed class MentionTests
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
     }
+
+    [AvaloniaFact, FreshApp]
+    public void Composer_at_mention_lists_agy_and_later_sessions_without_truncating_and_matches_aliases()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-mention-agy-").FullName;
+        var scanner = AppHost.Get<Octopus.Agents.IAgentScanner>();
+        var extraIds = new[] { "cursor", "gemini", "copilot", "qwen", "kimi", "agy" };
+        var addedInstallations = new List<AgentInstallation>();
+        foreach (var id in extraIds)
+        {
+            if (scanner.Current.Installations.Any(i => string.Equals(i.AgentId, id, StringComparison.OrdinalIgnoreCase))) continue;
+            var inst = new AgentInstallation { AgentId = id, Path = "/usr/local/bin/" + id };
+            scanner.Current.Installations.Add(inst);
+            addedInstallations.Add(inst);
+        }
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var lead = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Lead Claude", Surface = AgentSurface.Gui };
+            projects.AddItem(project, lead);
+
+            // Add 7 peer sessions ahead of an agy session so a 6-session cap would drop the agy session.
+            for (var i = 1; i <= 7; i++)
+            {
+                projects.AddItem(project, new ProjectItem
+                {
+                    Kind = ProjectItemKind.Agent,
+                    AgentId = "codex",
+                    Title = $"Worker {i}",
+                    Surface = AgentSurface.Gui,
+                }, activate: false);
+            }
+            var agyPeer = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "agy", Title = "Refactor Notes", Surface = AgentSurface.Gui };
+            projects.AddItem(project, agyPeer, activate: false);
+
+            var coordinator = AppHost.Get<ICollabCoordinator>();
+            coordinator.Server.Start();
+
+            var view = AppHost.Get<ITabContentRegistry>().GetOrCreate(project, lead);
+            var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+            Frames.Pump();
+
+            // Empty '@' query must include agy (both installed agent and the 8th peer session) and agents beyond the first 5.
+            vm.InputText = "@";
+            vm.ComposerCaretIndex = 1;
+            Frames.Pump();
+            Assert.True(vm.IsFilePopupOpen);
+            Assert.Contains(vm.FilteredFiles, m => m.Kind == "agent" && m.TargetId == "agy" && m.RelativePath == "Antigravity CLI");
+            Assert.Contains(vm.FilteredFiles, m => m.Kind == "agent" && m.TargetId == "gemini");
+            Assert.Contains(vm.FilteredFiles, m => m.Kind == "agent" && m.TargetId == "kimi");
+            Assert.Contains(vm.FilteredFiles, m => m.Kind == "session" && m.TargetId == agyPeer.Id);
+            Assert.True(vm.FilteredFiles.Count(m => m.Kind == "agent") >= 9);
+
+            // '@agy', '@antigravity', and '@反重力' all match both the installed agy agent and the active agy session.
+            foreach (var query in new[] { "@agy", "@antigravity", "@反重力" })
+            {
+                vm.InputText = query;
+                vm.ComposerCaretIndex = query.Length;
+                Frames.Pump();
+                Assert.True(vm.IsFilePopupOpen, $"Expected popup open for {query}");
+                Assert.Contains(vm.FilteredFiles, m => m.Kind == "agent" && m.TargetId == "agy");
+                Assert.Contains(vm.FilteredFiles, m => m.Kind == "session" && m.TargetId == agyPeer.Id);
+            }
+
+            // Host wire target list (used by remote desktop and mobile) also preserves all agents and forwards aliases.
+            var hostConversations = new Octopus.App.Remote.HostConversations(AppHost.Get<ITabContentRegistry>());
+            var wireTargets = hostConversations.ListMentionTargets(project, lead, "");
+            var wireAgy = Assert.Single(wireTargets.Targets, t => t.Kind == "agent" && t.TargetId == "agy");
+            Assert.NotNull(wireAgy.Aliases);
+            Assert.Contains("antigravity", wireAgy.Aliases!);
+            Assert.Contains("反重力", wireAgy.Aliases!);
+            Assert.Contains(wireTargets.Targets, t => t.Kind == "agent" && t.TargetId == "kimi");
+            var wireAgySession = Assert.Single(wireTargets.Targets, t => t.Kind == "session" && t.TargetId == agyPeer.Id);
+            Assert.NotNull(wireAgySession.Aliases);
+            Assert.Contains("反重力", wireAgySession.Aliases!);
+        }
+        finally
+        {
+            foreach (var inst in addedInstallations) scanner.Current.Installations.Remove(inst);
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
 }

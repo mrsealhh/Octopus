@@ -200,6 +200,23 @@ public sealed class AppProjectContext : IPluginProjectContext
         Dispatcher.UIThread.Invoke(() => _projects.SetCurrent(projectId));
     }
 
+    public Task SelectProjectAsync(string projectId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(projectId)) return Task.CompletedTask;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            _projects.SetCurrent(projectId);
+            return Task.CompletedTask;
+        }
+        // Plugin calls expect the switch to be complete when projects.select returns (e.g. before launching an agent
+        // or running a process with a project cwd); await UI execution without blocking a thread-pool worker.
+        return Dispatcher.UIThread.InvokeAsync(
+            () => _projects.SetCurrent(projectId),
+            DispatcherPriority.Normal,
+            cancellationToken).GetTask();
+    }
+
     public void SetProjectHidden(string projectId, bool hidden)
     {
         if (string.IsNullOrWhiteSpace(projectId)) return;

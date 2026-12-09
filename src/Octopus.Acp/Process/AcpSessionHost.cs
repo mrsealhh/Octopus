@@ -5,6 +5,7 @@ using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Core.Agents;
+using Octopus.Platform;
 
 namespace Octopus.Acp.Process;
 
@@ -16,8 +17,8 @@ public interface IAcpSession : IAsyncDisposable
     event Action<AcpRuntimeEvent>? EventReceived;
     bool IsConnected { get; }
     /// <summary>
-    /// Completes as soon as the underlying adapter process exits (or when a non-process session closes/disposes),
-    /// independently of whether stdout/stderr streams have drained or <see cref="AcpClosedEvent"/> has been emitted.
+    /// Completes when an active started session exits/closes or when the session is disposed.
+    /// Auth-pending runtime replacement does not complete it, independently of whether stdout/stderr has drained.
     /// </summary>
     Task ProcessExited => NeverExitedTask;
     string? SessionId { get; }
@@ -96,6 +97,7 @@ public sealed class AcpSessionCallbacks
     public int PreferredProtocolVersion { get; init; } = AcpProtocolConstants.DefaultPreferredProtocolVersion;
     public bool EnableFormElicitation { get; init; } = true;
     public bool EnableUrlElicitation { get; init; } = true;
+    public bool EnablePromptSuggestions { get; init; } = true;
     public bool EnableClientFileSystem { get; init; }
     public bool EnableClientTerminal { get; init; }
     public bool EnableTerminalAuth { get; init; } = true;
@@ -112,6 +114,7 @@ public sealed class AcpSessionCallbacks
     public Func<AcpQuestionRequest, CancellationToken, Task<IReadOnlyDictionary<string, IReadOnlyList<string>>?>>? OnQuestionRequest { get; init; }
     public Func<AcpQuestionRequest, CancellationToken, Task<AcpFormElicitationResponse>>? OnFormElicitationRequest { get; init; }
     public Func<AcpUrlElicitationRequest, CancellationToken, Task<AcpElicitationAction>>? OnUrlElicitationRequest { get; init; }
+    internal TimeSpan? StartupCloseObservationWindowOverride { get; init; }
 }
 
 /// <summary>Production factory spawning local stdio ACP subprocesses or remote WebSocket / Streamable HTTP ACP sessions.</summary>
@@ -140,11 +143,25 @@ public sealed class AcpProcessSession : IAcpSession
     private readonly StringBuilder _diagnostics = new();
     private readonly object _stderrGate = new();
     private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private System.Diagnostics.Process? _process;
-    private EventHandler? _processExitedHandler;
+    private static readonly TimeSpan StartupCloseObservationWindow = TimeSpan.FromMilliseconds(30);
+    private (AcpSessionRuntime Runtime, Exception Reason)? _runtimeCloseReasonDuringStart;
+    private OwnedProcess? _process;
+    private Action? _processExitedHandler;
     private AcpSessionRuntime? _runtime;
     private AcpTerminalHandler? _terminalHandler;
-    private bool _disposed;
+    private enum SessionLifecycleState
+    {
+        Idle,
+        Starting,
+        AuthPending,
+        Started,
+        Disposed,
+    }
+
+    private SessionLifecycleState _lifecycleState = SessionLifecycleState.Idle;
+    private Action<AcpRuntimeEvent>? _runtimeEventHandler;
+    private Task? _disposeTask;
+    private Task? _pendingRestartCleanupTask;
     // Hands a process started on the thread pool over to this session, or to nothing when it was disposed meanwhile.
     private readonly Lock _processGate = new();
 
@@ -157,7 +174,18 @@ public sealed class AcpProcessSession : IAcpSession
 
     public event Action<AcpRuntimeEvent>? EventReceived;
 
-    public bool IsConnected => _runtime is { IsClosed: false } && _process is { HasExited: false };
+    public bool IsConnected
+    {
+        get
+        {
+            lock (_processGate)
+            {
+                return _lifecycleState == SessionLifecycleState.Started
+                    && _runtime is { IsClosed: false }
+                    && _process is { HasExited: false };
+            }
+        }
+    }
     public Task ProcessExited => _processExited.Task;
     public string? SessionId => _runtime?.SessionId;
     public AcpInitializeResult? Initialized => _runtime?.Initialized;
@@ -189,6 +217,7 @@ public sealed class AcpProcessSession : IAcpSession
     private void AppendDiagnostic(string message)
     {
         if (string.IsNullOrWhiteSpace(message)) return;
+        message = AcpSignInUrlRedactor.Redact(message);
         lock (_stderrGate)
         {
             if (_diagnostics.Length > 0) _diagnostics.Append('\n');
@@ -209,103 +238,388 @@ public sealed class AcpProcessSession : IAcpSession
         string? resumeSessionId = null,
         CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        AcpSessionRuntime? retained = null;
+        OwnedProcess? retainedProcess = null;
+        var retainedDied = false;
+        lock (_processGate)
+        {
+            ObjectDisposedException.ThrowIf(_lifecycleState == SessionLifecycleState.Disposed, this);
+            if (_lifecycleState is SessionLifecycleState.Starting or SessionLifecycleState.Started)
+            {
+                throw new InvalidOperationException("ACP session is already started or starting.");
+            }
+            if (_lifecycleState == SessionLifecycleState.AuthPending && _runtime is { } existing)
+            {
+                if (!existing.IsClosingOrClosed && _process is { HasExited: false })
+                {
+                    retained = existing;
+                    retainedProcess = _process;
+                }
+                else
+                {
+                    retainedDied = true;
+                }
+            }
+            _lifecycleState = SessionLifecycleState.Starting;
+            _runtimeCloseReasonDuringStart = null;
+        }
 
-        // Creating the process (and looking at the folder) can take tens of milliseconds: not on the caller's thread,
-        // which is usually the UI thread.
-        var (proc, onExited, effectiveCwd) = await Task.Run(() => StartProcess(workingDirectory), cancellationToken).ConfigureAwait(false);
+        if (retained is not null)
+        {
+            AcpSessionStartResult retainedStarted;
+            try
+            {
+                retainedStarted = await retained.StartSessionAsync(workingDirectory, additionalDirectories, resumeSessionId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AcpAuthRequiredException)
+            {
+                lock (_processGate) { if (_lifecycleState != SessionLifecycleState.Disposed) _lifecycleState = SessionLifecycleState.AuthPending; }
+                throw;
+            }
+            catch
+            {
+                await DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+
+            AcpConnectionClosedException? retainedStartupClose;
+            try
+            {
+                retainedStartupClose = await CompleteStartupOrGetCloseErrorAsync(retained, retainedProcess, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                await DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+            if (retainedStartupClose is not null)
+            {
+                await DisposeAsync().ConfigureAwait(false);
+                throw retainedStartupClose;
+            }
+            return retainedStarted;
+        }
+        if (retainedDied)
+        {
+            await TrackRestartCleanupAsync(CleanupRetainedResourcesForRestartAsync).ConfigureAwait(false);
+            lock (_processGate)
+            {
+                ObjectDisposedException.ThrowIf(_lifecycleState != SessionLifecycleState.Starting, this);
+            }
+        }
+
+        (OwnedProcess Process, Action OnExited, string WorkingDirectory) start;
+        try
+        {
+            start = await Task.Run(() =>
+            {
+                lock (_processGate)
+                {
+                    ObjectDisposedException.ThrowIf(_lifecycleState != SessionLifecycleState.Starting, this);
+                }
+                return StartProcess(workingDirectory);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_processGate)
+            {
+                if (_lifecycleState == SessionLifecycleState.Starting) _lifecycleState = SessionLifecycleState.Idle;
+            }
+            throw;
+        }
+        var (proc, onExited, effectiveCwd) = start;
+        var stderrTask = Task.Run(() => PumpStderrAsync(proc.StandardError));
+        AcpSessionRuntime? runtime = null;
         var adopted = false;
         lock (_processGate)
         {
-            if (!_disposed)
+            if (_lifecycleState == SessionLifecycleState.Starting)
             {
+                AcpFileSystemHandler? fsHandler = null;
+                if (_callbacks.EnableClientFileSystem)
+                {
+                    fsHandler = new AcpFileSystemHandler(
+                        _callbacks.AllowedFileSystemRoots,
+                        _callbacks.TryReadUnsavedBuffer,
+                        _callbacks.OnFileWritten);
+                }
+                if (_callbacks.EnableClientTerminal)
+                {
+                    _terminalHandler = new AcpTerminalHandler(effectiveCwd, _plan.Environment);
+                }
+
+                runtime = new AcpSessionRuntime(
+                    proc.StandardOutput,
+                    proc.StandardInput,
+                    new AcpSessionRuntimeOptions
+                    {
+                        Dialect = _dialect,
+                        PermissionStrategy = _plan.PermissionStrategy,
+                        PreferredProtocolVersion = _callbacks.PreferredProtocolVersion,
+                        EnableFormElicitation = _callbacks.EnableFormElicitation,
+                        EnableUrlElicitation = _callbacks.EnableUrlElicitation,
+                        EnablePromptSuggestions = _callbacks.EnablePromptSuggestions,
+                        EnableClientFileSystem = _callbacks.EnableClientFileSystem,
+                        EnableClientTerminal = _callbacks.EnableClientTerminal,
+                        EnableTerminalAuth = _callbacks.EnableTerminalAuth,
+                        EnableWireLogging = _callbacks.EnableWireLogging,
+                        OnWireLog = _callbacks.OnWireLog,
+                        AgentVersion = _plan.AgentVersion,
+                        InitializeTimeout = _plan.InitializeTimeout ?? TimeSpan.FromSeconds(60),
+                        DescribeEofCloseAsync = ct => DescribeProcessExitAsync(proc, ct),
+                        Environment = _plan.Environment,
+                        McpServers = _callbacks.McpServers,
+                        FileSystemHandler = fsHandler,
+                        TerminalHandler = _terminalHandler,
+                        GetActivePermissionMode = _callbacks.GetActivePermissionMode,
+                        AutoApproveToolCall = _callbacks.AutoApproveToolCall,
+                        OnPermissionRequest = _callbacks.OnPermissionRequest,
+                        OnQuestionRequest = _callbacks.OnQuestionRequest,
+                        OnFormElicitationRequest = _callbacks.OnFormElicitationRequest,
+                        OnUrlElicitationRequest = _callbacks.OnUrlElicitationRequest,
+                    });
+                void OnRuntimeEvent(AcpRuntimeEvent evt)
+                {
+                    var disposeOnClose = false;
+                    bool isCurrent;
+                    lock (_processGate)
+                    {
+                        isCurrent = ReferenceEquals(_runtime, runtime) && _lifecycleState != SessionLifecycleState.Disposed;
+                        if (isCurrent && evt is AcpClosedEvent closed)
+                        {
+                            if (_lifecycleState == SessionLifecycleState.Starting)
+                            {
+                                _runtimeCloseReasonDuringStart = (runtime, closed.Reason);
+                            }
+                            disposeOnClose = _lifecycleState == SessionLifecycleState.Started;
+                        }
+                    }
+                    if (!isCurrent) return;
+                    if (evt is AcpDiagnosticEvent diag) AppendDiagnostic(diag.Message);
+                    try
+                    {
+                        EventReceived?.Invoke(evt);
+                    }
+                    finally
+                    {
+                        if (disposeOnClose)
+                        {
+                            _ = Task.Run(async () =>
+                            {
+                                try { await DisposeAsync().ConfigureAwait(false); } catch { }
+                            });
+                        }
+                    }
+                }
+                runtime.EventReceived += OnRuntimeEvent;
+                _runtimeEventHandler = OnRuntimeEvent;
                 _processExitedHandler = onExited;
                 _process = proc;
+                _runtime = runtime;
                 adopted = true;
             }
         }
-        if (!adopted)
+        if (!adopted || runtime is null)
         {
-            // Disposed while it was starting: nothing else would stop it.
             try { proc.Exited -= onExited; } catch { }
-            try { proc.Kill(entireProcessTree: true); } catch { }
+            try { await proc.TerminateGroupAsync(TimeSpan.FromMilliseconds(100), CancellationToken.None).ConfigureAwait(false); } catch { }
             proc.Dispose();
-            _processExited.TrySetResult();
             throw new ObjectDisposedException(GetType().FullName);
         }
         if (SafeHasExited(proc))
         {
-            _processExited.TrySetResult();
-        }
-        var stderrTask = Task.Run(() => PumpStderrAsync(proc.StandardError));
-
-        AcpFileSystemHandler? fsHandler = null;
-        if (_callbacks.EnableClientFileSystem)
-        {
-            fsHandler = new AcpFileSystemHandler(
-                _callbacks.AllowedFileSystemRoots,
-                _callbacks.TryReadUnsavedBuffer,
-                _callbacks.OnFileWritten);
-        }
-        if (_callbacks.EnableClientTerminal)
-        {
-            _terminalHandler = new AcpTerminalHandler(effectiveCwd, _plan.Environment);
+            ScheduleLeaderExitDrain(proc, TimeSpan.FromMilliseconds(300));
         }
 
-        var runtime = new AcpSessionRuntime(
-            proc.StandardOutput.BaseStream,
-            proc.StandardInput.BaseStream,
-            new AcpSessionRuntimeOptions
-            {
-                Dialect = _dialect,
-                PermissionStrategy = _plan.PermissionStrategy,
-                PreferredProtocolVersion = _callbacks.PreferredProtocolVersion,
-                EnableFormElicitation = _callbacks.EnableFormElicitation,
-                EnableUrlElicitation = _callbacks.EnableUrlElicitation,
-                EnableClientFileSystem = _callbacks.EnableClientFileSystem,
-                EnableClientTerminal = _callbacks.EnableClientTerminal,
-                EnableTerminalAuth = _callbacks.EnableTerminalAuth,
-                EnableWireLogging = _callbacks.EnableWireLogging,
-                OnWireLog = _callbacks.OnWireLog,
-                AgentVersion = _plan.AgentVersion,
-                InitializeTimeout = _plan.InitializeTimeout ?? TimeSpan.FromSeconds(60),
-                Environment = _plan.Environment,
-                McpServers = _callbacks.McpServers,
-                FileSystemHandler = fsHandler,
-                TerminalHandler = _terminalHandler,
-                GetActivePermissionMode = _callbacks.GetActivePermissionMode,
-                AutoApproveToolCall = _callbacks.AutoApproveToolCall,
-                OnPermissionRequest = _callbacks.OnPermissionRequest,
-                OnQuestionRequest = _callbacks.OnQuestionRequest,
-                OnFormElicitationRequest = _callbacks.OnFormElicitationRequest,
-                OnUrlElicitationRequest = _callbacks.OnUrlElicitationRequest,
-            });
-        runtime.EventReceived += evt =>
-        {
-            if (evt is AcpDiagnosticEvent diag) AppendDiagnostic(diag.Message);
-            EventReceived?.Invoke(evt);
-        };
-        _runtime = runtime;
-
+        runtime.Start();
+        AcpSessionStartResult started;
         try
         {
-            return await runtime.StartSessionAsync(workingDirectory, additionalDirectories, resumeSessionId, cancellationToken).ConfigureAwait(false);
+            started = await runtime.StartSessionAsync(workingDirectory, additionalDirectories, resumeSessionId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AcpAuthRequiredException)
+        {
+            lock (_processGate) { if (_lifecycleState != SessionLifecycleState.Disposed) _lifecycleState = SessionLifecycleState.AuthPending; }
+            throw;
         }
         catch (Exception ex)
         {
             await DisposeAsync().ConfigureAwait(false);
-            try { await stderrTask.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false); } catch { }
+            try { await stderrTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
             var stderr = GetProcessStderrOnly().Trim();
-            if (!string.IsNullOrWhiteSpace(stderr) && !ex.Message.Contains(stderr, StringComparison.Ordinal) && ex is not AcpAuthRequiredException)
+            if (!string.IsNullOrWhiteSpace(stderr) && !ex.Message.Contains(stderr, StringComparison.Ordinal))
             {
                 var tail = string.Join("\n", stderr.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(6));
                 throw new AcpException($"{ex.Message}\n{tail}", ex);
             }
             throw;
         }
+
+        AcpConnectionClosedException? startupClose;
+        try
+        {
+            startupClose = await CompleteStartupOrGetCloseErrorAsync(runtime, proc, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+        if (startupClose is not null)
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            throw startupClose;
+        }
+        return started;
     }
 
-    private (System.Diagnostics.Process Process, EventHandler OnExited, string WorkingDirectory) StartProcess(string workingDirectory)
+    private async Task<AcpConnectionClosedException?> CompleteStartupOrGetCloseErrorAsync(
+        AcpSessionRuntime runtime,
+        OwnedProcess? proc,
+        CancellationToken cancellationToken)
+    {
+        var window = _callbacks.StartupCloseObservationWindowOverride ?? StartupCloseObservationWindow;
+        await Task.Delay(window, cancellationToken).ConfigureAwait(false);
+        await WaitForObservedStartupCloseAsync(runtime, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_processGate)
+        {
+            if (_lifecycleState == SessionLifecycleState.Disposed)
+            {
+                return new AcpConnectionClosedException("ACP session was disposed during startup.");
+            }
+            if (!ReferenceEquals(_runtime, runtime))
+            {
+                return new AcpConnectionClosedException("ACP session runtime was replaced during startup.");
+            }
+            if (_runtimeCloseReasonDuringStart is { } closeDuringStart
+                && ReferenceEquals(closeDuringStart.Runtime, runtime))
+            {
+                return closeDuringStart.Reason as AcpConnectionClosedException
+                    ?? new AcpConnectionClosedException($"ACP transport closed during session startup: {closeDuringStart.Reason.Message}", closeDuringStart.Reason);
+            }
+            if (runtime.IsClosingOrClosed)
+            {
+                return runtime.ClosedError as AcpConnectionClosedException
+                    ?? new AcpConnectionClosedException(
+                        runtime.ClosedError is null
+                            ? "ACP transport closed during session startup."
+                            : $"ACP transport closed during session startup: {runtime.ClosedError.Message}",
+                        runtime.ClosedError);
+            }
+            if (proc is null || SafeHasExited(proc))
+            {
+                return new AcpConnectionClosedException("ACP process exited during session startup.");
+            }
+            _lifecycleState = SessionLifecycleState.Started;
+            return null;
+        }
+    }
+
+    private static async Task WaitForObservedStartupCloseAsync(AcpSessionRuntime runtime, CancellationToken cancellationToken)
+    {
+        if (!runtime.IsClosingOrClosed || runtime.IsClosed) return;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
+        try
+        {
+            while (!runtime.IsClosed)
+            {
+                await Task.Delay(2, linked.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task TrackRestartCleanupAsync(Func<Task> cleanupFactory)
+    {
+        Task cleanup;
+        lock (_processGate)
+        {
+            cleanup = cleanupFactory();
+            _pendingRestartCleanupTask = cleanup;
+        }
+        try
+        {
+            await cleanup.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_processGate)
+            {
+                if (ReferenceEquals(_pendingRestartCleanupTask, cleanup)) _pendingRestartCleanupTask = null;
+            }
+        }
+    }
+
+    private async Task CleanupRetainedResourcesForRestartAsync()
+    {
+        OwnedProcess? proc;
+        AcpSessionRuntime? runtime;
+        AcpTerminalHandler? terminal;
+        Action? exitedHandler;
+        Action<AcpRuntimeEvent>? runtimeEventHandler;
+        lock (_processGate)
+        {
+            proc = _process;
+            runtime = _runtime;
+            terminal = _terminalHandler;
+            exitedHandler = _processExitedHandler;
+            runtimeEventHandler = _runtimeEventHandler;
+            _process = null;
+            _runtime = null;
+            _terminalHandler = null;
+            _processExitedHandler = null;
+            _runtimeEventHandler = null;
+        }
+        if (runtime is not null)
+        {
+            if (runtimeEventHandler is not null)
+            {
+                try { runtime.EventReceived -= runtimeEventHandler; } catch { }
+            }
+            try { await runtime.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+        if (proc is not null)
+        {
+            if (exitedHandler is not null)
+            {
+                try { proc.Exited -= exitedHandler; } catch { }
+            }
+            try { await proc.TerminateGroupAsync(TimeSpan.FromMilliseconds(150), CancellationToken.None).ConfigureAwait(false); } catch { }
+            proc.Dispose();
+        }
+        if (terminal is not null)
+        {
+            try { await terminal.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+    }
+
+    private void ScheduleLeaderExitDrain(OwnedProcess proc, TimeSpan delay)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay).ConfigureAwait(false);
+                bool shouldTerminate;
+                lock (_processGate)
+                {
+                    shouldTerminate = ReferenceEquals(_process, proc) && _lifecycleState != SessionLifecycleState.Disposed;
+                }
+                if (shouldTerminate)
+                {
+                    await proc.TerminateGroupAsync(TimeSpan.FromMilliseconds(100), CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            catch { }
+        });
+    }
+
+    private (OwnedProcess Process, Action OnExited, string WorkingDirectory) StartProcess(string workingDirectory)
     {
         var effectiveCwd = Directory.Exists(workingDirectory) ? workingDirectory : _plan.WorkingDirectory;
         var psi = new ProcessStartInfo
@@ -332,28 +646,23 @@ public sealed class AcpProcessSession : IAcpSession
             psi.Environment.Remove(unset);
         }
 
-        var proc = new System.Diagnostics.Process { StartInfo = psi, EnableRaisingEvents = true };
-        EventHandler onExited = (_, _) => _processExited.TrySetResult();
+        var proc = OwnedProcess.Start(psi);
+        Action onExited = () =>
+        {
+            bool isStarted;
+            lock (_processGate)
+            {
+                isStarted = ReferenceEquals(_process, proc) && _lifecycleState == SessionLifecycleState.Started;
+                if (isStarted)
+                {
+                    _processExited.TrySetResult();
+                }
+            }
+            // Started sessions may drain trailing stdout from a short-lived child after leader exit while credentials
+            // are revoked on ProcessExited; Starting/AuthPending exits reap descendants promptly.
+            ScheduleLeaderExitDrain(proc, isStarted ? TimeSpan.FromSeconds(10) : TimeSpan.FromMilliseconds(300));
+        };
         proc.Exited += onExited;
-        bool started;
-        try
-        {
-            started = proc.Start();
-        }
-        catch
-        {
-            try { proc.Exited -= onExited; } catch { }
-            proc.Dispose();
-            _processExited.TrySetResult();
-            throw;
-        }
-        if (!started)
-        {
-            try { proc.Exited -= onExited; } catch { }
-            proc.Dispose();
-            _processExited.TrySetResult();
-            throw new InvalidOperationException($"Failed to start ACP process '{_plan.Executable}'.");
-        }
         return (proc, onExited, effectiveCwd);
     }
 
@@ -425,6 +734,7 @@ public sealed class AcpProcessSession : IAcpSession
             PreferredProtocolVersion = _callbacks.PreferredProtocolVersion,
             EnableFormElicitation = false,
             EnableUrlElicitation = false,
+            EnablePromptSuggestions = false,
             EnableTerminalAuth = false,
             GetActivePermissionMode = _callbacks.GetActivePermissionMode,
         };
@@ -444,77 +754,119 @@ public sealed class AcpProcessSession : IAcpSession
     public Task ArchiveSessionAsync(CancellationToken cancellationToken = default) =>
         RequireRuntime().ArchiveSessionAsync(cancellationToken: cancellationToken);
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        System.Diagnostics.Process? proc;
+        return new ValueTask(EnsureDisposeTask());
+    }
+
+    private Task EnsureDisposeTask()
+    {
+        TaskCompletionSource? completion = null;
+        Task task;
         lock (_processGate)
         {
-            if (_disposed) return;
-            _disposed = true;
-            proc = _process;
+            if (_disposeTask is not null) return _disposeTask;
+            _lifecycleState = SessionLifecycleState.Disposed;
+            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _disposeTask = completion.Task;
+            task = completion.Task;
         }
-        var rt = _runtime;
-        var termHandler = _terminalHandler;
-
-        if (rt is not null)
+        _ = Task.Run(async () =>
         {
-            try { await rt.CancelAsync().ConfigureAwait(false); } catch { }
-            try
-            {
-                using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(600));
-                await rt.CloseSessionAsync(cancellationToken: closeCts.Token).ConfigureAwait(false);
-            }
+            try { await DisposeCoreAsync().ConfigureAwait(false); }
             catch { }
-            rt.DrainNotifications();
-        }
+            completion.TrySetResult();
+        });
+        return task;
+    }
 
-        // Terminate the child process tree and any client-hosted terminals BEFORE disposing the JSON-RPC peer,
-        // so stdout hits EOF immediately and AcpJsonRpcPeer.DisposeAsync never blocks waiting on an active pipe read.
-        var terminalDisposeTask = termHandler is not null
-            ? DisposeTerminalHandlerAsync(termHandler)
-            : Task.CompletedTask;
-
-        if (proc is not null)
+    private async Task DisposeCoreAsync()
+    {
+        try
         {
-            try { proc.StandardInput.Close(); } catch { }
-            try
+            Task? pendingRestartCleanup;
+            OwnedProcess? proc;
+            AcpSessionRuntime? rt;
+            AcpTerminalHandler? termHandler;
+            Action? exitedHandler;
+            Action<AcpRuntimeEvent>? runtimeEventHandler;
+            lock (_processGate)
             {
-                if (!proc.HasExited)
-                {
-                    using var graceCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(400));
-                    try { await proc.WaitForExitAsync(graceCts.Token).ConfigureAwait(false); }
-                    catch (OperationCanceledException)
-                    {
-                        try { proc.Kill(entireProcessTree: true); } catch { }
-                        try
-                        {
-                            using var reapCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(800));
-                            await proc.WaitForExitAsync(reapCts.Token).ConfigureAwait(false);
-                        }
-                        catch { }
-                    }
-                }
-            }
-            catch { }
-        }
-
-        await terminalDisposeTask.ConfigureAwait(false);
-
-        if (rt is not null)
-        {
-            try { await rt.DisposeAsync().ConfigureAwait(false); } catch { }
-        }
-
-        if (proc is not null)
-        {
-            if (_processExitedHandler is { } handler)
-            {
-                try { proc.Exited -= handler; } catch { }
+                pendingRestartCleanup = _pendingRestartCleanupTask;
+                proc = _process;
+                rt = _runtime;
+                termHandler = _terminalHandler;
+                exitedHandler = _processExitedHandler;
+                runtimeEventHandler = _runtimeEventHandler;
+                _process = null;
+                _runtime = null;
+                _terminalHandler = null;
                 _processExitedHandler = null;
+                _runtimeEventHandler = null;
             }
-            proc.Dispose();
+            if (pendingRestartCleanup is not null)
+            {
+                try { await pendingRestartCleanup.ConfigureAwait(false); } catch { }
+            }
+            if (rt is not null && runtimeEventHandler is not null)
+            {
+                try { rt.EventReceived -= runtimeEventHandler; } catch { }
+            }
+
+            if (rt is not null)
+            {
+                try { await rt.CancelAsync().ConfigureAwait(false); } catch { }
+                try
+                {
+                    using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(600));
+                    await rt.CloseSessionAsync(cancellationToken: closeCts.Token).ConfigureAwait(false);
+                }
+                catch { }
+                rt.DrainNotifications();
+            }
+
+            // Terminate the child process tree and any client-hosted terminals BEFORE disposing the JSON-RPC peer,
+            // so stdout hits EOF immediately and AcpJsonRpcPeer.DisposeAsync never blocks waiting on an active pipe read.
+            var terminalDisposeTask = termHandler is not null
+                ? DisposeTerminalHandlerAsync(termHandler)
+                : Task.CompletedTask;
+
+            if (proc is not null)
+            {
+                try { proc.CloseStandardInput(); } catch { }
+                try
+                {
+                    if (!proc.HasExited)
+                    {
+                        using var graceCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(400));
+                        try { await proc.WaitForExitAsync(graceCts.Token).ConfigureAwait(false); }
+                        catch (OperationCanceledException) { }
+                    }
+                    await proc.TerminateGroupAsync(TimeSpan.FromMilliseconds(300), CancellationToken.None).ConfigureAwait(false);
+                }
+                catch { }
+            }
+
+            await terminalDisposeTask.ConfigureAwait(false);
+
+            if (rt is not null)
+            {
+                try { await rt.DisposeAsync().ConfigureAwait(false); } catch { }
+            }
+
+            if (proc is not null)
+            {
+                if (exitedHandler is not null)
+                {
+                    try { proc.Exited -= exitedHandler; } catch { }
+                }
+                try { proc.Dispose(); } catch { }
+            }
         }
-        _processExited.TrySetResult();
+        finally
+        {
+            _processExited.TrySetResult();
+        }
     }
 
     private static async Task DisposeTerminalHandlerAsync(AcpTerminalHandler handler)
@@ -522,7 +874,31 @@ public sealed class AcpProcessSession : IAcpSession
         try { await handler.DisposeAsync().ConfigureAwait(false); } catch { }
     }
 
-    private static bool SafeHasExited(System.Diagnostics.Process proc)
+    private static async Task<string?> DescribeProcessExitAsync(OwnedProcess proc, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
+            await proc.WaitForExitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+
+        if (proc.ExitSignal is { } signal)
+        {
+            return $"ACP process exited (signal {signal}, exit code {proc.ExitCode?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}).";
+        }
+        if (proc.ExitCode is { } exitCode)
+        {
+            return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"ACP process exited (exit code {exitCode}).");
+        }
+        return null;
+    }
+
+    private static bool SafeHasExited(OwnedProcess proc)
     {
         try { return proc.HasExited; }
         catch { return true; }
@@ -531,12 +907,14 @@ public sealed class AcpProcessSession : IAcpSession
     private AcpSessionRuntime RequireRuntime() =>
         _runtime ?? throw new InvalidOperationException("ACP session has not been started.");
 
-    private async Task PumpStderrAsync(StreamReader reader)
+    private async Task PumpStderrAsync(Stream stream)
     {
         try
         {
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
             while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
+                line = AcpSignInUrlRedactor.Redact(line);
                 lock (_stderrGate)
                 {
                     if (_stderr.Length + line.Length + 1 > MaxStderrChars)
@@ -559,12 +937,28 @@ public sealed class AcpRemoteSession : IAcpSession
     private readonly IAcpDialect _dialect;
     private readonly AcpSessionCallbacks _callbacks;
     private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly TimeSpan StartupCloseObservationWindow = TimeSpan.FromMilliseconds(30);
+    private (AcpSessionRuntime Runtime, Exception Reason)? _runtimeCloseReasonDuringStart;
     private readonly StringBuilder _diagnostics = new();
     private readonly object _diagGate = new();
     private IAcpTransport? _transport;
     private AcpSessionRuntime? _runtime;
     private AcpTerminalHandler? _terminalHandler;
-    private bool _disposed;
+    private enum SessionLifecycleState
+    {
+        Idle,
+        Starting,
+        AuthPending,
+        Started,
+        Disposed,
+    }
+
+    private SessionLifecycleState _lifecycleState = SessionLifecycleState.Idle;
+    private Action<AcpRuntimeEvent>? _runtimeEventHandler;
+    private Task? _disposeTask;
+    private Task? _pendingRestartCleanupTask;
+    private CancellationTokenSource? _connectingCts;
+    private readonly Lock _remoteGate = new();
 
     public AcpRemoteSession(AcpLaunchPlan plan, IAcpDialect dialect, AcpSessionCallbacks callbacks)
     {
@@ -575,7 +969,16 @@ public sealed class AcpRemoteSession : IAcpSession
 
     public event Action<AcpRuntimeEvent>? EventReceived;
 
-    public bool IsConnected => _runtime is { IsClosed: false };
+    public bool IsConnected
+    {
+        get
+        {
+            lock (_remoteGate)
+            {
+                return _lifecycleState == SessionLifecycleState.Started && _runtime is { IsClosed: false };
+            }
+        }
+    }
     public Task ProcessExited => _processExited.Task;
     public string? SessionId => _runtime?.SessionId;
     public AcpInitializeResult? Initialized => _runtime?.Initialized;
@@ -597,6 +1000,7 @@ public sealed class AcpRemoteSession : IAcpSession
     private void AppendDiagnostic(string message)
     {
         if (string.IsNullOrWhiteSpace(message)) return;
+        message = AcpSignInUrlRedactor.Redact(message);
         lock (_diagGate)
         {
             if (_diagnostics.Length > 0) _diagnostics.Append('\n');
@@ -617,22 +1021,126 @@ public sealed class AcpRemoteSession : IAcpSession
         string? resumeSessionId = null,
         CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         if (string.IsNullOrWhiteSpace(_plan.Endpoint) || !Uri.TryCreate(_plan.Endpoint, UriKind.Absolute, out var uri))
         {
             throw new InvalidOperationException("Remote ACP endpoint URL is missing or invalid.");
         }
 
-        if (string.Equals(_plan.Transport, "ws", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(_plan.Transport, "websocket", StringComparison.OrdinalIgnoreCase))
+        AcpSessionRuntime? retained = null;
+        var retainedDied = false;
+        lock (_remoteGate)
         {
-            var ws = new AcpWebSocketTransport(uri, _plan.Headers);
-            await ws.ConnectAsync(cancellationToken).ConfigureAwait(false);
-            _transport = ws;
+            ObjectDisposedException.ThrowIf(_lifecycleState == SessionLifecycleState.Disposed, this);
+            if (_lifecycleState is SessionLifecycleState.Starting or SessionLifecycleState.Started)
+            {
+                throw new InvalidOperationException("ACP remote session is already started or starting.");
+            }
+            if (_lifecycleState == SessionLifecycleState.AuthPending && _runtime is { } existing)
+            {
+                if (!existing.IsClosingOrClosed) retained = existing;
+                else retainedDied = true;
+            }
+            _lifecycleState = SessionLifecycleState.Starting;
+            _runtimeCloseReasonDuringStart = null;
         }
-        else
+        if (retained is not null)
         {
-            _transport = new AcpStreamableHttpTransport(uri, _plan.Headers);
+            AcpSessionStartResult retainedStarted;
+            try
+            {
+                retainedStarted = await retained.StartSessionAsync(workingDirectory, additionalDirectories, resumeSessionId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AcpAuthRequiredException)
+            {
+                lock (_remoteGate) { if (_lifecycleState != SessionLifecycleState.Disposed) _lifecycleState = SessionLifecycleState.AuthPending; }
+                throw;
+            }
+            catch
+            {
+                await DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+
+            AcpConnectionClosedException? retainedStartupClose;
+            try
+            {
+                retainedStartupClose = await CompleteStartupOrGetCloseErrorAsync(retained, cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                await DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+            if (retainedStartupClose is not null)
+            {
+                await DisposeAsync().ConfigureAwait(false);
+                throw retainedStartupClose;
+            }
+            return retainedStarted;
+        }
+        if (retainedDied)
+        {
+            await TrackRestartCleanupAsync(CleanupRetainedResourcesForRestartAsync).ConfigureAwait(false);
+            lock (_remoteGate)
+            {
+                ObjectDisposedException.ThrowIf(_lifecycleState != SessionLifecycleState.Starting, this);
+            }
+        }
+
+        IAcpTransport transport;
+        try
+        {
+            if (string.Equals(_plan.Transport, "ws", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(_plan.Transport, "websocket", StringComparison.OrdinalIgnoreCase))
+            {
+                CancellationTokenSource connectCts;
+                lock (_remoteGate)
+                {
+                    ObjectDisposedException.ThrowIf(_lifecycleState != SessionLifecycleState.Starting, this);
+                    connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    _connectingCts = connectCts;
+                }
+                var ws = new AcpWebSocketTransport(uri, _plan.Headers);
+                try
+                {
+                    await ws.ConnectAsync(connectCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    try { await ws.DisposeAsync().ConfigureAwait(false); } catch { }
+                    lock (_remoteGate)
+                    {
+                        ObjectDisposedException.ThrowIf(_lifecycleState == SessionLifecycleState.Disposed, this);
+                    }
+                    throw;
+                }
+                catch
+                {
+                    try { await ws.DisposeAsync().ConfigureAwait(false); } catch { }
+                    throw;
+                }
+                finally
+                {
+                    lock (_remoteGate)
+                    {
+                        if (ReferenceEquals(_connectingCts, connectCts)) _connectingCts = null;
+                    }
+                    connectCts.Dispose();
+                }
+                transport = ws;
+            }
+            else
+            {
+                transport = new AcpStreamableHttpTransport(uri, _plan.Headers);
+            }
+        }
+        catch
+        {
+            lock (_remoteGate)
+            {
+                if (_lifecycleState == SessionLifecycleState.Starting) _lifecycleState = SessionLifecycleState.Idle;
+            }
+            throw;
         }
 
         AcpFileSystemHandler? fsHandler = null;
@@ -643,60 +1151,265 @@ public sealed class AcpRemoteSession : IAcpSession
                 _callbacks.TryReadUnsavedBuffer,
                 _callbacks.OnFileWritten);
         }
+        AcpTerminalHandler? terminalHandler = null;
         if (_callbacks.EnableClientTerminal)
         {
-            _terminalHandler = new AcpTerminalHandler(workingDirectory, _plan.Environment);
+            terminalHandler = new AcpTerminalHandler(workingDirectory, _plan.Environment);
         }
 
-        var runtime = new AcpSessionRuntime(
-            _transport,
-            new AcpSessionRuntimeOptions
-            {
-                Dialect = _dialect,
-                PermissionStrategy = _plan.PermissionStrategy,
-                PreferredProtocolVersion = _callbacks.PreferredProtocolVersion,
-                EnableFormElicitation = _callbacks.EnableFormElicitation,
-                EnableUrlElicitation = _callbacks.EnableUrlElicitation,
-                EnableClientFileSystem = _callbacks.EnableClientFileSystem,
-                EnableClientTerminal = _callbacks.EnableClientTerminal,
-                EnableTerminalAuth = _callbacks.EnableTerminalAuth,
-                EnableWireLogging = _callbacks.EnableWireLogging,
-                OnWireLog = _callbacks.OnWireLog,
-                AgentVersion = _plan.AgentVersion,
-                InitializeTimeout = _plan.InitializeTimeout ?? TimeSpan.FromSeconds(60),
-                Environment = _plan.Environment,
-                McpServers = _callbacks.McpServers,
-                FileSystemHandler = fsHandler,
-                TerminalHandler = _terminalHandler,
-                GetActivePermissionMode = _callbacks.GetActivePermissionMode,
-                AutoApproveToolCall = _callbacks.AutoApproveToolCall,
-                OnPermissionRequest = _callbacks.OnPermissionRequest,
-                OnQuestionRequest = _callbacks.OnQuestionRequest,
-                OnFormElicitationRequest = _callbacks.OnFormElicitationRequest,
-                OnUrlElicitationRequest = _callbacks.OnUrlElicitationRequest,
-            });
-        runtime.EventReceived += evt =>
+        AcpSessionRuntime runtime;
+        try
         {
+            runtime = new AcpSessionRuntime(
+                transport,
+                new AcpSessionRuntimeOptions
+                {
+                    Dialect = _dialect,
+                    PermissionStrategy = _plan.PermissionStrategy,
+                    PreferredProtocolVersion = _callbacks.PreferredProtocolVersion,
+                    EnableFormElicitation = _callbacks.EnableFormElicitation,
+                    EnableUrlElicitation = _callbacks.EnableUrlElicitation,
+                    EnablePromptSuggestions = _callbacks.EnablePromptSuggestions,
+                    EnableClientFileSystem = _callbacks.EnableClientFileSystem,
+                    EnableClientTerminal = _callbacks.EnableClientTerminal,
+                    EnableTerminalAuth = _callbacks.EnableTerminalAuth,
+                    EnableWireLogging = _callbacks.EnableWireLogging,
+                    OnWireLog = _callbacks.OnWireLog,
+                    AgentVersion = _plan.AgentVersion,
+                    InitializeTimeout = _plan.InitializeTimeout ?? TimeSpan.FromSeconds(60),
+                    Environment = _plan.Environment,
+                    McpServers = _callbacks.McpServers,
+                    FileSystemHandler = fsHandler,
+                    TerminalHandler = terminalHandler,
+                    GetActivePermissionMode = _callbacks.GetActivePermissionMode,
+                    AutoApproveToolCall = _callbacks.AutoApproveToolCall,
+                    OnPermissionRequest = _callbacks.OnPermissionRequest,
+                    OnQuestionRequest = _callbacks.OnQuestionRequest,
+                    OnFormElicitationRequest = _callbacks.OnFormElicitationRequest,
+                    OnUrlElicitationRequest = _callbacks.OnUrlElicitationRequest,
+                });
+        }
+        catch
+        {
+            if (terminalHandler is not null)
+            {
+                try { await terminalHandler.DisposeAsync().ConfigureAwait(false); } catch { }
+            }
+            try { await transport.DisposeAsync().ConfigureAwait(false); } catch { }
+            lock (_remoteGate)
+            {
+                if (_lifecycleState == SessionLifecycleState.Starting) _lifecycleState = SessionLifecycleState.Idle;
+            }
+            throw;
+        }
+        void OnRuntimeEvent(AcpRuntimeEvent evt)
+        {
+            var disposeOnClose = false;
+            bool isCurrent;
+            lock (_remoteGate)
+            {
+                isCurrent = ReferenceEquals(_runtime, runtime) && _lifecycleState != SessionLifecycleState.Disposed;
+                if (isCurrent && evt is AcpClosedEvent closed)
+                {
+                    if (_lifecycleState == SessionLifecycleState.Starting)
+                    {
+                        _runtimeCloseReasonDuringStart = (runtime, closed.Reason);
+                    }
+                    if (_lifecycleState == SessionLifecycleState.Started)
+                    {
+                        _processExited.TrySetResult();
+                    }
+                    disposeOnClose = _lifecycleState == SessionLifecycleState.Started;
+                }
+            }
+            if (!isCurrent) return;
             if (evt is AcpDiagnosticEvent diag)
             {
                 AppendDiagnostic(diag.Message);
             }
-            if (evt is AcpClosedEvent)
+            try
             {
-                _processExited.TrySetResult();
+                EventReceived?.Invoke(evt);
             }
-            EventReceived?.Invoke(evt);
-        };
-        _runtime = runtime;
+            finally
+            {
+                if (disposeOnClose)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        try { await DisposeAsync().ConfigureAwait(false); } catch { }
+                    });
+                }
+            }
+        }
+        runtime.EventReceived += OnRuntimeEvent;
 
+        var adopted = false;
+        lock (_remoteGate)
+        {
+            if (_lifecycleState == SessionLifecycleState.Starting)
+            {
+                _transport = transport;
+                _terminalHandler = terminalHandler;
+                _runtime = runtime;
+                _runtimeEventHandler = OnRuntimeEvent;
+                adopted = true;
+            }
+        }
+        if (!adopted)
+        {
+            try { await runtime.DisposeAsync().ConfigureAwait(false); } catch { }
+            try { await transport.DisposeAsync().ConfigureAwait(false); } catch { }
+            if (terminalHandler is not null)
+            {
+                try { await terminalHandler.DisposeAsync().ConfigureAwait(false); } catch { }
+            }
+            throw new ObjectDisposedException(GetType().FullName);
+        }
+        runtime.Start();
+
+        AcpSessionStartResult started;
         try
         {
-            return await runtime.StartSessionAsync(workingDirectory, additionalDirectories, resumeSessionId, cancellationToken).ConfigureAwait(false);
+            started = await runtime.StartSessionAsync(workingDirectory, additionalDirectories, resumeSessionId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AcpAuthRequiredException)
+        {
+            lock (_remoteGate) { if (_lifecycleState != SessionLifecycleState.Disposed) _lifecycleState = SessionLifecycleState.AuthPending; }
+            throw;
         }
         catch
         {
             await DisposeAsync().ConfigureAwait(false);
             throw;
+        }
+
+        AcpConnectionClosedException? startupClose;
+        try
+        {
+            startupClose = await CompleteStartupOrGetCloseErrorAsync(runtime, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+        if (startupClose is not null)
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            throw startupClose;
+        }
+        return started;
+    }
+
+    private async Task<AcpConnectionClosedException?> CompleteStartupOrGetCloseErrorAsync(
+        AcpSessionRuntime runtime,
+        CancellationToken cancellationToken)
+    {
+        var window = _callbacks.StartupCloseObservationWindowOverride ?? StartupCloseObservationWindow;
+        await Task.Delay(window, cancellationToken).ConfigureAwait(false);
+        await WaitForObservedStartupCloseAsync(runtime, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_remoteGate)
+        {
+            if (_lifecycleState == SessionLifecycleState.Disposed)
+            {
+                return new AcpConnectionClosedException("ACP remote session was disposed during startup.");
+            }
+            if (!ReferenceEquals(_runtime, runtime))
+            {
+                return new AcpConnectionClosedException("ACP remote session runtime was replaced during startup.");
+            }
+            if (_runtimeCloseReasonDuringStart is { } closeDuringStart
+                && ReferenceEquals(closeDuringStart.Runtime, runtime))
+            {
+                return closeDuringStart.Reason as AcpConnectionClosedException
+                    ?? new AcpConnectionClosedException($"ACP transport closed during session startup: {closeDuringStart.Reason.Message}", closeDuringStart.Reason);
+            }
+            if (runtime.IsClosingOrClosed)
+            {
+                return runtime.ClosedError as AcpConnectionClosedException
+                    ?? new AcpConnectionClosedException(
+                        runtime.ClosedError is null
+                            ? "ACP transport closed during session startup."
+                            : $"ACP transport closed during session startup: {runtime.ClosedError.Message}",
+                        runtime.ClosedError);
+            }
+            _lifecycleState = SessionLifecycleState.Started;
+            return null;
+        }
+    }
+
+    private static async Task WaitForObservedStartupCloseAsync(AcpSessionRuntime runtime, CancellationToken cancellationToken)
+    {
+        if (!runtime.IsClosingOrClosed || runtime.IsClosed) return;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
+        try
+        {
+            while (!runtime.IsClosed)
+            {
+                await Task.Delay(2, linked.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task TrackRestartCleanupAsync(Func<Task> cleanupFactory)
+    {
+        Task cleanup;
+        lock (_remoteGate)
+        {
+            cleanup = cleanupFactory();
+            _pendingRestartCleanupTask = cleanup;
+        }
+        try
+        {
+            await cleanup.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_remoteGate)
+            {
+                if (ReferenceEquals(_pendingRestartCleanupTask, cleanup)) _pendingRestartCleanupTask = null;
+            }
+        }
+    }
+
+    private async Task CleanupRetainedResourcesForRestartAsync()
+    {
+        IAcpTransport? transport;
+        AcpSessionRuntime? runtime;
+        AcpTerminalHandler? terminal;
+        Action<AcpRuntimeEvent>? runtimeEventHandler;
+        lock (_remoteGate)
+        {
+            transport = _transport;
+            runtime = _runtime;
+            terminal = _terminalHandler;
+            runtimeEventHandler = _runtimeEventHandler;
+            _transport = null;
+            _runtime = null;
+            _terminalHandler = null;
+            _runtimeEventHandler = null;
+        }
+        if (runtime is not null)
+        {
+            if (runtimeEventHandler is not null)
+            {
+                try { runtime.EventReceived -= runtimeEventHandler; } catch { }
+            }
+            try { await runtime.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+        if (transport is not null)
+        {
+            try { await transport.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+        if (terminal is not null)
+        {
+            try { await terminal.DisposeAsync().ConfigureAwait(false); } catch { }
         }
     }
 
@@ -748,27 +1461,85 @@ public sealed class AcpRemoteSession : IAcpSession
     public Task ArchiveSessionAsync(CancellationToken cancellationToken = default) =>
         RequireRuntime().ArchiveSessionAsync(cancellationToken: cancellationToken);
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
-        if (_runtime is { } rt)
+        return new ValueTask(EnsureDisposeTask());
+    }
+
+    private Task EnsureDisposeTask()
+    {
+        TaskCompletionSource completion;
+        CancellationTokenSource? connectingCts;
+        lock (_remoteGate)
         {
-            try { await rt.CancelAsync().ConfigureAwait(false); } catch { }
+            if (_disposeTask is not null) return _disposeTask;
+            _lifecycleState = SessionLifecycleState.Disposed;
+            connectingCts = _connectingCts;
+            _connectingCts = null;
+            completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _disposeTask = completion.Task;
+        }
+        if (connectingCts is not null)
+        {
+            try { connectingCts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        _ = Task.Run(async () =>
+        {
             try
             {
-                using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
-                await rt.CloseSessionAsync(cancellationToken: closeCts.Token).ConfigureAwait(false);
+                Task? pendingRestartCleanup;
+                AcpSessionRuntime? rt;
+                AcpTerminalHandler? termHandler;
+                IAcpTransport? transport;
+                Action<AcpRuntimeEvent>? runtimeEventHandler;
+                lock (_remoteGate)
+                {
+                    pendingRestartCleanup = _pendingRestartCleanupTask;
+                    rt = _runtime;
+                    termHandler = _terminalHandler;
+                    transport = _transport;
+                    runtimeEventHandler = _runtimeEventHandler;
+                    _runtime = null;
+                    _terminalHandler = null;
+                    _transport = null;
+                    _runtimeEventHandler = null;
+                }
+                if (pendingRestartCleanup is not null)
+                {
+                    try { await pendingRestartCleanup.ConfigureAwait(false); } catch { }
+                }
+                if (rt is not null && runtimeEventHandler is not null)
+                {
+                    try { rt.EventReceived -= runtimeEventHandler; } catch { }
+                }
+                if (rt is not null)
+                {
+                    try { await rt.CancelAsync().ConfigureAwait(false); } catch { }
+                    try
+                    {
+                        using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+                        await rt.CloseSessionAsync(cancellationToken: closeCts.Token).ConfigureAwait(false);
+                    }
+                    catch { }
+                    rt.DrainNotifications();
+                    try { await rt.DisposeAsync().ConfigureAwait(false); } catch { }
+                }
+                if (termHandler is not null)
+                {
+                    try { await termHandler.DisposeAsync().ConfigureAwait(false); } catch { }
+                }
+                if (transport is not null)
+                {
+                    try { await transport.DisposeAsync().ConfigureAwait(false); } catch { }
+                }
             }
-            catch { }
-            rt.DrainNotifications();
-            await rt.DisposeAsync().ConfigureAwait(false);
-        }
-        if (_terminalHandler is { } termHandler)
-        {
-            try { await termHandler.DisposeAsync().ConfigureAwait(false); } catch { }
-        }
-        _processExited.TrySetResult();
+            finally
+            {
+                _processExited.TrySetResult();
+                completion.TrySetResult();
+            }
+        });
+        return completion.Task;
     }
 
     private AcpSessionRuntime RequireRuntime() =>

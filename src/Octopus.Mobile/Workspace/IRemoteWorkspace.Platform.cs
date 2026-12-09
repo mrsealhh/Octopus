@@ -8,6 +8,17 @@ public partial interface IRemoteWorkspace
     bool SupportsAcpInbox(RemoteHost host) => false;
     Task<IReadOnlyList<RemotePendingApproval>> ListPendingApprovalsAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<RemotePendingApproval>>([]);
+    /// <summary>
+    /// Thread-safe bounded lookup of pending approvals for <paramref name="hostId"/> (used by background notifications
+    /// without marshaling to the UI thread). Returns an empty list when the host is offline or does not support ACP Inbox.
+    /// </summary>
+    Task<IReadOnlyList<RemotePendingApproval>> ListPendingApprovalsByHostIdAsync(string hostId, CancellationToken cancellationToken = default)
+    {
+        var host = Hosts.FirstOrDefault(h => string.Equals(h.Id, hostId, StringComparison.Ordinal));
+        return host is not null && SupportsAcpInbox(host)
+            ? ListPendingApprovalsAsync(host, cancellationToken)
+            : Task.FromResult<IReadOnlyList<RemotePendingApproval>>([]);
+    }
     Task RespondPendingApprovalAsync(RemotePendingApproval approval, string optionId, CancellationToken cancellationToken = default) =>
         throw new IOException("Inline approvals are not supported by this host.");
 

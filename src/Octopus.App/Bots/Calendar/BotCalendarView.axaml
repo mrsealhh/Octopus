@@ -1,0 +1,636 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:common="using:Octopus.App.Common"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:cal="using:Octopus.App.Bots.Calendar"
+             x:Class="Octopus.App.Bots.Calendar.BotCalendarView"
+             x:DataType="cal:BotCalendarViewModel">
+    <UserControl.Styles>
+        <Style Selector="Button.cal-seg">
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="Button.cal-seg:pointerover">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        </Style>
+        <Style Selector="Button.cal-seg.active">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+
+        <Style Selector="Button.cal-chip">
+            <Setter Property="Padding" Value="9,3" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.cal-chip.active">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+
+        <Style Selector="Button.cal-bar">
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        </Style>
+        <Style Selector="Button.cal-bar.working">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+        </Style>
+        <Style Selector="Button.cal-bar.needsYou">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Warning}" />
+        </Style>
+        <Style Selector="Button.cal-bar.done">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Success}" />
+            <Setter Property="Opacity" Value="0.82" />
+        </Style>
+        <Style Selector="Button.cal-bar.overdue">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Danger}" />
+        </Style>
+        <Style Selector="Button.cal-bar.selected">
+            <Setter Property="BorderThickness" Value="2" />
+        </Style>
+
+        <Style Selector="Button.cal-cp">
+            <Setter Property="Width" Value="12" />
+            <Setter Property="Height" Value="12" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+        </Style>
+        <Style Selector="Button.cal-cp.sent">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Success}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Surface}" />
+        </Style>
+        <Style Selector="Button.cal-cp.failed">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Danger}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Surface}" />
+        </Style>
+
+        <Style Selector="Button.cal-entry-pill">
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.cal-entry-pill.working">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+        </Style>
+        <Style Selector="Button.cal-entry-pill.needsYou">
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Warning}" />
+        </Style>
+        <Style Selector="Button.cal-entry-pill.overdue">
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Danger}" />
+        </Style>
+        <Style Selector="Button.cal-entry-pill.done">
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Success}" />
+            <Setter Property="Opacity" Value="0.82" />
+        </Style>
+        <Style Selector="TextBlock.closed-title">
+            <Setter Property="TextDecorations" Value="Strikethrough" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,Auto,Auto,*" Background="{DynamicResource OctopusThemeWorkspaceBackground}">
+        <!-- Top Toolbar -->
+        <Border Grid.Row="0" Padding="14,10" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <arc:Button Size="Small" Variant="Secondary" Command="{Binding PrevRangeCommand}" Padding="7,0">
+                        <lucide:LucideIcon Kind="ChevronLeft" Size="14" />
+                    </arc:Button>
+                    <arc:Button Size="Small" Variant="Secondary" Command="{Binding GoTodayCommand}"
+                                Content="{l:AppLangResource BotCalendarToday}" />
+                    <arc:Button Size="Small" Variant="Secondary" Command="{Binding NextRangeCommand}" Padding="7,0">
+                        <lucide:LucideIcon Kind="ChevronRight" Size="14" />
+                    </arc:Button>
+                </StackPanel>
+
+                <TextBlock Grid.Column="1" Classes="body" FontSize="14.5" FontWeight="SemiBold"
+                           VerticalAlignment="Center" Margin="4,0" MinWidth="112"
+                           Text="{Binding RangeTitle}" />
+
+                <!-- View Mode Switcher -->
+                <Border Grid.Column="2" Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
+                        CornerRadius="8" Padding="2" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Button Classes="cal-seg" Classes.active="{Binding IsTimelineView}"
+                                Content="{l:AppLangResource BotCalendarViewTimeline}"
+                                Command="{Binding SetViewTimelineCommand}" />
+                        <Button Classes="cal-seg" Classes.active="{Binding IsMonthView}"
+                                Content="{l:AppLangResource BotCalendarViewMonth}"
+                                Command="{Binding SetViewMonthCommand}" />
+                        <Button Classes="cal-seg" Classes.active="{Binding IsWeekView}"
+                                Content="{l:AppLangResource BotCalendarViewWeek}"
+                                Command="{Binding SetViewWeekCommand}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Scope Bot Selector -->
+                <common:SearchableSelect Grid.Column="4" Width="150" VerticalAlignment="Center"
+                                         ItemsSource="{Binding ScopeOptions}"
+                                         SelectedValue="{Binding SelectedScopeBotId, Mode=TwoWay}" />
+
+                <arc:Button Grid.Column="5" Size="Small" Variant="Secondary"
+                            Command="{Binding ExportIcsCommand}"
+                            arc:Tooltip.Tip="{l:AppLangResource BotCalendarExportIcs}">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="Download" Size="13" />
+                        <TextBlock Text="{l:AppLangResource BotCalendarExportIcs}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+
+                <arc:Button Grid.Column="6" Size="Small" Variant="Primary"
+                            Command="{Binding CreateScheduledTaskCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="Plus" Size="13" />
+                        <TextBlock Text="{l:AppLangResource BotCalendarNewSchedule}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+            </Grid>
+        </Border>
+
+        <!-- Filter Strip -->
+        <Border Grid.Row="1" Padding="14,7" Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1">
+            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
+                <Button Classes="cal-chip" Classes.active="{Binding IsFilterAll}"
+                        Content="{l:AppLangResource BotCalendarFilterAll}"
+                        Command="{Binding SetFilterCommand}" CommandParameter="all" />
+                <Button Classes="cal-chip" Classes.active="{Binding IsFilterActive}"
+                        Content="{l:AppLangResource BotCalendarFilterActive}"
+                        Command="{Binding SetFilterCommand}" CommandParameter="active" />
+                <Button Classes="cal-chip" Classes.active="{Binding IsFilterNeedsYou}"
+                        Content="{l:AppLangResource BotCalendarFilterNeedsYou}"
+                        Command="{Binding SetFilterCommand}" CommandParameter="needsYou" />
+                <Button Classes="cal-chip" Classes.active="{Binding IsFilterOverdue}"
+                        Content="{l:AppLangResource BotCalendarFilterOverdue}"
+                        Command="{Binding SetFilterCommand}" CommandParameter="overdue" />
+                <Button Classes="cal-chip" Classes.active="{Binding IsFilterDone}"
+                        Content="{l:AppLangResource BotCalendarFilterDone}"
+                        Command="{Binding SetFilterCommand}" CommandParameter="done" />
+                <Button Classes="cal-chip" Classes.active="{Binding ShowBuiltIn}"
+                        Content="{l:AppLangResource BotCalendarShowBuiltIn}"
+                        Command="{Binding ToggleBuiltInCommand}" />
+            </WrapPanel>
+        </Border>
+
+        <!-- Export Toast Banner -->
+        <Border Grid.Row="2" IsVisible="{Binding HasExportNotice}" Padding="14,6"
+                Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Classes="hint" Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                           VerticalAlignment="Center" Text="{Binding ExportNotice}" />
+                <arc:Button Grid.Column="1" Variant="Ghost" Size="Small" Padding="4,0"
+                            Command="{Binding DismissExportNoticeCommand}">
+                    <lucide:LucideIcon Kind="X" Size="12" />
+                </arc:Button>
+            </Grid>
+        </Border>
+
+        <!-- Main Calendar Body -->
+        <Panel Grid.Row="3">
+            <!-- Empty state -->
+            <arc:EmptyState IsVisible="{Binding IsCalendarEmpty}" VerticalAlignment="Center" Margin="24"
+                            Title="{l:AppLangResource BotCalendarEmptyTitle}"
+                            Description="{l:AppLangResource BotCalendarEmptyDescription}"
+                            Icon="{x:Static arc:ArcIcons.Calendar}" />
+
+            <!-- ==================== TIMELINE VIEW ==================== -->
+            <Grid IsVisible="{Binding IsTimelineView}" RowDefinitions="Auto,*">
+                <!-- Sticky Day Header Row -->
+                <Border Grid.Row="0" IsVisible="{Binding !IsCalendarEmpty}"
+                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1">
+                    <Grid ColumnDefinitions="230,*">
+                        <Border Padding="12,8" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0">
+                            <TextBlock Classes="caption" Text="{l:AppLangResource BotCalendarTasksHeading}" VerticalAlignment="Center" />
+                        </Border>
+                        <ItemsControl Grid.Column="1" ItemsSource="{Binding TimelineDays}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="14" Rows="1" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="cal:BotCalendarDayHeaderVm">
+                                    <Border Padding="2,5" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0">
+                                        <StackPanel HorizontalAlignment="Center" Spacing="1">
+                                            <TextBlock Classes="hint" FontSize="10.5" HorizontalAlignment="Center" Text="{Binding WeekdayText}" />
+                                            <Border CornerRadius="999" Padding="5,1" HorizontalAlignment="Center"
+                                                    Background="{Binding IsToday, Converter={x:Static cal:BotCalendarBrushes.TodayBadgeConverter}}">
+                                                <TextBlock FontSize="11.5" FontWeight="SemiBold" HorizontalAlignment="Center"
+                                                           Text="{Binding DayNumberText}" />
+                                            </Border>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Grid>
+                </Border>
+
+                <!-- Scrollable Timeline Rows -->
+                <arc:ScrollArea Grid.Row="1" IsVisible="{Binding !IsCalendarEmpty}" OverlayScrollbarMode="Auto" FadeLength="0">
+                    <StackPanel Spacing="0" Margin="0,0,0,24">
+                        <!-- Scheduled Tasks grouped by Bot -->
+                        <ItemsControl ItemsSource="{Binding TimelineGroups}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="cal:BotCalendarBotGroupVm">
+                                    <StackPanel Spacing="0">
+                                        <!-- Bot Group Header -->
+                                        <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1"
+                                                Padding="12,5">
+                                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                                <Border Width="18" Height="18" CornerRadius="5" Background="{Binding AvatarBrush}">
+                                                    <TextBlock Text="{Binding Initial}" Foreground="White" FontSize="10" FontWeight="Bold"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                                <TextBlock Classes="body" FontSize="12" FontWeight="SemiBold" Text="{Binding BotName}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Task Rows -->
+                                        <ItemsControl ItemsSource="{Binding Rows}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="cal:BotCalendarTimelineRowVm">
+                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1" MinHeight="48">
+                                                        <Grid ColumnDefinitions="230,*">
+                                                            <!-- Left Task Title -->
+                                                            <Button Grid.Column="0" Classes="row" Padding="12,6" CornerRadius="0"
+                                                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                                                    Command="{Binding SelectCommand}">
+                                                                <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Margin="0,-6,-12,-6" Padding="0,6,10,6">
+                                                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                                                        <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="5">
+                                                                            <Panel VerticalAlignment="Center">
+                                                                                <Ellipse Width="7" Height="7" IsVisible="{Binding IsWorking}" Fill="{arc:ArcDesignTokenResource Accent}" />
+                                                                                <Ellipse Width="7" Height="7" IsVisible="{Binding IsNeedsYou}" Fill="{arc:ArcDesignTokenResource Warning}" />
+                                                                                <Ellipse Width="7" Height="7" IsVisible="{Binding IsOverdue}" Fill="{arc:ArcDesignTokenResource Danger}" />
+                                                                                <Ellipse Width="7" Height="7" IsVisible="{Binding IsDone}" Fill="{arc:ArcDesignTokenResource Success}" />
+                                                                                <Ellipse Width="7" Height="7" IsVisible="{Binding IsPlanned}" Fill="{arc:ArcDesignTokenResource TextMuted}" />
+                                                                            </Panel>
+                                                                            <TextBlock Grid.Column="1" Classes="hint" FontSize="11" Text="{Binding NumberText}" VerticalAlignment="Center" />
+                                                                            <TextBlock Grid.Column="2" Classes="body" Classes.closed-title="{Binding IsClosed}"
+                                                                                       FontSize="12" FontWeight="SemiBold" Text="{Binding Title}"
+                                                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                                        </Grid>
+                                                                        <TextBlock Classes="hint" FontSize="10.5" TextTrimming="CharacterEllipsis">
+                                                                            <Run Text="{Binding DateRangeText}" />
+                                                                            <Run Text=" · " />
+                                                                            <Run Text="{Binding FollowUpText}" />
+                                                                        </TextBlock>
+                                                                    </StackPanel>
+                                                                </Border>
+                                                            </Button>
+
+                                                            <!-- Right Timeline Track -->
+                                                            <Panel Grid.Column="1">
+                                                                <!-- 14-day background grid lines -->
+                                                                <UniformGrid Columns="14" Rows="1" IsHitTestVisible="False">
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" Opacity="0.45" />
+                                                                </UniformGrid>
+
+                                                                <!-- Today vertical line -->
+                                                                <cal:TimelineBarTrackPanel IsHitTestVisible="False"
+                                                                                           IsVisible="{Binding $parent[UserControl].((cal:BotCalendarViewModel)DataContext).ShowTodayMarker}">
+                                                                    <Border Width="1.5" Background="{arc:ArcDesignTokenResource Danger}" Opacity="0.7"
+                                                                            cal:TimelineBarTrackPanel.CenterFraction="{Binding $parent[UserControl].((cal:BotCalendarViewModel)DataContext).TodayMarkerFraction}" />
+                                                                </cal:TimelineBarTrackPanel>
+
+                                                                <!-- Spanning Task Bar + Overdue Tail -->
+                                                                <cal:TimelineBarTrackPanel>
+                                                                    <Border IsVisible="{Binding HasOverdueTail}" Height="24" CornerRadius="0,6,6,0"
+                                                                            Background="{arc:ArcDesignTokenResource Danger}" Opacity="0.16"
+                                                                            BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="0,1,1,1"
+                                                                            cal:TimelineBarTrackPanel.StartFraction="{Binding OverdueTailStart}"
+                                                                            cal:TimelineBarTrackPanel.WidthFraction="{Binding OverdueTailWidth}" />
+
+                                                                    <Border IsVisible="{Binding HasProgress}" Height="26" CornerRadius="6"
+                                                                            IsHitTestVisible="False"
+                                                                            Background="{arc:ArcDesignTokenResource Accent}" Opacity="0.14"
+                                                                            cal:TimelineBarTrackPanel.StartFraction="{Binding StartFraction}"
+                                                                            cal:TimelineBarTrackPanel.WidthFraction="{Binding ProgressWidthFraction}" />
+
+                                                                    <Button Classes="cal-bar"
+                                                                            IsVisible="{Binding HasVisibleBar}"
+                                                                            Classes.working="{Binding IsWorking}"
+                                                                            Classes.needsYou="{Binding IsNeedsYou}"
+                                                                            Classes.done="{Binding IsDone}"
+                                                                            Classes.overdue="{Binding IsOverdue}"
+                                                                            Classes.selected="{Binding IsSelected}"
+                                                                            Command="{Binding SelectCommand}"
+                                                                            cal:TimelineBarTrackPanel.StartFraction="{Binding StartFraction}"
+                                                                            cal:TimelineBarTrackPanel.WidthFraction="{Binding WidthFraction}">
+                                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                                            <TextBlock Classes="body" FontSize="11.5" FontWeight="SemiBold"
+                                                                                       Text="{Binding BarLabel}" TextTrimming="CharacterEllipsis"
+                                                                                       VerticalAlignment="Center" />
+                                                                            <TextBlock Grid.Column="1" Classes="hint" FontSize="10.5"
+                                                                                       IsVisible="{Binding HasProgress}"
+                                                                                       Text="{Binding ProgressText}" VerticalAlignment="Center" />
+                                                                        </Grid>
+                                                                    </Button>
+                                                                </cal:TimelineBarTrackPanel>
+
+                                                                <!-- Checkpoints plotted on top of the bar -->
+                                                                <ItemsControl ItemsSource="{Binding Checkpoints}">
+                                                                    <ItemsControl.ItemsPanel>
+                                                                        <ItemsPanelTemplate>
+                                                                            <cal:TimelineBarTrackPanel />
+                                                                        </ItemsPanelTemplate>
+                                                                    </ItemsControl.ItemsPanel>
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="cal:BotCalendarCheckpointMarkerVm">
+                                                                            <Button Classes="cal-cp"
+                                                                                    Classes.sent="{Binding IsSent}"
+                                                                                    Classes.failed="{Binding IsFailedOrMissed}"
+                                                                                    Command="{Binding SelectCommand}"
+                                                                                    arc:Tooltip.Tip="{Binding Tooltip}"
+                                                                                    cal:TimelineBarTrackPanel.CenterFraction="{Binding CenterFraction}" />
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </Panel>
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Standalone Schedules Section -->
+                        <StackPanel IsVisible="{Binding HasStandaloneRows}" Spacing="0">
+                            <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1"
+                                    Padding="12,6">
+                                <TextBlock Classes="caption" Text="{l:AppLangResource BotCalendarStandaloneHeading}" />
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding StandaloneRows}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="cal:BotCalendarStandaloneRowVm">
+                                        <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1" MinHeight="44">
+                                            <Grid ColumnDefinitions="230,*">
+                                                <Button Grid.Column="0" Classes="row" Padding="12,6" CornerRadius="0"
+                                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                                        Command="{Binding SelectCommand}">
+                                                    <StackPanel Spacing="2">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <Border Width="16" Height="16" CornerRadius="4" Background="{Binding AvatarBrush}">
+                                                                <TextBlock Text="{Binding Initial}" Foreground="White" FontSize="9" FontWeight="Bold"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <TextBlock Classes="body" FontSize="12" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                        </StackPanel>
+                                                        <TextBlock Classes="hint" FontSize="10.5" Text="{Binding ScheduleText}" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <ItemsControl Grid.Column="1" ItemsSource="{Binding Markers}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <cal:TimelineBarTrackPanel />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="cal:BotCalendarCheckpointMarkerVm">
+                                                            <Button Padding="6,2" CornerRadius="999"
+                                                                    Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                                    BorderBrush="{arc:ArcDesignTokenResource Accent}" BorderThickness="1"
+                                                                    Command="{Binding SelectCommand}"
+                                                                    arc:Tooltip.Tip="{Binding Tooltip}"
+                                                                    cal:TimelineBarTrackPanel.CenterFraction="{Binding CenterFraction}">
+                                                                <TextBlock FontSize="10.5" FontWeight="SemiBold"
+                                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                           Text="{Binding TimeText}" />
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <!-- Unscheduled Tasks Section -->
+                        <StackPanel IsVisible="{Binding HasUnscheduledTasks}" Spacing="0">
+                            <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1"
+                                    Padding="12,6">
+                                <TextBlock Classes="caption" Text="{l:AppLangResource BotCalendarUnscheduledHeading}" />
+                            </Border>
+                            <ItemsControl ItemsSource="{Binding UnscheduledTasks}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="cal:BotCalendarUnscheduledVm">
+                                        <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="12,7">
+                                            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+                                                <Border Width="18" Height="18" CornerRadius="5" Background="{Binding AvatarBrush}" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Initial}" Foreground="White" FontSize="10" FontWeight="Bold"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                                <TextBlock Grid.Column="1" Classes="hint" Text="{Binding NumberText}" VerticalAlignment="Center" />
+                                                <Button Grid.Column="2" Classes="row" Padding="4,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                        Command="{Binding SelectCommand}">
+                                                    <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                </Button>
+                                                <arc:Button Grid.Column="3" Size="Small" Variant="Secondary"
+                                                            Content="{l:AppLangResource BotCalendarScheduleThisWeek}"
+                                                            Command="{Binding ScheduleThisWeekCommand}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </arc:ScrollArea>
+            </Grid>
+
+            <!-- ==================== MONTH VIEW ==================== -->
+            <Grid IsVisible="{Binding IsMonthView}" RowDefinitions="Auto,*">
+                <ItemsControl Grid.Row="0" ItemsSource="{Binding WeekdayHeaders}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="7" Rows="1" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,1"
+                                    Padding="8,6">
+                                <TextBlock Classes="caption" Text="{Binding}" />
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <arc:ScrollArea Grid.Row="1" OverlayScrollbarMode="Auto" FadeLength="0">
+                    <ItemsControl ItemsSource="{Binding MonthCells}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="7" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="cal:BotCalendarMonthCellVm">
+                                <Border MinHeight="110" Padding="6"
+                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,1"
+                                        Opacity="{Binding IsCurrentMonth, Converter={x:Static cal:BotCalendarBrushes.MonthOpacityConverter}}">
+                                    <StackPanel Spacing="3">
+                                        <Border CornerRadius="999" Padding="5,1" HorizontalAlignment="Left"
+                                                Background="{Binding IsToday, Converter={x:Static cal:BotCalendarBrushes.TodayBadgeConverter}}">
+                                            <TextBlock FontSize="11.5" FontWeight="SemiBold" Text="{Binding DayText}" />
+                                        </Border>
+                                        <ItemsControl ItemsSource="{Binding Entries}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Spacing="3" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="cal:BotCalendarCellEntryVm">
+                                                    <Button Classes="cal-entry-pill"
+                                                            Classes.working="{Binding IsWorking}"
+                                                            Classes.needsYou="{Binding IsNeedsYou}"
+                                                            Classes.overdue="{Binding IsOverdue}"
+                                                            Classes.done="{Binding IsDone}"
+                                                            Command="{Binding SelectCommand}">
+                                                        <TextBlock FontSize="11" Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock Classes="hint" FontSize="10.5" IsVisible="{Binding HasOverflow}" Text="{Binding OverflowText}" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </arc:ScrollArea>
+            </Grid>
+
+            <!-- ==================== WEEK VIEW ==================== -->
+            <arc:ScrollArea IsVisible="{Binding IsWeekView}" OverlayScrollbarMode="Auto" FadeLength="0">
+                <ItemsControl ItemsSource="{Binding WeekDays}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <UniformGrid Columns="7" Rows="1" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="cal:BotCalendarWeekDayVm">
+                            <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,1,0" MinHeight="480" Padding="6">
+                                <StackPanel Spacing="6">
+                                    <Border CornerRadius="8" Padding="6,5"
+                                            Background="{Binding IsToday, Converter={x:Static cal:BotCalendarBrushes.TodayBadgeConverter}}">
+                                        <StackPanel HorizontalAlignment="Center" Spacing="1">
+                                            <TextBlock Classes="hint" FontSize="11" HorizontalAlignment="Center" Text="{Binding WeekdayText}" />
+                                            <TextBlock Classes="body" FontWeight="SemiBold" HorizontalAlignment="Center" Text="{Binding DateText}" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <ItemsControl ItemsSource="{Binding Tasks}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Spacing="4" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="cal:BotCalendarCellEntryVm">
+                                                <Button Classes="cal-entry-pill"
+                                                        Classes.working="{Binding IsWorking}"
+                                                        Classes.needsYou="{Binding IsNeedsYou}"
+                                                        Classes.overdue="{Binding IsOverdue}"
+                                                        Classes.done="{Binding IsDone}"
+                                                        Command="{Binding SelectCommand}">
+                                                    <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" Margin="0,2" />
+
+                                    <ItemsControl ItemsSource="{Binding Checkpoints}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Spacing="4" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="cal:BotCalendarCellEntryVm">
+                                                <Button Classes="cal-entry-pill"
+                                                        Classes.working="{Binding IsWorking}"
+                                                        Classes.overdue="{Binding IsOverdue}"
+                                                        Classes.done="{Binding IsDone}"
+                                                        Command="{Binding SelectCommand}">
+                                                    <TextBlock FontSize="11" Text="{Binding Label}" TextWrapping="Wrap" />
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </arc:ScrollArea>
+        </Panel>
+    </Grid>
+</UserControl>

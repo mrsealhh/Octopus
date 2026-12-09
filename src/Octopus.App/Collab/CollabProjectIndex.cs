@@ -14,6 +14,10 @@ public sealed class CollabProjectIndex : IDisposable
 {
     private readonly IProjectService _projects;
     private Snapshot _snapshot;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (Project Project, ProjectItem Item)> _botItems = new(StringComparer.Ordinal);
+
+    internal void TrackBotItem(Project project, ProjectItem item) => _botItems[item.Id] = (project, item);
+    internal void UntrackBotItem(string itemId) => _botItems.TryRemove(itemId, out _);
 
     private sealed record Snapshot(
         IReadOnlyList<Project> Projects,
@@ -35,14 +39,24 @@ public sealed class CollabProjectIndex : IDisposable
     public Project? Current => Volatile.Read(ref _snapshot).Current;
 
     public ProjectItem? FindItem(string? itemId) =>
-        itemId is not null && Volatile.Read(ref _snapshot).Items.TryGetValue(itemId, out var found) ? found.Item : null;
+        itemId is null ? null : Volatile.Read(ref _snapshot).Items.TryGetValue(itemId, out var found)
+            ? found.Item : _botItems.TryGetValue(itemId, out var bot) ? bot.Item : null;
 
     public Project? FindProjectOf(string? itemId) =>
-        itemId is not null && Volatile.Read(ref _snapshot).Items.TryGetValue(itemId, out var found) ? found.Project : null;
+        itemId is null ? null : Volatile.Read(ref _snapshot).Items.TryGetValue(itemId, out var found)
+            ? found.Project : _botItems.TryGetValue(itemId, out var bot) ? bot.Project : null;
 
     /// <summary>The items of <paramref name="project"/> as of the last change (a copy, safe to enumerate anywhere).</summary>
     public IReadOnlyList<ProjectItem> ItemsOf(Project project) =>
         Volatile.Read(ref _snapshot).ItemsByProject.GetValueOrDefault(project.Id) ?? [];
+
+    /// <summary>The items of <paramref name="projectId"/> as of the last change (a copy, safe to enumerate anywhere).</summary>
+    public IReadOnlyList<ProjectItem> ItemsOf(string projectId) =>
+        Volatile.Read(ref _snapshot).ItemsByProject.GetValueOrDefault(projectId) ?? [];
+
+    /// <summary>The workspaces of <paramref name="projectId"/> as of the last change (a copy, safe to enumerate anywhere).</summary>
+    public IReadOnlyList<ProjectWorkspace> WorkspacesOf(string projectId) =>
+        Volatile.Read(ref _snapshot).WorkspacesByProject.GetValueOrDefault(projectId) ?? [];
 
     public ProjectWorkspace? FindWorkspace(Project project, string? workspaceId) =>
         workspaceId is null

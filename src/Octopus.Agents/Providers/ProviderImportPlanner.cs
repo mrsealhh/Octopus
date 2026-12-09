@@ -149,6 +149,7 @@ public static class ProviderImportPlanner
             };
 
             var apiKeyToSave = string.IsNullOrWhiteSpace(item.ApiKey) ? null : item.ApiKey.Trim();
+            ModelEffortInference.FillMissingEfforts(record.Models, record.Protocol);
             if (record.Protocol == ProviderProtocol.Anthropic)
             {
                 InferAnthropicTiers(record.Models);
@@ -166,7 +167,8 @@ public static class ProviderImportPlanner
                     discoveredCount = remote.Count;
                     if (remote.Count > 0)
                     {
-                        var merged = MergeDiscoveredModels(saved.Models, remote);
+                        var merged = MergeDiscoveredModels(saved.Models, remote, saved.Protocol);
+                        ModelEffortInference.FillMissingEfforts(merged, saved.Protocol);
                         if (saved.Protocol == ProviderProtocol.Anthropic)
                         {
                             InferAnthropicTiers(merged);
@@ -231,24 +233,29 @@ public static class ProviderImportPlanner
     }
 
     /// <summary>Builds a draft <see cref="ModelProviderRecord"/> for opening inside the Settings provider editor.</summary>
-    public static ModelProviderRecord BuildEditorDraft(ProviderImportPlanItem item, string? sourceTag = null) => new()
+    public static ModelProviderRecord BuildEditorDraft(ProviderImportPlanItem item, string? sourceTag = null)
     {
-        Id = item.ConflictAction == ProviderImportConflictAction.UpdateExisting && item.MatchedExisting is { } m ? m.Id : "",
-        Name = string.IsNullOrWhiteSpace(item.Name) ? (item.Source.TargetHost ?? "Imported Provider") : item.Name.Trim(),
-        Protocol = item.Source.Protocol,
-        BaseUrl = (item.BaseUrl ?? "").Trim().TrimEnd('/'),
-        AuthEnvPreference = item.Source.Protocol == ProviderProtocol.Anthropic
-            ? (item.Source.AuthEnvPreference ?? "ANTHROPIC_AUTH_TOKEN")
-            : null,
-        Headers = new Dictionary<string, string>(item.Source.Headers, StringComparer.Ordinal),
-        Enabled = true,
-        IsolateConfigDir = item.Source.IsolateConfigDir,
-        AllowRemoteTunnel = item.Source.AllowRemoteTunnel,
-        EnableAutoModeServer = item.Source.Protocol == ProviderProtocol.Anthropic && item.Source.EnableAutoModeServer,
-        ExternalId = item.Source.ExternalId,
-        Source = sourceTag ?? "deep-link",
-        Models = CloneModels(item.Models),
-    };
+        var models = CloneModels(item.Models);
+        ModelEffortInference.FillMissingEfforts(models, item.Source.Protocol);
+        return new ModelProviderRecord
+        {
+            Id = item.ConflictAction == ProviderImportConflictAction.UpdateExisting && item.MatchedExisting is { } m ? m.Id : "",
+            Name = string.IsNullOrWhiteSpace(item.Name) ? (item.Source.TargetHost ?? "Imported Provider") : item.Name.Trim(),
+            Protocol = item.Source.Protocol,
+            BaseUrl = (item.BaseUrl ?? "").Trim().TrimEnd('/'),
+            AuthEnvPreference = item.Source.Protocol == ProviderProtocol.Anthropic
+                ? (item.Source.AuthEnvPreference ?? "ANTHROPIC_AUTH_TOKEN")
+                : null,
+            Headers = new Dictionary<string, string>(item.Source.Headers, StringComparer.Ordinal),
+            Enabled = true,
+            IsolateConfigDir = item.Source.IsolateConfigDir,
+            AllowRemoteTunnel = item.Source.AllowRemoteTunnel,
+            EnableAutoModeServer = item.Source.Protocol == ProviderProtocol.Anthropic && item.Source.EnableAutoModeServer,
+            ExternalId = item.Source.ExternalId,
+            Source = sourceTag ?? "deep-link",
+            Models = models,
+        };
+    }
 
     private static List<ManagedModelSpec> MergePresetModels(ProviderImportItem item)
     {
@@ -323,23 +330,45 @@ public static class ProviderImportPlanner
 
     private static List<ManagedModelSpec> MergeDiscoveredModels(
         IReadOnlyList<ManagedModelSpec> existing,
-        IReadOnlyList<ManagedModelSpec> remote)
+        IReadOnlyList<ManagedModelSpec> remote,
+        ProviderProtocol protocol)
     {
         var merged = CloneModels(existing);
-        var seen = new HashSet<string>(merged.Select(m => m.Id), StringComparer.Ordinal);
+        var byId = new Dictionary<string, ManagedModelSpec>(StringComparer.Ordinal);
+        foreach (var model in merged)
+        {
+            byId.TryAdd(model.Id, model);
+        }
         foreach (var spec in remote)
         {
+            if (byId.TryGetValue(spec.Id, out var existingModel))
+            {
+                if (existingModel.SupportedEfforts is not { Count: > 0 })
+                {
+                    existingModel.SupportedEfforts = spec.SupportedEfforts is { Count: > 0 }
+                        ? [.. spec.SupportedEfforts]
+                        : ModelEffortInference.InferEfforts(spec.Id, protocol);
+                }
+                if (existingModel.ContextWindow is null && spec.ContextWindow is > 0)
+                {
+                    existingModel.ContextWindow = spec.ContextWindow;
+                }
+                continue;
+            }
             if (merged.Count >= ProviderImportLink.MaxModelsPerProvider) break;
-            if (!seen.Add(spec.Id)) continue;
-            merged.Add(new ManagedModelSpec
+            var added = new ManagedModelSpec
             {
                 Id = spec.Id,
                 DisplayName = spec.DisplayName,
                 Enabled = spec.Enabled,
                 Tier = spec.Tier,
-                SupportedEfforts = spec.SupportedEfforts is { Count: > 0 } ? [.. spec.SupportedEfforts] : null,
+                SupportedEfforts = spec.SupportedEfforts is { Count: > 0 }
+                    ? [.. spec.SupportedEfforts]
+                    : ModelEffortInference.InferEfforts(spec.Id, protocol),
                 ContextWindow = spec.ContextWindow,
-            });
+            };
+            merged.Add(added);
+            byId[added.Id] = added;
         }
         return merged;
     }

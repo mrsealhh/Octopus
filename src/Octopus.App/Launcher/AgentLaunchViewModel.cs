@@ -746,14 +746,26 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         Efforts.Add(new EffortChoiceViewModel("", AppLangResources.Get(AppLangResourceKind.EffortDefault)));
         var options = _compiler.EffortOptionsFor(_definition, SelectedModelId);
 
-        // If a managed provider model explicitly restricts SupportedEfforts, narrow the effort chips accordingly.
+        // For managed/custom providers, narrow effort chips using the model's explicit SupportedEfforts
+        // (or model-aware inferred efforts when a legacy imported model left SupportedEfforts unset).
         var activeProvider = ActiveProvider();
-        var modelSpec = activeProvider?.Models.FirstOrDefault(m =>
-            string.Equals(m.Id, SelectedModelId, StringComparison.OrdinalIgnoreCase));
-        if (modelSpec is { SupportedEfforts.Count: > 0 })
+        if (activeProvider is not null && !string.IsNullOrWhiteSpace(SelectedModelId))
         {
-            var allowed = new HashSet<string>(modelSpec.SupportedEfforts, StringComparer.OrdinalIgnoreCase);
-            options = options.Where(o => allowed.Contains(o.Id)).ToList();
+            var modelSpec = activeProvider.Models.FirstOrDefault(m =>
+                string.Equals(m.Id, SelectedModelId, StringComparison.OrdinalIgnoreCase));
+            var effectiveEfforts = Octopus.Agents.Providers.ModelEffortInference.ResolveEffectiveEfforts(
+                modelSpec?.Id ?? SelectedModelId,
+                modelSpec?.SupportedEfforts,
+                activeProvider.Protocol);
+            if (effectiveEfforts.Count > 0)
+            {
+                var allowed = new HashSet<string>(effectiveEfforts, StringComparer.OrdinalIgnoreCase);
+                var narrowed = options.Where(o => allowed.Contains(o.Id)).ToList();
+                if (narrowed.Count > 0)
+                {
+                    options = narrowed;
+                }
+            }
         }
 
         foreach (var option in options)

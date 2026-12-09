@@ -584,14 +584,16 @@ public sealed partial class ConversationViewModel
         if (query.Length == 0) return 0;
 
         if (string.Equals(target.Name, query, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(target.TargetId, query, StringComparison.OrdinalIgnoreCase))
+            || string.Equals(target.TargetId, query, StringComparison.OrdinalIgnoreCase)
+            || (target.Aliases?.Any(a => string.Equals(a, query, StringComparison.OrdinalIgnoreCase)) ?? false))
         {
             return 0;
         }
 
         if (target.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase)
             || (target.HostName?.StartsWith(query, StringComparison.OrdinalIgnoreCase) ?? false)
-            || (target.AgentId?.StartsWith(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            || (target.AgentId?.StartsWith(query, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (target.Aliases?.Any(a => a.StartsWith(query, StringComparison.OrdinalIgnoreCase)) ?? false))
         {
             return 1;
         }
@@ -601,7 +603,8 @@ public sealed partial class ConversationViewModel
             || (target.HostName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
             || target.TargetId.Contains(query, StringComparison.OrdinalIgnoreCase)
             || (target.AgentId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
-            || (target.Subtitle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            || (target.Subtitle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (target.Aliases?.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase)) ?? false))
         {
             return 2;
         }

@@ -199,7 +199,7 @@ ctx.subscriptions.push(
 - **Session Inspection & Lifecycle Events** (requires `agents.sessions.read`):
   - `await sessions.list()` / `sessions.active` (each session includes `supportsImageAttachments`, `supportsDraft`, and `lastActiveAt`)
   - `sessions.onDidStartSession(cb)`, `sessions.onDidEndSession(cb)`
-  - `sessions.onDidStartTurn(cb)`, `sessions.onDidFinishTurn(cb)`
+  - `sessions.onDidStartTurn(cb)`, `sessions.onDidFinishTurn(cb)` — the finished-turn payload includes `itemId`, `agentId`, `stopReason` (e.g. `"end_turn"`, `"cancelled"`, `"auth-required"`, `"error"`), `cancelled`, `durationSeconds`, `totalTokens`, `error` (the failure text when the turn ended with an API/agent error; `null` on success or cancellation), and `timestamp`
   - `sessions.onDidToolCall(cb)`
 - **Session Draft Attachments & Context** (requires `agents.sessions.draft`, **Medium** risk — never auto-sends):
   - `await sessions.appendDraft({ itemId?, targetPolicy?, text?, attachments?, focus? })` -> `{ itemId, attachmentIds, preservedExistingDraft }`
@@ -254,7 +254,7 @@ ctx.subscriptions.push(item);
 - `panels.register(panelId, provider)`, `panels.setBadge(panelId, text, options)`, `await panels.open(panelId)`
 - `editors.register(editorId, provider)` is present in the SDK and manifest schema, but is **not handled by the current desktop host**: no host path opens a contributed editor, and the `document.*` calls made by the SDK's document object have no router handlers. Do not treat editor contributions as usable yet.
 - `indicators.create(id)` (top-right toolbar indicator + popover)
-- Declarative UI primitives: `ui.column`, `ui.row`, `ui.text`, `ui.button`, `ui.iconButton`, `ui.badge`, `ui.progress`, `ui.divider`, `ui.tabs`, `ui.emptyState`, `ui.input`, `ui.select`, `ui.switch`, `ui.card`, `ui.state(initial)`, `ui.toast(message, options)`, `ui.confirm(...)`, `ui.prompt(...)`, `ui.pick(...)`.
+- Declarative UI primitives: `ui.column`, `ui.row`, `ui.text`, `ui.button`, `ui.iconButton`, `ui.badge`, `ui.progress`, `ui.divider`, `ui.tabs`, `ui.emptyState`, `ui.input`, `ui.select`, `ui.switch`, `ui.card`, `ui.state(initial)`, `ui.toast(message, { kind?, actions?, persistent?, durationMs?, id? })` (`id` is namespaced per plugin; persistent toasts are capped per plugin and dismissed when the plugin resets), `ui.confirm(...)`, `ui.prompt(...)`, `ui.pick(...)`.
 
 ---
 
@@ -308,6 +308,40 @@ A file-backed theme can add a Lottie animation beside local and remote agent com
 | `idleSpeed` | `0.6` | Playback multiplier, clamped to 0–4. Zero holds frame 0. |
 | `workingSpeed` | `1.6` | Multiplier while the agent is working, clamped to 0–4; changes blend over 300 ms. |
 | `opacity` | `1.0` | Clamped to 0–1. |
+
+### Composer snowfall & corner frost
+
+A theme file or a standalone plugin using `theme.setOverrides({ effects: { composerSnow: { ... } } })` (with `"theme": true`) can layer falling snowflakes, an organic snowdrift cap along the top border, and crystalline corner frost over every composer input card:
+
+```json
+"effects": {
+  "composerSnow": {
+    "enabled": true,
+    "density": 0.65,
+    "fallSpeed": 1.0,
+    "driftHeight": 6.5,
+    "skyHeight": 88,
+    "frostIntensity": 0.75,
+    "wind": 0.2,
+    "opacity": 1.0,
+    "snowColor": "#FFFFFF",
+    "frostColor": "#D8ECFF"
+  }
+}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Toggle the effect on or off. |
+| `density` | `0.65` | Falling snowflake density, clamped to 0–1 (`0` disables falling particles while keeping drift and frost). |
+| `fallSpeed` | `1.0` | Fall speed multiplier, clamped to 0–3 (`0` holds static flakes with zero timer). |
+| `driftHeight` | `6.5` | Top-edge snowdrift cap thickness in logical pixels, clamped to 0–14. |
+| `skyHeight` | `88` | Height of the falling-snow band above the composer in logical pixels, clamped to 24–160. |
+| `frostIntensity` | `0.75` | Inner corner dendritic frost crystal and haze strength, clamped to 0–1. |
+| `wind` | `0.2` | Horizontal breeze drift, clamped to `-1`–`1`. |
+| `opacity` | `1.0` | Master opacity, clamped to 0–1. |
+| `snowColor` | Theme-adaptive | Optional `#RRGGBB` / `#RRGGBBAA` tint for snowdrift and flakes. |
+| `frostColor` | Theme-adaptive | Optional `#RRGGBB` / `#RRGGBBAA` tint for corner frost crystals. |
 
 ---
 

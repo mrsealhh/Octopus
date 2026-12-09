@@ -34,6 +34,26 @@
                     <SolidColorBrush x:Key="OctopusConsoleSuccess" Color="#4ADE80" />
                     <SolidColorBrush x:Key="OctopusConsoleDanger" Color="#F87171" />
                     <SolidColorBrush x:Key="OctopusConsoleDangerSoft" Color="#FCA5A5" />
+                    <SolidColorBrush x:Key="OctopusBrandAccent" Color="#FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandAccentTint" Color="#22FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandAccentHover" Color="#14FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandPurple" Color="#A78BFA" />
+                    <SolidColorBrush x:Key="OctopusBrandPurpleTint" Color="#228B5CF6" />
+                    <SolidColorBrush x:Key="OctopusTrafficRed" Color="#FF5F57" />
+                    <SolidColorBrush x:Key="OctopusTrafficYellow" Color="#FEBC2E" />
+                    <SolidColorBrush x:Key="OctopusTrafficGreen" Color="#28C840" />
+                    <RadialGradientBrush x:Key="OctopusOnboardingAuroraOrange" Center="74%,34%" GradientOrigin="74%,34%" RadiusX="42%" RadiusY="48%">
+                        <GradientStop Color="#22FF7A38" Offset="0" />
+                        <GradientStop Color="#00FF7A38" Offset="1" />
+                    </RadialGradientBrush>
+                    <RadialGradientBrush x:Key="OctopusOnboardingAuroraBlue" Center="24%,24%" GradientOrigin="24%,24%" RadiusX="40%" RadiusY="46%">
+                        <GradientStop Color="#1F6C93FF" Offset="0" />
+                        <GradientStop Color="#006C93FF" Offset="1" />
+                    </RadialGradientBrush>
+                    <LinearGradientBrush x:Key="OctopusBrandAccentGradient" StartPoint="0%,0%" EndPoint="100%,100%">
+                        <GradientStop Color="#FF7A38" Offset="0" />
+                        <GradientStop Color="#FF9F43" Offset="1" />
+                    </LinearGradientBrush>
                 </ResourceDictionary>
                 <!-- Dark theme adaptive semantic brushes -->
                 <ResourceDictionary x:Key="Dark">
@@ -62,6 +82,26 @@
                     <SolidColorBrush x:Key="OctopusConsoleSuccess" Color="#4ADE80" />
                     <SolidColorBrush x:Key="OctopusConsoleDanger" Color="#F87171" />
                     <SolidColorBrush x:Key="OctopusConsoleDangerSoft" Color="#FCA5A5" />
+                    <SolidColorBrush x:Key="OctopusBrandAccent" Color="#FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandAccentTint" Color="#22FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandAccentHover" Color="#14FF7A38" />
+                    <SolidColorBrush x:Key="OctopusBrandPurple" Color="#A78BFA" />
+                    <SolidColorBrush x:Key="OctopusBrandPurpleTint" Color="#228B5CF6" />
+                    <SolidColorBrush x:Key="OctopusTrafficRed" Color="#FF5F57" />
+                    <SolidColorBrush x:Key="OctopusTrafficYellow" Color="#FEBC2E" />
+                    <SolidColorBrush x:Key="OctopusTrafficGreen" Color="#28C840" />
+                    <RadialGradientBrush x:Key="OctopusOnboardingAuroraOrange" Center="74%,34%" GradientOrigin="74%,34%" RadiusX="42%" RadiusY="48%">
+                        <GradientStop Color="#22FF7A38" Offset="0" />
+                        <GradientStop Color="#00FF7A38" Offset="1" />
+                    </RadialGradientBrush>
+                    <RadialGradientBrush x:Key="OctopusOnboardingAuroraBlue" Center="24%,24%" GradientOrigin="24%,24%" RadiusX="40%" RadiusY="46%">
+                        <GradientStop Color="#1F6C93FF" Offset="0" />
+                        <GradientStop Color="#006C93FF" Offset="1" />
+                    </RadialGradientBrush>
+                    <LinearGradientBrush x:Key="OctopusBrandAccentGradient" StartPoint="0%,0%" EndPoint="100%,100%">
+                        <GradientStop Color="#FF7A38" Offset="0" />
+                        <GradientStop Color="#FF9F43" Offset="1" />
+                    </LinearGradientBrush>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
@@ -538,6 +578,7 @@
         <Setter Property="FocusAdorner" Value="{x:Null}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
         <Setter Property="CaretBrush" Value="{arc:ArcDesignTokenResource Foreground}" />
         <Setter Property="SelectionBrush" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
         <Setter Property="PlaceholderForeground" Value="{arc:ArcDesignTokenResource TextMuted}" />
@@ -1034,5 +1075,57 @@
     </Style>
     <Style Selector="lucide|LucideIcon.disclosure-chevron.expanded">
         <Setter Property="RenderTransform" Value="rotate(180deg)" />
+    </Style>
+
+    <!-- Desktop sidebar 3-segment status filter pill bar (#266) -->
+    <Style Selector="Border.status-filter-bar">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="7" />
+        <Setter Property="Padding" Value="2" />
+    </Style>
+    <Style Selector="Button.status-filter-pill">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="4,0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="PART_Pill"
+                        Background="{TemplateBinding Background}"
+                        CornerRadius="5"
+                        Padding="{TemplateBinding Padding}">
+                    <ContentPresenter Content="{TemplateBinding Content}"
+                                      HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+        <Style Selector="^:pointerover">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        </Style>
+        <Style Selector="^:pointerover /template/ Border#PART_Pill">
+            <Setter Property="Background" Value="{DynamicResource OctopusThemeListHoverBackground}" />
+        </Style>
+        <Style Selector="^.active">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="^.active /template/ Border#PART_Pill">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        </Style>
+    </Style>
+    <Style Selector="TextBlock.status-filter-count">
+        <Setter Property="FontSize" Value="10" />
+        <Setter Property="Opacity" Value="0.72" />
     </Style>
 </Styles>

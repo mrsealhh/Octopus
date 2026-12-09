@@ -33,8 +33,15 @@ namespace Octopus.App.Plugins;
 /// </summary>
 public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModule
 {
+    private const int MaxPersistentToastsPerPlugin = 3;
+    private const int MaxTrackedToastsPerPlugin = 12;
+    private const double MinToastDurationMs = 500;
+    private const double MaxToastDurationMs = 86_400_000;
+
     private readonly ConcurrentDictionary<(string Plugin, string Id), string> _progress = new();
     private readonly ConcurrentDictionary<(string Plugin, string Id), Dialog> _dialogs = new();
+    private readonly object _pluginToastsGate = new();
+    private readonly Dictionary<string, List<(string ToastId, bool Persistent)>> _pluginToasts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<PluginHost, byte> _layoutListeners = new();
     private readonly ConcurrentDictionary<PluginHost, byte> _telemetryListeners = new();
     private readonly ConcurrentDictionary<(string Event, PluginHost Plugin), byte> _sessionEventListeners = new();
@@ -464,6 +471,21 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         {
             if (_dialogs.TryRemove(key, out var dialog)) Dispatcher.UIThread.Post(() => dialog.Close(null));
         }
+        List<string>? toastsToDismiss = null;
+        lock (_pluginToastsGate)
+        {
+            if (_pluginToasts.Remove(plugin.Id, out var entries) && entries.Count > 0)
+            {
+                toastsToDismiss = entries.Select(e => e.ToastId).ToList();
+            }
+        }
+        if (toastsToDismiss is not null)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                foreach (var toastId in toastsToDismiss) DismissToast(toastId);
+            });
+        }
     }
 
     /// <summary>Kept up to date by the app on the UI thread, read by plugins on theirs.</summary>
@@ -514,21 +536,77 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             var label = first["label"]?.GetValue<string>() ?? "OK";
             var command = first["command"]?.GetValue<string>();
             var handler = first["handler"]?.GetValue<string>();
-            var plugin = call.Plugin;
+            var actionPlugin = call.Plugin;
             action = new ToastAction(label, () =>
             {
-                if (handler is not null) _ = PluginWorkbench.InvokeQuietlyAsync(plugin, handler, []);
-                else if (command is not null) Workbench.ExecuteCommand(plugin, command, []);
+                if (handler is not null) _ = PluginWorkbench.InvokeQuietlyAsync(actionPlugin, handler, []);
+                else if (command is not null) Workbench.ExecuteCommand(actionPlugin, command, []);
             });
         }
-        // persistent toasts stay until the user activates/closes them; durationMs is an explicit timeout.
-        var duration = call.Bool("persistent")
-            ? TimeSpan.FromDays(1)
-            : call.Long("durationMs") is { } durationMs
-                ? TimeSpan.FromMilliseconds(Math.Max(0, durationMs))
-                : (TimeSpan?)null;
-        var id = call.String("id");
-        Dispatcher.UIThread.Post(() => ShowToast(call.Plugin, message, null, kind, action, duration, id));
+        // persistent toasts stay until the user activates/closes them (or the plugin resets);
+        // durationMs is an explicit positive timeout clamped to safe bounds.
+        var persistent = call.Bool("persistent");
+        double? rawDurationMs = call["durationMs"] is JsonValue durationVal && durationVal.TryGetValue<double>(out var parsedDuration)
+            ? parsedDuration
+            : null;
+        var duration = ResolveToastDuration(persistent, rawDurationMs);
+        var id = ResolveToastId(call.Plugin.Id, call.String("id"));
+        var plugin = call.Plugin;
+        Dispatcher.UIThread.Post(() =>
+        {
+            var shownId = ShowToast(plugin, message, null, kind, action, duration, id);
+            if (shownId is null || (!persistent && id is null)) return;
+            var evicted = TrackPluginToast(plugin.Id, shownId, persistent);
+            if (evicted is not null)
+            {
+                foreach (var oldId in evicted) DismissToast(oldId);
+            }
+        });
+    }
+
+    internal static TimeSpan? ResolveToastDuration(bool persistent, double? rawDurationMs)
+    {
+        if (persistent) return Timeout.InfiniteTimeSpan;
+        if (rawDurationMs is not { } ms || !double.IsFinite(ms) || ms <= 0) return null;
+        return TimeSpan.FromMilliseconds(Math.Clamp(ms, MinToastDurationMs, MaxToastDurationMs));
+    }
+
+    internal static string? ResolveToastId(string pluginId, string? rawId)
+    {
+        var trimmed = rawId?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : $"plugin-toast:{pluginId}:{trimmed}";
+    }
+
+    private List<string>? TrackPluginToast(string pluginId, string toastId, bool persistent)
+    {
+        List<string>? evicted = null;
+        lock (_pluginToastsGate)
+        {
+            if (!_pluginToasts.TryGetValue(pluginId, out var entries))
+            {
+                entries = [];
+                _pluginToasts[pluginId] = entries;
+            }
+            entries.RemoveAll(e => string.Equals(e.ToastId, toastId, StringComparison.Ordinal));
+            entries.Add((toastId, persistent));
+
+            if (persistent)
+            {
+                while (entries.Count(e => e.Persistent) > MaxPersistentToastsPerPlugin)
+                {
+                    var idx = entries.FindIndex(e => e.Persistent);
+                    if (idx < 0) break;
+                    (evicted ??= []).Add(entries[idx].ToastId);
+                    entries.RemoveAt(idx);
+                }
+            }
+            while (entries.Count > MaxTrackedToastsPerPlugin)
+            {
+                (evicted ??= []).Add(entries[0].ToastId);
+                entries.RemoveAt(0);
+            }
+        }
+        return evicted;
     }
 
     private string? ShowToast(PluginHost plugin, string title, string? description, ToastKind kind, ToastAction? action, TimeSpan? duration = null, string? id = null)

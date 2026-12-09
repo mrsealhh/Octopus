@@ -1,0 +1,242 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:vm="using:Octopus.App.Sidebar"
+             x:Class="Octopus.App.Sidebar.TeamSpaceBarView"
+             x:DataType="vm:TeamSpaceBarViewModel">
+    <Border Margin="8,2,8,4"
+            Padding="6,5"
+            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+            BorderThickness="1">
+        <StackPanel Spacing="6">
+            <!-- Lightweight Personal / Team Space Context Switcher Pill -->
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                <Button x:Name="SpaceSwitcherButton"
+                        Classes="row"
+                        Padding="4,3"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch"
+                        AutomationProperties.Name="{Binding SwitchSpaceTooltip}"
+                        arc:Tooltip.Tip="{Binding SwitchSpaceTooltip}"
+                        arc:Tooltip.Side="Bottom">
+                    <Button.Flyout>
+                        <Flyout Placement="BottomEdgeAlignedLeft">
+                            <Border Width="264"
+                                    Padding="8"
+                                    CornerRadius="10"
+                                    Background="{arc:ArcDesignTokenResource Surface}"
+                                    BorderBrush="{arc:ArcDesignTokenResource Border}"
+                                    BorderThickness="1">
+                                <StackPanel Spacing="6">
+                                    <!-- Personal Space -->
+                                    <Button Classes="row"
+                                            Padding="8,6"
+                                            HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Stretch"
+                                            Click="OnSpaceOptionClicked"
+                                            Command="{Binding SelectPersonalCommand}">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                            <lucide:LucideIcon Grid.Column="0" Kind="User" Size="14"
+                                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                               VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Classes="body" FontWeight="SemiBold"
+                                                       Text="{Binding PersonalSpaceLabel}"
+                                                       VerticalAlignment="Center" />
+                                            <lucide:LucideIcon Grid.Column="2" Kind="Check" Size="13"
+                                                               IsVisible="{Binding IsPersonalSpace}"
+                                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                               VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Button>
+
+                                    <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+
+                                    <!-- Team Spaces header + Refresh -->
+                                    <Grid ColumnDefinitions="*,Auto" Margin="4,0">
+                                        <TextBlock Classes="caption" Text="{Binding TeamsSectionLabel}" VerticalAlignment="Center" />
+                                        <arc:Button Grid.Column="1" Classes="icon" Variant="Ghost" Width="22" Height="22"
+                                                    IsEnabled="{Binding !IsSyncing}"
+                                                    Command="{Binding RefreshCommand}"
+                                                    AutomationProperties.Name="{Binding RefreshLabel}"
+                                                    arc:Tooltip.Tip="{Binding RefreshLabel}">
+                                            <lucide:LucideIcon Kind="RefreshCw" Size="11" />
+                                        </arc:Button>
+                                    </Grid>
+
+                                    <ItemsControl ItemsSource="{Binding TeamOptions}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:TeamSpaceOptionViewModel">
+                                                <Button Classes="row"
+                                                        Padding="8,6"
+                                                        HorizontalAlignment="Stretch"
+                                                        HorizontalContentAlignment="Stretch"
+                                                        Click="OnSpaceOptionClicked"
+                                                        Command="{Binding SelectCommand}">
+                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                                        <lucide:LucideIcon Grid.Column="0" Kind="Users" Size="14"
+                                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                           VerticalAlignment="Center" />
+                                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                            <TextBlock Classes="body" FontWeight="SemiBold"
+                                                                       Text="{Binding Name}"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                <arc:Badge Size="Small" Tone="Info"
+                                                                           IsVisible="{Binding HasRole}"
+                                                                           Content="{Binding RoleLabel}" />
+                                                                <arc:Badge Size="Small" Tone="{Binding SubscriptionTone}"
+                                                                           IsVisible="{Binding HasSubscription}"
+                                                                           Content="{Binding SubscriptionLabel}" />
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                        <lucide:LucideIcon Grid.Column="2" Kind="Check" Size="13"
+                                                                           IsVisible="{Binding IsSelected}"
+                                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                           VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </Flyout>
+                    </Button.Flyout>
+
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                        <Panel VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="Users" Size="13"
+                                               IsVisible="{Binding IsTeamSpace}"
+                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                            <lucide:LucideIcon Kind="User" Size="13"
+                                               IsVisible="{Binding IsPersonalSpace}"
+                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                        </Panel>
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Classes="caption"
+                                       FontWeight="SemiBold"
+                                       Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                       Text="{Binding CurrentSpaceLabel}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding IsTeamSpace}">
+                                <arc:Badge Size="Small" Tone="Info"
+                                           IsVisible="{Binding HasRoleBadge}"
+                                           Content="{Binding RoleBadgeText}" />
+                                <arc:Badge Size="Small" Tone="{Binding SubscriptionBadgeTone}"
+                                           IsVisible="{Binding HasSubscriptionBadge}"
+                                           Content="{Binding SubscriptionBadgeText}" />
+                            </StackPanel>
+                        </StackPanel>
+                        <lucide:LucideIcon Grid.Column="2" Kind="ChevronDown" Size="11"
+                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                           VerticalAlignment="Center" />
+                    </Grid>
+                </Button>
+
+                <arc:ArcSpinner Grid.Column="1" Width="12" Height="12"
+                                IsVisible="{Binding IsSyncing}"
+                                Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                VerticalAlignment="Center" />
+            </Grid>
+
+            <!-- Revocation / sync error notice -->
+            <arc:Alert Tone="Warning"
+                       IsVisible="{Binding HasError}"
+                       Content="{Binding ErrorMessage}" />
+
+            <!-- Shared Team Cloud Machines (visible in Team Space) -->
+            <StackPanel IsVisible="{Binding IsTeamSpace}" Spacing="4">
+                <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <Button Classes="row" Padding="4,2"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            Command="{Binding ToggleMachinesExpandedCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <lucide:LucideIcon Kind="Cloud" Size="12"
+                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                               VerticalAlignment="Center" />
+                            <TextBlock Classes="caption"
+                                       FontWeight="SemiBold"
+                                       Text="{Binding MachinesHeaderText}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <arc:Button Grid.Column="1" Classes="icon" Variant="Ghost" Width="20" Height="20"
+                                IsEnabled="{Binding !IsSyncing}"
+                                Command="{Binding RefreshMachinesCommand}"
+                                AutomationProperties.Name="{Binding RefreshLabel}"
+                                arc:Tooltip.Tip="{Binding RefreshLabel}">
+                        <lucide:LucideIcon Kind="RefreshCw" Size="11" />
+                    </arc:Button>
+                </Grid>
+
+                <StackPanel IsVisible="{Binding IsMachinesExpanded}" Spacing="3">
+                    <TextBlock Classes="hint"
+                               Margin="4,2"
+                               IsVisible="{Binding !HasCloudMachines}"
+                               Text="{Binding NoMachinesHint}" />
+
+                    <ItemsControl ItemsSource="{Binding CloudMachines}" IsVisible="{Binding HasCloudMachines}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TeamCloudMachineRowViewModel">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" Margin="0,1">
+                                    <Button Classes="row"
+                                            Padding="5,4"
+                                            HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Stretch"
+                                            Command="{Binding ActivateCommand}">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                            <Panel Width="8" Height="8" VerticalAlignment="Center">
+                                                <Ellipse Width="7" Height="7" IsVisible="{Binding IsOnlineDot}"
+                                                         Fill="{arc:ArcDesignTokenResource Success}" />
+                                                <Ellipse Width="7" Height="7" IsVisible="{Binding IsConnecting}"
+                                                         Fill="{arc:ArcDesignTokenResource Warning}" />
+                                                <Ellipse Width="7" Height="7" IsVisible="{Binding IsOffline}"
+                                                         Fill="{arc:ArcDesignTokenResource TextMuted}" Opacity="0.55" />
+                                            </Panel>
+                                            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                                <TextBlock Classes="caption"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                                           Text="{Binding Name}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Classes="hint"
+                                                           FontSize="10"
+                                                           Text="{Binding StatusSubtitle}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <arc:Badge Grid.Column="2"
+                                                       Size="Small"
+                                                       Tone="{Binding AccessLevelTone}"
+                                                       Content="{Binding AccessLevelBadge}"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Button>
+
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                        <arc:ArcSpinner Width="11" Height="11"
+                                                        IsVisible="{Binding IsConnecting}"
+                                                        Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                        VerticalAlignment="Center" />
+                                        <arc:Button Variant="Secondary" Size="Small" Padding="6,1" MinHeight="20"
+                                                    IsVisible="{Binding CanConnect}"
+                                                    Content="{Binding ConnectLabel}"
+                                                    Command="{Binding ConnectCommand}" />
+                                        <arc:Button Variant="Ghost" Size="Small" Padding="5,1" MinHeight="20"
+                                                    IsVisible="{Binding CanDisconnect}"
+                                                    Content="{Binding DisconnectLabel}"
+                                                    Command="{Binding DisconnectCommand}" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

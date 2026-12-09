@@ -1,10 +1,13 @@
 using System.Collections.Concurrent;
 using Octopus.Agents;
+using Octopus.Agents.Providers;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Core.Settings;
 using Octopus.Core.Terminals;
 using Octopus.FileSystem;
 using Octopus.Git;
+using Octopus.Platform;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Storage;
@@ -31,9 +34,21 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
     private readonly IFileTreeService _files;
     private readonly IGitService _git;
     private readonly HeadlessAcpManager _conversations;
+    private readonly IShellResolver _shells;
+    private readonly IModelProviderService? _providers;
+    private readonly IConfigBackupService? _configBackup;
     private readonly HeadlessTerminalRegistry _sessions = new();
     private readonly Lock _projectsGate = new();
-    private readonly ConcurrentDictionary<string, FileStream> _uploads = new(StringComparer.Ordinal);
+    private sealed class ActiveFileUpload(string requestedPath, string resolvedPath, string tempPath)
+    {
+        public string RequestedPath { get; } = requestedPath;
+        public string ResolvedPath { get; } = resolvedPath;
+        public string TempPath { get; } = tempPath;
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+        public FileStream? Stream { get; set; }
+        public bool Closed { get; set; }
+    }
+    private readonly ConcurrentDictionary<string, ActiveFileUpload> _uploads = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SessionUpload> _sessionUploads = new(StringComparer.Ordinal);
     private readonly string _uploadRoot = Path.Combine(Path.GetTempPath(), "octopus-cli-uploads", Guid.NewGuid().ToString("N")[..8]);
     private List<Project> _projects = [];
@@ -49,7 +64,10 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         ITerminalConnectionFactory terminalFactory,
         IFileTreeService files,
         IGitService git,
-        HeadlessAcpManager conversations)
+        HeadlessAcpManager conversations,
+        IShellResolver shells,
+        IModelProviderService? providers = null,
+        IConfigBackupService? configBackup = null)
     {
         _projectsStore = projectsStore;
         _settings = settings;
@@ -61,6 +79,9 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         _files = files;
         _git = git;
         _conversations = conversations;
+        _shells = shells;
+        _providers = providers;
+        _configBackup = configBackup;
         _conversations.ActivityChanged += OnConversationActivityChanged;
         _conversations.TitleChanged += OnConversationTitleChanged;
     }
@@ -421,24 +442,135 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         return (buffer, info.Length);
     }
 
-    public async Task WriteAsync(string path, string upload, byte[] data, bool last)
-    {
-        var resolved = EnsureAllowedPath(path);
-        var tempPath = resolved + ".octopus-upload-" + upload;
-        var stream = _uploads.GetOrAdd(tempPath, static p =>
-        {
-            var dir = Path.GetDirectoryName(p);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            return new FileStream(p, FileMode.Create, FileAccess.Write, FileShare.None);
-        });
+    public Task WriteAsync(string path, string upload, byte[] data, bool last) =>
+        WriteAsync(path, upload, (ReadOnlyMemory<byte>)data, last);
 
-        await stream.WriteAsync(data).ConfigureAwait(false);
-        if (last && _uploads.TryRemove(tempPath, out var closing))
+    public async Task WriteAsync(string path, string upload, ReadOnlyMemory<byte> data, bool last)
+    {
+        if (string.IsNullOrEmpty(upload) || !upload.All(char.IsAsciiLetterOrDigit))
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The upload id may only have letters and digits.");
+
+        if (!_uploads.TryGetValue(upload, out var active))
         {
-            await closing.FlushAsync().ConfigureAwait(false);
-            await closing.DisposeAsync().ConfigureAwait(false);
-            File.Move(tempPath, resolved, overwrite: true);
+            // Validate project boundary once per upload instead of taking _projectsGate and normalizing paths per 64 KB chunk.
+            var resolved = EnsureAllowedPath(path);
+            var tempPath = resolved + ".octopus-upload-" + upload;
+            var candidate = new ActiveFileUpload(path, resolved, tempPath);
+            active = _uploads.GetOrAdd(upload, candidate);
+            if (!ReferenceEquals(active, candidate))
+            {
+                candidate.Gate.Dispose();
+            }
         }
+
+        if (!string.Equals(active.RequestedPath, path, StringComparison.Ordinal))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Upload path does not match active write.");
+        }
+
+        await active.Gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (active.Closed)
+            {
+                throw new RemoteException(RemoteProtocol.InvalidParams, "Upload is no longer active.");
+            }
+
+            if (active.Stream is null)
+            {
+                try
+                {
+                    var dir = Path.GetDirectoryName(active.TempPath);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    active.Stream = new FileStream(active.TempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                }
+                catch
+                {
+                    active.Closed = true;
+                    _uploads.TryRemove(new KeyValuePair<string, ActiveFileUpload>(upload, active));
+                    throw;
+                }
+            }
+
+            if (!data.IsEmpty)
+            {
+                await active.Stream.WriteAsync(data).ConfigureAwait(false);
+            }
+            if (!last) return;
+
+            active.Closed = true;
+            _uploads.TryRemove(new KeyValuePair<string, ActiveFileUpload>(upload, active));
+            var stream = active.Stream;
+            active.Stream = null;
+            try
+            {
+                await stream.FlushAsync().ConfigureAwait(false);
+                await stream.DisposeAsync().ConfigureAwait(false);
+                if (!OperatingSystem.IsWindows() && File.Exists(active.ResolvedPath))
+                {
+                    try { File.SetUnixFileMode(active.TempPath, File.GetUnixFileMode(active.ResolvedPath)); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                }
+                if (OperatingSystem.IsWindows() && File.Exists(active.ResolvedPath))
+                {
+                    try
+                    {
+                        var attributes = File.GetAttributes(active.ResolvedPath);
+                        if (attributes.HasFlag(FileAttributes.ReadOnly))
+                        {
+                            File.SetAttributes(active.ResolvedPath, attributes & ~FileAttributes.ReadOnly);
+                        }
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                }
+                File.Move(active.TempPath, active.ResolvedPath, overwrite: true);
+            }
+            catch
+            {
+                try { await stream.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception) { }
+                TryDeleteFile(active.TempPath);
+                throw;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, e.Message);
+        }
+        finally
+        {
+            active.Gate.Release();
+        }
+    }
+
+    public async Task AbortWriteAsync(string path, string upload)
+    {
+        if (string.IsNullOrEmpty(upload) || !upload.All(char.IsAsciiLetterOrDigit)) return;
+        if (_uploads.TryRemove(upload, out var active))
+        {
+            await active.Gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                active.Closed = true;
+                if (active.Stream is { } stream)
+                {
+                    active.Stream = null;
+                    try { await stream.DisposeAsync().ConfigureAwait(false); }
+                    catch (IOException) { }
+                }
+                TryDeleteFile(active.TempPath);
+            }
+            finally
+            {
+                active.Gate.Release();
+            }
+            return;
+        }
+        string resolved;
+        try { resolved = EnsureAllowedPath(path); }
+        catch (RemoteException) { return; }
+        var tempPath = resolved + ".octopus-upload-" + upload;
+        TryDeleteFile(tempPath);
     }
 
     public Task CreateFileAsync(string path)
@@ -638,6 +770,281 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
     public Task<IReadOnlyList<PendingApprovalMessage>> ListPendingApprovalsAsync() =>
         Task.FromResult(_conversations.ListPendingApprovals());
 
+    public async Task<HostSettingsSnapshotMessage> GetHostSettingsAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var providerSecrets = new Dictionary<string, bool>(StringComparer.Ordinal);
+        if (_providers is not null)
+        {
+            foreach (var p in _providers.ListProviders())
+            {
+                try
+                {
+                    providerSecrets[p.Id] = await _providers.HasSecretAsync(p.Id).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    providerSecrets[p.Id] = false;
+                }
+            }
+        }
+
+        return BuildHostSettingsSnapshot(providerSecrets);
+    }
+
+    public async Task<HostSettingsSnapshotMessage> UpdateHostSettingsAsync(UpdateHostSettingsMessage request, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _settings.Update(model =>
+        {
+            if (request.Theme is "system" or "light" or "dark") model.Appearance.Theme = request.Theme;
+            if (UiDensityValues.IsKnown(request.Density)) model.Appearance.Density = request.Density!;
+            // GUI-only OS auto-start registration is ignored on headless CLI hosts, while preserving the setting value if sent.
+            if (request.LaunchAtLogin is { } launchAtLogin) model.Startup.LaunchAtLogin = launchAtLogin;
+            if (request.CloseToTray is { } closeToTray)
+            {
+                model.Tray.CloseToTray = closeToTray;
+                model.Tray.CloseAction = closeToTray ? TrayCloseActions.MinimizeToTray : TrayCloseActions.Quit;
+            }
+            if (request.TerminalFontSize is { } fontSize) model.Terminal.FontSize = Math.Clamp(fontSize, 8, 28);
+            if (request.RestoreItemsOnStartup is { } restore) model.Terminal.RestoreItemsOnStartup = restore;
+            if (request.ResumeAgentsOnRestart is { } resume) model.Terminal.ResumeAgentsOnRestart = resume;
+            if (request.ConfirmMultilinePaste is { } confirmPaste) model.Terminal.ConfirmMultilinePaste = confirmPaste;
+            if (request.DefaultAgentId is { } defaultAgent) model.Agents.DefaultAgentId = string.IsNullOrWhiteSpace(defaultAgent) ? null : defaultAgent;
+            if (request.DefaultSurface is { } surface)
+            {
+                model.Agents.DefaultSurface = string.Equals(surface, "gui", StringComparison.OrdinalIgnoreCase) ? AgentSurface.Gui : AgentSurface.Terminal;
+            }
+            if (request.DefaultPermission is { Length: > 0 } perm) model.Agents.DefaultPermission = perm;
+            if (request.UseSystemProxy is { } proxy) model.Agents.UseSystemProxy = proxy;
+            if (request.CollabEnabled is { } collab) model.Agents.Collab.Enabled = collab;
+            if (request.AllowRemoteHosts is { } allowRemote) model.Agents.Collab.AllowRemoteHosts = allowRemote;
+            if (request.CleanupDeleteMerged is { } delMerged) model.WorkspaceCleanup.DeleteMerged = delMerged;
+            if (request.CleanupDeleteUnchanged is { } delUnchanged) model.WorkspaceCleanup.DeleteUnchanged = delUnchanged;
+            if (request.CleanupDeleteInactive is { } delInactive) model.WorkspaceCleanup.DeleteInactive = delInactive;
+            if (request.CleanupInactiveDays is { } days)
+            {
+                model.WorkspaceCleanup.InactiveDays = Math.Clamp(days, WorkspaceCleanupSettings.MinInactiveDays, WorkspaceCleanupSettings.MaxInactiveDays);
+            }
+            if (!string.IsNullOrWhiteSpace(request.ToggleAgentId) && request.ToggleAgentEnabled is { } agentEnabled)
+            {
+                if (!model.Agents.Profiles.TryGetValue(request.ToggleAgentId, out var profile))
+                {
+                    model.Agents.Profiles[request.ToggleAgentId] = profile = new AgentProfile();
+                }
+                profile.Enabled = agentEnabled;
+            }
+        });
+        _settings.Flush();
+
+        if (!string.IsNullOrWhiteSpace(request.ToggleProviderId) && request.ToggleProviderEnabled is { } providerEnabled)
+        {
+            _providers?.SetEnabled(request.ToggleProviderId, providerEnabled);
+        }
+
+        return await GetHostSettingsAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ConfigPreviewResponseMessage> PreviewConfigImportAsync(string archivePath, CancellationToken cancellationToken = default)
+    {
+        if (_configBackup is null)
+        {
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote configuration sync is unavailable on this host.");
+        }
+
+        var inspected = await _configBackup.InspectBackupAsync(archivePath, cancellationToken).ConfigureAwait(false);
+        return new ConfigPreviewResponseMessage
+        {
+            IsValid = inspected.IsValid,
+            ChecksumValid = inspected.ChecksumValid,
+            ValidationError = inspected.ValidationError,
+            SchemaVersion = inspected.SchemaVersion,
+            CreatedAtUtc = inspected.CreatedAtUtc,
+            SourceDeviceName = inspected.SourceDeviceName,
+            Counts = ToCountsMessage(inspected.Counts),
+            MachineLocalPaths = [.. inspected.MachineLocalPaths.Select(static p => new ConfigLocalPathMessage
+            {
+                Section = p.Section,
+                ItemName = p.ItemName,
+                Path = p.Path,
+                Kind = p.Kind,
+            })],
+            ReauthorizationItems = [.. inspected.ReauthorizationItems.Select(static r => new ConfigReauthItemMessage
+            {
+                Category = r.Category,
+                Id = r.Id,
+                DisplayName = r.DisplayName,
+                Reason = r.Reason,
+            })],
+        };
+    }
+
+    public async Task<ConfigApplyResponseMessage> ApplyConfigImportAsync(
+        string archivePath,
+        ConfigApplyRequestMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        if (_configBackup is null)
+        {
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote configuration sync is unavailable on this host.");
+        }
+
+        var mode = string.Equals(request.Mode, "overwrite", StringComparison.OrdinalIgnoreCase)
+            ? BackupRestoreMode.Overwrite
+            : BackupRestoreMode.Merge;
+        var filter = request.Sections is null
+            ? BackupSectionFilter.PortableDefaults
+            : new BackupSectionFilter(
+                Settings: request.Sections.Settings,
+                Providers: request.Sections.Providers,
+                AgentDefinitions: request.Sections.AgentDefinitions,
+                Plugins: request.Sections.Plugins,
+                Projects: request.Sections.Projects,
+                Accounts: request.Sections.Accounts,
+                Sandboxes: request.Sections.Sandboxes,
+                Bots: request.Sections.Bots,
+                BotGroups: request.Sections.BotGroups);
+
+        // Always enforce PreserveHostIdentity = true on remote/headless config push.
+        var result = await _configBackup.RestoreBackupAsync(
+            archivePath,
+            new BackupRestoreOptions(mode, filter, PreserveHostIdentity: true),
+            cancellationToken).ConfigureAwait(false);
+
+        if (result.Success)
+        {
+            if (filter.Projects)
+            {
+                var loaded = await _projectsStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+                lock (_projectsGate)
+                {
+                    _projects = [.. loaded.Projects];
+                }
+            }
+            if (filter.Settings || filter.AgentDefinitions || filter.Providers)
+            {
+                AgentCatalogChanged?.Invoke();
+            }
+            Changed?.Invoke();
+        }
+
+        return new ConfigApplyResponseMessage
+        {
+            Success = result.Success,
+            Mode = mode == BackupRestoreMode.Overwrite ? "overwrite" : "merge",
+            Error = result.Error,
+            RestoredCounts = ToCountsMessage(result.RestoredCounts),
+            MachineLocalPaths = [.. result.MachineLocalPaths.Select(static p => new ConfigLocalPathMessage
+            {
+                Section = p.Section,
+                ItemName = p.ItemName,
+                Path = p.Path,
+                Kind = p.Kind,
+            })],
+            ReauthorizationItems = [.. result.ReauthorizationItems.Select(static r => new ConfigReauthItemMessage
+            {
+                Category = r.Category,
+                Id = r.Id,
+                DisplayName = r.DisplayName,
+                Reason = r.Reason,
+            })],
+        };
+    }
+
+    private static ConfigSectionCountsMessage ToCountsMessage(BackupSectionCounts counts) => new()
+    {
+        Projects = counts.Projects,
+        ProjectGroups = counts.ProjectGroups,
+        Workspaces = counts.Workspaces,
+        Tunnels = counts.Tunnels,
+        AgentDefinitions = counts.AgentDefinitions,
+        Providers = counts.Providers,
+        PinnedPresets = counts.PinnedPresets,
+        Accounts = counts.Accounts,
+        Bots = counts.Bots,
+        BotConnectors = counts.BotConnectors,
+        BotGroups = counts.BotGroups,
+        Plugins = counts.Plugins,
+        Sandboxes = counts.Sandboxes,
+        McpServers = counts.McpServers,
+        AcpMcpServers = counts.AcpMcpServers,
+    };
+
+    private HostSettingsSnapshotMessage BuildHostSettingsSnapshot(Dictionary<string, bool> providerSecrets)
+    {
+        var cfg = _settings.Current;
+        var snapshot = new HostSettingsSnapshotMessage
+        {
+            Theme = cfg.Appearance.Theme,
+            Density = cfg.Appearance.Density,
+            Language = cfg.Appearance.Language,
+            LaunchAtLogin = cfg.Startup.LaunchAtLogin,
+            CloseToTray = cfg.Tray.EffectiveCloseAction() == TrayCloseActions.MinimizeToTray,
+            UpdateMode = cfg.Updates.Mode,
+            UpdateChannel = cfg.Updates.Channel ?? "stable",
+            UpdateDeferDays = cfg.Updates.DeferDays,
+            TerminalFontSize = cfg.Terminal.FontSize,
+            ScrollbackLines = cfg.Terminal.ScrollbackLines,
+            Shell = cfg.Terminal.Shell ?? _shells.GetDefaultShell().Name,
+            AvailableShells = [.. _shells.GetAvailableShells().Select(s => s.Name)],
+            RestoreItemsOnStartup = cfg.Terminal.RestoreItemsOnStartup,
+            ResumeAgentsOnRestart = cfg.Terminal.ResumeAgentsOnRestart,
+            ConfirmMultilinePaste = cfg.Terminal.ConfirmMultilinePaste,
+            DefaultAgentId = cfg.Agents.DefaultAgentId,
+            DefaultSurface = cfg.Agents.DefaultSurface == AgentSurface.Gui ? "gui" : "terminal",
+            DefaultPermission = cfg.Agents.DefaultPermission,
+            UseSystemProxy = cfg.Agents.UseSystemProxy,
+            CollabEnabled = cfg.Agents.Collab.Enabled,
+            AllowRemoteHosts = cfg.Agents.Collab.AllowRemoteHosts,
+            CleanupDeleteMerged = cfg.WorkspaceCleanup.DeleteMerged,
+            CleanupDeleteUnchanged = cfg.WorkspaceCleanup.DeleteUnchanged,
+            CleanupDeleteInactive = cfg.WorkspaceCleanup.DeleteInactive,
+            CleanupInactiveDays = cfg.WorkspaceCleanup.InactiveDays,
+            CleanupCandidateCount = 0,
+            CleanupLastSummary = null,
+            Plugins = [],
+        };
+
+        foreach (var def in _catalog.Definitions)
+        {
+            var inst = _scannedAgents.Installations.FirstOrDefault(i => string.Equals(i.AgentId, def.Id, StringComparison.OrdinalIgnoreCase))
+                ?? _scanner.Find(def.Id);
+            var profile = cfg.Agents.ProfileOf(def.Id);
+            snapshot.Agents.Add(new HostAgentSettingMessage
+            {
+                Id = def.Id,
+                Name = def.Name,
+                Installed = inst is not null,
+                Version = inst?.Version,
+                Enabled = profile.Enabled,
+                DefaultModel = profile.Model,
+                DefaultEffort = profile.Effort,
+                Surface = profile.Surface?.ToString().ToLowerInvariant(),
+                SupportsAcp = def.SupportsAcp,
+            });
+        }
+
+        if (_providers is not null)
+        {
+            foreach (var p in _providers.ListProviders())
+            {
+                snapshot.Providers.Add(new HostProviderSummaryMessage
+                {
+                    Id = p.Id,
+                    Name = p.Name,
+                    Protocol = p.Protocol.ToString(),
+                    BaseUrl = p.BaseUrl,
+                    Enabled = p.Enabled,
+                    HasSecret = providerSecrets.GetValueOrDefault(p.Id),
+                    ModelCount = p.Models.Count,
+                    AllowRemoteTunnel = p.AllowRemoteTunnel,
+                });
+            }
+        }
+
+        return snapshot;
+    }
+
     public async Task<string?> UploadAsync(string itemId, string upload, string name, byte[] data, bool last)
     {
         lock (_projectsGate)
@@ -654,12 +1061,10 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         var key = $"{itemId}:{upload}";
         var state = _sessionUploads.GetOrAdd(key, _ =>
         {
-            var safeUpload = new string(upload.Where(static c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(32).ToArray());
-            if (string.IsNullOrEmpty(safeUpload)) safeUpload = Guid.NewGuid().ToString("N")[..8];
-            var uploadDir = Path.Combine(_uploadRoot, itemId, safeUpload);
+            var uploadDir = Path.Combine(_uploadRoot, itemId, Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(uploadDir);
             var path = Path.Combine(uploadDir, safeName);
-            return new SessionUpload(path, new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None));
+            return new SessionUpload(uploadDir, path, new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None));
         });
 
         try
@@ -679,7 +1084,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
             if (_sessionUploads.TryRemove(key, out var failed))
             {
                 try { await failed.Stream.DisposeAsync().ConfigureAwait(false); } catch { }
-                try { if (File.Exists(failed.Path)) File.Delete(failed.Path); } catch { }
+                TryDeleteFile(failed.Path);
             }
             throw;
         }
@@ -699,16 +1104,57 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         return state.Path;
     }
 
+    public async Task AbortUploadAsync(string uploadId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(uploadId)) return;
+        var suffix = ":" + uploadId;
+        foreach (var key in _sessionUploads.Keys)
+        {
+            if (key.EndsWith(suffix, StringComparison.Ordinal) && _sessionUploads.TryRemove(key, out var pending))
+            {
+                try { await pending.Stream.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception) { }
+                TryDeleteFile(pending.Path);
+                try
+                {
+                    if (Directory.Exists(pending.UploadDir) && !Directory.EnumerateFileSystemEntries(pending.UploadDir).Any())
+                    {
+                        Directory.Delete(pending.UploadDir, recursive: false);
+                    }
+                }
+                catch (Exception) { }
+            }
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         _conversations.ActivityChanged -= OnConversationActivityChanged;
         _conversations.TitleChanged -= OnConversationTitleChanged;
 
-        foreach (var (_, stream) in _uploads)
+        foreach (var uploadId in _uploads.Keys)
         {
-            try { await stream.DisposeAsync().ConfigureAwait(false); } catch { }
+            if (_uploads.TryRemove(uploadId, out var active))
+            {
+                await active.Gate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    active.Closed = true;
+                    if (active.Stream is { } stream)
+                    {
+                        active.Stream = null;
+                        try { await stream.DisposeAsync().ConfigureAwait(false); }
+                        catch (Exception) { }
+                    }
+                    TryDeleteFile(active.TempPath);
+                }
+                finally
+                {
+                    active.Gate.Release();
+                }
+            }
         }
-        _uploads.Clear();
 
         foreach (var (_, upload) in _sessionUploads)
         {
@@ -728,12 +1174,14 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
             var agent = _catalog.Find(item.AgentId);
             if (agent is not null)
             {
-                var installation = _scannedAgents.Installations.FirstOrDefault(i => string.Equals(i.AgentId, agent.Id, StringComparison.OrdinalIgnoreCase));
+                var installation = _scannedAgents.Installations.FirstOrDefault(i => string.Equals(i.AgentId, agent.Id, StringComparison.OrdinalIgnoreCase))
+                    ?? _scanner.Find(agent.Id);
+                var agents = _settings.Current.Agents;
                 var command = _compiler.Compile(new AgentCompileRequest(
                     Definition: agent,
-                    Profile: new AgentProfile(),
+                    Profile: agents.ProfileOf(agent.Id),
                     Launch: item.Launch,
-                    GlobalPermission: "default",
+                    GlobalPermission: agents.DefaultPermission,
                     InstalledPath: installation?.Path));
                 return _planner.PlanAgent(command, project.Path, _settings.Current.Terminal.Shell);
             }
@@ -759,24 +1207,133 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
             throw new RemoteException(RemoteMethods.NotAllowed, "Empty path.");
         }
 
-        var full = Path.GetFullPath(path);
+        string full;
+        try { full = Path.GetFullPath(path); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, e.Message);
+        }
+
+        var realFull = ResolveRealPath(full);
+        List<string> projectRoots;
         lock (_projectsGate)
         {
-            var allowed = _projects.Any(p => IsUnderDirectory(full, p.Path));
-            if (!allowed)
-            {
-                throw new RemoteException(RemoteMethods.NotAllowed, $"Path is outside all registered projects: {path}");
-            }
+            projectRoots = [.. _projects.Select(static p => p.Path)];
+        }
+        var allowed = projectRoots.Any(root => IsUnderDirectory(realFull, ResolveRealPath(root)));
+        if (!allowed)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, $"Path is outside all registered projects: {path}");
         }
         return full;
     }
 
     private static bool IsUnderDirectory(string candidate, string root)
     {
-        var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var fullCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
         var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        if (string.Equals(candidate, fullRoot, comparison)) return true;
-        return candidate.StartsWith(fullRoot + Path.DirectorySeparatorChar, comparison);
+        if (string.Equals(fullCandidate, fullRoot, comparison)) return true;
+        var prefix = fullRoot.EndsWith(Path.DirectorySeparatorChar) ? fullRoot : fullRoot + Path.DirectorySeparatorChar;
+        return fullCandidate.StartsWith(prefix, comparison);
+    }
+
+    /// <summary>Resolves all symbolic links along existing ancestors (and any dangling leaf link) to prevent symlink escapes.</summary>
+    private static string ResolveRealPath(string fullPath)
+    {
+        const int maxSymlinkHops = 40;
+        var normalized = Path.GetFullPath(fullPath);
+        var root = Path.GetPathRoot(normalized);
+        if (string.IsNullOrEmpty(root)) return normalized;
+
+        var remaining = new Stack<string>();
+        PushSegments(remaining, normalized[root.Length..]);
+
+        var current = root;
+        var hops = 0;
+
+        while (remaining.Count > 0)
+        {
+            var segment = remaining.Pop();
+            if (segment is "" or ".") continue;
+            if (segment == "..")
+            {
+                var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(current));
+                if (!string.IsNullOrEmpty(parent)) current = parent;
+                continue;
+            }
+
+            var next = Path.Combine(current, segment);
+            string? target = null;
+            try
+            {
+                FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+                var rawTarget = info.LinkTarget;
+                if (rawTarget is { Length: > 0 })
+                {
+                    try
+                    {
+                        var resolved = info.ResolveLinkTarget(returnFinalTarget: true);
+                        target = resolved?.FullName;
+                    }
+                    catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+                    {
+                        // Dangling symlink: resolve its raw target relative to the link's parent directory.
+                    }
+
+                    target ??= Path.IsPathRooted(rawTarget)
+                        ? Path.GetFullPath(rawTarget)
+                        : Path.GetFullPath(Path.Combine(current, rawTarget));
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, $"Unable to resolve path: {e.Message}");
+            }
+
+            if (target is not null)
+            {
+                if (++hops > maxSymlinkHops)
+                {
+                    throw new RemoteException(RemoteMethods.NotAllowed, "Too many levels of symbolic links.");
+                }
+                if (target.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
+                {
+                    target = @"\\" + target[8..];
+                }
+                else if (target.StartsWith(@"\\?\", StringComparison.Ordinal) || target.StartsWith(@"\??\", StringComparison.Ordinal))
+                {
+                    target = target[4..];
+                }
+                target = Path.GetFullPath(target);
+                var targetRoot = Path.GetPathRoot(target);
+                if (!string.IsNullOrEmpty(targetRoot))
+                {
+                    current = targetRoot;
+                    PushSegments(remaining, target[targetRoot.Length..]);
+                    continue;
+                }
+            }
+
+            current = next;
+        }
+
+        return Path.GetFullPath(current);
+    }
+
+    private static void PushSegments(Stack<string> target, string relativePath)
+    {
+        var parts = relativePath.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        for (var i = parts.Length - 1; i >= 0; i--)
+        {
+            target.Push(parts[i]);
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     private static bool PathsEqual(string a, string b)
@@ -930,8 +1487,9 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         return string.IsNullOrWhiteSpace(cleaned) ? "attachment" : cleaned;
     }
 
-    private sealed class SessionUpload(string path, FileStream stream)
+    private sealed class SessionUpload(string uploadDir, string path, FileStream stream)
     {
+        public string UploadDir { get; } = uploadDir;
         public string Path { get; } = path;
         public FileStream Stream { get; } = stream;
         public long WrittenBytes { get; set; }

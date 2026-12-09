@@ -329,6 +329,18 @@ public sealed partial class RemoteSession : ObservableObject
     [ObservableProperty] public partial string? ExecutionHostName { get; set; }
     /// <summary>True when <see cref="ExecutionHostId"/> is an Octopus Cloud host.</summary>
     [ObservableProperty] public partial bool ExecutionHostIsCloud { get; set; }
+    /// <summary>When the session was created on the host; null from legacy hosts.</summary>
+    [ObservableProperty] public partial DateTimeOffset? CreatedAt { get; set; }
+    /// <summary>Latest live activity timestamp reported by the host; null when not recorded.</summary>
+    [ObservableProperty] public partial DateTimeOffset? LastActivityAt { get; set; }
+    /// <summary>Latest UTC timestamp when a turn finished (completed or errored); null when never finished.</summary>
+    [ObservableProperty] public partial DateTimeOffset? LastCompletedAt { get; set; }
+    /// <summary>Outcome of the latest finished or cancelled turn; null when never finished.</summary>
+    [ObservableProperty] public partial Octopus.Core.Projects.SessionOutcome? LastOutcome { get; set; }
+    /// <summary>True when this top-level session is pinned on the host.</summary>
+    [ObservableProperty] public partial bool IsPinned { get; set; }
+    /// <summary>Zero-based index in the host's last reported session list (fallback tie-breaker for legacy hosts without timestamps).</summary>
+    public int HostOrderIndex { get; set; }
 
     /// <summary>True when this session is mirrored on an initiator host but actually runs on another paired/cloud host.</summary>
     public bool IsExecutedRemotely =>

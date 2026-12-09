@@ -50,7 +50,7 @@ internal sealed partial class RemoteWorkspace
         }).ConfigureAwait(false);
         try
         {
-            await AttachAsync(conversation, client, cancellationToken).ConfigureAwait(false);
+            await AttachAsync(conversation, client, cancellationToken, reconnect: true).ConfigureAwait(false);
         }
         catch
         {
@@ -61,13 +61,13 @@ internal sealed partial class RemoteWorkspace
     }
 
     /// <summary>Asks the host for a fresh snapshot and shows it; one attach per conversation at a time (asked again meanwhile: once more after).</summary>
-    private async Task AttachAsync(HostConversation conversation, RemoteHostClient client, CancellationToken cancellationToken = default)
+    private async Task AttachAsync(HostConversation conversation, RemoteHostClient client, CancellationToken cancellationToken = default, bool reconnect = false)
     {
         try
         {
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             limit.CancelAfter(CallTimeout);
-            var snapshot = await client.AttachConversationAsync(conversation.Session.Id, limit.Token).ConfigureAwait(false);
+            var snapshot = await client.AttachConversationAsync(conversation.Session.Id, tunnelProvider: null, reconnect: reconnect, limit.Token).ConfigureAwait(false);
             var result = await UiAsync(() =>
             {
                 // The page left, or the connection was replaced while the answer was on its way: that one counts.
@@ -122,18 +122,19 @@ internal sealed partial class RemoteWorkspace
                 || conversation.State is ConversationState.Error or ConversationState.Connecting
                 || (forceBackgroundPaused && wasPaused))
             {
-                ReattachSoon(conversation);
+                ReattachSoon(conversation, reconnect: conversation.State == ConversationState.Error);
             }
         }
     });
 
     // In the background: what goes wrong shows in the conversation's state line.
-    private void ReattachSoon(HostConversation conversation) => Ui(() =>
+    private void ReattachSoon(HostConversation conversation, bool reconnect = false) => Ui(() =>
     {
         if (conversation.IsDisposed) return;
         if (conversation.Attaching)
         {
             conversation.AttachAgain = true;
+            if (reconnect) conversation.ReconnectAgain = true;
             return;
         }
         if (_connections.ClientOf(conversation.Session.Project.Host.Id) is not { } client)
@@ -146,14 +147,14 @@ internal sealed partial class RemoteWorkspace
         conversation.Client = client;
         conversation.Timeline.Reset();
         Listen(conversation.Session.Project.Host.Id, client);
-        _ = ReattachAsync(conversation, client);
+        _ = ReattachAsync(conversation, client, reconnect);
     });
 
-    private async Task ReattachAsync(HostConversation conversation, RemoteHostClient client)
+    private async Task ReattachAsync(HostConversation conversation, RemoteHostClient client, bool reconnect = false)
     {
         try
         {
-            await AttachAsync(conversation, client).ConfigureAwait(false);
+            await AttachAsync(conversation, client, reconnect: reconnect).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
         {
@@ -171,7 +172,9 @@ internal sealed partial class RemoteWorkspace
                 conversation.Attaching = false;
                 if (!conversation.AttachAgain || conversation.IsDisposed) return;
                 conversation.AttachAgain = false;
-                ReattachSoon(conversation);
+                var reconnectNext = conversation.ReconnectAgain;
+                conversation.ReconnectAgain = false;
+                ReattachSoon(conversation, reconnectNext);
             });
         }
     }
@@ -315,6 +318,7 @@ internal sealed partial class RemoteWorkspace
         public RemoteHostClient? Client;
         public bool Attaching;
         public bool AttachAgain;
+        public bool ReconnectAgain;
         public bool PausedInBackground;
         public bool IsDisposed { get; private set; }
 
@@ -336,7 +340,7 @@ internal sealed partial class RemoteWorkspace
             if (!SupportsMentions) return [];
             AcpMentionTargetsMessage? answer = null;
             await workspace.WithClientAsync(Host, async client => answer = await client.ListMentionTargetsAsync(Session.Id, query, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false);
-            return answer?.Targets.Select(t => new ConversationMentionTarget(t.Kind, t.TargetId, t.Name, t.Detail, t.AgentId, t.Subtitle)).ToList() ?? [];
+            return answer?.Targets.Select(t => new ConversationMentionTarget(t.Kind, t.TargetId, t.Name, t.Detail, t.AgentId, t.Subtitle, Aliases: t.Aliases)).ToList() ?? [];
         }
 
         public override Task CancelAsync(CancellationToken cancellationToken = default) =>
@@ -368,7 +372,7 @@ internal sealed partial class RemoteWorkspace
 
         public override Task ReloadAsync(CancellationToken cancellationToken = default)
         {
-            workspace.ReattachSoon(this);
+            workspace.ReattachSoon(this, reconnect: true);
             return Task.CompletedTask;
         }
 

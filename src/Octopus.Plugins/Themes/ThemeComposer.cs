@@ -121,7 +121,8 @@ public static class ThemeComposer
                         e.AmbientGrid ?? effects.AmbientGrid,
                         e.HudCorners || effects.HudCorners,
                         e.Glass ?? effects.Glass,
-                        e.Mascot ?? effects.Mascot);
+                        e.Mascot ?? effects.Mascot,
+                        e.ComposerSnow ?? effects.ComposerSnow);
             }
         }
 

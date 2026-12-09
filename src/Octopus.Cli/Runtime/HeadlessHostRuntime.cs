@@ -60,6 +60,8 @@ internal sealed class HeadlessHostRuntime(
             RemoteMethods.CapabilityAcpV2,
             RemoteMethods.CapabilityAcpHistory,
             RemoteMethods.CapabilityAcpInbox,
+            RemoteMethods.CapabilityHostSettings,
+            RemoteMethods.CapabilityHostConfigSync,
         ],
         // Null TerminalBuild negotiates raw VT snapshots (SnapshotFormats.Vt) with zero libghostty-vt dependency.
         TerminalBuild = null,

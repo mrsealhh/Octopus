@@ -50,6 +50,30 @@ public class AcpLaunchResolverTests
         Assert.Equal("grok", plan.DialectId);
     }
 
+    [Theory]
+    [InlineData("1.5.14", false)]
+    [InlineData("1.5.15", true)]
+    public async Task Agy_native_acp_enforces_minimum_version(string version, bool shouldResolve)
+    {
+        using var paths = new TempAppPaths();
+        var definition = new Octopus.Agents.AgentCatalog(paths).Find("agy")!;
+        Assert.Equal("1.5.15", definition.Acp!.MinVersion);
+        var resolver = new AcpLaunchResolver(new FakeLocator(new() { ["agy"] = "/usr/local/bin/agy" }), new FakeLoginEnv());
+        var installation = new AgentInstallation { AgentId = "agy", Path = "/usr/local/bin/agy", Version = version };
+
+        if (!shouldResolve)
+        {
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                resolver.ResolveAsync(definition, installation, new AgentSettings(), "/tmp/repo", PermissionModes.Default));
+            Assert.Contains("below the minimum ACP version (1.5.15)", ex.Message);
+            return;
+        }
+
+        var plan = await resolver.ResolveAsync(definition, installation, new AgentSettings(), "/tmp/repo", PermissionModes.Default);
+        Assert.Equal("/usr/local/bin/agy", plan.Executable);
+        Assert.Contains("acp", plan.Arguments);
+    }
+
     [Fact]
     public async Task Resolves_adapter_local_binary_then_npx_fallback_and_respects_native_only()
     {

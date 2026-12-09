@@ -106,6 +106,8 @@ public sealed partial class WalletSettingsViewModel : ObservableObject, IDisposa
     private readonly IFileOpener? _opener;
     private readonly TimeSpan _pollInterval;
     private bool _suppressTeamSelect;
+    private string? _syncedTeamId;
+    private string? _pendingTeamId;
     private bool _disposed;
     private CancellationTokenSource? _pollCts;
     private CoWorkRechargeOptionsInfo? _rechargeOptions;
@@ -131,6 +133,10 @@ public sealed partial class WalletSettingsViewModel : ObservableObject, IDisposa
         _wallet.Changed += OnWalletChanged;
         ArcLanguage.Changed += OnLanguageChanged;
         SyncFromWalletState();
+        if (_wallet.CachedRechargeOptions is { } cachedOptions)
+        {
+            ApplyRechargeOptions(new CoWorkRechargeOptionsResult(true, cachedOptions, null));
+        }
         if (autoLoad)
         {
             _ = RefreshAsync();
@@ -361,6 +367,12 @@ public sealed partial class WalletSettingsViewModel : ObservableObject, IDisposa
     partial void OnSelectedTeamIdChanged(string? value)
     {
         if (_suppressTeamSelect || string.IsNullOrWhiteSpace(value)) return;
+        if (string.Equals(value, _syncedTeamId, StringComparison.Ordinal)
+            || string.Equals(value, _pendingTeamId, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _pendingTeamId = value;
         _ = SwitchTeamAsync(value);
     }
 
@@ -380,11 +392,30 @@ public sealed partial class WalletSettingsViewModel : ObservableObject, IDisposa
         ErrorText = null;
         try
         {
-            await _wallet.RefreshStatusAsync(autoSyncProviders: false).ConfigureAwait(false);
+            var refreshTask = CaptureAsync(_wallet.RefreshStatusAsync(autoSyncProviders: false));
+            var optionsTask = _wallet.IsSignedIn ? CaptureAsync(_wallet.GetRechargeOptionsAsync()) : null;
+            var refresh = await refreshTask.ConfigureAwait(false);
+            if (refresh.Error is not null)
+            {
+                throw refresh.Error;
+            }
+
             if (_wallet.Status is { Bound: true, Status: "active" })
             {
-                var optResult = await _wallet.GetRechargeOptionsAsync().ConfigureAwait(false);
-                await RunOnUiAsync(() => ApplyRechargeOptions(optResult)).ConfigureAwait(false);
+                CoWorkRechargeOptionsResult? optResult = null;
+                if (optionsTask is not null)
+                {
+                    var options = await optionsTask.ConfigureAwait(false);
+                    if (options.Error is not null)
+                    {
+                        throw options.Error;
+                    }
+                    optResult = options.Value;
+                }
+                if (optResult is not null)
+                {
+                    await RunOnUiAsync(() => ApplyRechargeOptions(optResult)).ConfigureAwait(false);
+                }
             }
             else
             {
@@ -536,6 +567,10 @@ public sealed partial class WalletSettingsViewModel : ObservableObject, IDisposa
         {
             await RunOnUiAsync(() =>
             {
+                if (string.Equals(_pendingTeamId, teamId, StringComparison.Ordinal))
+                {
+                    _pendingTeamId = null;
+                }
                 IsBusy = false;
                 SyncFromWalletState();
             }).ConfigureAwait(false);
@@ -724,15 +759,28 @@ public sealed partial class WalletSettingsViewModel : ObservableObject, IDisposa
         _suppressTeamSelect = true;
         try
         {
-            TeamOptions.Clear();
-            foreach (var team in _wallet.Teams)
+            var desired = _wallet.Teams
+                .Select(team => new SelectOption(
+                    team.Id,
+                    string.IsNullOrWhiteSpace(team.Role) ? team.Name : $"{team.Name} ({team.Role})"))
+                .ToArray();
+            if (!TeamOptions.SequenceEqual(desired))
             {
-                var label = string.IsNullOrWhiteSpace(team.Role) ? team.Name : $"{team.Name} ({team.Role})";
-                TeamOptions.Add(new SelectOption(team.Id, label));
+                TeamOptions.Clear();
+                foreach (var option in desired)
+                {
+                    TeamOptions.Add(option);
+                }
             }
-            SelectedTeamId = _wallet.Status?.SelectedTeamId
+
+            var selected = _wallet.Status?.SelectedTeamId
                 ?? _wallet.Teams.FirstOrDefault(t => t.IsSelected)?.Id
                 ?? _wallet.Teams.FirstOrDefault()?.Id;
+            _syncedTeamId = selected;
+            if (!string.Equals(SelectedTeamId, selected, StringComparison.Ordinal))
+            {
+                SelectedTeamId = selected;
+            }
         }
         finally
         {
@@ -829,6 +877,18 @@ public sealed partial class WalletSettingsViewModel : ObservableObject, IDisposa
         OnPropertyChanged(nameof(ActiveOrderAmountText));
         OnPropertyChanged(nameof(ActiveOrderStatusText));
         OnPropertyChanged(nameof(ActiveOrderStatusTone));
+    }
+
+    private static async Task<(T? Value, Exception? Error)> CaptureAsync<T>(Task<T> task)
+    {
+        try
+        {
+            return (await task.ConfigureAwait(false), null);
+        }
+        catch (Exception ex)
+        {
+            return (default, ex);
+        }
     }
 
     private static Task RunOnUiAsync(Action action)

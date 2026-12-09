@@ -76,7 +76,7 @@ public sealed class BotScheduleTests
     }
 
     [AvaloniaFact]
-    public async Task OneShot_IsRemovedAfterSending_AndFallsBackToHomeChat()
+    public async Task OneShot_IsCompletedAndRetainedInHistoryAfterSending_AndFallsBackToHomeChat()
     {
         var (bots, bot, clock, scheduler, sent) = Setup();
         var s = scheduler.Create(bot.Id, "Check the deploy.", null, At(10, 0), chatId: "gone-chat");
@@ -85,7 +85,12 @@ public sealed class BotScheduleTests
         await scheduler.TickAsync();
 
         Assert.Equal(bot.HomeChatId, Assert.Single(sent).ChatId);
-        Assert.DoesNotContain(Bot(bots, bot.Id).Schedules, x => x.Id == s.Id);
+        var retained = Saved(bots, bot.Id, s.Id);
+        Assert.False(retained.Enabled);
+        Assert.True(retained.IsCompleted);
+        Assert.Null(retained.NextRunAt);
+        var run = Assert.Single(retained.RecentRuns);
+        Assert.Equal(BotScheduleRunStatus.Sent, run.Status);
     }
 
     [AvaloniaFact]
@@ -306,8 +311,10 @@ public sealed class BotScheduleTests
         Assert.Equal(
         [
             "schedule_create",
+            "schedule_update",
             "schedule_list",
             "schedule_delete",
+            "calendar_list",
             "work_item_create",
             "work_item_list",
             "work_item_update",

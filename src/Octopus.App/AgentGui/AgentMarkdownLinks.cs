@@ -4,6 +4,9 @@ using StreamMark.Mermaid;
 
 namespace Octopus.App.AgentGui;
 
+/// <summary>A resolved local file link target with optional 1-based line and column coordinates.</summary>
+public readonly record struct ResolvedFileTarget(string Path, int? Line = null, int? Column = null);
+
 /// <summary>
 /// Links to local files in an agent's Markdown replies. Arc's default policy only allows http, https and mailto, so
 /// <c>[plan.html](file:///Users/me/plan.html)</c> showed as plain text. Here <c>file:</c> links on this machine (and
@@ -49,42 +52,169 @@ public static class AgentMarkdownLinks
     /// Windows drive paths such as <c>/C:/...</c>, <c>C:/...</c>, and <c>C:\...</c>), or a path relative
     /// to <paramref name="workingDirectory"/>. Percent-encoding is decoded. Null for web links and anything else.
     /// </summary>
-    public static string? ResolvePath(string url, string? workingDirectory)
+    public static string? ResolvePath(string url, string? workingDirectory) =>
+        ResolveTarget(url, workingDirectory)?.Path;
+
+    /// <summary>
+    /// Resolves a clicked local file link to its filesystem path plus optional 1-based line/column coordinates
+    /// (supporting <c>#L42</c>, <c>#L42-L50</c>, <c>#L42C10</c>, <c>#42</c>, <c>:42</c>, and <c>:42:10</c>).
+    /// </summary>
+    public static ResolvedFileTarget? ResolveTarget(string url, string? workingDirectory)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
         url = url.Trim();
         if (url.Length == 0 || url[0] == '#') return null;
+
         if (IsLocalFileUrl(url))
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !uri.IsFile) return null;
-            return NormalizeLocalPath(uri.LocalPath);
+            var (fragLine, fragCol) = ParseLocationFragment(uri.Fragment);
+            var localPath = uri.LocalPath;
+            var line = fragLine;
+            var col = fragCol;
+            if (line is null && TryExtractLineColumnSuffix(localPath, out var strippedFile, out var sufLine, out var sufCol))
+            {
+                localPath = strippedFile;
+                line = sufLine;
+                col = sufCol;
+            }
+            var normalizedLocal = NormalizeLocalPath(localPath);
+            return normalizedLocal is null ? null : new ResolvedFileTarget(normalizedLocal, line, col);
         }
         if (!IsDrivePath(url) && !IsLeadingSlashDrivePath(url) && HasScheme(url)) return null;
 
-        var path = Unescape(StripQueryAndFragment(url));
-        if (path.Length == 0) return null;
+        var fragment = ExtractFragment(url);
+        var (lineFromFrag, colFromFrag) = ParseLocationFragment(fragment);
+        var rawPath = Unescape(StripQueryAndFragment(url));
+        if (rawPath.Length == 0) return null;
 
-        if (TryNormalizeWindowsDrivePath(path, out var winPath))
+        var targetLine = lineFromFrag;
+        var targetCol = colFromFrag;
+        if (targetLine is null && TryExtractLineColumnSuffix(rawPath, out var strippedPath, out var sufLine2, out var sufCol2))
         {
-            return winPath;
+            rawPath = strippedPath;
+            targetLine = sufLine2;
+            targetCol = sufCol2;
         }
 
-        if (Path.IsPathRooted(path))
+        string? resolvedPath;
+        if (TryNormalizeWindowsDrivePath(rawPath, out var winPath))
         {
-            return TryGetFullPath(path);
+            resolvedPath = winPath;
         }
-
-        if (string.IsNullOrEmpty(workingDirectory))
+        else if (Path.IsPathRooted(rawPath))
+        {
+            resolvedPath = TryGetFullPath(rawPath);
+        }
+        else if (string.IsNullOrEmpty(workingDirectory))
         {
             return null;
         }
-
-        if (!OperatingSystem.IsWindows() && TryNormalizeWindowsDrivePath(workingDirectory, out var winBase))
+        else if (!OperatingSystem.IsWindows() && TryNormalizeWindowsDrivePath(workingDirectory, out var winBase))
         {
-            return TryNormalizeWindowsDrivePath(winBase + "\\" + path, out var combinedWin) ? combinedWin : null;
+            resolvedPath = TryNormalizeWindowsDrivePath(winBase + "\\" + rawPath, out var combinedWin) ? combinedWin : null;
+        }
+        else
+        {
+            resolvedPath = TryGetFullPath(Path.Combine(workingDirectory, rawPath));
         }
 
-        return TryGetFullPath(Path.Combine(workingDirectory, path));
+        return resolvedPath is null ? null : new ResolvedFileTarget(resolvedPath, targetLine, targetCol);
+    }
+
+    /// <summary>
+    /// Extracts trailing <c>:line</c> or <c>:line:column</c> suffixes from a path without disturbing a Windows drive
+    /// prefix such as <c>C:\</c> or <c>/C:/</c>.
+    /// </summary>
+    internal static bool TryExtractLineColumnSuffix(string path, out string stripped, out int line, out int? column)
+    {
+        stripped = path;
+        line = 0;
+        column = null;
+        if (string.IsNullOrEmpty(path)) return false;
+
+        var minColonIndex = IsLeadingSlashDrivePath(path) ? 3 : IsDrivePath(path) ? 2 : 0;
+        var numbers = new List<int>(2);
+        var candidate = path;
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var colon = candidate.LastIndexOf(':');
+            if (colon <= minColonIndex || colon >= candidate.Length - 1) break;
+            var tail = candidate[(colon + 1)..];
+            if (!TryParsePositiveInt(tail, out var value)) break;
+            numbers.Add(value);
+            candidate = candidate[..colon];
+        }
+
+        if (numbers.Count == 0 || string.IsNullOrWhiteSpace(candidate)) return false;
+        stripped = candidate;
+        if (numbers.Count == 1)
+        {
+            line = numbers[0];
+        }
+        else
+        {
+            line = numbers[1];
+            column = numbers[0];
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Parses Markdown/editor line fragments such as <c>#L42</c>, <c>#L42-L50</c>, <c>#L42-50</c>,
+    /// <c>#L42C10</c>, <c>#L42C10-L50C20</c>, <c>#42</c>, and <c>#42:10</c>.
+    /// </summary>
+    internal static (int? Line, int? Column) ParseLocationFragment(string? fragment)
+    {
+        if (string.IsNullOrWhiteSpace(fragment)) return (null, null);
+        var s = fragment.Trim();
+        if (s.StartsWith('#')) s = s[1..];
+        if (s.Length == 0) return (null, null);
+
+        // Strip range suffix such as "-L50" or "-50"
+        var dash = s.IndexOf('-');
+        if (dash > 0) s = s[..dash];
+
+        // Form: L42 or L42C10 (case-insensitive)
+        if (s[0] is 'L' or 'l')
+        {
+            var body = s[1..];
+            var colIdx = body.IndexOfAny(['C', 'c', ':']);
+            if (colIdx < 0)
+            {
+                return TryParsePositiveInt(body, out var lineOnly) ? (lineOnly, null) : (null, null);
+            }
+            var linePart = body[..colIdx];
+            var colPart = body[(colIdx + 1)..];
+            if (!TryParsePositiveInt(linePart, out var lineVal)) return (null, null);
+            return TryParsePositiveInt(colPart, out var colVal) ? (lineVal, colVal) : (lineVal, null);
+        }
+
+        // Form: 42 or 42:10
+        var colon = s.IndexOf(':');
+        if (colon < 0)
+        {
+            return TryParsePositiveInt(s, out var plainLine) ? (plainLine, null) : (null, null);
+        }
+        if (!TryParsePositiveInt(s[..colon], out var numLine)) return (null, null);
+        return TryParsePositiveInt(s[(colon + 1)..], out var numCol) ? (numLine, numCol) : (numLine, null);
+    }
+
+    private static bool TryParsePositiveInt(string text, out int value)
+    {
+        value = 0;
+        if (text.Length == 0) return false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (!char.IsAsciiDigit(text[i])) return false;
+        }
+        return int.TryParse(text, out value) && value >= 1;
+    }
+
+    private static string? ExtractFragment(string url)
+    {
+        var hash = url.IndexOf('#');
+        return hash >= 0 && hash < url.Length - 1 ? url[(hash + 1)..] : null;
     }
 
     /// <summary>

@@ -42,19 +42,29 @@ internal sealed class RemoteTerminalConnection : ITerminalMirrorConnection
 
     private readonly bool _claimOnAttach;
     private readonly bool _supportsClipboardWrite;
+    private readonly Func<LlmTunnelProviderMessage?>? _tunnelProviderFactory;
     private bool _hasScreen;
     private ulong _lastPosition;
     // The next attach takes a fresh snapshot even though there is a screen to resume.
     private bool _freshNext;
 
     /// <param name="claimOnAttach">False: only look, at whatever size the terminal has; the size is taken by typing or by <see cref="ClaimSizeAsync"/>.</param>
-    public RemoteTerminalConnection(RemoteHostClient client, string itemId, int columns, int rows, bool restart, bool claimOnAttach = true, bool supportsClipboardWrite = false)
+    public RemoteTerminalConnection(
+        RemoteHostClient client,
+        string itemId,
+        int columns,
+        int rows,
+        bool restart,
+        bool claimOnAttach = true,
+        bool supportsClipboardWrite = false,
+        Func<LlmTunnelProviderMessage?>? tunnelProviderFactory = null)
     {
         _client = client;
         _itemId = itemId;
         _restart = restart;
         _claimOnAttach = claimOnAttach;
         _supportsClipboardWrite = supportsClipboardWrite;
+        _tunnelProviderFactory = tunnelProviderFactory;
         (_columns, _rows) = (columns, rows);
         _channel = client.Register(this);
     }
@@ -112,8 +122,11 @@ internal sealed class RemoteTerminalConnection : ITerminalMirrorConnection
         {
             if (_restart)
             {
-                await _client.CallAsync(RemoteMethods.SessionRestart, new ItemRefMessage { ItemId = _itemId },
-                    RemoteJsonContext.Default.ItemRefMessage, RemoteJsonContext.Default.Nothing, token).ConfigureAwait(false);
+                await _client.CallAsync(RemoteMethods.SessionRestart, new RestartItemMessage
+                {
+                    ItemId = _itemId,
+                    TunnelProvider = _tunnelProviderFactory?.Invoke(),
+                }, RemoteJsonContext.Default.RestartItemMessage, RemoteJsonContext.Default.Nothing, token).ConfigureAwait(false);
             }
         }
         catch (Exception e) when (e is RemoteException or IOException) { failure = e.Message; }
@@ -271,6 +284,7 @@ internal sealed class RemoteTerminalConnection : ITerminalMirrorConnection
             ClaimSize = claim,
             ResumeFrom = resumeFrom,
             SupportsClipboardWrite = _supportsClipboardWrite,
+            TunnelProvider = _tunnelProviderFactory?.Invoke(),
         }, RemoteJsonContext.Default.AttachMessage, RemoteJsonContext.Default.AttachedMessage, cancellationToken).ConfigureAwait(false);
         ApplySize(call, attached.Columns, attached.Rows, attached.OwnsSize);
         return attached;

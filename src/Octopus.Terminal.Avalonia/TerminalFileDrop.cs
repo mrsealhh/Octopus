@@ -10,8 +10,9 @@ namespace Octopus.Terminal.Avalonia;
 /// </summary>
 public static class TerminalFileDrop
 {
-    private const string UnixSpecialChars = "'\"\\$`!&|;()<>*?[]{}#~";
+    private const string UnixSpecialChars = "'\"\\$`!&|;()<>*?[]{}#~^%=,";
     private const string WindowsSpecialChars = "&()^;,=%!`$'\"" + "{}[]#@<>|";
+    private const string WindowsSingleQuoteChars = "$`%!\"";
 
     /// <summary>
     /// Fast, allocation-light check for whether <paramref name="data"/> carries file items. Safe to call on
@@ -53,8 +54,10 @@ public static class TerminalFileDrop
         foreach (var raw in paths)
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
+            var formatted = FormatPath(raw, windows);
+            if (formatted.Length == 0) continue;
             if (sb.Length > 0) sb.Append(' ');
-            sb.Append(FormatPath(raw, windows));
+            sb.Append(formatted);
         }
         return sb.ToString();
     }
@@ -87,19 +90,72 @@ public static class TerminalFileDrop
             }
             return path;
         }
-        return Path.TrimEndingDirectorySeparator(path);
+        if (path.Length > 1 && path[^1] == '/')
+        {
+            var trimmed = path.TrimEnd('/');
+            return trimmed.Length > 0 ? trimmed : "/";
+        }
+        return path;
     }
+
+    private static bool IsAsciiControl(char c) => c < 0x20 || c == 0x7F;
 
     private static string QuoteUnix(string path)
     {
+        var hasControl = false;
         var needsQuoting = false;
         foreach (var c in path)
         {
+            if (IsAsciiControl(c))
+            {
+                hasControl = true;
+                break;
+            }
             if (char.IsWhiteSpace(c) || UnixSpecialChars.Contains(c, StringComparison.Ordinal))
             {
                 needsQuoting = true;
-                break;
             }
+        }
+        if (hasControl)
+        {
+            var sb = new StringBuilder(path.Length + 8);
+            sb.Append("$'");
+            foreach (var c in path)
+            {
+                switch (c)
+                {
+                    case '\'':
+                        sb.Append("\\'");
+                        break;
+                    case '\\':
+                        sb.Append("\\\\");
+                        break;
+                    case '\n':
+                        sb.Append("\\n");
+                        break;
+                    case '\r':
+                        sb.Append("\\r");
+                        break;
+                    case '\t':
+                        sb.Append("\\t");
+                        break;
+                    case '\x1b':
+                        sb.Append("\\e");
+                        break;
+                    default:
+                        if (IsAsciiControl(c))
+                        {
+                            sb.Append($"\\x{(int)c:x2}");
+                        }
+                        else
+                        {
+                            sb.Append(c);
+                        }
+                        break;
+                }
+            }
+            sb.Append('\'');
+            return sb.ToString();
         }
         if (!needsQuoting) return path;
         return $"'{path.Replace("'", "'\\''", StringComparison.Ordinal)}'";
@@ -107,16 +163,49 @@ public static class TerminalFileDrop
 
     private static string QuoteWindows(string path)
     {
+        var sanitized = StripControlChars(path);
+        if (string.IsNullOrWhiteSpace(sanitized)) return string.Empty;
+
+        var needsSingleQuotes = false;
         var needsQuoting = false;
-        foreach (var c in path)
+        foreach (var c in sanitized)
         {
+            if (WindowsSingleQuoteChars.Contains(c, StringComparison.Ordinal))
+            {
+                needsSingleQuotes = true;
+                break;
+            }
             if (char.IsWhiteSpace(c) || WindowsSpecialChars.Contains(c, StringComparison.Ordinal))
             {
                 needsQuoting = true;
+            }
+        }
+        if (needsSingleQuotes)
+        {
+            return $"'{sanitized.Replace("'", "''", StringComparison.Ordinal)}'";
+        }
+        if (!needsQuoting) return sanitized;
+        return $"\"{sanitized}\"";
+    }
+
+    private static string StripControlChars(string value)
+    {
+        var hasControl = false;
+        foreach (var c in value)
+        {
+            if (IsAsciiControl(c))
+            {
+                hasControl = true;
                 break;
             }
         }
-        if (!needsQuoting) return path;
-        return $"\"{path.Replace("\"", "\\\"", StringComparison.Ordinal)}\"";
+        if (!hasControl) return value;
+
+        var sb = new StringBuilder(value.Length);
+        foreach (var c in value)
+        {
+            if (!IsAsciiControl(c)) sb.Append(c);
+        }
+        return sb.ToString();
     }
 }

@@ -30,6 +30,10 @@ internal static class SettingsNormalizer
             settings.StarPrompt.LastActiveDate = null;
         settings.CoWorkPrompt ??= new();
         settings.Onboarding ??= new();
+        if (string.IsNullOrWhiteSpace(settings.Onboarding.LayoutPreset))
+            settings.Onboarding.LayoutPreset = null;
+        else
+            settings.Onboarding.LayoutPreset = settings.Onboarding.LayoutPreset.Trim();
         if (string.IsNullOrWhiteSpace(settings.Onboarding.ProjectId))
             settings.Onboarding.ProjectId = null;
         if (string.IsNullOrWhiteSpace(settings.Onboarding.AgentId))
@@ -58,6 +62,7 @@ internal static class SettingsNormalizer
             settings.Updates.Mode = Octopus.Core.Updates.UpdateSettingValues.Auto;
         if (!Octopus.Core.Updates.UpdateSettingValues.IsKnownChannel(settings.Updates.Channel))
             settings.Updates.Channel = null;
+        settings.Updates.DeferDays = Octopus.Core.Updates.UpdateSettingValues.NormalizeDeferDays(settings.Updates.DeferDays);
         settings.Agents.Profiles ??= [];
         settings.Agents.ExpansionStates ??= [];
         settings.Agents.AcpMcpServers ??= [];
@@ -88,10 +93,37 @@ internal static class SettingsNormalizer
             profile.Features ??= [];
         }
         settings.Sidebar.Width = Clamp(settings.Sidebar.Width, 200, 480);
+        settings.Sidebar.ProjectStatusFilters = NormalizeProjectStatusFilters(settings.Sidebar.ProjectStatusFilters);
         settings.Terminal.FontSize = Clamp(settings.Terminal.FontSize, 8, 32);
         settings.Terminal.ScrollbackLines = (int)Clamp(settings.Terminal.ScrollbackLines, 100, 100_000);
         settings.ShortcutOverrides = NormalizeShortcutOverrides(settings.ShortcutOverrides);
+        settings.TrustedTeamConfigHashes = NormalizeTrustedTeamConfigHashes(settings.TrustedTeamConfigHashes);
         return settings;
+    }
+
+    private static Dictionary<string, SessionStatusFilter> NormalizeProjectStatusFilters(Dictionary<string, SessionStatusFilter>? source)
+    {
+        var result = new Dictionary<string, SessionStatusFilter>(StringComparer.Ordinal);
+        if (source is null) return result;
+        foreach (var (key, value) in source)
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            if (!Enum.IsDefined(value) || value == SessionStatusFilter.All) continue;
+            result[key.Trim()] = value;
+        }
+        return result;
+    }
+
+    private static Dictionary<string, string> NormalizeTrustedTeamConfigHashes(Dictionary<string, string>? source)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (source is null) return result;
+        foreach (var (key, value) in source)
+        {
+            if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(value)) continue;
+            result[key.Trim()] = value.Trim().ToLowerInvariant();
+        }
+        return result;
     }
 
     private static Dictionary<string, string> NormalizeShortcutOverrides(Dictionary<string, string>? source)

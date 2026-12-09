@@ -105,4 +105,37 @@ public sealed class CodeEditorFeaturesTests
         var catalog = ShortcutCatalog.For(mac);
         Assert.True(catalog.Count >= 15);
     }
+
+    [AvaloniaFact]
+    public async Task Issue267_GoToLine_ScrollsLongFileViewportAndNavigateToLineWorks()
+    {
+        var longText = string.Join('\n', Enumerable.Range(1, 220).Select(i => $"var line_{i} = {i};")) + "\n";
+        using var h = await FileTabHarness.OpenAsync(longText, "long.cs");
+        await FileTabHarness.WaitUntil(() => h.Code.IsEditing && h.Code.LoadId > 0);
+        Frames.Pump();
+
+        // 1) Go To Line with line number only (no :col) moves caret AND scrolls viewport down.
+        h.Code.OpenGoToLineCommand.Execute(null);
+        h.Code.GoToLineInput = "160";
+        h.Code.SubmitGoToLineCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        Frames.Pump();
+
+        var sel = CodeEditorInterop.GetSelection(h.CodeEditor);
+        Assert.NotNull(sel);
+        Assert.Equal(160, sel.Value.PositionLineNumber);
+        var vBar = h.CodeView.FindScrollBar(Avalonia.Layout.Orientation.Vertical);
+        Assert.NotNull(vBar);
+        Assert.True(vBar.Value > 0, $"Expected vertical scrollbar to move when jumping to line 160, got {vBar.Value}");
+
+        // 2) NavigateToLine (used when clicking a Markdown file link with #L or :line) jumps to another line/col.
+        h.Code.NavigateToLine(190, 5);
+        Dispatcher.UIThread.RunJobs();
+        Frames.Pump();
+
+        var sel2 = CodeEditorInterop.GetSelection(h.CodeEditor);
+        Assert.NotNull(sel2);
+        Assert.Equal(190, sel2.Value.PositionLineNumber);
+        Assert.Equal(5, sel2.Value.PositionColumn);
+    }
 }

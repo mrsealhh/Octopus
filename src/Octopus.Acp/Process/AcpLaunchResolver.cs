@@ -190,7 +190,9 @@ public sealed class AcpLaunchResolver(
             }
         }
 
-        _dialects.Resolve(acp.Dialect).ApplyLaunchPreferences(env, initialModelId, initialEffortId);
+        var dialect = _dialects.Resolve(acp.Dialect);
+        dialect.ApplyLaunchPreferences(env, initialModelId, initialEffortId);
+        dialect.ApplyPromptSuggestionPreference(env, settings.IsPromptSuggestionsEnabled(definition.Id));
 
         if (IsRemoteTransport(acp.Transport))
         {

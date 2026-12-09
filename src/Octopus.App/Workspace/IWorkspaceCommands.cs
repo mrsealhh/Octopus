@@ -9,6 +9,8 @@ public interface IWorkspaceCommands
     void SplitRight();
     /// <summary>Moves the item's tab into a new group on the right of its own.</summary>
     void MoveToNewGroup(string itemId);
+    /// <summary>Moves the item's tab into a new split-right group only when it shares its group with another tab.</summary>
+    void SplitItemRightIfShared(string itemId) { }
     void CloseActiveTab();
     /// <summary>Activates the n-th tab (1-based) of the active group.</summary>
     void SelectTab(int number);

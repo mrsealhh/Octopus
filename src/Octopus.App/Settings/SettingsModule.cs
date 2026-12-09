@@ -24,6 +24,7 @@ internal static class SettingsModule
         services.AddSingleton<IPathPicker, StoragePathPicker>();
         services.AddSingleton<ProviderImportDraftBridge>();
         services.AddSingleton<ProviderDeepLinkImporter>();
+        services.AddSingleton<Remote.RemoteHostSettingsBridge>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<AgentsSettingsViewModel>();
         services.AddTransient<ProvidersSettingsViewModel>();

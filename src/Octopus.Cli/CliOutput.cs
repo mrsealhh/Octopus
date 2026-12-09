@@ -4,23 +4,28 @@ using System.Text.Json.Serialization.Metadata;
 namespace Octopus.Cli;
 
 /// <summary>Unified human/JSON stdout and stderr output writer that respects --json, --quiet, and NO_COLOR.</summary>
-internal sealed class CliOutput(CliGlobalOptions options)
+internal sealed class CliOutput(CliGlobalOptions options, TextWriter? stdout = null, TextWriter? stderr = null)
 {
+    private readonly TextWriter _stdout = stdout ?? Console.Out;
+    private readonly TextWriter _stderr = stderr ?? Console.Error;
+    private readonly bool _customStreams = stdout is not null || stderr is not null;
+
     public bool IsJson => options.Json;
     public bool IsQuiet => options.Quiet;
     public bool UseColor => !options.Json
+        && !_customStreams
         && !Console.IsOutputRedirected
         && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NO_COLOR"));
 
     public void WriteJson<T>(T value, JsonTypeInfo<T> typeInfo)
     {
-        Console.WriteLine(JsonSerializer.Serialize(value, typeInfo));
+        _stdout.WriteLine(JsonSerializer.Serialize(value, typeInfo));
     }
 
     public void Info(string message)
     {
         if (options.Json || options.Quiet) return;
-        Console.WriteLine(message);
+        _stdout.WriteLine(message);
     }
 
     public void Ok(string message)
@@ -28,11 +33,11 @@ internal sealed class CliOutput(CliGlobalOptions options)
         if (options.Json || options.Quiet) return;
         if (UseColor)
         {
-            Console.WriteLine($"\x1b[32m✓\x1b[0m {message}");
+            _stdout.WriteLine($"\x1b[32m✓\x1b[0m {message}");
         }
         else
         {
-            Console.WriteLine($"[ok] {message}");
+            _stdout.WriteLine($"[ok] {message}");
         }
     }
 
@@ -41,11 +46,11 @@ internal sealed class CliOutput(CliGlobalOptions options)
         if (options.Json) return;
         if (UseColor)
         {
-            Console.Error.WriteLine($"\x1b[33m!\x1b[0m {message}");
+            _stderr.WriteLine($"\x1b[33m!\x1b[0m {message}");
         }
         else
         {
-            Console.Error.WriteLine($"[!] {message}");
+            _stderr.WriteLine($"[!] {message}");
         }
     }
 
@@ -53,11 +58,11 @@ internal sealed class CliOutput(CliGlobalOptions options)
     {
         if (UseColor)
         {
-            Console.Error.WriteLine($"\x1b[31merror:\x1b[0m {message}");
+            _stderr.WriteLine($"\x1b[31merror:\x1b[0m {message}");
         }
         else
         {
-            Console.Error.WriteLine($"error: {message}");
+            _stderr.WriteLine($"error: {message}");
         }
     }
 
@@ -86,23 +91,23 @@ internal sealed class CliOutput(CliGlobalOptions options)
 
     private void WriteRow(string[] cells, int[] widths, bool dim, bool bold)
     {
-        if (UseColor && bold) Console.Write("\x1b[1m");
-        else if (UseColor && dim) Console.Write("\x1b[2m");
+        if (UseColor && bold) _stdout.Write("\x1b[1m");
+        else if (UseColor && dim) _stdout.Write("\x1b[2m");
 
         for (var i = 0; i < widths.Length; i++)
         {
             var value = i < cells.Length ? cells[i] : "";
             if (i < widths.Length - 1)
             {
-                Console.Write(value.PadRight(widths[i] + 2));
+                _stdout.Write(value.PadRight(widths[i] + 2));
             }
             else
             {
-                Console.Write(value);
+                _stdout.Write(value);
             }
         }
 
-        if (UseColor && (bold || dim)) Console.Write("\x1b[0m");
-        Console.WriteLine();
+        if (UseColor && (bold || dim)) _stdout.Write("\x1b[0m");
+        _stdout.WriteLine();
     }
 }

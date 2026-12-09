@@ -87,7 +87,7 @@ public partial class ExplorerPanelView : UserControl
         Tabs.LabelsSettled += ScheduleTrailingInset;
         Model.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(ExplorerPanelViewModel.HasProject) or nameof(ExplorerPanelViewModel.IsGitRepository) or nameof(ExplorerPanelViewModel.IsSshProject) or nameof(ExplorerPanelViewModel.IsHostProject) or nameof(ExplorerPanelViewModel.HasSubagentTab))
+            if (e.PropertyName is nameof(ExplorerPanelViewModel.HasProject) or nameof(ExplorerPanelViewModel.IsGitRepository) or nameof(ExplorerPanelViewModel.IsSshProject) or nameof(ExplorerPanelViewModel.IsHostProject) or nameof(ExplorerPanelViewModel.HasDebugTab) or nameof(ExplorerPanelViewModel.HasSubagentTab))
             {
                 if (Model.IsBatchUpdating) _syncOptionsPending = true;
                 else SyncOptions();
@@ -103,6 +103,10 @@ public partial class ExplorerPanelView : UserControl
             else if (e.PropertyName == nameof(ExplorerPanelViewModel.SubagentTabTooltip) && _subagentOption is not null)
             {
                 _subagentOption.Title = Model.SubagentTabTooltip;
+            }
+            else if (e.PropertyName == nameof(ExplorerPanelViewModel.CollabTabTooltip) && _collabOption is not null)
+            {
+                _collabOption.Title = Model.CollabTabTooltip;
             }
             else if (e.PropertyName == nameof(ExplorerPanelViewModel.TabKey))
             {
@@ -151,6 +155,8 @@ public partial class ExplorerPanelView : UserControl
     private readonly ToggleGroupOption _filesOption;
     private ToggleGroupOption? _gitOption;
     private ToggleGroupOption? _sessionsOption;
+    private ToggleGroupOption? _collabOption;
+    private ToggleGroupOption? _debugOption;
     private ToggleGroupOption? _tunnelsOption;
     private ToggleGroupOption? _subagentOption;
     private readonly Dictionary<string, PluginTabVisual> _pluginTabVisuals = new(StringComparer.Ordinal);
@@ -174,7 +180,7 @@ public partial class ExplorerPanelView : UserControl
     private void SyncOptions()
     {
         var visiblePlugins = Model.VisiblePluginPanels;
-        List<ToggleGroupOption> wanted = [with(capacity: 4 + visiblePlugins.Count)];
+        List<ToggleGroupOption> wanted = [with(capacity: 5 + visiblePlugins.Count)];
         if (Model.HasProject)
         {
             wanted.Add(_filesOption);
@@ -197,6 +203,15 @@ public partial class ExplorerPanelView : UserControl
             {
                 _sessionsOption ??= TabOption("sessions", LucideIconKind.History, AppLangResourceKind.ExplorerTabSessions, m => m.IsSessionsTab);
                 wanted.Add(_sessionsOption);
+                _collabOption ??= TabOption("collab", LucideIconKind.Activity, AppLangResourceKind.ExplorerTabCollab, m => m.IsCollabTab,
+                    m => m.CollabAttentionText, m => m.HasCollabAttention, ArcDesignTokenKind.Accent);
+                _collabOption.Title = Model.CollabTabTooltip;
+                wanted.Add(_collabOption);
+                if (Model.HasDebugTab)
+                {
+                    _debugOption ??= TabOption("debug", LucideIconKind.Bug, AppLangResourceKind.ExplorerTabDebug, m => m.IsDebugTab);
+                    wanted.Add(_debugOption);
+                }
             }
         }
         if (Model.HasSubagentTab)

@@ -57,6 +57,12 @@ public interface IPluginProjectContext
     /// <summary>Project list or group snapshot changed. Consumers can refresh both lists.</summary>
     event EventHandler? ProjectsChanged { add { } remove { } }
     void SelectProject(string projectId) { }
+    Task SelectProjectAsync(string projectId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        SelectProject(projectId);
+        return Task.CompletedTask;
+    }
     void SetProjectHidden(string projectId, bool hidden) { }
     void ActivateItem(string itemId) { }
 }

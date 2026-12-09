@@ -112,6 +112,33 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         return token;
     }
 
+    /// <summary>
+    /// Returns an existing active grant token for (<paramref name="hostId"/>, <paramref name="providerId"/>), or issues
+    /// and persists a new one when none exists yet. Keeping a stable token per host/provider pair prevents unbounded
+    /// grant growth across attaches and keeps isolated remote config directories (e.g. <c>CLAUDE_CONFIG_DIR</c>) stable
+    /// so restored sessions find their previous history.
+    /// </summary>
+    public string GetOrIssueGrant(string hostId, string providerId)
+    {
+        if (string.IsNullOrWhiteSpace(hostId)) throw new ArgumentException("Host id is required.", nameof(hostId));
+        if (string.IsNullOrWhiteSpace(providerId)) throw new ArgumentException("Provider id is required.", nameof(providerId));
+        lock (_storeGate)
+        {
+            foreach (var grant in _grants.Values)
+            {
+                if (string.Equals(grant.HostId, hostId, StringComparison.Ordinal)
+                    && string.Equals(grant.ProviderId, providerId, StringComparison.Ordinal))
+                {
+                    return grant.Token;
+                }
+            }
+            var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            _grants[token] = new GrantRecord(token, hostId, providerId);
+            SaveGrants();
+            return token;
+        }
+    }
+
     private void LoadGrants()
     {
         if (_grantStorePath is null || !File.Exists(_grantStorePath)) return;

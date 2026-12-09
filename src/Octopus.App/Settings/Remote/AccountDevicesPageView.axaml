@@ -83,6 +83,10 @@
                                         IsVisible="{Binding CanOpenCloudWorkspace}"
                                         Content="{l:AppLangResource AccountCloudOpenWorkspace}"
                                         Command="{Binding OpenCloudWorkspaceCommand}" />
+                            <arc:Button x:Name="ConfigureCloudButton" Variant="Secondary" Size="Small"
+                                        IsVisible="{Binding CanConfigureCloud}"
+                                        Content="{l:AppLangResource RemoteHostSettingsConfigureAction}"
+                                        Command="{Binding ConfigureCloudCommand}" />
                             <arc:Button x:Name="StartCloudButton" Variant="Primary" Size="Small"
                                         IsVisible="{Binding CanStartCloud}"
                                         Content="{l:AppLangResource AccountCloudStart}"

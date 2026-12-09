@@ -145,25 +145,27 @@ public sealed class ProviderMaterializer
         // Model env & tier slot mappings (e.g. Claude ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL).
         var modelPrefix = LookupProtocolMap(cap.ProtocolModelPrefixes, protoKey) ?? cap.ModelPrefix;
         var enabledModels = provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)).ToList();
-        var fallbackModel = !string.IsNullOrWhiteSpace(selectedModelId)
-            ? selectedModelId.Trim()
-            : enabledModels.FirstOrDefault()?.Id;
+        var trimmedSelected = string.IsNullOrWhiteSpace(selectedModelId) ? null : selectedModelId.Trim();
+        var selectedMatchesConfigured = trimmedSelected is not null
+            && enabledModels.Any(m => string.Equals(m.Id, trimmedSelected, StringComparison.OrdinalIgnoreCase));
+        var selectedSlotAlias = !selectedMatchesConfigured && cap.TierModelEnvs is { Count: > 0 }
+            ? NormalizeBuiltInSlotAlias(trimmedSelected)
+            : null;
 
-        if (!string.IsNullOrWhiteSpace(cap.ModelEnv) && !string.IsNullOrWhiteSpace(fallbackModel))
-        {
-            var envModel = cap.ApplyModelPrefixToModelEnv
-                && !string.IsNullOrWhiteSpace(modelPrefix)
-                && !fallbackModel.StartsWith(modelPrefix, StringComparison.OrdinalIgnoreCase)
-                    ? modelPrefix + fallbackModel
-                    : fallbackModel;
-            env[cap.ModelEnv] = envModel;
-        }
-
+        string? flagship = null;
+        string? balanced = null;
+        string? fast = null;
         if (cap.TierModelEnvs is { Count: > 0 } && enabledModels.Count > 0)
         {
-            var flagship = enabledModels.FirstOrDefault(m => m.Tier == ModelSlotTier.Flagship)?.Id ?? fallbackModel;
-            var balanced = enabledModels.FirstOrDefault(m => m.Tier == ModelSlotTier.Balanced)?.Id ?? flagship;
-            var fast = enabledModels.FirstOrDefault(m => m.Tier == ModelSlotTier.Fast)?.Id ?? balanced;
+            // Never leak a built-in Claude slot alias (e.g. "opus"/"sonnet"/"haiku"/"default") into tier env vars
+            // when the managed provider declares concrete model ids.
+            var tierFallback = trimmedSelected is not null && selectedSlotAlias is null
+                ? trimmedSelected
+                : enabledModels[0].Id;
+
+            flagship = enabledModels.FirstOrDefault(m => m.Tier == ModelSlotTier.Flagship)?.Id ?? tierFallback;
+            balanced = enabledModels.FirstOrDefault(m => m.Tier == ModelSlotTier.Balanced)?.Id ?? flagship;
+            fast = enabledModels.FirstOrDefault(m => m.Tier == ModelSlotTier.Fast)?.Id ?? balanced;
 
             foreach (var (tierKey, envName) in cap.TierModelEnvs)
             {
@@ -180,6 +182,37 @@ public sealed class ProviderMaterializer
                     env[envName] = modelForTier;
                 }
             }
+        }
+
+        string? fallbackModel;
+        if (selectedSlotAlias is not null && enabledModels.Count > 0)
+        {
+            fallbackModel = selectedSlotAlias switch
+            {
+                "opus" => flagship,
+                "sonnet" => balanced,
+                "haiku" => fast,
+                "fable" => enabledModels.FirstOrDefault(m => m.Id.Contains("fable", StringComparison.OrdinalIgnoreCase))?.Id ?? flagship,
+                _ => flagship ?? enabledModels[0].Id,
+            };
+        }
+        else if (trimmedSelected is not null && !string.Equals(trimmedSelected, "default", StringComparison.OrdinalIgnoreCase))
+        {
+            fallbackModel = trimmedSelected;
+        }
+        else
+        {
+            fallbackModel = flagship ?? enabledModels.FirstOrDefault()?.Id;
+        }
+
+        if (!string.IsNullOrWhiteSpace(cap.ModelEnv) && !string.IsNullOrWhiteSpace(fallbackModel))
+        {
+            var envModel = cap.ApplyModelPrefixToModelEnv
+                && !string.IsNullOrWhiteSpace(modelPrefix)
+                && !fallbackModel.StartsWith(modelPrefix, StringComparison.OrdinalIgnoreCase)
+                    ? modelPrefix + fallbackModel
+                    : fallbackModel;
+            env[cap.ModelEnv] = envModel;
         }
 
         // Isolate config dir (e.g. CLAUDE_CONFIG_DIR) so official OAuth sessions never conflict with API provider launches.
@@ -876,17 +909,14 @@ public sealed class ProviderMaterializer
                 sb.AppendLine("        limit:");
                 sb.AppendLine($"          context: {model.ContextWindow.Value}");
             }
-            if (model.SupportedEfforts is { Count: > 0 })
+            var efforts = ModelEffortInference.ResolveEffectiveEfforts(model.Id, model.SupportedEfforts, provider.Protocol);
+            if (efforts.Count > 0)
             {
-                var efforts = model.SupportedEfforts.Where(e => !string.IsNullOrWhiteSpace(e)).ToList();
-                if (efforts.Count > 0)
+                sb.AppendLine("        thinking:");
+                sb.AppendLine("          effortOptions:");
+                foreach (var effort in efforts)
                 {
-                    sb.AppendLine("        thinking:");
-                    sb.AppendLine("          effortOptions:");
-                    foreach (var effort in efforts)
-                    {
-                        sb.AppendLine($"            - \"{EscapeYamlDoubleQuoted(effort.Trim())}\"");
-                    }
+                    sb.AppendLine($"            - \"{EscapeYamlDoubleQuoted(effort)}\"");
                 }
             }
         }
@@ -1100,11 +1130,7 @@ public sealed class ProviderMaterializer
         foreach (var m in effectiveModels)
         {
             var levels = new JsonArray();
-            var filteredEfforts = m.SupportedEfforts?
-                .Where(e => !string.IsNullOrWhiteSpace(e))
-                .Select(e => e.Trim())
-                .ToList();
-            IReadOnlyList<string> efforts = filteredEfforts is { Count: > 0 } ? filteredEfforts : ["low", "medium", "high"];
+            var efforts = ModelEffortInference.ResolveEffectiveEfforts(m.Id, m.SupportedEfforts, ProviderProtocol.OpenAIResponses);
             foreach (var ef in efforts)
             {
                 levels.Add((JsonNode)new JsonObject { ["effort"] = ef, ["description"] = ef });
@@ -1116,7 +1142,7 @@ public sealed class ProviderMaterializer
                 ["display_name"] = m.EffectiveLabel,
                 ["visibility"] = "list",
                 ["priority"] = priority++,
-                ["default_reasoning_level"] = efforts.Contains("high", StringComparer.OrdinalIgnoreCase) ? "high" : efforts[0],
+                ["default_reasoning_level"] = ModelEffortInference.InferDefaultEffort(m.Id, efforts),
                 ["supported_reasoning_levels"] = levels,
                 // Codex >= 0.1xx deserializes ModelInfo strictly: these fields have no serde default, and a missing
                 // one fails startup with "failed to parse model_catalog_json ... missing field `shell_type`".
@@ -1318,6 +1344,19 @@ public sealed class ProviderMaterializer
             .Replace("\"", "\\\"", StringComparison.Ordinal)
             .Replace("\r", "\\r", StringComparison.Ordinal)
             .Replace("\n", "\\n", StringComparison.Ordinal);
+
+    private static string? NormalizeBuiltInSlotAlias(string? modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId)) return null;
+        var trimmed = modelId.Trim();
+        var baseAlias = trimmed.IndexOf('[') is var idx and > 0 ? trimmed[..idx] : trimmed;
+        if (baseAlias.Equals("default", StringComparison.OrdinalIgnoreCase)) return "default";
+        if (baseAlias.Equals("opus", StringComparison.OrdinalIgnoreCase)) return "opus";
+        if (baseAlias.Equals("sonnet", StringComparison.OrdinalIgnoreCase)) return "sonnet";
+        if (baseAlias.Equals("haiku", StringComparison.OrdinalIgnoreCase)) return "haiku";
+        if (baseAlias.Equals("fable", StringComparison.OrdinalIgnoreCase)) return "fable";
+        return null;
+    }
 
     private static string? LookupProtocolMap(Dictionary<string, string>? map, string protocolKey)
     {

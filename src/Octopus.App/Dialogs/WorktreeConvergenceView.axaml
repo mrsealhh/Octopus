@@ -8,12 +8,19 @@
              x:DataType="dialogs:WorktreeConvergenceViewModel">
     <StackPanel Spacing="12">
         <!-- Top summary bar -->
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <arc:Badge Size="Small" Tone="Info" Content="{Binding KeepCountSummary}" />
                 <TextBlock Classes="hint" VerticalAlignment="Center" Text="{Binding PreflightCleanText}" />
             </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                        IsVisible="{Binding HasBatches}">
+                <TextBlock Classes="hint" VerticalAlignment="Center" Text="{l:AppLangResource WorktreeConvergenceBatchFilter}" />
+                <arc:Select Size="Small" MinWidth="170" AutoScrollToSelectedItem="False"
+                            ItemsSource="{Binding BatchFilterOptions}"
+                            SelectedValue="{Binding SelectedBatchFilter, Mode=TwoWay}" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
                 <arc:Button Variant="Secondary" Size="Small"
                             IsVisible="{Binding CanCompareWithAgent}"
                             Command="{Binding AskAgentCompareCommand}"
@@ -68,14 +75,21 @@
 
                                             <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">
                                                 <arc:Badge Size="Small" Tone="Neutral" Content="{Binding AgentName}" />
-                                                <arc:Badge Size="Small" Tone="Info" Content="{Binding ActivityLabel}" />
+                                                <arc:Badge Size="Small" Tone="Neutral" IsVisible="{Binding HasModelId}" Content="{Binding ModelIdText}" />
+                                                <arc:Badge Size="Small" Tone="{Binding TaskStatusTone}" IsVisible="{Binding HasCollabTask}" Content="{Binding TaskStatusLabel}" />
+                                                <arc:Badge Size="Small" Tone="Info" IsVisible="{Binding !HasCollabTask}" Content="{Binding ActivityLabel}" />
+                                                <arc:Badge Size="Small" Tone="Info" IsVisible="{Binding HasBatch}" Content="{Binding BatchBadgeText}" />
                                                 <TextBlock Classes="hint" VerticalAlignment="Center" Text="{Binding LastActivityText}" />
                                                 <arc:Badge Size="Small" Tone="Warning" IsVisible="{Binding HasUncommitted}" Content="{Binding UncommittedText}" />
                                             </WrapPanel>
 
                                             <TextBlock Classes="mono" FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" Text="{Binding DiffStatsText}" />
+                                            <TextBlock Classes="mono" FontSize="11" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                       IsVisible="{Binding HasTelemetryMetrics}" Text="{Binding MetricsSummaryText}" />
+                                            <TextBlock Classes="hint" FontSize="11" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                       IsVisible="{Binding HasTaskSummary}" Text="{Binding TaskSummaryPreview}" />
 
-                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4">
                                                 <arc:Button Size="Small" Variant="Ghost"
                                                             Command="{Binding MarkKeepCommand}"
                                                             Content="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).LabelKeep}" />
@@ -85,6 +99,12 @@
                                                 <arc:Button Size="Small" Variant="Ghost"
                                                             Command="{Binding MarkLaterCommand}"
                                                             Content="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).LabelLater}" />
+                                                <arc:Button Size="Small" Variant="Secondary"
+                                                            IsVisible="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).CanPickWinner}"
+                                                            Command="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).PickWinnerCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            arc:Tooltip.Tip="{l:AppLangResource WorktreeConvergencePickWinnerTip}"
+                                                            Content="{l:AppLangResource WorktreeConvergencePickWinner}" />
                                                 <arc:Badge Size="Small" Tone="Success" IsVisible="{Binding IsKeep}">
                                                     <lucide:LucideIcon Kind="Check" Size="11" />
                                                 </arc:Badge>
@@ -94,7 +114,7 @@
                                                 <arc:Badge Size="Small" Tone="Neutral" IsVisible="{Binding IsLater}">
                                                     <lucide:LucideIcon Kind="Clock" Size="11" />
                                                 </arc:Badge>
-                                            </StackPanel>
+                                            </WrapPanel>
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>
@@ -111,7 +131,7 @@
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     Background="{arc:ArcDesignTokenResource Surface}"
                     Padding="10">
-                <Grid RowDefinitions="Auto,140,*" RowSpacing="8">
+                <Grid RowDefinitions="Auto,Auto,120,*" RowSpacing="8">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                         <TextBlock Classes="hint" VerticalAlignment="Center" Text="{Binding LabelCompareAgainst}" />
                         <ComboBox Grid.Column="1" ItemsSource="{Binding CompareAgainstChoices}"
@@ -121,7 +141,35 @@
                                    Text="{Binding SelectedRow.Branch}" />
                     </Grid>
 
-                    <Border Grid.Row="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
+                    <!-- Selected candidate batch/task summary & telemetry comparison strip -->
+                    <Border Grid.Row="1"
+                            IsVisible="{Binding HasSelectedCandidateDetails}"
+                            CornerRadius="6"
+                            BorderThickness="1"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                            Padding="8,6">
+                        <StackPanel Spacing="4">
+                            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">
+                                <TextBlock Classes="caption" VerticalAlignment="Center"
+                                           Text="{l:AppLangResource WorktreeConvergenceSummaryHeader}" />
+                                <arc:Badge Size="Small" Tone="{Binding SelectedRow.TaskStatusTone}"
+                                           IsVisible="{Binding SelectedRow.HasCollabTask}"
+                                           Content="{Binding SelectedRow.TaskStatusLabel}" />
+                                <arc:Badge Size="Small" Tone="Neutral"
+                                           IsVisible="{Binding SelectedRow.HasTaskOutcome}"
+                                           Content="{Binding SelectedRow.TaskOutcomeText}" />
+                                <TextBlock Classes="mono" FontSize="11" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                           IsVisible="{Binding SelectedRow.HasTelemetryMetrics}"
+                                           Text="{Binding SelectedRow.MetricsSummaryText}" />
+                            </WrapPanel>
+                            <SelectableTextBlock Classes="body" FontSize="12" TextWrapping="Wrap" MaxHeight="58"
+                                                 Text="{Binding SelectedRow.FullTaskSummary}" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Row="2" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
                             CornerRadius="6" ClipToBounds="True">
                         <arc:ScrollArea FadeLength="0" HorizontalScrollBarVisibility="Disabled">
                             <ItemsControl ItemsSource="{Binding ComparedFiles}">
@@ -153,7 +201,7 @@
                         </arc:ScrollArea>
                     </Border>
 
-                    <Border Grid.Row="2" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
+                    <Border Grid.Row="3" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
                             CornerRadius="6" Background="{arc:ArcDesignTokenResource SurfaceMuted}" Padding="8">
                         <arc:ScrollArea FadeLength="0">
                             <SelectableTextBlock Classes="mono" FontSize="11" Text="{Binding DiffPreviewText}" />

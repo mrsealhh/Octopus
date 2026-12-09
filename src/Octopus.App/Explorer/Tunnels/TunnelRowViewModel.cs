@@ -131,6 +131,9 @@ public sealed partial class TunnelRowViewModel : ObservableObject, IDisposable
     private void Open() => _panel.Open(this);
 
     [RelayCommand]
+    private void Preview() => _panel.Preview(this);
+
+    [RelayCommand]
     private Task CopyAddressAsync() => _panel.CopyAddressAsync(this);
 
     [RelayCommand]

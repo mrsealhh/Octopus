@@ -469,4 +469,150 @@ public sealed class SessionTitleManagementTests
         Assert.Equal("Backend API", item.DisplayTitle);
         Assert.Equal("Backend API", codex.VisibleProjects.Single(p => p.Id == project.Id).Sessions.Single(s => s.ItemId == item.Id).Title);
     }
+
+    [AvaloniaFact, FreshApp]
+    public void TopTabBar_RightClickRename_RealizesTextPresenterAcceptsTypingAndHandlesPointerClicks()
+    {
+        string? dir = null;
+        MainWindow? window = null;
+        try
+        {
+            dir = Directory.CreateTempSubdirectory("octopus-tab-rename-ui-").FullName;
+            window = OpenMainWindow();
+            var projects = AppHost.Get<IProjectService>();
+            var workspaceVm = AppHost.Get<WorkspaceViewModel>();
+            var workspaceView = window.GetVisualDescendants().OfType<WorkspaceView>().Single();
+
+            var project = projects.AddProject(dir);
+            var activeAgent = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "pi", Title = "Active Session" };
+            var targetAgent = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "pi", Title = "Review All PRs" };
+            projects.AddItem(project, activeAgent);
+            projects.AddItem(project, targetAgent);
+            projects.ActivateItem(activeAgent.Id);
+            Frames.Pump();
+
+            var projectLayout = Assert.IsType<DockLayout>(workspaceVm.CurrentLayout);
+            var targetPane = projectLayout.Workspace.FindPane(targetAgent.Id)!;
+            var targetTab = projectLayout.GetVisualDescendants()
+                .OfType<Control>()
+                .First(c => c.GetType().Name == "DockTab"
+                    && ReferenceEquals(c.GetType().GetProperty("Pane")?.GetValue(c), targetPane));
+
+            // 1. Right-click an inactive tab and click the Rename entry in the opened MenuSurface.
+            var ctxArgs = new ContextRequestedEventArgs
+            {
+                RoutedEvent = Control.ContextRequestedEvent,
+                Source = targetTab,
+            };
+            targetTab.RaiseEvent(ctxArgs);
+            Frames.Pump();
+            Assert.True(ctxArgs.Handled);
+
+            var menu = window.OwnedWindows
+                .SelectMany(w => w.GetVisualDescendants().OfType<MenuSurface>())
+                .FirstOrDefault()
+                ?? window.GetVisualDescendants().OfType<MenuSurface>().FirstOrDefault();
+            Assert.NotNull(menu);
+            Assert.True(menu.IsOpen);
+
+            var renameHeader = AppLangResources.Get(AppLangResourceKind.Rename);
+            var renameEntry = Assert.Single(
+                menu.Items.OfType<MenuEntry>(),
+                entry => string.Equals(entry.Header?.ToString(), renameHeader, StringComparison.Ordinal));
+            Assert.True(renameEntry.Bounds.Width > 0 && renameEntry.Bounds.Height > 0);
+            var entryTop = Assert.IsAssignableFrom<WindowBase>(TopLevel.GetTopLevel(renameEntry));
+            var entryPt = Avalonia.VisualExtensions.TranslatePoint(
+                renameEntry,
+                new Avalonia.Point(renameEntry.Bounds.Width / 2, renameEntry.Bounds.Height / 2),
+                entryTop)!.Value;
+            entryTop.MouseDown(entryPt, MouseButton.Left);
+            entryTop.MouseUp(entryPt, MouseButton.Left);
+            Frames.Pump();
+            Frames.Pump();
+
+            // 2. Rename editor must render a real TextPresenter (not a blank untemplated TextBox), hold focus, and auto-select text.
+            var host = workspaceView.FindControl<Border>("TabRenameHost")!;
+            var tabInput = workspaceView.FindControl<TextBox>("TabRenameInput")!;
+            Assert.True(host.IsVisible,
+                $"Expected TabRenameHost visible. menuOpen={menu.IsOpen}, entryPt={entryPt}, entryBounds={renameEntry.Bounds}, " +
+                $"isRenaming={workspaceView.IsRenamingTab}, tabText='{tabInput.Text}', focused={window.FocusManager?.GetFocusedElement()?.GetType().Name}, " +
+                $"activeTitle='{activeAgent.DisplayTitle}', targetTitle='{targetAgent.DisplayTitle}', targetCustom='{targetAgent.CustomTitle}'");
+            Assert.True(workspaceView.IsRenamingTab);
+            Assert.NotNull(tabInput.Template);
+            var presenter = tabInput.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.TextPresenter>().FirstOrDefault();
+            Assert.NotNull(presenter);
+            Assert.Equal("Review All PRs", presenter.Text);
+            Assert.True(presenter.Bounds.Width > 0 && presenter.Bounds.Height > 0);
+            Assert.True(tabInput.IsFocused);
+            Assert.Equal("Review All PRs", tabInput.SelectedText);
+
+            // 3. Clicking inside TabRenameHost (both on its inner padding and on the text box) keeps the rename editor active and focused.
+            var hostPadPt = Avalonia.VisualExtensions.TranslatePoint(host, new Avalonia.Point(2, host.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(hostPadPt, MouseButton.Left);
+            window.MouseUp(hostPadPt, MouseButton.Left);
+            Frames.Pump();
+            Assert.True(workspaceView.IsRenamingTab);
+            Assert.True(tabInput.IsFocused);
+
+            var inputCenterPt = Avalonia.VisualExtensions.TranslatePoint(tabInput, new Avalonia.Point(tabInput.Bounds.Width / 2, tabInput.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(inputCenterPt, MouseButton.Left);
+            window.MouseUp(inputCenterPt, MouseButton.Left);
+            Frames.Pump();
+            Assert.True(workspaceView.IsRenamingTab);
+            Assert.True(tabInput.IsFocused);
+
+            // 4. Typing replaces the selected text and Enter commits to model + tab.
+            tabInput.SelectAll();
+            window.KeyTextInput("PR Triage");
+            Frames.Pump();
+            Assert.Equal("PR Triage", tabInput.Text);
+            Assert.Equal("PR Triage", presenter.Text);
+
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Frames.Pump();
+            Assert.False(workspaceView.IsRenamingTab);
+            Assert.False(host.IsVisible);
+            Assert.Equal("PR Triage", targetAgent.CustomTitle);
+            Assert.Equal("PR Triage", targetPane.Title);
+
+            // 5. Clicking outside TabRenameHost on the workspace commits the active rename.
+            workspaceView.BeginTabRename(targetTab, targetPane);
+            Frames.Pump();
+            Assert.True(workspaceView.IsRenamingTab);
+            tabInput.Text = "Click Outside Commit";
+            Frames.Pump();
+            var outsidePt = Avalonia.VisualExtensions.TranslatePoint(workspaceView, new Avalonia.Point(workspaceView.Bounds.Width - 10, workspaceView.Bounds.Height - 10), window)!.Value;
+            window.MouseDown(outsidePt, MouseButton.Left);
+            window.MouseUp(outsidePt, MouseButton.Left);
+            Frames.Pump();
+            Assert.False(workspaceView.IsRenamingTab);
+            Assert.False(host.IsVisible);
+            Assert.Equal("Click Outside Commit", targetAgent.CustomTitle);
+            Assert.Equal("Click Outside Commit", targetPane.Title);
+        }
+        finally
+        {
+            if (window is not null)
+            {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+            if (dir is not null)
+            {
+                try
+                {
+                    if (Directory.Exists(dir))
+                    {
+                        Directory.Delete(dir, recursive: true);
+                    }
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+    }
 }

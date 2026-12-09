@@ -1,7 +1,7 @@
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Runtime.ExceptionServices;
 using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.Agents.Accounts;
@@ -15,6 +15,7 @@ using Octopus.App.Services.Workspaces;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Mcp;
 using Octopus.Core.Projects;
 using Octopus.Core.SystemMetrics;
 using Octopus.Platform;
@@ -74,6 +75,10 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     private readonly IPluginCatalog? _pluginCatalog;
     private readonly PluginManager? _pluginManager;
     private readonly IAutoStartService? _autoStart;
+    private readonly IAppPaths? _appPaths;
+    private readonly CoWorkIntegrationService? _cowork;
+    private readonly IConfigBackupService? _configBackup;
+    private readonly ITeamConfigService? _teamConfig;
     private readonly HostConversations _conversations;
     private readonly Lock _agentsSignatureGate = new();
     private readonly CancellationTokenSource _agentScanLoopStop = new();
@@ -96,7 +101,9 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         IPluginCatalog? pluginCatalog = null, PluginManager? pluginManager = null, IAutoStartService? autoStart = null,
         IModelDiscovery? modelDiscovery = null,
         RemoteClientRuntime? groupPeers = null, IBotGroupRemoteRuntime? groupMemberRuntime = null,
-        IDeviceWorkspaceOperations? deviceWorkspaces = null)
+        IDeviceWorkspaceOperations? deviceWorkspaces = null,
+        IAppPaths? appPaths = null, CoWorkIntegrationService? cowork = null,
+        IConfigBackupService? configBackup = null, ITeamConfigService? teamConfig = null)
     {
         _files = files;
         _git = git;
@@ -123,6 +130,10 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _pluginCatalog = pluginCatalog;
         _pluginManager = pluginManager;
         _autoStart = autoStart;
+        _appPaths = appPaths;
+        _cowork = cowork;
+        _configBackup = configBackup;
+        _teamConfig = teamConfig;
         _projects = projects;
         _launcher = launcher;
         _factory = factory;
@@ -156,6 +167,9 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     /// <summary>Whether the window shows the dark terminal colors: a session started for a device gets the same ones.</summary>
     public Func<bool> IsDark { get; set; } = static () => true;
+
+    /// <summary>Optional team id bound to this cloud host in Team Mode so all local projects inherit its Enforced Policy.</summary>
+    public string? HostTeamId { get; set; }
 
     public HostInfoMessage Info => new()
     {
@@ -226,7 +240,9 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             try { Directory.CreateDirectory(path); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new RemoteException(RemoteMethods.NotAllowed, e.Message); }
         }
-        return ToMessage(_projects.AddProject(path, request.Name, activate: false));
+        var added = _projects.AddProject(path, request.Name, activate: false);
+        EnsureProjectTeamId(added);
+        return ToMessage(added);
     });
 
     public async Task<ProjectIconMessage?> GetProjectIconAsync(string projectId)
@@ -254,7 +270,10 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         return [.. ProjectItemOrder.OrderSessionItems(project).Select(item => ToMessage(project, item))];
     });
 
-    public async Task<ItemMessage> CreateItemAsync(CreateItemMessage request)
+    public Task<ItemMessage> CreateItemAsync(CreateItemMessage request) =>
+        CreateItemAsync(request, teamProxy: null);
+
+    public async Task<ItemMessage> CreateItemAsync(CreateItemMessage request, TeamSessionProxyContext? teamProxy)
     {
         if (request.Kind == ItemKinds.Agent
             && !string.IsNullOrWhiteSpace(request.AgentId)
@@ -266,12 +285,13 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             catch (Exception) { }
         }
 
-        return await OnUi(() => CreateItemOnUi(request)).ConfigureAwait(false);
+        return await OnUi(() => CreateItemOnUi(request, teamProxy)).ConfigureAwait(false);
     }
 
-    private ItemMessage CreateItemOnUi(CreateItemMessage request)
+    private ItemMessage CreateItemOnUi(CreateItemMessage request, TeamSessionProxyContext? teamProxy = null)
     {
         var project = FindProject(request.ProjectId);
+        EnsureProjectTeamId(project, teamProxy?.TeamId);
         ProjectWorkspace? workspace = null;
         if (!string.IsNullOrWhiteSpace(request.WorkspaceId))
         {
@@ -302,29 +322,10 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             };
             RemoteTunnelProviderSpec? tunnelSpec = null;
             string? tunnelLoopback = null;
-            if (request.TunnelProvider is { } tp && !string.IsNullOrWhiteSpace(tp.LoopbackBaseUrl))
+            if (teamProxy is null && request.TunnelProvider is { } tp && !string.IsNullOrWhiteSpace(tp.LoopbackBaseUrl))
             {
                 tunnelLoopback = tp.LoopbackBaseUrl;
-                tunnelSpec = new RemoteTunnelProviderSpec
-                {
-                    GrantToken = tp.GrantToken,
-                    DisplayName = tp.DisplayName,
-                    Protocol = ParseTunnelProtocol(tp.Protocol),
-                    AuthEnvPreference = tp.AuthEnvPreference,
-                    IsolateConfigDir = tp.IsolateConfigDir,
-                    EnableAutoModeServer = tp.EnableAutoModeServer,
-                    Models =
-                    [
-                        .. tp.Models.Select(m => new ManagedModelSpec
-                        {
-                            Id = m.Id,
-                            DisplayName = m.DisplayName,
-                            Enabled = true,
-                            Tier = Enum.TryParse<ModelSlotTier>(m.Tier, ignoreCase: true, out var tier) ? tier : ModelSlotTier.None,
-                            SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
-                        }),
-                    ],
-                };
+                tunnelSpec = ToTunnelSpec(tp);
             }
             var requestedPermission = ResolveRemotePermission(definition, request.Permission);
             item = new ProjectItem
@@ -351,6 +352,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                     CollabDeliveryId = Blank(request.CollabDeliveryId),
                 },
             };
+            ApplyTeamSessionProxy(item, teamProxy);
+            ApplyEnforcedAgentLaunchPolicy(project, item);
         }
         else
         {
@@ -724,7 +727,11 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     public async Task<(WorkspaceExportMessage Result, string? BundlePath)> ExportWorkspaceAsync(WorkspaceExportRequestMessage request)
     {
-        var (_, workspace, _) = await OnUi(() => FindWorkspaceOf(request.ProjectId, request.WorkspaceId)).ConfigureAwait(false);
+        var (project, workspace, _) = await OnUi(() => FindWorkspaceOf(request.ProjectId, request.WorkspaceId)).ConfigureAwait(false);
+        if (ResolveActiveEnforcedPolicy(project)?.DisallowWorkspaceExport == true)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "workspace_export_disallowed_by_policy");
+        }
         if (!Directory.Exists(workspace.Path)) throw new RemoteException(RemoteMethods.NotFound, "The branch workspace's folder is gone.");
         var status = await _git.GetStatusAsync(workspace.Path).ConfigureAwait(false);
         var changed = status?.Changes.Select(c => c.Path).Distinct(StringComparer.Ordinal).Count() ?? 0;
@@ -881,14 +888,19 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     }
 
     public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) =>
-        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom: null, supportsClipboardWrite: false);
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom: null, supportsClipboardWrite: false, tunnelProvider: null);
 
     public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom) =>
-        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom, supportsClipboardWrite: false);
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom, supportsClipboardWrite: false, tunnelProvider: null);
 
-    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite) => OnUi<ISessionAttachment>(() =>
+    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite) =>
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom, supportsClipboardWrite, tunnelProvider: null);
+
+    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite, LlmTunnelProviderMessage? tunnelProvider) => OnUi<ISessionAttachment>(() =>
     {
         var (project, item) = FindItem(itemId, reopenClosedBotChat: true, requireGui: false);
+        ApplyTunnelProvider(item, tunnelProvider);
+        ApplyEnforcedAgentLaunchPolicy(project, item);
         var size = new TerminalSize(columns, rows, 0, 0);
         TerminalSession session;
         try
@@ -911,11 +923,26 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         return new SessionAttachment(session, sink, nativeSnapshot, claimSize, size, resumeFrom);
     });
 
-    public async Task RestartAsync(string itemId)
+    public Task RestartAsync(string itemId) => RestartAsync(itemId, tunnelProvider: null, teamProxy: null);
+
+    public Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider) =>
+        RestartAsync(itemId, tunnelProvider, teamProxy: null);
+
+    public async Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, TeamSessionProxyContext? teamProxy)
     {
         var session = await OnUi(() =>
         {
-            FindItem(itemId, reopenClosedBotChat: false, requireGui: false);
+            var (project, item) = FindItem(itemId, reopenClosedBotChat: false, requireGui: false);
+            if (teamProxy is not null)
+            {
+                EnsureProjectTeamId(project, teamProxy.TeamId);
+                ApplyTeamSessionProxy(item, teamProxy);
+            }
+            else
+            {
+                ApplyTunnelProvider(item, tunnelProvider);
+            }
+            ApplyEnforcedAgentLaunchPolicy(project, item);
             return _sessions.Find(itemId) ?? throw new RemoteException(RemoteMethods.NotFound, "The item has no terminal yet.");
         }).ConfigureAwait(false);
         await OnUiAsync(session.RestartAsync).ConfigureAwait(false);
@@ -923,11 +950,240 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     // ---- GUI conversations (AcpMessages.cs) ----
 
-    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated) => OnUi(() =>
+    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated) =>
+        AttachConversationAsync(itemId, updated, tunnelProvider: null, reconnect: false);
+
+    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider) =>
+        AttachConversationAsync(itemId, updated, tunnelProvider, reconnect: false);
+
+    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider, bool reconnect) => OnUi(() =>
     {
         var (project, item) = FindConversation(itemId, reopenClosedBotChat: true);
-        return _conversations.Attach(project, item, updated);
+        var tunnelUpdated = ApplyTunnelProvider(item, tunnelProvider);
+        ApplyEnforcedAgentLaunchPolicy(project, item);
+        return _conversations.Attach(project, item, updated, reconnect: reconnect, tunnelUpdated: tunnelUpdated);
     });
+
+    internal static void ApplyTeamSessionProxy(ProjectItem item, TeamSessionProxyContext? teamProxy)
+    {
+        if (item.Kind != ProjectItemKind.Agent || teamProxy is null)
+        {
+            return;
+        }
+
+        item.Launch ??= new AgentLaunchOptions();
+        // Host-managed TeamGatewayLoopbackProxy always overrides any controller tunnel or local personal backend.
+        item.Launch.TunnelProvider = null;
+        item.Launch.TunnelLoopbackBaseUrl = null;
+        item.Launch.BackendPinned = true;
+        item.Launch.BackendRef = null;
+        item.Launch.Env ??= new Dictionary<string, string>(StringComparer.Ordinal);
+        var placeholderKey = "oct-team-" + teamProxy.GrantToken;
+        item.Launch.Env["ANTHROPIC_BASE_URL"] = teamProxy.AnthropicBaseUrl;
+        item.Launch.Env["ANTHROPIC_API_KEY"] = placeholderKey;
+        item.Launch.Env["OPENAI_BASE_URL"] = teamProxy.OpenAiBaseUrl;
+        item.Launch.Env["OPENAI_API_KEY"] = placeholderKey;
+        item.Launch.Env["OCTOPUS_TEAM_ID"] = teamProxy.TeamId;
+        item.Launch.Env["OCTOPUS_TEAM_ACCOUNT_ID"] = teamProxy.AccountId;
+        item.Launch.Env["CLAUDE_CODE_AUTO_MODE_SERVER"] = "0";
+    }
+
+    internal IReadOnlyList<McpServerRecord> ResolveEffectiveMcpServers(Project project, string? activeWorkspacePath = null)
+    {
+        EnsureProjectTeamId(project);
+        return _teamConfig is not null
+            ? _teamConfig.ResolveEffectiveMcpServers(project, activeWorkspacePath)
+            : _settings.Current.Agents.McpServers;
+    }
+
+    internal void ApplyEnforcedAgentLaunchPolicy(Project project, ProjectItem item)
+    {
+        if (item.Kind != ProjectItemKind.Agent || _teamConfig is null)
+        {
+            return;
+        }
+
+        EnsureProjectTeamId(project);
+        var agentId = item.AgentId ?? "";
+        var cwd = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
+        var enforced = ResolveActiveEnforcedPolicy(project);
+        var effective = _teamConfig.ResolveEffectiveAgentDefaults(project, agentId, cwd, item.Launch);
+
+        item.Launch ??= new AgentLaunchOptions();
+        // Apply Layer 3/4 defaults first when not explicitly set on the launch request.
+        if (string.IsNullOrWhiteSpace(item.Launch.Model) && !string.IsNullOrWhiteSpace(effective.Model))
+        {
+            item.Launch.Model = effective.Model;
+        }
+        if (string.IsNullOrWhiteSpace(item.Launch.Effort) && !string.IsNullOrWhiteSpace(effective.Effort))
+        {
+            item.Launch.Effort = effective.Effort;
+        }
+        if (string.IsNullOrWhiteSpace(item.Launch.Permission) && !string.IsNullOrWhiteSpace(effective.Permission))
+        {
+            item.Launch.Permission = effective.Permission;
+        }
+        if (item.Launch.Fast is null && effective.Fast is not null)
+        {
+            item.Launch.Fast = effective.Fast;
+        }
+
+        if (enforced is not null)
+        {
+            // Enforce Layer 6 guardrails unconditionally after defaults so forged client options can never bypass
+            // MaxPermissionMode, ForcedModel, AllowedModels, or BlockedModels on either Terminal or ACP paths.
+            if (!string.IsNullOrWhiteSpace(enforced.MaxPermissionMode))
+            {
+                item.Launch.Permission = effective.Permission;
+            }
+            if (!string.IsNullOrWhiteSpace(enforced.ForcedModel)
+                || enforced.BlockedModels is { Count: > 0 }
+                || enforced.AllowedModels is { Count: > 0 })
+            {
+                item.Launch.Model = effective.Model;
+                item.Launch.ModelPinned = true;
+            }
+        }
+    }
+
+    public bool IsWorkspaceExportDisallowed(string? projectId = null)
+    {
+        if (_teamConfig is null) return false;
+        if (!string.IsNullOrWhiteSpace(projectId))
+        {
+            var project = _projects.Projects.FirstOrDefault(p => p.Id == projectId && ProjectLocation.IsOnThisComputer(p));
+            if (project is not null)
+            {
+                return ResolveActiveEnforcedPolicy(project)?.DisallowWorkspaceExport == true;
+            }
+        }
+        if (ResolveActiveEnforcedPolicy()?.DisallowWorkspaceExport == true) return true;
+        return _projects.Projects.Any(p =>
+            ProjectLocation.IsOnThisComputer(p)
+            && _teamConfig.ResolveEnforcedPolicy(p)?.DisallowWorkspaceExport == true);
+    }
+
+    public bool IsHostConfigExportDisallowed()
+    {
+        if (_teamConfig is null) return false;
+        if (ResolveActiveEnforcedPolicy()?.DisallowHostConfigExport == true) return true;
+        return _projects.Projects.Any(p =>
+            ProjectLocation.IsOnThisComputer(p)
+            && _teamConfig.ResolveEnforcedPolicy(p)?.DisallowHostConfigExport == true);
+    }
+
+    private TeamEnforcedPolicy? ResolveActiveEnforcedPolicy(Project? project = null)
+    {
+        if (_teamConfig is null) return null;
+        if (project is not null)
+        {
+            EnsureProjectTeamId(project);
+            if (_teamConfig.ResolveEnforcedPolicy(project) is { } projectPolicy)
+            {
+                return projectPolicy;
+            }
+        }
+        return !string.IsNullOrWhiteSpace(HostTeamId)
+            ? _teamConfig.GetTeamCloudConfig(HostTeamId)?.EnforcedPolicy
+            : null;
+    }
+
+    private void EnsureProjectTeamId(Project project, string? explicitTeamId = null)
+    {
+        if (!string.IsNullOrWhiteSpace(project.TeamId)) return;
+        var effectiveTeamId = !string.IsNullOrWhiteSpace(explicitTeamId) ? explicitTeamId.Trim() : HostTeamId?.Trim();
+        if (!string.IsNullOrWhiteSpace(effectiveTeamId))
+        {
+            project.TeamId = effectiveTeamId;
+        }
+    }
+
+    private void ValidateConversationOptionAgainstPolicy(Project project, ProjectItem item, AcpSetOptionMessage option)
+    {
+        var enforced = ResolveActiveEnforcedPolicy(project);
+        if (enforced is null || string.IsNullOrWhiteSpace(option.Value))
+        {
+            return;
+        }
+
+        var value = option.Value.Trim();
+        if (option.Kind is AcpOptionKinds.Permission or AcpOptionKinds.Mode
+            && !string.IsNullOrWhiteSpace(enforced.MaxPermissionMode)
+            && PermissionRank(value, unknownAsMax: true) > PermissionRank(enforced.MaxPermissionMode, unknownAsMax: false))
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "policy_permission_denied");
+        }
+
+        if (option.Kind == AcpOptionKinds.Model)
+        {
+            if (!string.IsNullOrWhiteSpace(enforced.ForcedModel)
+                && !string.Equals(value, enforced.ForcedModel.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "policy_model_denied");
+            }
+            if (enforced.BlockedModels is { Count: > 0 } blocked
+                && blocked.Any(b => string.Equals(b?.Trim(), value, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "policy_model_denied");
+            }
+            if (enforced.AllowedModels is { Count: > 0 } allowed
+                && !allowed.Any(a => string.Equals(a?.Trim(), value, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "policy_model_denied");
+            }
+        }
+    }
+
+    private static int PermissionRank(string mode, bool unknownAsMax = false) => mode.Trim().ToLowerInvariant() switch
+    {
+        "plan" => 0,
+        "default" => 1,
+        "acceptedits" => 2,
+        "auto" => 3,
+        "dontask" => 4,
+        "full" => 5,
+        _ => unknownAsMax ? 5 : 1,
+    };
+
+    private static bool ApplyTunnelProvider(ProjectItem item, LlmTunnelProviderMessage? tunnel)
+    {
+        if (item.Kind != ProjectItemKind.Agent
+            || tunnel is null
+            || string.IsNullOrWhiteSpace(tunnel.LoopbackBaseUrl))
+        {
+            return false;
+        }
+        var previousLoopback = item.Launch?.TunnelLoopbackBaseUrl;
+        var previousGrant = item.Launch?.TunnelProvider?.GrantToken;
+        var changed = item.Launch?.TunnelProvider is null
+            || !string.Equals(previousLoopback, tunnel.LoopbackBaseUrl, StringComparison.Ordinal)
+            || !string.Equals(previousGrant, tunnel.GrantToken, StringComparison.Ordinal);
+        item.Launch ??= new AgentLaunchOptions();
+        item.Launch.TunnelLoopbackBaseUrl = tunnel.LoopbackBaseUrl;
+        item.Launch.TunnelProvider = ToTunnelSpec(tunnel);
+        return changed;
+    }
+
+    private static RemoteTunnelProviderSpec ToTunnelSpec(LlmTunnelProviderMessage tp) => new()
+    {
+        GrantToken = tp.GrantToken,
+        DisplayName = tp.DisplayName,
+        Protocol = ParseTunnelProtocol(tp.Protocol),
+        AuthEnvPreference = tp.AuthEnvPreference,
+        IsolateConfigDir = tp.IsolateConfigDir,
+        EnableAutoModeServer = tp.EnableAutoModeServer,
+        Models =
+        [
+            .. tp.Models.Select(m => new ManagedModelSpec
+            {
+                Id = m.Id,
+                DisplayName = m.DisplayName,
+                Enabled = true,
+                Tier = Enum.TryParse<ModelSlotTier>(m.Tier, ignoreCase: true, out var tier) ? tier : ModelSlotTier.None,
+                SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
+            }),
+        ],
+    };
 
     public Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request) => OnUi(() =>
     {
@@ -1003,14 +1259,25 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     public Task SetConversationOptionAsync(AcpSetOptionMessage option) => OnUi(() =>
     {
         var (project, item) = FindConversation(option.ItemId);
+        ValidateConversationOptionAgainstPolicy(project, item, option);
         _conversations.SetOption(project, item, option);
         return true;
     });
 
     public async Task SwitchConversationAgentAsync(AcpSwitchAgentMessage request)
     {
-        var (project, item) = await OnUi(() => FindConversation(request.ItemId)).ConfigureAwait(false);
+        var (project, item) = await OnUi(() =>
+        {
+            var found = FindConversation(request.ItemId);
+            ApplyEnforcedAgentLaunchPolicy(found.Project, found.Item);
+            return found;
+        }).ConfigureAwait(false);
         await OnUiAsync(() => _conversations.SwitchAgentAsync(project, item, request)).ConfigureAwait(false);
+        await OnUi(() =>
+        {
+            ApplyEnforcedAgentLaunchPolicy(project, item);
+            return true;
+        }).ConfigureAwait(false);
     }
 
     public async Task ManageQueueAsync(AcpQueueActionMessage action)
@@ -1062,30 +1329,158 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         }).ConfigureAwait(false);
     }
 
-    public async Task WriteAsync(string path, string upload, byte[] data, bool last)
+    private sealed class ActiveWrite(string requestedPath, string fullPath, string tempPath)
     {
-        var full = await InsideProjectAsync(path).ConfigureAwait(false);
-        if (!upload.All(char.IsAsciiLetterOrDigit)) throw new RemoteException(RemoteProtocol.InvalidParams, "The upload id may only have letters and digits.");
-        await IoAsync(() =>
+        public string RequestedPath { get; } = requestedPath;
+        public string FullPath { get; } = fullPath;
+        public string TempPath { get; } = tempPath;
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+        public FileStream? Stream { get; set; }
+        public bool Closed { get; set; }
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ActiveWrite> _activeWrites = new(StringComparer.Ordinal);
+
+    public Task WriteAsync(string path, string upload, byte[] data, bool last) =>
+        WriteAsync(path, upload, (ReadOnlyMemory<byte>)data, last);
+
+    public async Task WriteAsync(string path, string upload, ReadOnlyMemory<byte> data, bool last)
+    {
+        if (string.IsNullOrEmpty(upload) || !upload.All(char.IsAsciiLetterOrDigit))
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The upload id may only have letters and digits.");
+
+        if (!_activeWrites.TryGetValue(upload, out var active))
         {
-            // The pieces collect beside the file; the file itself is whole (old or new) at every moment.
+            // Verify project boundary once per upload (avoids marshaling to the UI thread on every 64 KB chunk).
+            var full = await InsideProjectAsync(path).ConfigureAwait(false);
             var temporary = full + ".octopus-" + upload + ".tmp";
-            using (var stream = new FileStream(temporary, FileMode.Append, FileAccess.Write, FileShare.None))
+            var candidate = new ActiveWrite(path, full, temporary);
+            active = _activeWrites.GetOrAdd(upload, candidate);
+            if (!ReferenceEquals(active, candidate))
             {
-                stream.Write(data);
+                candidate.Gate.Dispose();
             }
-            if (!last) return true;
-            if (!OperatingSystem.IsWindows() && File.Exists(full)) File.SetUnixFileMode(temporary, File.GetUnixFileMode(full));
-            File.Move(temporary, full, overwrite: true);
-            return true;
-        }).ConfigureAwait(false);
+        }
+
+        if (!string.Equals(active.RequestedPath, path, StringComparison.Ordinal))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Upload path does not match active write.");
+        }
+
+        await active.Gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (active.Closed)
+            {
+                throw new RemoteException(RemoteProtocol.InvalidParams, "Upload is no longer active.");
+            }
+
+            if (active.Stream is null)
+            {
+                try
+                {
+                    active.Stream = await IoAsync(() =>
+                    {
+                        var dir = Path.GetDirectoryName(active.TempPath);
+                        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                        return new FileStream(active.TempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    }).ConfigureAwait(false);
+                }
+                catch
+                {
+                    active.Closed = true;
+                    _activeWrites.TryRemove(new KeyValuePair<string, ActiveWrite>(upload, active));
+                    throw;
+                }
+            }
+
+            if (!data.IsEmpty)
+            {
+                await active.Stream.WriteAsync(data).ConfigureAwait(false);
+            }
+            if (!last) return;
+
+            active.Closed = true;
+            _activeWrites.TryRemove(new KeyValuePair<string, ActiveWrite>(upload, active));
+            var stream = active.Stream;
+            active.Stream = null;
+            try
+            {
+                await stream.FlushAsync().ConfigureAwait(false);
+                await stream.DisposeAsync().ConfigureAwait(false);
+                if (!OperatingSystem.IsWindows() && File.Exists(active.FullPath))
+                {
+                    try { File.SetUnixFileMode(active.TempPath, File.GetUnixFileMode(active.FullPath)); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                }
+                if (OperatingSystem.IsWindows() && File.Exists(active.FullPath))
+                {
+                    try
+                    {
+                        var attributes = File.GetAttributes(active.FullPath);
+                        if (attributes.HasFlag(FileAttributes.ReadOnly))
+                        {
+                            File.SetAttributes(active.FullPath, attributes & ~FileAttributes.ReadOnly);
+                        }
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                }
+                File.Move(active.TempPath, active.FullPath, overwrite: true);
+            }
+            catch
+            {
+                try { await stream.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception) { }
+                TryDeleteFile(active.TempPath);
+                throw;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, e.Message);
+        }
+        finally
+        {
+            active.Gate.Release();
+        }
+    }
+
+    public async Task AbortWriteAsync(string path, string upload)
+    {
+        if (string.IsNullOrEmpty(upload) || !upload.All(char.IsAsciiLetterOrDigit)) return;
+        if (_activeWrites.TryRemove(upload, out var active))
+        {
+            await active.Gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                active.Closed = true;
+                if (active.Stream is { } stream)
+                {
+                    active.Stream = null;
+                    try { await stream.DisposeAsync().ConfigureAwait(false); }
+                    catch (IOException) { }
+                }
+                TryDeleteFile(active.TempPath);
+            }
+            finally
+            {
+                active.Gate.Release();
+            }
+            return;
+        }
+        string full;
+        try { full = await InsideProjectAsync(path).ConfigureAwait(false); }
+        catch (RemoteException) { return; }
+        var temporary = full + ".octopus-" + upload + ".tmp";
+        TryDeleteFile(temporary);
     }
 
     public async Task<string?> UploadAsync(string itemId, string upload, string name, byte[] data, bool last)
     {
         // Terminal sessions take pictures (path pasted into the PTY); GUI conversations take both pictures and files.
         var isGui = await OnUi(() => IsGui(FindItem(itemId).Item)).ConfigureAwait(false);
-        if (!upload.All(char.IsAsciiLetterOrDigit)) throw new RemoteException(RemoteProtocol.InvalidParams, "The upload id may only have letters and digits.");
+        if (string.IsNullOrEmpty(upload) || !upload.All(char.IsAsciiLetterOrDigit))
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The upload id may only have letters and digits.");
         var imageExtension = ClipboardImages.ImageExtension(name);
         if (!isGui && imageExtension is null)
             throw new RemoteException(RemoteProtocol.InvalidParams, "Only pictures (png, jpg, gif or webp) can be uploaded.");
@@ -1110,9 +1505,32 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             var path = imageExtension is not null
                 ? ClipboardImages.NewPath(folder, imageExtension)
                 : Path.Combine(folder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..8]}-{safeFileName}");
-            File.Move(partial, path);
+            try
+            {
+                File.Move(partial, path);
+            }
+            catch
+            {
+                TryDeleteFile(partial);
+                throw;
+            }
             return path;
         }).ConfigureAwait(false);
+    }
+
+    public Task AbortUploadAsync(string uploadId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrEmpty(uploadId) || !uploadId.All(char.IsAsciiLetterOrDigit)) return Task.CompletedTask;
+        var partial = Path.Combine(ClipboardImages.DefaultFolder, $"upload-{uploadId}.part");
+        TryDeleteFile(partial);
+        return Task.CompletedTask;
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     private static string SanitizeUploadedFileName(string name)
@@ -1142,8 +1560,10 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     public async Task DeleteAsync(string path, bool isDirectory)
     {
         var full = await InsideProjectAsync(path).ConfigureAwait(false);
+        var realFull = ResolveRealPath(full);
         var roots = await OnUi(LocalRoots).ConfigureAwait(false);
-        if (roots.Any(root => _paths.Equals(root, full))) throw new RemoteException(RemoteMethods.NotAllowed, "A project's own folder is not deleted from another device.");
+        if (roots.Any(root => _paths.Equals(root, full) || _paths.Equals(ResolveRealPath(root), realFull)))
+            throw new RemoteException(RemoteMethods.NotAllowed, "A project's own folder is not deleted from another device.");
         await Wrap(_files.DeleteAsync(full, isDirectory)).ConfigureAwait(false);
     }
 
@@ -1230,16 +1650,112 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         string full;
         try { full = Path.GetFullPath(ExpandHome(path.Trim())); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { throw new RemoteException(RemoteProtocol.InvalidParams, e.Message); }
+        var realFull = ResolveRealPath(full);
         var roots = await OnUi(LocalRoots).ConfigureAwait(false);
-        return roots.Any(root => IsWithin(root, full)) ? full : throw new RemoteException(RemoteMethods.NotAllowed, "Only the folders of the host's projects can be reached.");
+        return roots.Any(root => IsWithin(ResolveRealPath(root), realFull))
+            ? full
+            : throw new RemoteException(RemoteMethods.NotAllowed, "Only the folders of the host's projects can be reached.");
     }
 
     private bool IsWithin(string root, string path)
     {
         root = Path.TrimEndingDirectorySeparator(root);
+        path = Path.TrimEndingDirectorySeparator(path);
         if (_paths.Equals(root, path)) return true;
-        var prefix = root + Path.DirectorySeparatorChar;
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
         return path.Length > prefix.Length && _paths.Equals(prefix, path[..prefix.Length]);
+    }
+
+    /// <summary>Resolves all symbolic links along existing ancestors (and any dangling leaf link) to prevent symlink escapes.</summary>
+    private static string ResolveRealPath(string fullPath)
+    {
+        const int maxSymlinkHops = 40;
+        var normalized = Path.GetFullPath(fullPath);
+        var root = Path.GetPathRoot(normalized);
+        if (string.IsNullOrEmpty(root)) return normalized;
+
+        var remaining = new Stack<string>();
+        PushSegments(remaining, normalized[root.Length..]);
+
+        var current = root;
+        var hops = 0;
+
+        while (remaining.Count > 0)
+        {
+            var segment = remaining.Pop();
+            if (segment is "" or ".") continue;
+            if (segment == "..")
+            {
+                var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(current));
+                if (!string.IsNullOrEmpty(parent)) current = parent;
+                continue;
+            }
+
+            var next = Path.Combine(current, segment);
+            string? target = null;
+            try
+            {
+                FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+                var rawTarget = info.LinkTarget;
+                if (rawTarget is { Length: > 0 })
+                {
+                    try
+                    {
+                        var resolved = info.ResolveLinkTarget(returnFinalTarget: true);
+                        target = resolved?.FullName;
+                    }
+                    catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+                    {
+                        // Dangling symlink: resolve its raw target relative to the link's parent directory.
+                    }
+
+                    target ??= Path.IsPathRooted(rawTarget)
+                        ? Path.GetFullPath(rawTarget)
+                        : Path.GetFullPath(Path.Combine(current, rawTarget));
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, $"Unable to resolve path: {e.Message}");
+            }
+
+            if (target is not null)
+            {
+                if (++hops > maxSymlinkHops)
+                {
+                    throw new RemoteException(RemoteMethods.NotAllowed, "Too many levels of symbolic links.");
+                }
+                if (target.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
+                {
+                    target = @"\\" + target[8..];
+                }
+                else if (target.StartsWith(@"\\?\", StringComparison.Ordinal) || target.StartsWith(@"\??\", StringComparison.Ordinal))
+                {
+                    target = target[4..];
+                }
+                target = Path.GetFullPath(target);
+                var targetRoot = Path.GetPathRoot(target);
+                if (!string.IsNullOrEmpty(targetRoot))
+                {
+                    current = targetRoot;
+                    PushSegments(remaining, target[targetRoot.Length..]);
+                    continue;
+                }
+            }
+
+            current = next;
+        }
+
+        return Path.GetFullPath(current);
+    }
+
+    private static void PushSegments(Stack<string> target, string relativePath)
+    {
+        var parts = relativePath.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        for (var i = parts.Length - 1; i >= 0; i--)
+        {
+            target.Push(parts[i]);
+        }
     }
 
     private async Task<bool> IsProjectOrItsRepositoryAsync(string root)
@@ -1282,6 +1798,28 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _settings.Changed -= OnAgentsStateChanged;
         _conversations.Dispose();
         _agentModels.Dispose();
+        foreach (var uploadId in _activeWrites.Keys)
+        {
+            if (_activeWrites.TryRemove(uploadId, out var active))
+            {
+                var entered = active.Gate.Wait(TimeSpan.FromSeconds(1));
+                try
+                {
+                    active.Closed = true;
+                    if (active.Stream is { } stream)
+                    {
+                        active.Stream = null;
+                        try { stream.Dispose(); }
+                        catch (IOException) { }
+                    }
+                    TryDeleteFile(active.TempPath);
+                }
+                finally
+                {
+                    if (entered) active.Gate.Release();
+                }
+            }
+        }
     }
 
     private async Task AgentRescanLoopAsync()
@@ -1312,7 +1850,11 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                 changed = true;
             }
         }
-        if (changed) Changed?.Invoke();
+        if (changed)
+        {
+            _conversations.NotifyAgentsChanged();
+            Changed?.Invoke();
+        }
     }
 
     private string ComputeExposedAgentsSignature()
@@ -2654,7 +3196,16 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             ExecutionHostName = device?.HostName,
             ExecutionHostIsCloud = isCloud,
             IsPinned = ProjectItemOrder.IsPinned(project, item.Id),
+            CreatedAt = item.CreatedAt,
             LastActivityAt = item.LastActivityAt,
+            LastCompletedAt = item.LastCompletedAt,
+            LastOutcome = item.LastOutcome switch
+            {
+                SessionOutcome.Completed => ItemOutcomes.Completed,
+                SessionOutcome.Error => ItemOutcomes.Error,
+                SessionOutcome.Cancelled => ItemOutcomes.Cancelled,
+                _ => null,
+            },
         };
     }
 

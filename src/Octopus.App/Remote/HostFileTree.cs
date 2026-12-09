@@ -149,11 +149,45 @@ public sealed class HostFileTree : IRemoteFileTree
         return true;
     });
 
+    public async Task WriteStreamAsync(
+        string path,
+        Stream content,
+        long length,
+        IProgress<long>? bytesWritten = null,
+        CancellationToken cancellationToken = default)
+    {
+        await RunStreamingAsync(
+            client => client.WriteFileAsync(path, content, length, bytesWritten, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+        var parent = ParentOf(path);
+        if (!string.IsNullOrEmpty(parent)) _listed.TryRemove(parent, out _);
+    }
+
     public Task<bool> ExistsAsync(string path, CancellationToken cancellationToken = default) => Run(client => client.ExistsAsync(path, cancellationToken));
 
     public Task CreateFileAsync(string path, CancellationToken cancellationToken = default) => Change(client => client.CreateFileAsync(path, cancellationToken));
 
     public Task CreateDirectoryAsync(string path, CancellationToken cancellationToken = default) => Change(client => client.CreateDirectoryAsync(path, cancellationToken));
+
+    public async Task CreateDirectoryQuietAsync(string path, CancellationToken cancellationToken = default)
+    {
+        await Run(async client =>
+        {
+            await client.CreateDirectoryAsync(path, cancellationToken).ConfigureAwait(false);
+            return true;
+        }).ConfigureAwait(false);
+        var parent = ParentOf(path);
+        if (!string.IsNullOrEmpty(parent)) _listed.TryRemove(parent, out _);
+    }
+
+    public Task<IReadOnlyList<FileEntry>?> ListDirectoryAsync(string directory, CancellationToken cancellationToken = default) =>
+        Run<IReadOnlyList<FileEntry>?>(async client =>
+        {
+            var entries = (IReadOnlyList<FileEntry>)[.. (await client.ListFolderAsync(directory, cancellationToken).ConfigureAwait(false))
+                .Select(e => new FileEntry(e.Name, e.Path, e.IsDirectory, e.IsHidden))];
+            _listed[directory] = (Environment.TickCount64, entries);
+            return entries;
+        });
 
     public Task RenameAsync(string path, string newPath, CancellationToken cancellationToken = default) => Change(client => client.RenameAsync(path, newPath, cancellationToken));
 
@@ -184,15 +218,57 @@ public sealed class HostFileTree : IRemoteFileTree
             Status = null;
             return result;
         }
-        catch (Exception e) when (e is RemoteException or TimeoutException or ObjectDisposedException || (e is IOException && e is not RemoteFileTooLargeException))
+        catch (RemoteException e)
+        {
+            Status = e.Message;
+            throw new IOException(Status, e);
+        }
+        catch (Exception e) when (e is TimeoutException or ObjectDisposedException || (e is IOException && e is not RemoteFileTooLargeException))
         {
             Status = e is TimeoutException ? "The host did not answer in time." : e.Message;
-            throw e as IOException ?? new IOException(Status, e);
+            if (e is IOException) throw;
+            throw new IOException(Status, e);
         }
         finally
         {
             if (Interlocked.Decrement(ref _running) == 0) BusyChanged?.Invoke(this, false);
         }
+    }
+
+    // Streaming transfer: only connection establishment is bounded by CallLimit; the stream itself runs until completion, error, or cancellation.
+    private async Task RunStreamingAsync(Func<RemoteHostClient, Task> action, CancellationToken cancellationToken)
+    {
+        if (Interlocked.Increment(ref _running) == 1) BusyChanged?.Invoke(this, true);
+        try
+        {
+            var client = await ConnectAsync().WaitAsync(CallLimit, cancellationToken).ConfigureAwait(false);
+            Listen(client);
+            await action(client).ConfigureAwait(false);
+            Status = null;
+        }
+        catch (RemoteException e)
+        {
+            Status = e.Message;
+            throw new IOException(Status, e);
+        }
+        catch (Exception e) when (e is TimeoutException or ObjectDisposedException || (e is IOException && e is not RemoteFileTooLargeException))
+        {
+            Status = e is TimeoutException ? "The host did not answer in time." : e.Message;
+            if (e is IOException) throw;
+            throw new IOException(Status, e);
+        }
+        finally
+        {
+            if (Interlocked.Decrement(ref _running) == 0) BusyChanged?.Invoke(this, false);
+        }
+    }
+
+    private static string ParentOf(string path)
+    {
+        var idx = path.LastIndexOfAny(['/', '\\']);
+        if (idx < 0) return "";
+        if (idx == 0) return path[..1];
+        return path[..idx];
     }
 
     private async Task WatchOnHostAsync(string root)
@@ -325,13 +401,16 @@ public sealed class RemoteProjectAccess(Services.RemoteFiles ssh, RemoteClientRu
     private static ProjectWorkspace? DeviceWorkspaceOf(Project? project, string remotePath)
     {
         if (project is null || !ProjectLocation.IsOnThisComputer(project) || string.IsNullOrEmpty(remotePath)) return null;
+        var trimmedRemote = remotePath.TrimEnd('/', '\\');
         foreach (var workspace in project.Workspaces)
         {
             if (!workspace.IsOnOtherDevice() || string.IsNullOrEmpty(workspace.Path)) continue;
             var root = workspace.Path.TrimEnd('/', '\\');
-            if (remotePath.Length > root.Length
-                && remotePath.StartsWith(root, StringComparison.Ordinal)
-                && remotePath[root.Length] is '/' or '\\')
+            if (root.Length == 0) continue;
+            if (string.Equals(trimmedRemote, root, StringComparison.Ordinal)
+                || (trimmedRemote.Length > root.Length
+                    && trimmedRemote.StartsWith(root, StringComparison.Ordinal)
+                    && trimmedRemote[root.Length] is '/' or '\\'))
             {
                 return workspace;
             }

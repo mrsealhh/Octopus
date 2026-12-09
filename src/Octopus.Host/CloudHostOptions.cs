@@ -6,6 +6,7 @@ namespace Octopus.Host;
 /// <summary>Configuration read from environment variables when running <c>octopus-host</c> inside a cloud sandbox.</summary>
 internal sealed class CloudHostOptions
 {
+    public string? ServerUrl { get; init; }
     public string? RelayUrl { get; init; }
     public string? EnrollToken { get; init; }
     public string? DeviceName { get; init; }
@@ -15,19 +16,32 @@ internal sealed class CloudHostOptions
     public bool TrustAccountDevices { get; init; } = true;
     public bool LanEnabled { get; init; }
     public bool PrintAccessPassword { get; init; }
+    /// <summary>When set, boots this cloud host in Team Mode (<c>design/team/04</c> §2): disables personal CoWork sync, personal auto-trust, and <c>DefaultPermission = Full</c>.</summary>
+    public bool TeamMode { get; init; }
+    public string? TeamId { get; init; }
+    public string? SigningKeysUrl { get; init; }
 
-    public static CloudHostOptions FromEnvironment() => new()
+    public static CloudHostOptions FromEnvironment()
     {
-        RelayUrl = NonEmpty("OCTOPUS_RELAY_URL"),
-        EnrollToken = NonEmpty("OCTOPUS_ENROLL_TOKEN"),
-        DeviceName = NonEmpty("OCTOPUS_DEVICE_NAME"),
-        MachineId = NonEmpty("OCTOPUS_MACHINE_ID"),
-        DataDirectory = NonEmpty("OCTOPUS_DATA_DIR"),
-        AccessPassword = NonEmpty("OCTOPUS_ACCESS_PASSWORD"),
-        TrustAccountDevices = Flag("OCTOPUS_CLOUD_TRUST_ACCOUNT", defaultValue: true),
-        LanEnabled = Flag("OCTOPUS_LAN_ENABLED", defaultValue: false),
-        PrintAccessPassword = Flag("OCTOPUS_CLOUD_PRINT_PASSWORD", defaultValue: false),
-    };
+        var teamId = NonEmpty("OCTOPUS_TEAM_ID");
+        var teamMode = Flag("OCTOPUS_TEAM_MODE", defaultValue: !string.IsNullOrWhiteSpace(teamId));
+        return new()
+        {
+            ServerUrl = NonEmpty("OCTOPUS_SERVER_URL"),
+            RelayUrl = NonEmpty("OCTOPUS_RELAY_URL"),
+            EnrollToken = NonEmpty("OCTOPUS_ENROLL_TOKEN"),
+            DeviceName = NonEmpty("OCTOPUS_DEVICE_NAME"),
+            MachineId = NonEmpty("OCTOPUS_MACHINE_ID"),
+            DataDirectory = NonEmpty("OCTOPUS_DATA_DIR"),
+            AccessPassword = NonEmpty("OCTOPUS_ACCESS_PASSWORD"),
+            TrustAccountDevices = !teamMode && Flag("OCTOPUS_CLOUD_TRUST_ACCOUNT", defaultValue: true),
+            LanEnabled = Flag("OCTOPUS_LAN_ENABLED", defaultValue: false),
+            PrintAccessPassword = Flag("OCTOPUS_CLOUD_PRINT_PASSWORD", defaultValue: false),
+            TeamMode = teamMode,
+            TeamId = teamId,
+            SigningKeysUrl = NonEmpty("OCTOPUS_SERVER_SIGNING_KEYS_URL"),
+        };
+    }
 
     private static string? NonEmpty(string name)
     {

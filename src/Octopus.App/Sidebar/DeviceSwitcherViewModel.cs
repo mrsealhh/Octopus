@@ -36,6 +36,7 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
     private readonly ISettingsStore? _settings;
     private readonly RelayAccess? _relay;
     private readonly CloudAutoStartService? _cloud;
+    private readonly Settings.Remote.RemoteHostSettingsBridge? _remoteHostSettings;
     private static readonly TimeSpan AccountDevicesCacheLifetime = TimeSpan.FromSeconds(15);
     private IReadOnlyList<RelayDevice> _accountDevices = [];
     private string? _accountDevicesAccountId;
@@ -54,7 +55,8 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
         ISshHostCatalog? sshCatalog = null,
         ISettingsStore? settings = null,
         CloudAutoStartService? cloud = null,
-        RelayAccess? relay = null)
+        RelayAccess? relay = null,
+        Settings.Remote.RemoteHostSettingsBridge? remoteHostSettings = null)
     {
         _projects = projects;
         _dialogs = dialogs;
@@ -67,6 +69,7 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
         _settings = settings;
         _cloud = cloud;
         _relay = relay;
+        _remoteHostSettings = remoteHostSettings;
 
         _projects.Changed += OnProjectsChanged;
         _activity?.Changed += OnActivityChanged;
@@ -719,7 +722,16 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
             disconnect: isOrphaned ? null : DisconnectDeviceAsync,
             remove: isOrphaned ? RemoveOrphanDeviceAsync : null,
             isCollabMentionable: isMentionable,
-            toggleCollabMention: canToggleMention ? ToggleDeviceCollabMention : null);
+            toggleCollabMention: canToggleMention ? ToggleDeviceCollabMention : null,
+            configureHost: !isOrphaned && (isPaired || isCloud) ? ConfigureRemoteHost : null);
+    }
+
+    private void ConfigureRemoteHost(DeviceEntryViewModel entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry.TargetId)) return;
+        CloseRequested?.Invoke(this, EventArgs.Empty);
+        _remoteHostSettings?.Publish(entry.TargetId);
+        _navigator.OpenSettings("remote-host-settings");
     }
 
     private void ToggleDeviceCollabMention(DeviceEntryViewModel entry)
@@ -1037,6 +1049,15 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
 
     [RelayCommand]
     private Task ReconnectCurrentAsync() => CurrentDevice is { } current ? ReconnectDeviceAsync(current) : Task.CompletedTask;
+
+    [RelayCommand]
+    private void ConfigureCurrentRemoteHost()
+    {
+        if (CurrentDevice is { CanConfigureHost: true } current)
+        {
+            ConfigureRemoteHost(current);
+        }
+    }
 
     [RelayCommand]
     private void OpenRemoteHostsSettings()

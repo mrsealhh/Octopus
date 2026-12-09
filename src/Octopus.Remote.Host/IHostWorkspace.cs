@@ -9,6 +9,19 @@ namespace Octopus.Remote.Host;
 public sealed record PromptSenderContext(string DeviceId, string DeviceName);
 
 /// <summary>
+/// Per-session loopback proxy endpoints allocated by <see cref="TeamGatewayLoopbackProxy"/> for a team member's
+/// agent session (<c>(sessionId, accountId)</c> isolation). Passed from <see cref="HostConnection"/> to
+/// <see cref="IHostWorkspace"/> on <c>item/create</c> and <c>session/restart</c> so the launched agent process
+/// routes all Anthropic/OpenAI traffic through the loopback proxy attributed strictly to <see cref="AccountId"/>.
+/// </summary>
+public sealed record TeamSessionProxyContext(
+    string TeamId,
+    string AccountId,
+    string GrantToken,
+    string AnthropicBaseUrl,
+    string OpenAiBaseUrl);
+
+/// <summary>
 /// This computer's projects, items and terminals as a connected device may use them. The app implements it; calls
 /// arrive on any thread and the implementation goes to wherever its own state lives. An id that does not exist is
 /// answered with a <see cref="RemoteException"/> of <see cref="RemoteMethods.NotFound"/>.
@@ -30,6 +43,8 @@ public interface IHostWorkspace
     Task<IReadOnlyList<ItemMessage>> ListItemsAsync(string projectId);
     /// <summary>Adds a terminal or agent to a project without bringing it to the front of this computer's window.</summary>
     Task<ItemMessage> CreateItemAsync(CreateItemMessage request);
+    /// <summary>Adds a terminal or agent with optional per-session Team Gateway loopback proxy endpoints.</summary>
+    Task<ItemMessage> CreateItemAsync(CreateItemMessage request, TeamSessionProxyContext? teamProxy) => CreateItemAsync(request);
     Task RemoveItemAsync(string itemId);
     Task RenameItemAsync(string itemId, string? title);
     /// <summary>Returns git branches and optional GitHub issues/PRs available for creating a branch workspace in a project.</summary>
@@ -87,7 +102,27 @@ public interface IHostWorkspace
     /// </summary>
     Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite) =>
         AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom);
+
+    /// <summary>
+    /// Attaches to an item's terminal, optionally restoring/refreshing a tunneled local provider before starting a restored session.
+    /// </summary>
+    Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite, LlmTunnelProviderMessage? tunnelProvider) =>
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom, supportsClipboardWrite);
+
     Task RestartAsync(string itemId);
+
+    /// <summary>Restarts an item's terminal, optionally restoring/refreshing a tunneled local provider before relaunching.</summary>
+    Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider) => RestartAsync(itemId);
+
+    /// <summary>Restarts an item's terminal with optional per-session Team Gateway loopback proxy endpoints.</summary>
+    Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, TeamSessionProxyContext? teamProxy) =>
+        RestartAsync(itemId, tunnelProvider);
+
+    /// <summary>True when active Team Enforced Policy disallows workspace git bundle export (<c>workspace/export</c>, <c>repo/bundleRead</c>).</summary>
+    bool IsWorkspaceExportDisallowed(string? projectId = null) => false;
+
+    /// <summary>True when active Team Enforced Policy disallows host configuration snapshot export/import.</summary>
+    bool IsHostConfigExportDisallowed() => false;
 
     // Files. A path outside every project's folder is answered with RemoteMethods.NotAllowed.
     Task<string> ResolveAsync(string path);
@@ -97,6 +132,11 @@ public interface IHostWorkspace
     Task<(byte[] Data, long Size)> ReadAsync(string path, long offset, int length);
     /// <summary>One piece of a write; the file is replaced when <paramref name="last"/> arrives.</summary>
     Task WriteAsync(string path, string upload, byte[] data, bool last);
+    /// <summary>Zero-copy overload for streaming writes backed by pooled buffers.</summary>
+    Task WriteAsync(string path, string upload, ReadOnlyMemory<byte> data, bool last) =>
+        WriteAsync(path, upload, data.IsEmpty ? [] : data.ToArray(), last);
+    /// <summary>Aborts an unfinished write for <paramref name="upload"/>, closing any open handle and deleting its temporary file.</summary>
+    Task AbortWriteAsync(string path, string upload) => Task.CompletedTask;
     Task CreateFileAsync(string path);
     Task CreateDirectoryAsync(string path);
     Task RenameAsync(string path, string newPath);
@@ -119,6 +159,20 @@ public interface IHostWorkspace
     /// <see cref="RemoteMethods.NotAllowed"/>.
     /// </summary>
     Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated) => throw NoConversations();
+
+    /// <summary>
+    /// Shows a GUI conversation to a device, optionally restoring/refreshing a tunneled local provider before starting or
+    /// resuming the underlying ACP agent process.
+    /// </summary>
+    Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider) =>
+        AttachConversationAsync(itemId, updated);
+
+    /// <summary>
+    /// Shows a GUI conversation to a device, optionally restoring/refreshing a tunneled local provider and requesting
+    /// reconnection when the host's ACP session is disconnected, errored, or waiting for auth.
+    /// </summary>
+    Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider, bool reconnect) =>
+        AttachConversationAsync(itemId, updated, tunnelProvider);
     /// <summary>Reads an older page of the conversation without changing its live subscription.</summary>
     Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request) => throw NoConversations();
     /// <summary>Sends a prompt as if typed at this computer; queued by the conversation while a turn runs.</summary>
@@ -165,12 +219,19 @@ public interface IHostWorkspace
     Task<HostSettingsSnapshotMessage> UpdateHostSettingsAsync(UpdateHostSettingsMessage request, CancellationToken cancellationToken = default) => throw NoHostSettings();
     Task<CleanupRunResultMessage> RunWorkspaceCleanupAsync(CancellationToken cancellationToken = default) => throw NoHostSettings();
 
+    // Selective secret-free configuration snapshot sync (host.configSync).
+    Task<ConfigPreviewResponseMessage> PreviewConfigImportAsync(string archivePath, CancellationToken cancellationToken = default) => throw NoHostConfigSync();
+    Task<ConfigApplyResponseMessage> ApplyConfigImportAsync(string archivePath, ConfigApplyRequestMessage request, CancellationToken cancellationToken = default) => throw NoHostConfigSync();
+
     /// <summary>
     /// Takes one piece of a picture for a session (<see cref="RemoteMethods.FsUpload"/>): the pieces collect in the
     /// host's temporary folder, and the last one is answered with the picture's full path there; earlier ones with null.
     /// </summary>
     Task<string?> UploadAsync(string itemId, string upload, string name, byte[] data, bool last) =>
         throw new RemoteException(RemoteMethods.NotAllowed, "This host takes no pictures.");
+
+    /// <summary>Aborts an unfinished session upload for <paramref name="uploadId"/>, closing any open handle and deleting its partial file.</summary>
+    Task AbortUploadAsync(string uploadId, CancellationToken ct = default) => Task.CompletedTask;
 
     Task<SystemMetricsSnapshotMessage> GetSystemMetricsAsync(SystemMetricsRequestMessage request, CancellationToken cancellationToken = default) =>
         throw new RemoteException(RemoteProtocol.MethodNotFound, "System metrics are not supported by this host.");
@@ -229,6 +290,8 @@ public interface IHostWorkspace
     private static RemoteException NoSshTunnels() => new(RemoteProtocol.MethodNotFound, "SSH tunnels are not supported by this host.");
 
     private static RemoteException NoHostSettings() => new(RemoteProtocol.MethodNotFound, "Remote host settings are not supported by this host.");
+
+    private static RemoteException NoHostConfigSync() => new(RemoteProtocol.MethodNotFound, "Remote configuration sync is not supported by this host.");
 
     /// <summary>Projects or their items were added, removed or reordered.</summary>
     event Action? Changed;

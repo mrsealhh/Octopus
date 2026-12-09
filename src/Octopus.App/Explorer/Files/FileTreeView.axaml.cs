@@ -7,6 +7,8 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Services;
+using Octopus.Terminal.Avalonia;
 using TKCode.Arc;
 
 namespace Octopus.App.Explorer.Files;
@@ -15,6 +17,11 @@ namespace Octopus.App.Explorer.Files;
 public partial class FileTreeView : UserControl
 {
     private FileTreeViewModel? _model;
+    private FileNodeViewModel? _dropHighlightNode;
+    private string? _lastDropTargetDir;
+    private object? _lastDragSource;
+    private Point _lastDragPoint;
+    private bool _hasLastDragPoint;
 
     public FileTreeView()
     {
@@ -27,6 +34,17 @@ public partial class FileTreeView : UserControl
         Tree.AddHandler(KeyDownEvent, OnTreeKeyDown, RoutingStrategies.Tunnel);
         Tree.AddHandler(PointerPressedEvent, OnTreePointerPressed, RoutingStrategies.Tunnel);
         Tree.AddHandler(ContextRequestedEvent, OnTreeContextRequested, RoutingStrategies.Tunnel);
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragEnterEvent, OnDragOver);
+        AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        AddHandler(DragDrop.DragLeaveEvent, OnDragLeave);
+        AddHandler(DragDrop.DropEvent, OnDropAsync);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        ClearDropHighlight();
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -34,6 +52,7 @@ public partial class FileTreeView : UserControl
         base.OnDataContextChanged(e);
         if (_model is not null)
         {
+            ClearDropHighlight();
             _model.CopyRequested -= OnCopyRequested;
             _model.CollapseAllRequested -= OnCollapseAllRequested;
         }
@@ -50,6 +69,8 @@ public partial class FileTreeView : UserControl
             new(AppLangResources.Get(AppLangResourceKind.ExplorerCopyRelativePath), _model.CopyContextRelativePathCommand, Glyph: ArcIcons.Link),
             new(AppLangResources.Get(AppLangResourceKind.ExplorerNewFileMenu), _model.NewFileHereCommand, SeparatorBefore: true, Glyph: ArcIcons.FilePlus),
             new(AppLangResources.Get(AppLangResourceKind.ExplorerNewFolderMenu), _model.NewFolderHereCommand, Glyph: ArcIcons.Folder),
+            new(AppLangResources.Get(AppLangResourceKind.ExplorerUploadFilesMenu), _model.UploadFilesHereCommand, SeparatorBefore: true, Glyph: ArcIcons.Upload),
+            new(AppLangResources.Get(AppLangResourceKind.ExplorerUploadFoldersMenu), _model.UploadFoldersHereCommand, Glyph: ArcIcons.FolderOpen),
             new(AppLangResources.Get(AppLangResourceKind.ExplorerRenameMenu), _model.RenameContextCommand, SeparatorBefore: true, Glyph: ArcIcons.Pencil),
             new(AppLangResources.Get(AppLangResourceKind.ExplorerDeleteMenu), _model.DeleteContextCommand, IsDestructive: true, Glyph: ArcIcons.Trash2),
         ]);
@@ -165,6 +186,110 @@ public partial class FileTreeView : UserControl
         if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
         {
             await clipboard.SetTextAsync(text);
+        }
+    }
+
+    private void OnDragOver(object? sender, DragEventArgs e)
+    {
+        if (_model?.Root is null || !TerminalFileDrop.HasFiles(e.DataTransfer))
+        {
+            e.DragEffects = DragDropEffects.None;
+            e.Handled = true;
+            ClearDropHighlight();
+            return;
+        }
+
+        var pos = e.GetPosition(Tree);
+        if (_hasLastDragPoint
+            && ReferenceEquals(e.Source, _lastDragSource)
+            && Math.Abs(pos.X - _lastDragPoint.X) < 2
+            && Math.Abs(pos.Y - _lastDragPoint.Y) < 2
+            && _lastDropTargetDir is not null)
+        {
+            e.DragEffects = DragDropEffects.Copy;
+            e.Handled = true;
+            return;
+        }
+        _lastDragSource = e.Source;
+        _lastDragPoint = pos;
+        _hasLastDragPoint = true;
+
+        var hovered = NodeAt(e.Source) ?? NodeAtPoint(pos);
+        var resolved = _model.ResolveDropTarget(hovered);
+        if (resolved is null)
+        {
+            e.DragEffects = DragDropEffects.None;
+            e.Handled = true;
+            ClearDropHighlight();
+            return;
+        }
+
+        e.DragEffects = DragDropEffects.Copy;
+        e.Handled = true;
+        UpdateDropHighlight(resolved.Value.TargetDirectory, resolved.Value.HighlightNode, resolved.Value.DisplayName);
+    }
+
+    private void OnDragLeave(object? sender, DragEventArgs e) => ClearDropHighlight();
+
+    private async void OnDropAsync(object? sender, DragEventArgs e)
+    {
+        var hovered = NodeAt(e.Source) ?? NodeAtPoint(e.GetPosition(Tree));
+        var resolved = _model?.ResolveDropTarget(hovered);
+        // Extract local paths synchronously before any await: the platform disposes the drag payload on return.
+        var paths = TerminalFileDrop.ExtractLocalPaths(e.DataTransfer);
+        ClearDropHighlight();
+
+        if (_model is null || resolved is null || paths.Count == 0)
+        {
+            e.DragEffects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+
+        e.DragEffects = DragDropEffects.Copy;
+        e.Handled = true;
+        try
+        {
+            await _model.UploadPathsAsync(paths, resolved.Value.TargetDirectory);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            StartupTrace.LogException("explorer:drop-upload", ex);
+        }
+    }
+
+    private void UpdateDropHighlight(string targetDir, FileNodeViewModel? folderNode, string displayName)
+    {
+        if (_model is null) return;
+        if (string.Equals(_lastDropTargetDir, targetDir, StringComparison.Ordinal) && ReferenceEquals(_dropHighlightNode, folderNode))
+        {
+            return;
+        }
+        _lastDropTargetDir = targetDir;
+        if (!ReferenceEquals(_dropHighlightNode, folderNode))
+        {
+            _dropHighlightNode?.IsDropTarget = false;
+            _dropHighlightNode = folderNode;
+            _dropHighlightNode?.IsDropTarget = true;
+        }
+        _model.IsDropTargetRoot = folderNode is null;
+        _model.DropHintText = AppLangResources.Format(AppLangResourceKind.ExplorerDropIntoHint, displayName);
+    }
+
+    private void ClearDropHighlight()
+    {
+        _lastDropTargetDir = null;
+        _lastDragSource = null;
+        _hasLastDragPoint = false;
+        _dropHighlightNode?.IsDropTarget = false;
+        _dropHighlightNode = null;
+        if (_model is not null)
+        {
+            _model.IsDropTargetRoot = false;
+            _model.DropHintText = "";
         }
     }
 }

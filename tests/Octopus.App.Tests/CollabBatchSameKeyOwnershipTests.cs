@@ -162,6 +162,25 @@ public sealed class CollabBatchSameKeyOwnershipTests
             new FakeBridge(worker.Id, "codex", worker.Title, dir));
     }
 
+    private static ProjectItem AddWorker(string dir, string title)
+    {
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir, activate: false);
+        var worker = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = title, Surface = AgentSurface.Gui };
+        projects.AddItem(project, worker, activate: false);
+        return worker;
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct, int timeoutMs = 5000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (!condition())
+        {
+            if (Environment.TickCount64 > deadline) throw new TimeoutException("Condition was not met in time.");
+            await Task.Delay(20, ct);
+        }
+    }
+
     private static async Task<(string BatchId, string TaskId, JsonObject ReportArgs)> PrepareSealedSingleMemberBatchAsync(
         CollabCoordinator coordinator,
         ProjectItem parent,
@@ -732,5 +751,205 @@ public sealed class CollabBatchSameKeyOwnershipTests
         Assert.Equal(deliveryId, followUp["delivery_id"]!.GetValue<string>());
         var onlyPrompt = Assert.Single(parentBridge.Prompts());
         Assert.StartsWith("[Octopus Collab Reply", onlyPrompt, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Unprojected_terminal_replay_restores_a_restart_interrupted_member_and_settles_the_mixed_batch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-batch-replay-").FullName;
+        var (parent, first, parentBridge, firstBridge) = CreatePair(dir);
+        var second = AddWorker(dir, "Worker 2");
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-batch-replay-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        string firstTaskId;
+        string secondTaskId;
+        string threadId;
+        JsonObject report;
+        string snapshot;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.RegisterGuiSession(parentBridge);
+            coordinator.RegisterGuiSession(firstBridge);
+            coordinator.RegisterGuiSession(new FakeBridge(second.Id, "codex", second.Title, dir));
+            var opened = Body(await coordinator.CallToolAsync(parent.Id, "batch_open", new JsonObject
+            {
+                ["title"] = "Mixed replay batch",
+                ["join_policy"] = "all",
+                ["wake_policy"] = "idle_only",
+            }, ct));
+            batchId = opened["batch_id"]!.GetValue<string>();
+            var firstDelegated = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+            {
+                ["target"] = first.Id,
+                ["goal"] = "Recovered half.",
+                ["batch_id"] = batchId,
+            }, ct));
+            var secondDelegated = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+            {
+                ["target"] = second.Id,
+                ["goal"] = "Interrupted half.",
+                ["batch_id"] = batchId,
+            }, ct));
+            Body(await coordinator.CallToolAsync(parent.Id, "batch_seal", new JsonObject
+            {
+                ["batch_id"] = batchId,
+                ["expected_count"] = 2,
+            }, ct));
+            firstTaskId = firstDelegated["task_id"]!.GetValue<string>();
+            secondTaskId = secondDelegated["task_id"]!.GetValue<string>();
+            threadId = firstDelegated["thread_id"]!.GetValue<string>();
+            report = new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["delivery_id"] = firstDelegated["delivery_id"]!.GetValue<string>(),
+                ["message"] = "Recovered final report",
+                ["outcome"] = "agreed",
+                ["idempotency_key"] = "mixed-replay-key",
+            };
+
+            // Capture disk right after save #1 (reserving, before projection) to model a crash in that window.
+            paths.BlockNextSave(2);
+            var inFlight = Task.Run(() => coordinator.CallToolAsync(first.Id, "reply_thread", report.DeepClone().AsObject(), ct));
+            Assert.True(await Task.Run(() => paths.BlockEntered.Wait(TimeSpan.FromSeconds(5))));
+            snapshot = File.ReadAllText(store.FilePath);
+            paths.BlockRelease.Set();
+            await inFlight;
+        }
+        Assert.Equal("reserving", JsonNode.Parse(snapshot)!["inbox"]![0]!["state"]!.GetValue<string>());
+
+        using var crashPaths = new TempPaths(Directory.CreateTempSubdirectory("octopus-batch-replay-restart-").FullName);
+        var crashStore = new CollabStateStore(crashPaths);
+        Directory.CreateDirectory(Path.GetDirectoryName(crashStore.FilePath)!);
+        File.WriteAllText(crashStore.FilePath, snapshot);
+
+        using var restarted = NewCoordinator(crashStore);
+        var restartedParent = new FakeBridge(parent.Id, "claude", parent.Title, dir);
+        restarted.RegisterGuiSession(restartedParent);
+
+        Assert.Equal(CollabTaskStatus.Cancelled, restarted.GetTasksForItem(first.Id).Single(t => t.TaskId == firstTaskId).Status);
+        Assert.Equal(CollabTaskStatus.Cancelled, restarted.GetTasksForItem(second.Id).Single(t => t.TaskId == secondTaskId).Status);
+        Assert.DoesNotContain(
+            restarted.FindThread(threadId)!.Messages,
+            m => m.Text.Contains("Recovered final report", StringComparison.Ordinal));
+
+        var recovered = Body(await restarted.CallToolAsync(first.Id, "reply_thread", report.DeepClone().AsObject(), ct));
+        Assert.True(recovered["deduplicated"]!.GetValue<bool>());
+        Assert.True(recovered["recorded"]!.GetValue<bool>());
+        Assert.Contains(
+            restarted.FindThread(threadId)!.Messages,
+            m => m.Text.Contains("Recovered final report", StringComparison.Ordinal));
+        var firstTask = restarted.GetTasksForItem(first.Id).Single(t => t.TaskId == firstTaskId);
+        Assert.Equal(CollabTaskStatus.Completed, firstTask.Status);
+        Assert.Equal("agreed", firstTask.Outcome);
+        Assert.Equal("Recovered final report", firstTask.ReportedSummary);
+
+        await WaitUntilAsync(() => restartedParent.Prompts().Count > 0, ct);
+        var prompt = Assert.Single(restartedParent.Prompts());
+        Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
+        Assert.Contains("Recovered final report", prompt, StringComparison.Ordinal);
+        Assert.Contains("1/2 tasks settled", prompt, StringComparison.Ordinal);
+        var recoveredLine = prompt.Split('\n').Single(line => line.Contains(first.Id, StringComparison.Ordinal));
+        Assert.Contains("completed", recoveredLine, StringComparison.Ordinal);
+        Assert.DoesNotContain("cancelled", recoveredLine, StringComparison.Ordinal);
+
+        var seal = Body(await restarted.CallToolAsync(parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct));
+        Assert.Equal("settled", seal["state"]!.GetValue<string>());
+        await Task.Delay(200, ct);
+        Assert.Single(restartedParent.Prompts());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Unprojected_terminal_replay_then_parent_reconnect_settles_the_mixed_batch_with_the_report()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-batch-replay-reconnect-").FullName;
+        var (parent, first, parentBridge, firstBridge) = CreatePair(dir);
+        var second = AddWorker(dir, "Worker 2");
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-batch-replay-reconnect-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string firstTaskId;
+        string threadId;
+        JsonObject report;
+        string snapshot;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.RegisterGuiSession(parentBridge);
+            coordinator.RegisterGuiSession(firstBridge);
+            coordinator.RegisterGuiSession(new FakeBridge(second.Id, "codex", second.Title, dir));
+            var opened = Body(await coordinator.CallToolAsync(parent.Id, "batch_open", new JsonObject
+            {
+                ["title"] = "Mixed reconnect batch",
+                ["join_policy"] = "all",
+                ["wake_policy"] = "idle_only",
+            }, ct));
+            var batchId = opened["batch_id"]!.GetValue<string>();
+            var firstDelegated = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+            {
+                ["target"] = first.Id,
+                ["goal"] = "Recovered half.",
+                ["batch_id"] = batchId,
+            }, ct));
+            Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+            {
+                ["target"] = second.Id,
+                ["goal"] = "Interrupted half.",
+                ["batch_id"] = batchId,
+            }, ct));
+            Body(await coordinator.CallToolAsync(parent.Id, "batch_seal", new JsonObject
+            {
+                ["batch_id"] = batchId,
+                ["expected_count"] = 2,
+            }, ct));
+            firstTaskId = firstDelegated["task_id"]!.GetValue<string>();
+            threadId = firstDelegated["thread_id"]!.GetValue<string>();
+            report = new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["delivery_id"] = firstDelegated["delivery_id"]!.GetValue<string>(),
+                ["message"] = "Recovered final report",
+                ["outcome"] = "agreed",
+                ["idempotency_key"] = "mixed-reconnect-key",
+            };
+
+            paths.BlockNextSave(2);
+            var inFlight = Task.Run(() => coordinator.CallToolAsync(first.Id, "reply_thread", report.DeepClone().AsObject(), ct));
+            Assert.True(await Task.Run(() => paths.BlockEntered.Wait(TimeSpan.FromSeconds(5))));
+            snapshot = File.ReadAllText(store.FilePath);
+            paths.BlockRelease.Set();
+            await inFlight;
+        }
+
+        using var crashPaths = new TempPaths(Directory.CreateTempSubdirectory("octopus-batch-replay-reconnect-restart-").FullName);
+        var crashStore = new CollabStateStore(crashPaths);
+        Directory.CreateDirectory(Path.GetDirectoryName(crashStore.FilePath)!);
+        File.WriteAllText(crashStore.FilePath, snapshot);
+
+        using (var restarted = NewCoordinator(crashStore))
+        {
+            var restartedParent = new FakeBridge(parent.Id, "claude", parent.Title, dir);
+            restarted.RegisterGuiSession(restartedParent);
+            var recovered = Body(await restarted.CallToolAsync(first.Id, "reply_thread", report.DeepClone().AsObject(), ct));
+            Assert.True(recovered["deduplicated"]!.GetValue<bool>());
+
+            await WaitUntilAsync(() => restartedParent.Prompts().Count > 0, ct);
+            var prompt = Assert.Single(restartedParent.Prompts());
+            Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
+            Assert.Contains("1/2 tasks settled", prompt, StringComparison.Ordinal);
+            Assert.Contains("Recovered final report", prompt, StringComparison.Ordinal);
+            var recoveredLine = prompt.Split('\n').Single(line => line.Contains(first.Id, StringComparison.Ordinal));
+            Assert.Contains("completed", recoveredLine, StringComparison.Ordinal);
+            Assert.DoesNotContain("cancelled", recoveredLine, StringComparison.Ordinal);
+        }
+
+        using var reconnected = NewCoordinator(crashStore);
+        var reconnectedParent = new FakeBridge(parent.Id, "claude", parent.Title, dir);
+        reconnected.RegisterGuiSession(reconnectedParent);
+        await Task.Delay(500, ct);
+        Assert.Empty(reconnectedParent.Prompts());
+        Assert.Contains(reconnected.GetTasksForItem(first.Id), t => t.TaskId == firstTaskId && t.Status == CollabTaskStatus.Completed);
     }
 }

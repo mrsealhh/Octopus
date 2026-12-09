@@ -9,7 +9,6 @@ using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using Octopus.App.Common;
 using Octopus.App.Composition;
-using Octopus.App.Localization;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 using TKCode.Arc.Localization;
@@ -66,6 +65,7 @@ public partial class SettingsView : UserControl
         var viewModel = (SettingsViewModel)DataContext!;
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
         viewModel.SearchTargetActivated += OnSearchTargetActivated;
+        viewModel.NavigationChanged += OnNavigationChanged;
         viewModel.Show(InitialSection);
         BuildNavigation(viewModel);
         ArcLanguage.Changed += OnLanguageChanged;
@@ -84,6 +84,7 @@ public partial class SettingsView : UserControl
         {
             viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             viewModel.SearchTargetActivated -= OnSearchTargetActivated;
+            viewModel.NavigationChanged -= OnNavigationChanged;
             DataContext = null;
             viewModel.Dispose();
         }
@@ -138,11 +139,26 @@ public partial class SettingsView : UserControl
         }
         if (e.Key == Key.Escape)
         {
-            if (DataContext is SettingsViewModel viewModel && viewModel.IsSearching)
+            if (DataContext is SettingsViewModel viewModel)
             {
-                viewModel.ClearSearch();
-                e.Handled = true;
-                return;
+                if (viewModel.IsSyncFromLocalOpen)
+                {
+                    viewModel.CloseSyncFromLocalCommand.Execute(null);
+                    e.Handled = true;
+                    return;
+                }
+                if (viewModel.IsDevicePickerOpen)
+                {
+                    viewModel.IsDevicePickerOpen = false;
+                    e.Handled = true;
+                    return;
+                }
+                if (viewModel.IsSearching)
+                {
+                    viewModel.ClearSearch();
+                    e.Handled = true;
+                    return;
+                }
             }
             e.Handled = true;
             RequestClose();
@@ -249,10 +265,10 @@ public partial class SettingsView : UserControl
     private void BuildNavigation(SettingsViewModel viewModel)
     {
         Nav.Sections.Clear();
-        foreach (var (heading, sections) in viewModel.Groups)
+        foreach (var navGroup in viewModel.Groups)
         {
-            var group = new SidebarSection { Header = AppLangResources.Get(heading) };
-            foreach (var section in sections)
+            var group = new SidebarSection { Header = navGroup.Header };
+            foreach (var section in navGroup.Sections)
             {
                 var item = new SidebarItem { Key = section.Key, Icon = Lucide.Geometry(section.Icon) };
                 item.Bind(SidebarItem.LabelProperty, CompiledBinding.Create((SettingsSectionViewModel s) => s.Title, source: section));
@@ -261,6 +277,14 @@ public partial class SettingsView : UserControl
             Nav.Sections.Add(group);
         }
         Nav.SelectedKey = viewModel.SelectedKey;
+    }
+
+    private void OnNavigationChanged(object? sender, EventArgs e)
+    {
+        if (DataContext is SettingsViewModel viewModel)
+        {
+            UiContext.PostToUi(() => BuildNavigation(viewModel));
+        }
     }
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)

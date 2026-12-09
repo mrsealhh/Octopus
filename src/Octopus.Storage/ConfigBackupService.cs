@@ -4,7 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
-using Octopus.Core.Mcp;
+using Octopus.Core.Common;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
@@ -22,9 +22,17 @@ public interface IConfigBackupService
 {
     event EventHandler? Restored;
 
-    Task<BackupExportResult> ExportBackupAsync(string destinationPath, CancellationToken cancellationToken = default);
+    Task<BackupExportResult> ExportBackupAsync(string destinationPath, CancellationToken cancellationToken = default) =>
+        ExportBackupAsync(destinationPath, BackupSectionFilter.All, cancellationToken);
+
+    Task<BackupExportResult> ExportBackupAsync(string destinationPath, BackupSectionFilter? sections, CancellationToken cancellationToken = default);
+
     Task<BackupInspectionResult> InspectBackupAsync(string archivePath, CancellationToken cancellationToken = default);
-    Task<BackupRestoreResult> RestoreBackupAsync(string archivePath, BackupRestoreMode mode, CancellationToken cancellationToken = default);
+
+    Task<BackupRestoreResult> RestoreBackupAsync(string archivePath, BackupRestoreMode mode, CancellationToken cancellationToken = default) =>
+        RestoreBackupAsync(archivePath, new BackupRestoreOptions(mode), cancellationToken);
+
+    Task<BackupRestoreResult> RestoreBackupAsync(string archivePath, BackupRestoreOptions options, CancellationToken cancellationToken = default);
 }
 
 public sealed class ConfigBackupService : IConfigBackupService
@@ -55,59 +63,14 @@ public sealed class ConfigBackupService : IConfigBackupService
         AgentsEntryName,
     };
 
-    private static readonly string[] SecretKeyMarkers =
-    [
-        "API_KEY",
-        "APIKEY",
-        "AUTH_TOKEN",
-        "ACCESS_TOKEN",
-        "REFRESH_TOKEN",
-        "PRIVATE_KEY",
-        "SECRET",
-        "PASSWORD",
-        "PASSWD",
-        "PASSPHRASE",
-        "CREDENTIAL",
-        "AUTHORIZATION",
-        "X-API-KEY",
-        "X-AUTH-TOKEN",
-        "PROXY-AUTHORIZATION",
-        "BEARER",
-        "COOKIE",
-        "SESSION_TOKEN",
-        "SIGNING_KEY",
-    ];
-
-    private static readonly string[] SecretValuePrefixes =
-    [
-        "octo-secret://",
-        "bearer ",
-        "basic ",
-        "sk-ant-",
-        "sk-proj-",
-        "sk-",
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "ghr_",
-        "github_pat_",
-        "glpat-",
-        "xoxb-",
-        "xoxp-",
-        "aiza",
-        "akia",
-        "-----begin ",
-    ];
-
     private readonly IAppPaths _paths;
     private readonly IProjectStore _projects;
     private readonly ISettingsStore _settings;
     private readonly IProviderStore _providers;
-    private readonly IAccountStore _accounts;
-    private readonly IBotStore _bots;
-    private readonly IBotGroupStore _botGroups;
-    private readonly ISandboxStore _sandboxes;
+    private readonly IAccountStore? _accounts;
+    private readonly IBotStore? _bots;
+    private readonly IBotGroupStore? _botGroups;
+    private readonly ISandboxStore? _sandboxes;
     private readonly IPluginStateStore? _pluginState;
 
     public ConfigBackupService(
@@ -115,10 +78,10 @@ public sealed class ConfigBackupService : IConfigBackupService
         IProjectStore projects,
         ISettingsStore settings,
         IProviderStore providers,
-        IAccountStore accounts,
-        IBotStore bots,
-        IBotGroupStore botGroups,
-        ISandboxStore sandboxes,
+        IAccountStore? accounts = null,
+        IBotStore? bots = null,
+        IBotGroupStore? botGroups = null,
+        ISandboxStore? sandboxes = null,
         IPluginStateStore? pluginState = null)
     {
         _paths = paths;
@@ -134,26 +97,38 @@ public sealed class ConfigBackupService : IConfigBackupService
 
     public event EventHandler? Restored;
 
-    public async Task<BackupExportResult> ExportBackupAsync(string destinationPath, CancellationToken cancellationToken = default)
+    public Task<BackupExportResult> ExportBackupAsync(string destinationPath, CancellationToken cancellationToken = default) =>
+        ExportBackupAsync(destinationPath, BackupSectionFilter.All, cancellationToken);
+
+    public async Task<BackupExportResult> ExportBackupAsync(
+        string destinationPath,
+        BackupSectionFilter? sections,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(destinationPath))
         {
             return new BackupExportResult(false, destinationPath ?? "", Error: "Destination path is required.");
         }
 
+        var filter = sections ?? BackupSectionFilter.All;
+        if (!filter.AnySelected)
+        {
+            return new BackupExportResult(false, destinationPath, Error: "At least one configuration section must be selected.");
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
 
         try
         {
-            var projects = await _projects.LoadAsync(cancellationToken).ConfigureAwait(false);
-            var settings = _settings.Current;
-            var providers = _providers.Current;
-            var accounts = _accounts.Current;
-            var bots = _bots.Current;
-            var botGroups = _botGroups.Current;
-            var sandboxes = _sandboxes.Current;
-            var plugins = ReadCurrentPlugins();
-            var customAgents = ReadCustomAgentDefinitions();
+            var projects = filter.Projects ? await _projects.LoadAsync(cancellationToken).ConfigureAwait(false) : new ProjectsDocument();
+            var settings = filter.Settings ? _settings.Current : new AppSettingsModel();
+            var providers = filter.Providers ? _providers.Current : new ProvidersDocument();
+            var accounts = filter.Accounts && _accounts is not null ? _accounts.Current : new AccountsDocument();
+            var bots = filter.Bots && _bots is not null ? _bots.Current : new BotsDocument();
+            var botGroups = filter.BotGroups && _botGroups is not null ? _botGroups.Current : new BotGroupsDocument();
+            var sandboxes = filter.Sandboxes && _sandboxes is not null ? _sandboxes.Current : new SandboxesDocument();
+            var plugins = filter.Plugins ? ReadCurrentPlugins() : new PluginsDocument();
+            var customAgents = filter.AgentDefinitions ? ReadCustomAgentDefinitions() : new BackupAgentsDocument();
 
             var redacted = new List<BackupRedactedNotice>();
             var payload = SanitizePayload(
@@ -186,7 +161,7 @@ public sealed class ConfigBackupService : IConfigBackupService
                 SchemaVersion = BackupManifest.CurrentSchemaVersion,
                 AppName = "Octopus",
                 CreatedAtUtc = DateTimeOffset.UtcNow,
-                SourceDeviceName = ResolveSourceDeviceName(payload.Settings),
+                SourceDeviceName = ResolveSourceDeviceName(_settings.Current),
                 IncludesSecrets = false,
                 Counts = ComputeCounts(payload),
                 RedactedItems = redacted,
@@ -257,12 +232,34 @@ public sealed class ConfigBackupService : IConfigBackupService
             ReauthorizationItems: findings.ReauthItems));
     }
 
-    public async Task<BackupRestoreResult> RestoreBackupAsync(
+    public Task<BackupRestoreResult> RestoreBackupAsync(
         string archivePath,
         BackupRestoreMode mode,
+        CancellationToken cancellationToken = default) =>
+        RestoreBackupAsync(archivePath, new BackupRestoreOptions(mode), cancellationToken);
+
+    public async Task<BackupRestoreResult> RestoreBackupAsync(
+        string archivePath,
+        BackupRestoreOptions options,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(options);
+        var mode = options.Mode;
+        var filter = options.Sections ?? BackupSectionFilter.All;
+
         cancellationToken.ThrowIfCancellationRequested();
+        if (!filter.AnySelected)
+        {
+            return new BackupRestoreResult(
+                Success: false,
+                Mode: mode,
+                Error: "At least one configuration section must be selected.",
+                RestoredCounts: new BackupSectionCounts(),
+                MachineLocalPaths: [],
+                DeviceIds: [],
+                ReauthorizationItems: []);
+        }
+
         var verified = VerifyAndLoadArchive(archivePath, cancellationToken);
         if (!verified.IsValid)
         {
@@ -277,110 +274,144 @@ public sealed class ConfigBackupService : IConfigBackupService
         }
 
         // Defense in depth: re-sanitize incoming payload before writing to live stores.
+        // Only pull sections allowed by the caller's section filter so excluded sections never affect counts/notices or stores.
         var redacted = new List<BackupRedactedNotice>(verified.Manifest!.RedactedItems);
         var incoming = SanitizePayload(
-            verified.Payload!.Settings,
-            verified.Payload.Projects,
-            verified.Payload.Providers,
-            verified.Payload.Accounts,
-            verified.Payload.Bots,
-            verified.Payload.BotGroups,
-            verified.Payload.Plugins,
-            verified.Payload.Sandboxes,
-            verified.Payload.Agents,
+            filter.Settings ? verified.Payload!.Settings : new AppSettingsModel(),
+            filter.Projects ? verified.Payload!.Projects : new ProjectsDocument(),
+            filter.Providers ? verified.Payload!.Providers : new ProvidersDocument(),
+            filter.Accounts ? verified.Payload!.Accounts : new AccountsDocument(),
+            filter.Bots ? verified.Payload!.Bots : new BotsDocument(),
+            filter.BotGroups ? verified.Payload!.BotGroups : new BotGroupsDocument(),
+            filter.Plugins ? verified.Payload!.Plugins : new PluginsDocument(),
+            filter.Sandboxes ? verified.Payload!.Sandboxes : new SandboxesDocument(),
+            filter.AgentDefinitions ? verified.Payload!.Agents : new BackupAgentsDocument(),
             redacted);
 
-        var pluginStore = GetOrCreatePluginStore();
-        var existingProjects = await _projects.LoadAsync(cancellationToken).ConfigureAwait(false);
-        var snapshot = CaptureSnapshot(existingProjects, pluginStore);
+        var pluginStore = filter.Plugins ? GetOrCreatePluginStore() : null;
+        var existingProjects = filter.Projects
+            ? await _projects.LoadAsync(cancellationToken).ConfigureAwait(false)
+            : new ProjectsDocument();
+        var snapshot = CaptureSnapshot(existingProjects, pluginStore, filter);
 
         try
         {
-            var nextSettings = mode == BackupRestoreMode.Overwrite
-                ? SettingsNormalizer.Normalize(incoming.Settings)
-                : MergeSettings(_settings.Current, incoming.Settings);
-            var nextProjects = mode == BackupRestoreMode.Overwrite
-                ? ProjectsDocumentNormalizer.Normalize(incoming.Projects)
-                : MergeProjects(existingProjects, incoming.Projects);
-            var nextProviders = mode == BackupRestoreMode.Overwrite
-                ? JsonProviderStore.Normalize(incoming.Providers)
-                : MergeProviders(_providers.Current, incoming.Providers);
-            var nextAccounts = mode == BackupRestoreMode.Overwrite
-                ? JsonAccountStore.Normalize(incoming.Accounts)
-                : MergeAccounts(_accounts.Current, incoming.Accounts);
-            var nextBots = mode == BackupRestoreMode.Overwrite
-                ? JsonBotStore.Normalize(incoming.Bots)
-                : MergeBots(_bots.Current, incoming.Bots);
-            var nextBotGroups = mode == BackupRestoreMode.Overwrite
-                ? JsonBotGroupStore.Normalize(incoming.BotGroups)
-                : MergeBotGroups(_botGroups.Current, incoming.BotGroups);
-            var nextPlugins = mode == BackupRestoreMode.Overwrite
-                ? JsonPluginStateStore.Normalize(incoming.Plugins)
-                : MergePlugins(pluginStore.Current, incoming.Plugins);
-            var nextSandboxes = mode == BackupRestoreMode.Overwrite
-                ? JsonSandboxStore.Normalize(incoming.Sandboxes)
-                : MergeSandboxes(_sandboxes.Current, incoming.Sandboxes);
-
-            _settings.Update(target => CopySettings(nextSettings, target));
-            _settings.Flush();
-            ThrowIfStoreFailed(_settings, "settings");
-
-            await _projects.SaveAsync(nextProjects, cancellationToken).ConfigureAwait(false);
-
-            _providers.Update(target =>
+            if (filter.Settings)
             {
-                target.Version = nextProviders.Version;
-                target.Providers = nextProviders.Providers;
-                target.PinnedPresets = nextProviders.PinnedPresets;
-            });
-            ThrowIfStoreFailed(_providers, "providers");
+                var nextSettings = mode == BackupRestoreMode.Overwrite
+                    ? SettingsNormalizer.Normalize(incoming.Settings)
+                    : MergeSettings(_settings.Current, incoming.Settings);
+                if (options.PreserveHostIdentity)
+                {
+                    ApplyHostIdentityPreservation(_settings.Current, nextSettings);
+                }
 
-            _accounts.Update(target =>
+                _settings.Update(target => CopySettings(nextSettings, target));
+                _settings.Flush();
+                ThrowIfStoreFailed(_settings, "settings");
+            }
+
+            if (filter.Projects)
             {
-                target.Version = nextAccounts.Version;
-                target.Accounts = nextAccounts.Accounts;
-                target.ActiveGlobalAccounts = nextAccounts.ActiveGlobalAccounts;
-            });
-            ThrowIfStoreFailed(_accounts, "accounts");
+                var nextProjects = mode == BackupRestoreMode.Overwrite
+                    ? ProjectsDocumentNormalizer.Normalize(incoming.Projects)
+                    : MergeProjects(existingProjects, incoming.Projects);
+                await _projects.SaveAsync(nextProjects, cancellationToken).ConfigureAwait(false);
+            }
 
-            _bots.Update(target =>
+            if (filter.Providers)
             {
-                target.Version = nextBots.Version;
-                target.IsBotMode = nextBots.IsBotMode;
-                target.ActiveBotId = nextBots.ActiveBotId;
-                target.ActiveChatId = nextBots.ActiveChatId;
-                target.ActiveGroupId = nextBots.ActiveGroupId;
-                target.ActiveGroupThreadId = nextBots.ActiveGroupThreadId;
-                target.Bots = nextBots.Bots;
-            });
-            _bots.Flush();
-            ThrowIfStoreFailed(_bots, "bots");
+                var nextProviders = mode == BackupRestoreMode.Overwrite
+                    ? JsonProviderStore.Normalize(incoming.Providers)
+                    : MergeProviders(_providers.Current, incoming.Providers);
+                _providers.Update(target =>
+                {
+                    target.Version = nextProviders.Version;
+                    target.Providers = nextProviders.Providers;
+                    target.PinnedPresets = nextProviders.PinnedPresets;
+                });
+                ThrowIfStoreFailed(_providers, "providers");
+            }
 
-            _botGroups.Update(target =>
+            if (filter.Accounts && _accounts is not null)
             {
-                target.Version = nextBotGroups.Version;
-                target.Groups = nextBotGroups.Groups;
-            });
-            _botGroups.Flush();
-            ThrowIfStoreFailed(_botGroups, "bot-groups");
+                var nextAccounts = mode == BackupRestoreMode.Overwrite
+                    ? JsonAccountStore.Normalize(incoming.Accounts)
+                    : MergeAccounts(_accounts.Current, incoming.Accounts);
+                _accounts.Update(target =>
+                {
+                    target.Version = nextAccounts.Version;
+                    target.Accounts = nextAccounts.Accounts;
+                    target.ActiveGlobalAccounts = nextAccounts.ActiveGlobalAccounts;
+                });
+                ThrowIfStoreFailed(_accounts, "accounts");
+            }
 
-            pluginStore.Update(target =>
+            if (filter.Bots && _bots is not null)
             {
-                target.Version = nextPlugins.Version;
-                target.Plugins = nextPlugins.Plugins;
-                target.Themes = nextPlugins.Themes;
-            });
-            ThrowIfStoreFailed(pluginStore, "plugins");
+                var nextBots = mode == BackupRestoreMode.Overwrite
+                    ? JsonBotStore.Normalize(incoming.Bots)
+                    : MergeBots(_bots.Current, incoming.Bots);
+                _bots.Update(target =>
+                {
+                    target.Version = nextBots.Version;
+                    target.IsBotMode = nextBots.IsBotMode;
+                    target.ActiveBotId = nextBots.ActiveBotId;
+                    target.ActiveChatId = nextBots.ActiveChatId;
+                    target.ActiveGroupId = nextBots.ActiveGroupId;
+                    target.ActiveGroupThreadId = nextBots.ActiveGroupThreadId;
+                    target.Bots = nextBots.Bots;
+                });
+                _bots.Flush();
+                ThrowIfStoreFailed(_bots, "bots");
+            }
 
-            _sandboxes.Update(target =>
+            if (filter.BotGroups && _botGroups is not null)
             {
-                target.Version = nextSandboxes.Version;
-                target.DefaultProfileId = nextSandboxes.DefaultProfileId;
-                target.Profiles = nextSandboxes.Profiles;
-            });
-            ThrowIfStoreFailed(_sandboxes, "sandboxes");
+                var nextBotGroups = mode == BackupRestoreMode.Overwrite
+                    ? JsonBotGroupStore.Normalize(incoming.BotGroups)
+                    : MergeBotGroups(_botGroups.Current, incoming.BotGroups);
+                _botGroups.Update(target =>
+                {
+                    target.Version = nextBotGroups.Version;
+                    target.Groups = nextBotGroups.Groups;
+                });
+                _botGroups.Flush();
+                ThrowIfStoreFailed(_botGroups, "bot-groups");
+            }
 
-            WriteCustomAgentDefinitions(incoming.Agents.Agents, mode);
+            if (filter.Plugins && pluginStore is not null)
+            {
+                var nextPlugins = mode == BackupRestoreMode.Overwrite
+                    ? JsonPluginStateStore.Normalize(incoming.Plugins)
+                    : MergePlugins(pluginStore.Current, incoming.Plugins);
+                pluginStore.Update(target =>
+                {
+                    target.Version = nextPlugins.Version;
+                    target.Plugins = nextPlugins.Plugins;
+                    target.Themes = nextPlugins.Themes;
+                });
+                ThrowIfStoreFailed(pluginStore, "plugins");
+            }
+
+            if (filter.Sandboxes && _sandboxes is not null)
+            {
+                var nextSandboxes = mode == BackupRestoreMode.Overwrite
+                    ? JsonSandboxStore.Normalize(incoming.Sandboxes)
+                    : MergeSandboxes(_sandboxes.Current, incoming.Sandboxes);
+                _sandboxes.Update(target =>
+                {
+                    target.Version = nextSandboxes.Version;
+                    target.DefaultProfileId = nextSandboxes.DefaultProfileId;
+                    target.Profiles = nextSandboxes.Profiles;
+                });
+                ThrowIfStoreFailed(_sandboxes, "sandboxes");
+            }
+
+            if (filter.AgentDefinitions)
+            {
+                WriteCustomAgentDefinitions(incoming.Agents.Agents, mode);
+            }
 
             var findings = AnalyzePayload(incoming, redacted);
             Restored?.Invoke(this, EventArgs.Empty);
@@ -396,12 +427,12 @@ public sealed class ConfigBackupService : IConfigBackupService
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            await TryRollbackAsync(snapshot, pluginStore).ConfigureAwait(false);
+            await TryRollbackAsync(snapshot, pluginStore, filter).ConfigureAwait(false);
             throw;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or JsonException)
         {
-            await TryRollbackAsync(snapshot, pluginStore).ConfigureAwait(false);
+            await TryRollbackAsync(snapshot, pluginStore, filter).ConfigureAwait(false);
             return new BackupRestoreResult(
                 Success: false,
                 Mode: mode,
@@ -411,6 +442,15 @@ public sealed class ConfigBackupService : IConfigBackupService
                 DeviceIds: [],
                 ReauthorizationItems: []);
         }
+    }
+
+    private static void ApplyHostIdentityPreservation(AppSettingsModel currentRaw, AppSettingsModel next)
+    {
+        var preserved = Clone(currentRaw, OctopusJsonContext.FileTypeInfo<AppSettingsModel>());
+        // Never overwrite host remote identity / connectivity settings, workspace root, or machine-local terminal shell.
+        next.Remote = preserved.Remote;
+        next.Workspaces.RootDirectory = preserved.Workspaces.RootDirectory;
+        next.Terminal.Shell = preserved.Terminal.Shell;
     }
 
     private sealed record BackupPayload(
@@ -664,6 +704,9 @@ public sealed class ConfigBackupService : IConfigBackupService
                     "Secret environment variables or references were stripped from agent profile.");
             }
         }
+
+        // Workspace Trust approvals are strictly machine-local and must never travel in backups.
+        settings.TrustedTeamConfigHashes.Clear();
     }
 
     private static void SanitizeProjects(ProjectsDocument projects, List<BackupRedactedNotice> redacted)
@@ -1269,96 +1312,129 @@ public sealed class ConfigBackupService : IConfigBackupService
         return store;
     }
 
-    private BackupSnapshot CaptureSnapshot(ProjectsDocument existingProjects, IPluginStateStore pluginStore)
+    private BackupSnapshot CaptureSnapshot(
+        ProjectsDocument existingProjects,
+        IPluginStateStore? pluginStore,
+        BackupSectionFilter filter)
     {
         Dictionary<string, string> agentFiles = [with(StringComparer.Ordinal)];
-        var agentsDir = Path.Combine(_paths.DataDirectory, "agents");
-        if (Directory.Exists(agentsDir))
+        if (filter.AgentDefinitions)
         {
-            foreach (var file in Directory.GetFiles(agentsDir, "*.json"))
-            {
-                if (AtomicFile.TryReadAllText(file, out var text))
-                {
-                    agentFiles[file] = text;
-                }
-            }
-        }
-
-        return new BackupSnapshot(
-            Clone(_settings.Current, OctopusJsonContext.FileTypeInfo<AppSettingsModel>()),
-            Clone(existingProjects, OctopusJsonContext.FileTypeInfo<ProjectsDocument>()),
-            Clone(_providers.Current, OctopusJsonContext.FileTypeInfo<ProvidersDocument>()),
-            Clone(_accounts.Current, OctopusJsonContext.FileTypeInfo<AccountsDocument>()),
-            Clone(_bots.Current, OctopusJsonContext.FileTypeInfo<BotsDocument>()),
-            Clone(_botGroups.Current, OctopusJsonContext.FileTypeInfo<BotGroupsDocument>()),
-            Clone(pluginStore.Current, OctopusJsonContext.FileTypeInfo<PluginsDocument>()),
-            Clone(_sandboxes.Current, OctopusJsonContext.FileTypeInfo<SandboxesDocument>()),
-            agentFiles);
-    }
-
-    private async Task TryRollbackAsync(BackupSnapshot snapshot, IPluginStateStore pluginStore)
-    {
-        try
-        {
-            _settings.Update(t => CopySettings(snapshot.Settings, t));
-            _settings.Flush();
-            await _projects.SaveAsync(snapshot.Projects).ConfigureAwait(false);
-            _providers.Update(t =>
-            {
-                t.Version = snapshot.Providers.Version;
-                t.Providers = snapshot.Providers.Providers;
-                t.PinnedPresets = snapshot.Providers.PinnedPresets;
-            });
-            _accounts.Update(t =>
-            {
-                t.Version = snapshot.Accounts.Version;
-                t.Accounts = snapshot.Accounts.Accounts;
-                t.ActiveGlobalAccounts = snapshot.Accounts.ActiveGlobalAccounts;
-            });
-            _bots.Update(t =>
-            {
-                t.Version = snapshot.Bots.Version;
-                t.IsBotMode = snapshot.Bots.IsBotMode;
-                t.ActiveBotId = snapshot.Bots.ActiveBotId;
-                t.ActiveChatId = snapshot.Bots.ActiveChatId;
-                t.ActiveGroupId = snapshot.Bots.ActiveGroupId;
-                t.ActiveGroupThreadId = snapshot.Bots.ActiveGroupThreadId;
-                t.Bots = snapshot.Bots.Bots;
-            });
-            _bots.Flush();
-            _botGroups.Update(t =>
-            {
-                t.Version = snapshot.BotGroups.Version;
-                t.Groups = snapshot.BotGroups.Groups;
-            });
-            _botGroups.Flush();
-            pluginStore.Update(t =>
-            {
-                t.Version = snapshot.Plugins.Version;
-                t.Plugins = snapshot.Plugins.Plugins;
-                t.Themes = snapshot.Plugins.Themes;
-            });
-            _sandboxes.Update(t =>
-            {
-                t.Version = snapshot.Sandboxes.Version;
-                t.DefaultProfileId = snapshot.Sandboxes.DefaultProfileId;
-                t.Profiles = snapshot.Sandboxes.Profiles;
-            });
-
             var agentsDir = Path.Combine(_paths.DataDirectory, "agents");
             if (Directory.Exists(agentsDir))
             {
                 foreach (var file in Directory.GetFiles(agentsDir, "*.json"))
                 {
-                    if (!snapshot.AgentFiles.ContainsKey(file))
+                    if (AtomicFile.TryReadAllText(file, out var text))
                     {
-                        File.Delete(file);
+                        agentFiles[file] = text;
                     }
                 }
             }
-            foreach (var (file, text) in snapshot.AgentFiles)
+        }
+
+        return new BackupSnapshot(
+            filter.Settings ? Clone(_settings.Current, OctopusJsonContext.FileTypeInfo<AppSettingsModel>()) : new AppSettingsModel(),
+            filter.Projects ? Clone(existingProjects, OctopusJsonContext.FileTypeInfo<ProjectsDocument>()) : new ProjectsDocument(),
+            filter.Providers ? Clone(_providers.Current, OctopusJsonContext.FileTypeInfo<ProvidersDocument>()) : new ProvidersDocument(),
+            filter.Accounts && _accounts is not null ? Clone(_accounts.Current, OctopusJsonContext.FileTypeInfo<AccountsDocument>()) : new AccountsDocument(),
+            filter.Bots && _bots is not null ? Clone(_bots.Current, OctopusJsonContext.FileTypeInfo<BotsDocument>()) : new BotsDocument(),
+            filter.BotGroups && _botGroups is not null ? Clone(_botGroups.Current, OctopusJsonContext.FileTypeInfo<BotGroupsDocument>()) : new BotGroupsDocument(),
+            filter.Plugins && pluginStore is not null ? Clone(pluginStore.Current, OctopusJsonContext.FileTypeInfo<PluginsDocument>()) : new PluginsDocument(),
+            filter.Sandboxes && _sandboxes is not null ? Clone(_sandboxes.Current, OctopusJsonContext.FileTypeInfo<SandboxesDocument>()) : new SandboxesDocument(),
+            agentFiles);
+    }
+
+    private async Task TryRollbackAsync(BackupSnapshot snapshot, IPluginStateStore? pluginStore, BackupSectionFilter filter)
+    {
+        try
+        {
+            if (filter.Settings)
             {
-                AtomicFile.WriteAllText(file, text);
+                _settings.Update(t => CopySettings(snapshot.Settings, t));
+                _settings.Flush();
+            }
+            if (filter.Projects)
+            {
+                await _projects.SaveAsync(snapshot.Projects).ConfigureAwait(false);
+            }
+            if (filter.Providers)
+            {
+                _providers.Update(t =>
+                {
+                    t.Version = snapshot.Providers.Version;
+                    t.Providers = snapshot.Providers.Providers;
+                    t.PinnedPresets = snapshot.Providers.PinnedPresets;
+                });
+            }
+            if (filter.Accounts && _accounts is not null)
+            {
+                _accounts.Update(t =>
+                {
+                    t.Version = snapshot.Accounts.Version;
+                    t.Accounts = snapshot.Accounts.Accounts;
+                    t.ActiveGlobalAccounts = snapshot.Accounts.ActiveGlobalAccounts;
+                });
+            }
+            if (filter.Bots && _bots is not null)
+            {
+                _bots.Update(t =>
+                {
+                    t.Version = snapshot.Bots.Version;
+                    t.IsBotMode = snapshot.Bots.IsBotMode;
+                    t.ActiveBotId = snapshot.Bots.ActiveBotId;
+                    t.ActiveChatId = snapshot.Bots.ActiveChatId;
+                    t.ActiveGroupId = snapshot.Bots.ActiveGroupId;
+                    t.ActiveGroupThreadId = snapshot.Bots.ActiveGroupThreadId;
+                    t.Bots = snapshot.Bots.Bots;
+                });
+                _bots.Flush();
+            }
+            if (filter.BotGroups && _botGroups is not null)
+            {
+                _botGroups.Update(t =>
+                {
+                    t.Version = snapshot.BotGroups.Version;
+                    t.Groups = snapshot.BotGroups.Groups;
+                });
+                _botGroups.Flush();
+            }
+            if (filter.Plugins && pluginStore is not null)
+            {
+                pluginStore.Update(t =>
+                {
+                    t.Version = snapshot.Plugins.Version;
+                    t.Plugins = snapshot.Plugins.Plugins;
+                    t.Themes = snapshot.Plugins.Themes;
+                });
+            }
+            if (filter.Sandboxes && _sandboxes is not null)
+            {
+                _sandboxes.Update(t =>
+                {
+                    t.Version = snapshot.Sandboxes.Version;
+                    t.DefaultProfileId = snapshot.Sandboxes.DefaultProfileId;
+                    t.Profiles = snapshot.Sandboxes.Profiles;
+                });
+            }
+
+            if (filter.AgentDefinitions)
+            {
+                var agentsDir = Path.Combine(_paths.DataDirectory, "agents");
+                if (Directory.Exists(agentsDir))
+                {
+                    foreach (var file in Directory.GetFiles(agentsDir, "*.json"))
+                    {
+                        if (!snapshot.AgentFiles.ContainsKey(file))
+                        {
+                            File.Delete(file);
+                        }
+                    }
+                }
+                foreach (var (file, text) in snapshot.AgentFiles)
+                {
+                    AtomicFile.WriteAllText(file, text);
+                }
             }
         }
         catch
@@ -1380,6 +1456,8 @@ public sealed class ConfigBackupService : IConfigBackupService
         current.Terminal.FontFamily ??= incoming.Terminal.FontFamily;
         current.Terminal.Shell ??= incoming.Terminal.Shell;
         current.Updates.Channel ??= incoming.Updates.Channel;
+        if (current.Updates.DeferDays == Octopus.Core.Updates.UpdateSettingValues.DeferImmediate)
+            current.Updates.DeferDays = incoming.Updates.DeferDays;
         current.Workspaces.RootDirectory ??= incoming.Workspaces.RootDirectory;
         current.Remote.DeviceName ??= incoming.Remote.DeviceName;
         current.Remote.RelayUrl ??= incoming.Remote.RelayUrl;
@@ -1666,6 +1744,7 @@ public sealed class ConfigBackupService : IConfigBackupService
         target.CoWorkPrompt = source.CoWorkPrompt;
         target.Onboarding = source.Onboarding;
         target.UsageBudget = source.UsageBudget;
+        target.TrustedTeamConfigHashes = source.TrustedTeamConfigHashes;
     }
 
     private static void ThrowIfStoreFailed(object store, string name)
@@ -1696,82 +1775,14 @@ public sealed class ConfigBackupService : IConfigBackupService
         return string.IsNullOrWhiteSpace(Environment.MachineName) ? null : Environment.MachineName;
     }
 
-    private static bool StripAllNonEmptyEntries(Dictionary<string, string> map)
-    {
-        var changed = false;
-        foreach (var key in map.Keys.ToList())
-        {
-            var value = map[key];
-            if (!string.IsNullOrEmpty(value) || IsSecretKeyName(key))
-            {
-                map.Remove(key);
-                changed = true;
-            }
-        }
-        return changed;
-    }
+    private static bool StripAllNonEmptyEntries(Dictionary<string, string> map) =>
+        ConfigSecretScanner.StripAllNonEmptyEntries(map);
 
-    private static bool StripSecretEntries(Dictionary<string, string> map)
-    {
-        var changed = false;
-        foreach (var key in map.Keys.ToList())
-        {
-            var value = map[key];
-            if (IsSecretKeyName(key) || IsSecretValue(value))
-            {
-                map.Remove(key);
-                changed = true;
-            }
-        }
-        return changed;
-    }
+    private static bool StripSecretEntries(Dictionary<string, string> map) =>
+        ConfigSecretScanner.StripSecretEntries(map);
 
-    private static bool StripSecretReferenceEntries(Dictionary<string, string> map)
-    {
-        var changed = false;
-        foreach (var key in map.Keys.ToList())
-        {
-            if (IsSecretValue(map[key]))
-            {
-                map.Remove(key);
-                changed = true;
-            }
-        }
-        return changed;
-    }
-
-    private static bool IsSecretKeyName(string key)
-    {
-        if (string.IsNullOrWhiteSpace(key)) return false;
-        var upper = key.Trim().ToUpperInvariant();
-        if (upper is "KEY" or "TOKEN" or "AUTH") return true;
-        if (upper.EndsWith("_KEY", StringComparison.Ordinal)
-            || upper.EndsWith("_TOKEN", StringComparison.Ordinal)
-            || upper.EndsWith("_SECRET", StringComparison.Ordinal)
-            || upper.EndsWith("-KEY", StringComparison.Ordinal)
-            || upper.EndsWith("-TOKEN", StringComparison.Ordinal)
-            || upper.EndsWith("-SECRET", StringComparison.Ordinal))
-        {
-            return true;
-        }
-        foreach (var marker in SecretKeyMarkers)
-        {
-            if (upper.Contains(marker, StringComparison.Ordinal)) return true;
-        }
-        return false;
-    }
-
-    private static bool IsSecretValue(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return false;
-        var trimmed = value.Trim();
-        if (McpSecretReference.IsReference(trimmed)) return true;
-        foreach (var prefix in SecretValuePrefixes)
-        {
-            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
-        }
-        return false;
-    }
+    private static bool StripSecretReferenceEntries(Dictionary<string, string> map) =>
+        ConfigSecretScanner.StripSecretReferenceEntries(map);
 
     private static bool LooksLikeFileSystemPath(string? command)
     {

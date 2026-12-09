@@ -161,6 +161,16 @@ public sealed class FakeDialogService : IDialogService
     public Queue<string?> RelocateAnswers { get; } = new();
     public List<(string? InitialPath, string? InitialError)> RelocatePrompts { get; } = [];
 
+    public Queue<FileConflictDecision> ConflictAnswers { get; } = new();
+    public FileConflictDecision DefaultConflictAnswer { get; set; } = new(FileConflictAction.Overwrite, false);
+    public int ConflictsAsked { get; private set; }
+
+    public Task<FileConflictDecision> AskFileConflictAsync(string fileName, string targetFolderDisplay, bool allowApplyToAll)
+    {
+        ConflictsAsked++;
+        return Task.FromResult(ConflictAnswers.Count > 0 ? ConflictAnswers.Dequeue() : DefaultConflictAnswer);
+    }
+
     public Task<CloseWindowPromptResult> AskCloseWindowActionAsync()
     {
         CloseWindowPromptAsked++;
@@ -422,6 +432,14 @@ public sealed class FakePickerService : IPickerService
     public string? SavePath { get; set; }
     public Task<string?> SaveFileAsync(string suggestedFileName, string? title = null, string? defaultExtension = null, IReadOnlyList<(string Name, IReadOnlyList<string> Patterns)>? filters = null) =>
         Task.FromResult(SavePath);
+
+    public IReadOnlyList<string> MultiFiles { get; set; } = [];
+    public Task<IReadOnlyList<string>> PickFilesAsync(string? title = null, string? startDirectory = null) =>
+        Task.FromResult(MultiFiles);
+
+    public IReadOnlyList<string> MultiFolders { get; set; } = [];
+    public Task<IReadOnlyList<string>> PickFoldersAsync(string? title = null) =>
+        Task.FromResult(MultiFolders);
 }
 
 /// <summary>A project store that counts its writes: the exit test checks that closing saved.</summary>

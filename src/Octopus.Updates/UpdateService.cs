@@ -43,6 +43,12 @@ public sealed record UpdateSnapshot
     /// <summary>The failure came from a check nobody asked for: the settings page shows it, the card does not.</summary>
     public bool IsQuietError { get; init; }
     public DateTimeOffset? LastCheckedAt { get; init; }
+    /// <summary>Configured periodic deferral interval in days (0 = immediate).</summary>
+    public int DeferDays { get; init; }
+    /// <summary>When automatic checks/installs resume (either explicit snooze or periodic cadence), or null when active now.</summary>
+    public DateTimeOffset? DeferredUntil { get; init; }
+    /// <summary>True when an explicit user snooze ("Defer N days") is currently active.</summary>
+    public bool IsExplicitlyDeferred { get; init; }
 
     /// <summary>This install can download and install the offered release itself.</summary>
     public bool CanInstall => InstallKind == InstallKind.Installed && Offer?.Asset is not null;
@@ -74,6 +80,12 @@ public interface IUpdateService
 
     /// <summary>Stops offering the current release; only a newer one is offered again.</summary>
     void SkipOffered();
+
+    /// <summary>Defers automatic update checks, prompts and unapproved installs for <paramref name="duration"/>.</summary>
+    void Defer(TimeSpan duration);
+
+    /// <summary>Clears any active explicit snooze so automatic updates can resume immediately.</summary>
+    void ClearDeferral();
 
     /// <summary>
     /// Called as the app quits: starts the helper that installs a ready update once the app has ended. False when there
@@ -150,6 +162,10 @@ public sealed class UpdateService : IUpdateService, IDisposable
     private CancellationTokenSource? _download;
     private string? _lastMode;
     private string? _lastChannel;
+    private int _lastDeferDays;
+    private DateTimeOffset? _lastCheckedAt;
+    private DateTimeOffset? _cooldownBaselineAt;
+    private DateTimeOffset? _deferredUntil;
     private Task? _loop;
 
     public UpdateService(
@@ -175,6 +191,7 @@ public sealed class UpdateService : IUpdateService, IDisposable
             Mode = UpdateSettingValues.ParseMode(settings.Current.Updates.Mode),
             Channel = UpdateSettingValues.ResolveChannel(settings.Current.Updates.Channel, options.CurrentVersion),
             ChannelFollowsVersion = settings.Current.Updates.Channel is null,
+            DeferDays = UpdateSettingValues.NormalizeDeferDays(settings.Current.Updates.DeferDays),
             InstallKind = InstallKind.Portable,
         };
     }
@@ -204,11 +221,41 @@ public sealed class UpdateService : IUpdateService, IDisposable
         }
         if (!IsEnabled) return;
         var kind = _installer.Detect();
+        var now = _time.GetUtcNow();
         var state = Read(Path.Combine(Root, StateFileName), UpdatesJsonContext.Default.UpdateCheckState);
-        Set(s => s with { Status = UpdateStatus.Idle, InstallKind = kind, LastCheckedAt = state?.LastCheckedAt });
-        RecoverPending();
-        _lastMode = _settings.Current.Updates.Mode;
-        _lastChannel = _settings.Current.Updates.Channel;
+        var deferDays = UpdateSettingValues.NormalizeDeferDays(_settings.Current.Updates.DeferDays);
+        bool stateDirty;
+        lock (_lock)
+        {
+            _lastCheckedAt = state?.LastCheckedAt;
+            _cooldownBaselineAt = state?.CooldownBaselineAt;
+            _deferredUntil = state?.DeferredUntil is { } d && d > now ? d : null;
+            stateDirty = state?.DeferredUntil is { } old && old <= now;
+            _lastMode = _settings.Current.Updates.Mode;
+            _lastChannel = _settings.Current.Updates.Channel;
+            _lastDeferDays = deferDays;
+        }
+        Set(s => s with
+        {
+            Status = UpdateStatus.Idle,
+            InstallKind = kind,
+            LastCheckedAt = _lastCheckedAt,
+            DeferDays = deferDays,
+        });
+        if (RecoverPending(now)) stateDirty = true;
+        DateTimeOffset? effectiveDeferred;
+        bool isExplicitDeferred;
+        lock (_lock)
+        {
+            if (deferDays > 0 && _cooldownBaselineAt is null)
+            {
+                _cooldownBaselineAt = now;
+                stateDirty = true;
+            }
+            (effectiveDeferred, isExplicitDeferred) = ComputeDeferralLocked(now);
+        }
+        if (stateDirty) PersistState();
+        Set(s => s with { DeferredUntil = effectiveDeferred, IsExplicitlyDeferred = isExplicitDeferred });
         _settings.Changed += OnSettingsChanged;
         _loop = Task.Run(() => LoopAsync(_life.Token));
     }
@@ -230,14 +277,62 @@ public sealed class UpdateService : IUpdateService, IDisposable
         Set(s => s.Status == UpdateStatus.Available && s.Offer == offer ? s with { Status = UpdateStatus.UpToDate, Offer = null } : s);
     }
 
+    public void Defer(TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero) return;
+        var now = _time.GetUtcNow();
+        var until = now + duration;
+        DateTimeOffset? effective;
+        bool isExplicit;
+        lock (_lock)
+        {
+            if (!_started || !IsEnabled) return;
+            _deferredUntil = until;
+            _download?.Cancel();
+            (effective, isExplicit) = ComputeDeferralLocked(now);
+        }
+        PersistState();
+        Set(s => s with
+        {
+            Status = UpdateStatus.Idle,
+            Offer = null,
+            Progress = null,
+            Error = null,
+            ErrorDetail = null,
+            IsQuietError = false,
+            DeferredUntil = effective,
+            IsExplicitlyDeferred = isExplicit,
+        });
+    }
+
+    public void ClearDeferral()
+    {
+        var now = _time.GetUtcNow();
+        DateTimeOffset? effective;
+        bool isExplicit;
+        bool changed;
+        lock (_lock)
+        {
+            if (!_started || !IsEnabled) return;
+            changed = _deferredUntil is not null;
+            _deferredUntil = null;
+            (effective, isExplicit) = ComputeDeferralLocked(now);
+        }
+        if (changed) PersistState();
+        Set(s => s with { DeferredUntil = effective, IsExplicitlyDeferred = isExplicit });
+    }
+
     public bool InstallOnExit()
     {
         PendingUpdate pending;
+        var now = _time.GetUtcNow();
         lock (_lock)
         {
             if (_pending is null || _installBlocked || _snapshot.InstallKind != InstallKind.Installed) return false;
             // Downloaded on its own in auto mode, then auto mode was turned off: not installed unless asked for.
             if (!_pending.Approved && !RelaunchAfterInstall && UpdateSettingValues.ParseMode(_settings.Current.Updates.Mode) != UpdateMode.Auto) return false;
+            // Explicitly deferred by the user: do not silently install unapproved downloads on quit.
+            if (!_pending.Approved && !RelaunchAfterInstall && _deferredUntil is { } until && until > now) return false;
             pending = _pending;
         }
         if (_options.OtherInstancesRunning(_installer.Location)) return false;
@@ -295,17 +390,64 @@ public sealed class UpdateService : IUpdateService, IDisposable
         AppVersion current;
         AppVersion floor;
         UpdateChannel channel;
+        var checkStart = _time.GetUtcNow();
+        DateTimeOffset? deferredSnapshot = null;
+        var explicitSnapshot = false;
+        var clearedExpiredDeferral = false;
         lock (_lock)
         {
             if (!_started || !IsEnabled || _snapshot.IsChecking || _snapshot.Status == UpdateStatus.Downloading) return true;
-            current = _options.CurrentVersion!;
-            channel = UpdateSettingValues.ResolveChannel(_settings.Current.Updates.Channel, current);
-            floor = current;
-            if (!manual && AppVersion.TryParse(_settings.Current.Updates.SkippedVersion, out var skipped) && skipped > floor) floor = skipped;
-            // What is already downloaded is not offered again, nor is a version whose install failed too often.
-            if (_pending is not null && AppVersion.TryParse(_pending.Version, out var ready) && ready > floor) floor = ready;
+            if (manual)
+            {
+                if (_deferredUntil is not null)
+                {
+                    _deferredUntil = null;
+                    clearedExpiredDeferral = true;
+                }
+            }
+            else
+            {
+                var (effective, isExplicit) = ComputeDeferralLocked(checkStart);
+                if (effective is { } until && until > checkStart)
+                {
+                    deferredSnapshot = until;
+                    explicitSnapshot = isExplicit;
+                }
+                else if (_deferredUntil is not null)
+                {
+                    _deferredUntil = null;
+                    clearedExpiredDeferral = true;
+                }
+            }
+            if (deferredSnapshot is null)
+            {
+                current = _options.CurrentVersion!;
+                channel = UpdateSettingValues.ResolveChannel(_settings.Current.Updates.Channel, current);
+                floor = current;
+                if (!manual && AppVersion.TryParse(_settings.Current.Updates.SkippedVersion, out var skipped) && skipped > floor) floor = skipped;
+                // What is already downloaded is not offered again, nor is a version whose install failed too often.
+                if (_pending is not null && AppVersion.TryParse(_pending.Version, out var ready) && ready > floor) floor = ready;
+            }
+            else
+            {
+                current = _options.CurrentVersion!;
+                channel = _snapshot.Channel;
+                floor = current;
+            }
         }
-        Set(s => s with { IsChecking = true, Channel = channel });
+        if (deferredSnapshot is not null)
+        {
+            Set(s => s with { DeferredUntil = deferredSnapshot, IsExplicitlyDeferred = explicitSnapshot });
+            return true;
+        }
+        if (clearedExpiredDeferral) PersistState();
+        Set(s => s with
+        {
+            IsChecking = true,
+            Channel = channel,
+            DeferredUntil = manual ? ComputeDeferral(checkStart).Until : s.DeferredUntil,
+            IsExplicitlyDeferred = manual ? false : s.IsExplicitlyDeferred,
+        });
 
         UpdateOffer? offer;
         try
@@ -326,12 +468,46 @@ public sealed class UpdateService : IUpdateService, IDisposable
         }
 
         var now = _time.GetUtcNow();
-        Write(Path.Combine(Root, StateFileName), new UpdateCheckState { LastCheckedAt = now }, UpdatesJsonContext.Default.UpdateCheckState);
-        if (offer is null)
+        DateTimeOffset? effectiveAfter;
+        bool isExplicitAfter;
+        UpdateOffer? restoredPendingOffer = null;
+        lock (_lock)
         {
+            _lastCheckedAt = now;
+            if (!manual) _cooldownBaselineAt = now;
+            (effectiveAfter, isExplicitAfter) = ComputeDeferralLocked(now);
+            if ((offer is null || offer.Asset is null)
+                && _pending is not null
+                && !_installBlocked
+                && (File.Exists(_pending.Prepared) || Directory.Exists(_pending.Prepared))
+                && AppVersion.TryParse(_pending.Version, out var pendingVersion)
+                && pendingVersion > current)
+            {
+                restoredPendingOffer = CreatePendingOffer(pendingVersion, _pending);
+            }
+        }
+        PersistState();
+        if (offer is null || offer.Asset is null)
+        {
+            if (restoredPendingOffer is not null)
+            {
+                Set(s => s with
+                {
+                    IsChecking = false,
+                    LastCheckedAt = now,
+                    Status = UpdateStatus.Ready,
+                    Offer = restoredPendingOffer,
+                    Error = null,
+                    ErrorDetail = null,
+                    IsQuietError = false,
+                    DeferredUntil = effectiveAfter,
+                    IsExplicitlyDeferred = isExplicitAfter,
+                });
+                return true;
+            }
             // A ready update and a failed install stay what they are: nothing newer replaces them.
             Set(s => s.Status == UpdateStatus.Ready || (s.Status == UpdateStatus.Failed && s.Error == UpdateErrorKind.Install)
-                ? s with { IsChecking = false, LastCheckedAt = now }
+                ? s with { IsChecking = false, LastCheckedAt = now, DeferredUntil = effectiveAfter, IsExplicitlyDeferred = isExplicitAfter }
                 : s with
                 {
                     IsChecking = false,
@@ -341,6 +517,8 @@ public sealed class UpdateService : IUpdateService, IDisposable
                     IsQuietError = false,
                     Status = UpdateStatus.UpToDate,
                     Offer = null,
+                    DeferredUntil = effectiveAfter,
+                    IsExplicitlyDeferred = isExplicitAfter,
                 });
             return true;
         }
@@ -355,6 +533,8 @@ public sealed class UpdateService : IUpdateService, IDisposable
             Error = null,
             ErrorDetail = null,
             IsQuietError = false,
+            DeferredUntil = effectiveAfter,
+            IsExplicitlyDeferred = isExplicitAfter,
         });
         bool download;
         lock (_lock)
@@ -371,13 +551,20 @@ public sealed class UpdateService : IUpdateService, IDisposable
     {
         UpdateOffer offer;
         CancellationTokenSource cancel;
+        var clearedDeferral = false;
         lock (_lock)
         {
             if (_snapshot.Status is not (UpdateStatus.Available or UpdateStatus.Failed) || !_snapshot.CanInstall) return;
             offer = _snapshot.Offer!;
+            if (approved && _deferredUntil is not null)
+            {
+                _deferredUntil = null;
+                clearedDeferral = true;
+            }
             _download?.Dispose();
             _download = cancel = CancellationTokenSource.CreateLinkedTokenSource(_life.Token);
         }
+        if (clearedDeferral) PersistState();
         var asset = offer.Asset!;
         Set(s => s with
         {
@@ -414,8 +601,13 @@ public sealed class UpdateService : IUpdateService, IDisposable
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
-            lock (_lock) _declined.Add(offer.Version);
-            Set(s => s with { Status = UpdateStatus.Available, Progress = null });
+            var deferred = false;
+            lock (_lock)
+            {
+                deferred = _deferredUntil is { } until && until > _time.GetUtcNow();
+                if (!deferred) _declined.Add(offer.Version);
+            }
+            if (!deferred) Set(s => s with { Status = UpdateStatus.Available, Progress = null });
         }
         catch (UpdateException e)
         {
@@ -451,9 +643,9 @@ public sealed class UpdateService : IUpdateService, IDisposable
 
     /// <summary>
     /// pending.json says what was downloaded and whether its install was started. The running version tells whether that
-    /// install worked.
+    /// install worked. Returns true when <c>state.json</c> should be persisted.
     /// </summary>
-    private void RecoverPending()
+    private bool RecoverPending(DateTimeOffset now)
     {
         var current = _options.CurrentVersion!;
         var path = Path.Combine(Root, PendingFileName);
@@ -462,16 +654,25 @@ public sealed class UpdateService : IUpdateService, IDisposable
         {
             TryDelete(path);
             DeleteVersionFolders(keep: null, olderThanOrEqual: current);
-            return;
+            return false;
         }
         if (current >= version)
         {
-            if (pending.Launched) JustUpdatedTo = current;
+            var updated = pending.Launched;
+            if (updated)
+            {
+                JustUpdatedTo = current;
+                lock (_lock)
+                {
+                    _cooldownBaselineAt = now;
+                    _deferredUntil = null;
+                }
+            }
             TryDelete(path);
             DeleteVersionFolders(keep: null, olderThanOrEqual: current);
-            return;
+            return updated;
         }
-        var offer = new UpdateOffer(version, new UpdateManifest { Version = pending.Version, NotesUrl = pending.NotesUrl, PublishedAt = pending.PublishedAt }, null) { Notes = pending.Notes };
+        var offer = CreatePendingOffer(version, pending);
         if (pending.Launched)
         {
             // The helper ran and this is still the old version.
@@ -486,17 +687,29 @@ public sealed class UpdateService : IUpdateService, IDisposable
                     _installBlocked = true;
                 }
                 Set(s => s with { Status = UpdateStatus.Failed, Offer = offer, Error = UpdateErrorKind.Install, ErrorDetail = InstallResult(), IsQuietError = false });
-                return;
+                return false;
             }
         }
         if (!File.Exists(pending.Prepared) && !Directory.Exists(pending.Prepared))
         {
             TryDelete(path);
-            return;
+            return false;
         }
-        lock (_lock) _pending = pending;
-        Set(s => s with { Status = UpdateStatus.Ready, Offer = offer });
+        bool hideWhileDeferred;
+        lock (_lock)
+        {
+            _pending = pending;
+            hideWhileDeferred = !pending.Approved && _deferredUntil is { } until && until > now;
+        }
+        if (!hideWhileDeferred)
+        {
+            Set(s => s with { Status = UpdateStatus.Ready, Offer = offer });
+        }
+        return false;
     }
+
+    private static UpdateOffer CreatePendingOffer(AppVersion version, PendingUpdate pending) =>
+        new(version, new UpdateManifest { Version = pending.Version, NotesUrl = pending.NotesUrl, PublishedAt = pending.PublishedAt }, null) { Notes = pending.Notes };
 
     /// <summary>The helper's last <c>result=failed: …</c> line, or a generic note when it left none.</summary>
     private string InstallResult()
@@ -519,21 +732,46 @@ public sealed class UpdateService : IUpdateService, IDisposable
     private void OnSettingsChanged(object? sender, EventArgs e)
     {
         var updates = _settings.Current.Updates;
+        var deferDays = UpdateSettingValues.NormalizeDeferDays(updates.DeferDays);
+        var now = _time.GetUtcNow();
         string? previousMode, previousChannel;
+        int previousDeferDays;
+        var stateDirty = false;
+        DateTimeOffset? effectiveDeferred;
+        bool isExplicitDeferred;
         lock (_lock)
         {
             previousMode = _lastMode;
             previousChannel = _lastChannel;
+            previousDeferDays = _lastDeferDays;
             _lastMode = updates.Mode;
             _lastChannel = updates.Channel;
+            _lastDeferDays = deferDays;
+            if (previousMode == updates.Mode && previousChannel == updates.Channel && previousDeferDays == deferDays) return;
+            if (deferDays > 0 && (previousDeferDays == 0 || _cooldownBaselineAt is null))
+            {
+                _cooldownBaselineAt = now;
+                stateDirty = true;
+            }
+            (effectiveDeferred, isExplicitDeferred) = ComputeDeferralLocked(now);
         }
-        if (previousMode == updates.Mode && previousChannel == updates.Channel) return;
+        if (stateDirty) PersistState();
         var mode = UpdateSettingValues.ParseMode(updates.Mode);
         var channel = UpdateSettingValues.ResolveChannel(updates.Channel, _options.CurrentVersion);
-        Set(s => s with { Mode = mode, Channel = channel, ChannelFollowsVersion = updates.Channel is null });
+        Set(s => s with
+        {
+            Mode = mode,
+            Channel = channel,
+            ChannelFollowsVersion = updates.Channel is null,
+            DeferDays = deferDays,
+            DeferredUntil = effectiveDeferred,
+            IsExplicitlyDeferred = isExplicitDeferred,
+        });
         if (mode == UpdateMode.Off) return;
         var snapshot = Current;
-        if (previousChannel != updates.Channel || previousMode == UpdateSettingValues.Off)
+        if (previousChannel != updates.Channel
+            || previousMode == UpdateSettingValues.Off
+            || (deferDays < previousDeferDays && effectiveDeferred is null))
         {
             _ = CheckCoreAsync(manual: false);
         }
@@ -541,6 +779,43 @@ public sealed class UpdateService : IUpdateService, IDisposable
         {
             _ = DownloadCoreAsync(approved: false);
         }
+    }
+
+    private (DateTimeOffset? Until, bool IsExplicit) ComputeDeferral(DateTimeOffset now)
+    {
+        lock (_lock) return ComputeDeferralLocked(now);
+    }
+
+    private (DateTimeOffset? Until, bool IsExplicit) ComputeDeferralLocked(DateTimeOffset now)
+    {
+        if (UpdateSettingValues.ParseMode(_settings.Current.Updates.Mode) == UpdateMode.Off) return (null, false);
+        var deferDays = UpdateSettingValues.NormalizeDeferDays(_settings.Current.Updates.DeferDays);
+        DateTimeOffset? explicitUntil = _deferredUntil is { } d && d > now ? d : null;
+        DateTimeOffset? periodicUntil = deferDays > 0 && _cooldownBaselineAt is { } b && b.AddDays(deferDays) > now
+            ? b.AddDays(deferDays)
+            : null;
+        var effective = (explicitUntil, periodicUntil) switch
+        {
+            (null, var p) => p,
+            (var e, null) => e,
+            ({ } e, { } p) => e >= p ? e : p,
+        };
+        return (effective, explicitUntil is not null);
+    }
+
+    private void PersistState()
+    {
+        UpdateCheckState state;
+        lock (_lock)
+        {
+            state = new UpdateCheckState
+            {
+                LastCheckedAt = _lastCheckedAt,
+                CooldownBaselineAt = _cooldownBaselineAt,
+                DeferredUntil = _deferredUntil,
+            };
+        }
+        Write(Path.Combine(Root, StateFileName), state, UpdatesJsonContext.Default.UpdateCheckState);
     }
 
     // ------------------------------------------------------------------ helpers

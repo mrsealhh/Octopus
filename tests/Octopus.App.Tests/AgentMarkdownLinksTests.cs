@@ -243,22 +243,108 @@ public class AgentMarkdownLinksTests
             Assert.Equal([existingFile], opener.OpenedFiles);
             Assert.Null(vm.LastFileOpenError);
 
-            // Existing file with :line suffix also opens preview cleanly.
+            // Existing file with :line:column suffix opens preview and forwards line/column coordinates (#267).
             vm.OpenToolFile(existingFile + ":12:4");
             Assert.Equal(2, opener.OpenedFiles.Count);
             Assert.Equal(existingFile, opener.OpenedFiles[1]);
+            Assert.Equal((existingFile, 12, 4), opener.OpenedTargets[1]);
+            Assert.Null(vm.LastFileOpenError);
+
+            // Existing file with #L fragment also opens preview and forwards line coordinate (#267).
+            vm.OpenToolFile(existingFile + "#L27-L30");
+            Assert.Equal(3, opener.OpenedFiles.Count);
+            Assert.Equal((existingFile, 27, null), opener.OpenedTargets[2]);
             Assert.Null(vm.LastFileOpenError);
 
             // Missing file does not crash, does not open a broken tab, and records clear feedback.
             vm.OpenToolFile(missingFile);
-            Assert.Equal(2, opener.OpenedFiles.Count);
+            Assert.Equal(3, opener.OpenedFiles.Count);
             Assert.False(string.IsNullOrWhiteSpace(vm.LastFileOpenError));
             Assert.Contains("does-not-exist.md", vm.LastFileOpenError, StringComparison.Ordinal);
 
             // Directory path does not crash and reports feedback.
             vm.OpenToolFile(tempDir);
-            Assert.Equal(2, opener.OpenedFiles.Count);
+            Assert.Equal(3, opener.OpenedFiles.Count);
             Assert.False(string.IsNullOrWhiteSpace(vm.LastFileOpenError));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Theory]
+    [InlineData("src/Program.cs#L42", 42, null)]
+    [InlineData("src/Program.cs#L42-L50", 42, null)]
+    [InlineData("src/Program.cs#L42C7", 42, 7)]
+    [InlineData("src/Program.cs#42:9", 42, 9)]
+    [InlineData("src/Program.cs:42", 42, null)]
+    [InlineData("src/Program.cs:42:11", 42, 11)]
+    [InlineData("/C:/Users/Alice/app/Program.cs#L18", 18, null)]
+    [InlineData("C:/Users/Alice/app/Program.cs:25:3", 25, 3)]
+    public void ResolveTargetExtractsLineAndColumnFromFragmentsAndColonSuffixes(string url, int expectedLine, int? expectedCol)
+    {
+        var target = AgentMarkdownLinks.ResolveTarget(url, Root);
+        Assert.NotNull(target);
+        Assert.Equal(expectedLine, target.Value.Line);
+        Assert.Equal(expectedCol, target.Value.Column);
+        Assert.EndsWith("Program.cs", target.Value.Path, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact]
+    public void OpenMarkdownLinkRoutesLocalHtmlToWebPreviewAndKeepsLineTargetsAndNonHtmlInCodeViewer()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "octopus-mdhtml-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var htmlFile = Path.Combine(tempDir, "prototype.html");
+        var htmFile = Path.Combine(tempDir, "report.HTM");
+        var mdFile = Path.Combine(tempDir, "notes.md");
+        File.WriteAllText(htmlFile, "<!doctype html><h1>Preview</h1>");
+        File.WriteAllText(htmFile, "<!doctype html><h1>HTM</h1>");
+        File.WriteAllText(mdFile, "# Notes");
+
+        try
+        {
+            var project = new Project { Name = "HtmlLinkTest", Path = tempDir };
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "opencode", Title = "Test" };
+            project.Items.Add(item);
+
+            var catalog = AppHost.Get<IAgentCatalog>();
+            var opener = new RecordingFileOpener();
+            using var vm = new AgentGuiTabViewModel(
+                project,
+                item,
+                catalog.Find("opencode")!,
+                AppHost.Get<ISettingsStore>(),
+                AppHost.Get<IAgentScanner>(),
+                AppHost.Get<IAgentCommandCompiler>(),
+                AppHost.Get<AcpLaunchResolver>(),
+                AppHost.Get<FakeAcpSessionFactory>(),
+                AppHost.Get<AcpDialectRegistry>(),
+                AppHost.Get<IProjectService>(),
+                opener);
+
+            // Plain HTML/HTM Markdown links open in built-in WebView preview.
+            vm.OpenMarkdownLink(htmlFile);
+            vm.OpenMarkdownLink(htmFile);
+            Assert.Equal([htmlFile, htmFile], opener.OpenedWebPreviews);
+            Assert.Empty(opener.OpenedFiles);
+
+            // HTML link with explicit line coordinate opens source file at that line.
+            vm.OpenMarkdownLink(htmlFile, line: 12, column: 3);
+            Assert.Equal(2, opener.OpenedWebPreviews.Count);
+            Assert.Equal([htmlFile], opener.OpenedFiles);
+            Assert.Equal((htmlFile, 12, 3), opener.OpenedTargets[0]);
+
+            // Non-HTML Markdown link still opens normal file viewer.
+            vm.OpenMarkdownLink(mdFile);
+            Assert.Equal(2, opener.OpenedWebPreviews.Count);
+            Assert.Equal([htmlFile, mdFile], opener.OpenedFiles);
+
+            // Direct tool-file open (not a Markdown link) keeps opening HTML in source viewer.
+            vm.OpenToolFile(htmlFile);
+            Assert.Equal(2, opener.OpenedWebPreviews.Count);
+            Assert.Equal(3, opener.OpenedFiles.Count);
         }
         finally
         {
@@ -269,13 +355,22 @@ public class AgentMarkdownLinksTests
     private sealed class RecordingFileOpener : IItemOpener
     {
         public List<string> OpenedFiles { get; } = [];
+        public List<string> OpenedWebPreviews { get; } = [];
+        public List<(string Path, int? Line, int? Column)> OpenedTargets { get; } = [];
 
         public ProjectItem? OpenTerminal(string? workspaceId = null, string? workingDirectory = null) => null;
         public ProjectItem? OpenAgent(string agentId, AgentLaunchOptions? launch = null, string? workspaceId = null, string? workingDirectory = null, string? parentItemId = null) => null;
-        public ProjectItem? OpenFile(string path)
+        public ProjectItem? OpenFile(string path) => OpenFile(path, null, null);
+        public ProjectItem? OpenFile(string path, int? line, int? column = null)
         {
             OpenedFiles.Add(path);
+            OpenedTargets.Add((path, line, column));
             return new ProjectItem { Kind = ProjectItemKind.File, FilePath = path, Title = Path.GetFileName(path) };
+        }
+        public ProjectItem? OpenWebPreview(string urlOrHtmlPath, bool splitRight = false)
+        {
+            OpenedWebPreviews.Add(urlOrHtmlPath);
+            return new ProjectItem { Kind = ProjectItemKind.WebPreview, PreviewFilePath = urlOrHtmlPath, Title = Path.GetFileName(urlOrHtmlPath) };
         }
         public Task<ProjectItem?> OpenRemoteFileAsync(string remotePath) => Task.FromResult<ProjectItem?>(null);
         public ProjectItem? OpenView(string viewId, string title, PluginViewState? state = null) => null;

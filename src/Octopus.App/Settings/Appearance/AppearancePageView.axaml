@@ -5,6 +5,7 @@
              xmlns:l="using:Octopus.App.Localization"
              xmlns:settings="using:Octopus.App.Settings"
              xmlns:appearance="using:Octopus.App.Settings.Appearance"
+             xmlns:shell="using:Octopus.App.Shell"
              x:Class="Octopus.App.Settings.Appearance.AppearancePageView"
              x:DataType="appearance:AppearanceSettingsViewModel">
     <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}">
@@ -113,5 +114,10 @@
                 </StackPanel>
             </arc:SettingsRow>
         </arc:SettingsGroup>
+
+        <!-- Workbench layout customizer (merged from the standalone settings page). -->
+        <Panel IsVisible="{Binding HasLayoutCustomizer}">
+            <shell:LayoutCustomizerView DataContext="{Binding LayoutCustomizer}" />
+        </Panel>
     </StackPanel>
 </UserControl>

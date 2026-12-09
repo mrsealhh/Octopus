@@ -2873,12 +2873,72 @@
                                 </arc:Popover>
                             </WrapPanel>
 
-                            <StackPanel x:Name="ComposerToolbarActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
+                            <StackPanel x:Name="ComposerToolbarActions" Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Bottom">
                                 <Border Classes="composerInlineHintHost" VerticalAlignment="Center">
                                     <TextBlock x:Name="ComposerInlineHint" Classes="hint" Opacity="0.6" VerticalAlignment="Center"
                                                IsVisible="{Binding !IsTurnActive}"
                                                Text="{l:AppLangResource AgentGuiComposerHint}" />
                                 </Border>
+                                <arc:Popover x:Name="ComposerSettingsPopover"
+                                             VerticalAlignment="Center"
+                                             Placement="Top" Alignment="End" Offset="6"
+                                             IsOpen="{Binding IsComposerSettingsOpen, Mode=TwoWay}">
+                                    <arc:Popover.Trigger>
+                                        <arc:Button x:Name="ComposerSettingsButton"
+                                                    Classes="icon composerIcon" Variant="Ghost"
+                                                    AutomationProperties.Name="{l:AppLangResource AgentGuiComposerSettingsTooltip}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiComposerSettingsTooltip}">
+                                            <lucide:LucideIcon Kind="Settings" Size="14" />
+                                        </arc:Button>
+                                    </arc:Popover.Trigger>
+                                    <StackPanel Width="280" Spacing="10" Margin="4,2">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Classes="body" FontSize="{arc:ArcDesignTokenResource TypeSM}" FontWeight="SemiBold"
+                                                       Text="{l:AppLangResource AgentGuiComposerSettingsTitle}" />
+                                            <TextBlock Classes="hint" FontSize="11" TextWrapping="Wrap"
+                                                       Text="{l:AppLangResource SettingsAcpPromptSuggestionsHint}" />
+                                        </StackPanel>
+                                        <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                                        <StackPanel Spacing="8">
+                                            <TextBlock Classes="body" FontSize="{arc:ArcDesignTokenResource TypeXS}" FontWeight="SemiBold"
+                                                       Text="{l:AppLangResource SettingsAcpPromptSuggestions}" />
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                <TextBlock Classes="body" FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                           VerticalAlignment="Center"
+                                                           Text="{l:AppLangResource AgentGuiPromptSuggestionsGlobalLabel}" />
+                                                <arc:Switch x:Name="ComposerGlobalPromptSuggestionsSwitch"
+                                                            Grid.Column="1"
+                                                            VerticalAlignment="Center"
+                                                            AutomationProperties.Name="{l:AppLangResource AgentGuiPromptSuggestionsGlobalLabel}"
+                                                            IsChecked="{Binding GlobalPromptSuggestionsEnabled, Mode=TwoWay}" />
+                                            </Grid>
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10"
+                                                  IsVisible="{Binding SupportsNativePromptSuggestions}">
+                                                <TextBlock Classes="body" FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                           VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Text="{Binding AgentPromptSuggestionsLabel}" />
+                                                <arc:SegmentedControl x:Name="ComposerAgentPromptSuggestionsSelector"
+                                                                      Grid.Column="1"
+                                                                      AutoScrollToSelectedItem="False"
+                                                                      SelectedValue="{Binding AgentPromptSuggestionsModeKey, Mode=TwoWay}"
+                                                                      AutomationProperties.Name="{Binding AgentPromptSuggestionsLabel}">
+                                                    <arc:SegmentedOption Value="follow" Label="{l:AppLangResource SettingsSurfaceFollow}" />
+                                                    <arc:SegmentedOption Value="on" Label="{l:AppLangResource SettingsPromptSuggestionsOn}" />
+                                                    <arc:SegmentedOption Value="off" Label="{l:AppLangResource SettingsPromptSuggestionsOff}" />
+                                                </arc:SegmentedControl>
+                                            </Grid>
+                                            <TextBlock x:Name="ComposerPromptSuggestionsUnsupportedHint"
+                                                       Classes="hint" FontSize="11" TextWrapping="Wrap"
+                                                       IsVisible="{Binding !SupportsNativePromptSuggestions}"
+                                                       Text="{Binding PromptSuggestionsUnsupportedHint}" />
+                                            <TextBlock x:Name="ComposerPromptSuggestionsReconnectHint"
+                                                       Classes="hint" FontSize="11" TextWrapping="Wrap"
+                                                       IsVisible="{Binding ShowPromptSuggestionsReconnectHint}"
+                                                       Text="{l:AppLangResource AgentGuiPromptSuggestionsReconnectHint}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </arc:Popover>
                                 <arc:Button x:Name="SendButton"
                                             Size="Small"
                                             Classes.loading="{Binding ShowComposerLoading}"
@@ -2914,6 +2974,9 @@
                                                   CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                   IsAgentWorking="{Binding IsTurnActive}"
                                                   IsTargetFocused="{Binding #ComposerCard.IsKeyboardFocusWithin}" />
+                <appearance:ThemeSnowOverlay x:Name="ComposerSnowOverlay"
+                                             CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
+                                             IsAgentWorking="{Binding IsTurnActive}" />
                 <appearance:ThemeMascotOverlay IsAgentWorking="{Binding IsTurnActive}" />
                 </Panel>
 

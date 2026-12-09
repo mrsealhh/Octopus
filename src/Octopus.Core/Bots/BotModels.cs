@@ -31,6 +31,8 @@ public sealed class BotDefinition
     /// <summary>Starter template id used to seed the bot (e.g. <c>blank</c>, <c>pr</c>, <c>ci</c>, <c>daily</c>).</summary>
     public string? TemplateId { get; set; }
     public bool IsPaused { get; set; }
+    /// <summary>Allows other local Bot chats to start dedicated tasks in this Bot. Off by default.</summary>
+    public bool AllowLocalBotDelegation { get; set; }
     /// <summary>Manual unread marker toggled from the Bot's right-click menu.</summary>
     public bool IsUnread { get; set; }
     /// <summary>Permission policy: <c>same_as_chat</c>, <c>ask</c>, <c>read_only</c>, <c>auto</c>.</summary>
@@ -100,6 +102,18 @@ public sealed class BotChat
     public string? AgentId { get; set; }
     /// <summary>Optional model id for this chat; null falls back to the parent bot's default model.</summary>
     public string? Model { get; set; }
+    /// <summary>Optional persisted reasoning effort id for this chat.</summary>
+    public string? Effort { get; set; }
+    /// <summary>Optional persisted fast-mode toggle for this chat.</summary>
+    public bool? Fast { get; set; }
+    /// <summary>Optional per-chat permission mode override; null falls back to the parent bot's permission mode.</summary>
+    public string? Permission { get; set; }
+    /// <summary>Optional persisted subscription account id for this chat.</summary>
+    public string? AccountId { get; set; }
+    /// <summary>Optional persisted backend ref (<c>account:*</c>, <c>provider:*</c>, or <c>""</c> for explicit default opt-out) for this chat.</summary>
+    public string? BackendRef { get; set; }
+    /// <summary>Optional per-chat environment overrides.</summary>
+    public Dictionary<string, string>? Env { get; set; }
     /// <summary>Short preview or status line shown under the chat title.</summary>
     public string? Subtitle { get; set; }
     public string? SessionId { get; set; }
@@ -154,7 +168,14 @@ public enum BotWorkItemStatus
     Canceled
 }
 
-/// <summary>A tracked work item owned by a bot (shown on the Bot right panel's Home tab).</summary>
+public enum BotWorkItemPriority
+{
+    Low,
+    Normal,
+    High
+}
+
+/// <summary>A tracked work item owned by a bot (shown on the Bot right panel's Home tab and calendar).</summary>
 public sealed class BotWorkItem
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
@@ -165,8 +186,25 @@ public sealed class BotWorkItem
     public List<string> Options { get; set; } = [];
     public string? ChatId { get; set; }
     public string? Meta { get; set; }
+    /// <summary>Planned or actual start time (UTC; rendered in local time).</summary>
+    public DateTimeOffset? StartAt { get; set; }
+    /// <summary>Planned end or due time (UTC; rendered in local time).</summary>
+    public DateTimeOffset? DueAt { get; set; }
+    /// <summary>Timestamp when the work item entered <see cref="BotWorkItemStatus.Done"/> or <see cref="BotWorkItemStatus.Canceled"/>.</summary>
+    public DateTimeOffset? CompletedAt { get; set; }
+    /// <summary>True when <see cref="StartAt"/> and <see cref="DueAt"/> represent whole calendar days rather than exact timestamps.</summary>
+    public bool IsAllDay { get; set; }
+    public BotWorkItemPriority Priority { get; set; } = BotWorkItemPriority.Normal;
+    /// <summary>Optional completion percentage (0..100) rendered inside timeline bars.</summary>
+    public int? Progress { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsClosed => Status is BotWorkItemStatus.Done or BotWorkItemStatus.Canceled;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasScheduleDates => StartAt.HasValue || DueAt.HasValue;
 }
 
 public static class BotScheduleKinds
@@ -187,6 +225,18 @@ public static class BotScheduleRunStatus
     public const string Missed = "missed";
     /// <summary>The prompt could not be delivered (e.g. the chat's agent cannot be started).</summary>
     public const string Failed = "failed";
+}
+
+/// <summary>One historical run of a <see cref="BotSchedule"/>, shown as a past checkpoint on the Bot calendar.</summary>
+public sealed class BotScheduleRunRecord
+{
+    public DateTimeOffset ScheduledAt { get; set; }
+    public DateTimeOffset ExecutedAt { get; set; }
+    /// <summary>One of <see cref="BotScheduleRunStatus"/>.</summary>
+    public string Status { get; set; } = BotScheduleRunStatus.Sent;
+    /// <summary>Concise summary captured from the bot's reply (max 200 chars).</summary>
+    public string? Summary { get; set; }
+    public string? Error { get; set; }
 }
 
 /// <summary>
@@ -210,6 +260,18 @@ public sealed class BotSchedule
     public string? ChatId { get; set; }
     /// <summary>Optional messaging channel conversation key/title to push the final run result to when proactive delivery is allowed.</summary>
     public string? DeliverToChannel { get; set; }
+    /// <summary>Optional linked <see cref="BotWorkItem.Id"/> this schedule follows up on.</summary>
+    public string? WorkItemId { get; set; }
+    /// <summary>Optional start boundary for a recurring schedule; runs do not fire before this time.</summary>
+    public DateTimeOffset? StartsAt { get; set; }
+    /// <summary>Optional end boundary for a recurring schedule; automatically completes after this time.</summary>
+    public DateTimeOffset? EndsAt { get; set; }
+    /// <summary>Optional maximum number of runs before automatically completing.</summary>
+    public int? MaxRuns { get; set; }
+    /// <summary>Automatically disable and complete this schedule when its linked work item becomes Done or Canceled.</summary>
+    public bool StopWhenWorkItemClosed { get; set; } = true;
+    /// <summary>True once a one-shot run has fired or a recurring schedule reached its end boundary / max runs / closed work item.</summary>
+    public bool IsCompleted { get; set; }
     public bool Enabled { get; set; } = true;
     /// <summary><c>agent</c>, <c>user</c>, or <c>octopus</c> (built-in automations).</summary>
     public string CreatedBy { get; set; } = "agent";
@@ -220,6 +282,8 @@ public sealed class BotSchedule
     public string? LastRunStatus { get; set; }
     public string? LastRunError { get; set; }
     public int RunCount { get; set; }
+    /// <summary>Ring buffer of the most recent runs (newest last, capped at 30 entries).</summary>
+    public List<BotScheduleRunRecord> RecentRuns { get; set; } = [];
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsRecurring => !string.IsNullOrWhiteSpace(Cron);

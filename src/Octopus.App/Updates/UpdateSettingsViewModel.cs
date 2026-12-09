@@ -31,6 +31,7 @@ public sealed partial class UpdateSettingsViewModel : ObservableObject, IDisposa
         _opener = opener;
         Modes = BuildModes();
         Channels = BuildChannels(updates);
+        DeferOptions = BuildDeferOptions();
         updates.Changed += OnChanged;
         ArcLanguage.Changed += OnLanguageChanged;
         Refresh();
@@ -38,6 +39,7 @@ public sealed partial class UpdateSettingsViewModel : ObservableObject, IDisposa
 
     [ObservableProperty] public partial IReadOnlyList<SelectOption> Modes { get; private set; } = [];
     [ObservableProperty] public partial IReadOnlyList<SelectOption> Channels { get; private set; } = [];
+    [ObservableProperty] public partial IReadOnlyList<SelectOption> DeferOptions { get; private set; } = [];
 
     [ObservableProperty] public partial string VersionText { get; private set; } = "";
     [ObservableProperty] public partial string VersionBadgeText { get; private set; } = "";
@@ -60,8 +62,10 @@ public sealed partial class UpdateSettingsViewModel : ObservableObject, IDisposa
     [ObservableProperty] public partial bool IsStatusSuccess { get; private set; }
 
     public bool HasInstallNote => InstallNote.Length > 0;
+    public bool IsDeferEnabled => IsEnabled && Mode != UpdateSettingValues.Off;
 
     partial void OnInstallNoteChanged(string value) => OnPropertyChanged(nameof(HasInstallNote));
+    partial void OnIsEnabledChanged(bool value) => OnPropertyChanged(nameof(IsDeferEnabled));
 
     public string Mode
     {
@@ -71,6 +75,7 @@ public sealed partial class UpdateSettingsViewModel : ObservableObject, IDisposa
             if (string.IsNullOrEmpty(value) || value == Mode || !UpdateSettingValues.IsKnownMode(value)) return;
             _settings.Update(s => s.Updates.Mode = value);
             OnPropertyChanged();
+            OnPropertyChanged(nameof(IsDeferEnabled));
         }
     }
 
@@ -83,6 +88,23 @@ public sealed partial class UpdateSettingsViewModel : ObservableObject, IDisposa
             var saved = value == FollowChannel ? null : value;
             if (!UpdateSettingValues.IsKnownChannel(saved)) return;
             _settings.Update(s => s.Updates.Channel = saved);
+            OnPropertyChanged();
+        }
+    }
+
+    public string DeferDays
+    {
+        get => UpdateSettingValues.NormalizeDeferDays(_settings.Current.Updates.DeferDays).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        set
+        {
+            if (string.IsNullOrEmpty(value)
+                || !int.TryParse(value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var days)
+                || !UpdateSettingValues.IsKnownDeferDays(days)
+                || days == _settings.Current.Updates.DeferDays)
+            {
+                return;
+            }
+            _settings.Update(s => s.Updates.DeferDays = days);
             OnPropertyChanged();
         }
     }
@@ -129,6 +151,7 @@ public sealed partial class UpdateSettingsViewModel : ObservableObject, IDisposa
         {
             Modes = BuildModes();
             Channels = BuildChannels(_updates);
+            DeferOptions = BuildDeferOptions();
             Refresh();
         });
     }
@@ -153,6 +176,15 @@ public sealed partial class UpdateSettingsViewModel : ObservableObject, IDisposa
         ];
     }
 
+    private static IReadOnlyList<SelectOption> BuildDeferOptions() =>
+    [
+        new SelectOption(UpdateSettingValues.DeferImmediate.ToString(System.Globalization.CultureInfo.InvariantCulture), AppLangResources.Get(AppLangResourceKind.SettingsUpdateDeferImmediate)),
+        new SelectOption(UpdateSettingValues.Defer3Days.ToString(System.Globalization.CultureInfo.InvariantCulture), AppLangResources.Get(AppLangResourceKind.SettingsUpdateDefer3Days)),
+        new SelectOption(UpdateSettingValues.Defer7Days.ToString(System.Globalization.CultureInfo.InvariantCulture), AppLangResources.Get(AppLangResourceKind.SettingsUpdateDefer7Days)),
+        new SelectOption(UpdateSettingValues.Defer14Days.ToString(System.Globalization.CultureInfo.InvariantCulture), AppLangResources.Get(AppLangResourceKind.SettingsUpdateDefer14Days)),
+        new SelectOption(UpdateSettingValues.Defer30Days.ToString(System.Globalization.CultureInfo.InvariantCulture), AppLangResources.Get(AppLangResourceKind.SettingsUpdateDefer30Days)),
+    ];
+
     private void Refresh()
     {
         var s = _updates.Current;
@@ -168,8 +200,9 @@ public sealed partial class UpdateSettingsViewModel : ObservableObject, IDisposa
         ShowPreviewBadge = s.CurrentVersion is not null && IsPreviewBuild;
 
         IsStatusWarning = HasError || s.Status == UpdateStatus.Available;
-        IsStatusInfo = !IsStatusWarning && (IsChecking || IsDownloading || !IsEnabled);
+        IsStatusInfo = !IsStatusWarning && (IsChecking || IsDownloading || !IsEnabled || s.IsExplicitlyDeferred);
         IsStatusSuccess = !IsStatusWarning && !IsStatusInfo;
+        OnPropertyChanged(nameof(IsDeferEnabled));
 
         VersionText = s.CurrentVersion is { } version
             ? version.IsPreview ? AppLangResources.Format(AppLangResourceKind.SettingsUpdateVersionPreview, version.ToString()) : version.ToString()
@@ -198,6 +231,10 @@ public sealed partial class UpdateSettingsViewModel : ObservableObject, IDisposa
                 AppLangResourceKind.SettingsUpdateStatusDownloading, version, s.Progress is { } p ? UpdateText.Percent(p) : ""),
             UpdateStatus.Ready => AppLangResources.Format(AppLangResourceKind.SettingsUpdateStatusReady, version),
             UpdateStatus.Failed => UpdateText.Error(s),
+            _ when s.DeferredUntil is { } until && until > DateTimeOffset.UtcNow && s.IsExplicitlyDeferred => AppLangResources.Format(
+                AppLangResourceKind.SettingsUpdateStatusDeferred, UpdateText.DeferredUntil(until)),
+            _ when s.DeferredUntil is { } until && until > DateTimeOffset.UtcNow => AppLangResources.Format(
+                AppLangResourceKind.SettingsUpdateStatusNextCheck, UpdateText.DeferredUntil(until)),
             _ when s.LastCheckedAt is { } at => AppLangResources.Format(
                 AppLangResourceKind.SettingsUpdateStatusUpToDate, RelativeTime.Format(at, DateTimeOffset.Now)),
             _ => AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusNever),

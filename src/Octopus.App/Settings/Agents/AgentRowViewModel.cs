@@ -265,6 +265,35 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
 
     public bool SupportsAcp => Definition.SupportsAcp;
 
+    /// <summary>Whether this agent's ACP dialect supports native follow-up prompt suggestions (e.g. Claude Code, Codex).</summary>
+    public bool SupportsPromptSuggestions =>
+        SupportsAcp && Octopus.Acp.Dialects.AcpDialectRegistry.Shared.Resolve(Definition.Acp?.Dialect).AdvertisePromptSuggestions;
+
+    /// <summary><c>follow</c>, <c>on</c>, or <c>off</c>; per-agent prompt suggestions override for supported ACP agents.</summary>
+    public string PromptSuggestionsKey
+    {
+        get => Profile.PromptSuggestions switch
+        {
+            true => "on",
+            false => "off",
+            null => "follow",
+        };
+        set
+        {
+            if (!SupportsPromptSuggestions) return;
+            bool? next = value switch
+            {
+                "on" => true,
+                "off" => false,
+                _ => null,
+            };
+            if (next != Profile.PromptSuggestions)
+            {
+                Mutate(p => p.PromptSuggestions = next);
+            }
+        }
+    }
+
     public string AcpBadgeText => Definition.Acp switch
     {
         null => AppLangResources.Get(AppLangResourceKind.SettingsAcpBadgeTerminalOnly),
@@ -418,6 +447,7 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(EnabledKey));
         OnPropertyChanged(nameof(IsEnabled));
         OnPropertyChanged(nameof(SurfaceKey));
+        OnPropertyChanged(nameof(PromptSuggestionsKey));
         OnPropertyChanged(nameof(AcpCommandPreview));
         OnPropertyChanged(nameof(SelectedBackendRef));
     }

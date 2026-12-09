@@ -57,10 +57,27 @@
                 <TextBlock x:Name="SpeedLine" Classes="hint" Text="{Binding SpeedText}" />
             </StackPanel>
 
-            <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,12,4,0" Spacing="6"
-                        Orientation="Horizontal" HorizontalAlignment="Right">
+            <WrapPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,12,4,0" ItemSpacing="6" LineSpacing="6"
+                       Orientation="Horizontal" HorizontalAlignment="Right">
                 <arc:Button x:Name="SkipButton" Variant="Ghost" Size="Small" IsVisible="{Binding ShowSkip}"
                             Command="{Binding SkipCommand}" Content="{l:AppLangResource UpdateSkip}" />
+                <arc:Button x:Name="DeferButton" Variant="Ghost" Size="Small" IsVisible="{Binding ShowDefer}"
+                            AutomationProperties.Name="{l:AppLangResource UpdateDefer}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <TextBlock Text="{l:AppLangResource UpdateDefer}" VerticalAlignment="Center" />
+                        <lucide:LucideIcon Kind="ChevronDown" Size="12" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <arc:Button.Flyout>
+                        <MenuFlyout Placement="TopEdgeAlignedRight">
+                            <MenuItem x:Name="Defer1DayItem" Header="{l:AppLangResource UpdateDefer1Day}"
+                                      Command="{Binding DeferCommand}" CommandParameter="1" />
+                            <MenuItem x:Name="Defer3DaysItem" Header="{l:AppLangResource UpdateDefer3Days}"
+                                      Command="{Binding DeferCommand}" CommandParameter="3" />
+                            <MenuItem x:Name="Defer7DaysItem" Header="{l:AppLangResource UpdateDefer7Days}"
+                                      Command="{Binding DeferCommand}" CommandParameter="7" />
+                        </MenuFlyout>
+                    </arc:Button.Flyout>
+                </arc:Button>
                 <arc:Button x:Name="LaterButton" Variant="Secondary" Size="Small" IsVisible="{Binding ShowLater}"
                             Command="{Binding LaterCommand}" Content="{l:AppLangResource UpdateLater}" />
                 <arc:Button x:Name="CancelButton" Variant="Secondary" Size="Small" IsVisible="{Binding ShowCancel}"
@@ -73,7 +90,7 @@
                             Command="{Binding DownloadCommand}" Content="{l:AppLangResource UpdateDownload}" />
                 <arc:Button x:Name="RestartButton" Variant="Primary" Size="Small" IsVisible="{Binding ShowRestart}"
                             Command="{Binding RestartCommand}" Content="{l:AppLangResource UpdateRestart}" />
-            </StackPanel>
+            </WrapPanel>
         </Grid>
     </Border>
 </UserControl>

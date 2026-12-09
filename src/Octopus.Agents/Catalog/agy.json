@@ -132,6 +132,7 @@
   },
   "acp": {
     "mode": "native",
+    "minVersion": "1.5.15",
     "args": [
       "acp"
     ],

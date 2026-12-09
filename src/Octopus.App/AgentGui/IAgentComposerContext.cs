@@ -27,6 +27,8 @@ public interface IAgentComposerContext
     ICommand ToggleRouteModeCommand { get; }
     ICommand PickImageCommand { get; }
     ICommand ComposerActionCommand { get; }
+    bool ShowFanOutDispatch => false;
+    ICommand? OpenFanOutDispatchCommand => null;
 }
 
 /// <summary>Shared header and empty conversation presentation, independent of where the agent runs.</summary>

@@ -1,3 +1,7 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.App.Remote;
 using Octopus.App.Settings.Wallet;
 using Octopus.Platform;
@@ -44,6 +48,69 @@ public sealed class WalletSettingsViewModelTests
         Assert.Equal("$75.50", vm.AvailableBalanceText);
     }
 
+    [AvaloniaFact]
+    public async Task WalletPage_KeepsTeamSelectionStableAfterRefresh()
+    {
+        var wallet = new FakeWalletService();
+        var opener = new RecordingFileOpener();
+        using var vm = new WalletSettingsViewModel(wallet, opener, TimeSpan.FromMilliseconds(15), autoLoad: false);
+        var page = new WalletPageView { DataContext = vm };
+        var window = new Window { Width = 1100, Height = 700, Content = page };
+        try
+        {
+            window.Show();
+            await vm.RefreshAsync();
+            Dispatcher.UIThread.RunJobs();
+
+            var select = page.GetVisualDescendants().OfType<TKCode.Arc.Select>().Single(s => s.Name == "WalletTeamSelect");
+            Assert.Equal("team-1", select.SelectedValue);
+            Assert.Equal(0, wallet.SelectTeamCalls);
+
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("team-1", vm.SelectedTeamId);
+            Assert.Equal(0, wallet.SelectTeamCalls);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+
+    [AvaloniaFact]
+    public async Task WalletPage_ManualTeamSelectionStillSwitchesOnce()
+    {
+        var wallet = new FakeWalletService();
+        var opener = new RecordingFileOpener();
+        using var vm = new WalletSettingsViewModel(wallet, opener, TimeSpan.FromMilliseconds(15), autoLoad: false);
+        var page = new WalletPageView { DataContext = vm };
+        var window = new Window { Width = 1100, Height = 700, Content = page };
+        try
+        {
+            window.Show();
+            await vm.RefreshAsync();
+            Dispatcher.UIThread.RunJobs();
+
+            vm.SelectedTeamId = "team-2";
+            for (var i = 0; i < 20 && wallet.SelectTeamCalls == 0; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(1, wallet.SelectTeamCalls);
+            Assert.Equal("team-2", vm.SelectedTeamId);
+
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(1, wallet.SelectTeamCalls);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private sealed class RecordingFileOpener : IFileOpener
     {
         public string? LastUrl { get; private set; }
@@ -60,6 +127,7 @@ public sealed class WalletSettingsViewModelTests
     {
         private decimal _cash = 20.00m;
         private readonly decimal _gift = 5.50m;
+        private string _selectedTeamId = "team-1";
         private bool _paid;
 
         public event EventHandler? Changed;
@@ -67,33 +135,41 @@ public sealed class WalletSettingsViewModelTests
         public string? AccountId => "acc-1";
         public bool IsBound => true;
         public CoWorkIntegrationStatus? Status { get; private set; }
-        public IReadOnlyList<CoWorkTeamInfo> Teams { get; } =
-        [
-            new("team-1", "Personal", "Personal", "Owner", 1, true),
-            new("team-2", "Team Pro", "Team", "Admin", 4, false),
-        ];
+        public IReadOnlyList<CoWorkTeamInfo> Teams { get; private set; } = [];
+        public CoWorkRechargeOptionsInfo? CachedRechargeOptions { get; private set; }
 
         public FakeWalletService() => Status = BuildStatus();
 
         public void MarkPaid() => _paid = true;
+        public int SelectTeamCalls { get; private set; }
 
         public string? GetBindPageUrl() => "https://octoterm.si/account?view=settings";
 
         public Task<CoWorkIntegrationStatus?> RefreshStatusAsync(bool autoSyncProviders = false, CancellationToken cancellationToken = default)
         {
             Status = BuildStatus();
+            Teams =
+            [
+                new CoWorkTeamInfo("team-1", "Personal", "Personal", "Owner", 1, true),
+                new CoWorkTeamInfo("team-2", "Team Pro", "Team", "Admin", 4, false),
+            ];
             Changed?.Invoke(this, EventArgs.Empty);
             return Task.FromResult<CoWorkIntegrationStatus?>(Status);
         }
 
-        public Task<(bool Succeeded, string? Error)> SelectTeamAsync(string teamId, CancellationToken cancellationToken = default) =>
-            Task.FromResult<(bool, string?)>((true, null));
+        public async Task<(bool Succeeded, string? Error)> SelectTeamAsync(string teamId, CancellationToken cancellationToken = default)
+        {
+            SelectTeamCalls++;
+            _selectedTeamId = teamId;
+            await RefreshStatusAsync(cancellationToken: cancellationToken);
+            return (true, null);
+        }
 
-        public Task<CoWorkRechargeOptionsResult> GetRechargeOptionsAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(new CoWorkRechargeOptionsResult(
-                true,
-                new CoWorkRechargeOptionsInfo("USD", [10m, 20m, 50m, 100m], true, true, null, [new CoWorkPayCurrencyInfo("HKD", 7.8m)]),
-                null));
+        public Task<CoWorkRechargeOptionsResult> GetRechargeOptionsAsync(CancellationToken cancellationToken = default)
+        {
+            CachedRechargeOptions = new CoWorkRechargeOptionsInfo("USD", [10m, 20m, 50m, 100m], true, true, null, [new CoWorkPayCurrencyInfo("HKD", 7.8m)]);
+            return Task.FromResult(new CoWorkRechargeOptionsResult(true, CachedRechargeOptions, null));
+        }
 
         public Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(decimal amount, string? currency = null, CancellationToken cancellationToken = default) =>
             Task.FromResult(new CoWorkRechargeCheckoutResult(
@@ -121,9 +197,9 @@ public sealed class WalletSettingsViewModelTests
             CoWorkUserId: "cw-1",
             CoWorkEmail: "ada@example.com",
             CoWorkDisplayName: "Ada",
-            SelectedTeamId: "team-1",
-            SelectedTeamName: "Personal",
-            TeamRole: "Owner",
+            SelectedTeamId: _selectedTeamId,
+            SelectedTeamName: _selectedTeamId == "team-2" ? "Team Pro" : "Personal",
+            TeamRole: _selectedTeamId == "team-2" ? "Admin" : "Owner",
             Wallet: new CoWorkWalletInfo("USD", _cash + _gift, _cash, _gift, 0m, 12.00m),
             GatewayBaseUrl: "https://nextco.work",
             BindUrl: "https://octoterm.si/account?view=settings",

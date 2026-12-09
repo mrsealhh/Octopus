@@ -57,7 +57,8 @@ internal sealed class CloudActivityReporter : IDisposable
                         cancellationToken,
                         hostVersion: _updater?.CurrentVersion,
                         hotUpdateSupported: _updater?.HotUpdateSupported,
-                        baseImageVersion: _updater?.BaseImageVersion).ConfigureAwait(false);
+                        baseImageVersion: _updater?.BaseImageVersion,
+                        hostArch: _updater?.HostArch).ConfigureAwait(false);
                     lastBusy = busy;
                     lastReportedInput = inputUnix;
                     lastSentAt = now;

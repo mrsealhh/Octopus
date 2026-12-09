@@ -14,8 +14,23 @@
                 Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                 BorderThickness="0,0,0,1"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
-                <Border IsVisible="{Binding IsSandboxed}"
+            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
+                <Border Grid.Column="0" IsVisible="{Binding IsTeamReadOnlyViewer}"
+                        CornerRadius="{arc:ArcDesignTokenResource RadiusPill}" Padding="7,1"
+                        Background="{arc:ArcDesignTokenResource Surface}"
+                        BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource Warning}"
+                        VerticalAlignment="Center"
+                        arc:Tooltip.Tip="{Binding TeamReadOnlyBadgeTip}">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <lucide:LucideIcon Kind="Eye" Size="12" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource Warning}" />
+                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                   Text="{Binding TeamReadOnlyBadgeText}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" IsVisible="{Binding IsSandboxed}"
                         CornerRadius="{arc:ArcDesignTokenResource RadiusPill}" Padding="7,1"
                         Background="{arc:ArcDesignTokenResource Surface}"
                         BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource Border}"
@@ -30,7 +45,7 @@
                                    Text="{Binding SandboxBadgeText}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
-                <Border Grid.Column="1" IsVisible="{Binding HasWorkspaceContext}"
+                <Border Grid.Column="2" IsVisible="{Binding HasWorkspaceContext}"
                         CornerRadius="{arc:ArcDesignTokenResource RadiusPill}" Padding="7,1"
                         Background="{arc:ArcDesignTokenResource AccentSubtle}" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="5">
@@ -43,7 +58,7 @@
                                    Text="{Binding WorkspaceBranch}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
-                <Button Grid.Column="2" Classes="row" Padding="4,1" VerticalAlignment="Center"
+                <Button Grid.Column="3" Classes="row" Padding="4,1" VerticalAlignment="Center"
                         IsVisible="{Binding HasWorkspaceContext}"
                         Command="{Binding RevealWorkspaceCommand}"
                         arc:Tooltip.Tip="{Binding WorkspaceShortPath}">
@@ -53,7 +68,7 @@
                                Text="{Binding WorkspaceShortPath}" MaxWidth="220"
                                TextTrimming="CharacterEllipsis" />
                 </Button>
-                <Grid Grid.Column="3" ColumnDefinitions="Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
+                <Grid Grid.Column="4" ColumnDefinitions="Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
                     <ItemsControl Grid.Column="0" ItemsSource="{Binding SandboxPorts}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -66,6 +81,16 @@
                                         Command="{Binding $parent[UserControl].((vm:TerminalTabViewModel)DataContext).OpenSandboxPortCommand}"
                                         CommandParameter="{Binding Url}"
                                         arc:Tooltip.Tip="{Binding Url}">
+                                    <Button.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="{l:AppLangResource TunnelsPreview}"
+                                                      Command="{Binding $parent[UserControl].((vm:TerminalTabViewModel)DataContext).OpenSandboxPortCommand}"
+                                                      CommandParameter="{Binding Url}" />
+                                            <MenuItem Header="{l:AppLangResource WebPreviewOpenExternal}"
+                                                      Command="{Binding $parent[UserControl].((vm:TerminalTabViewModel)DataContext).OpenSandboxPortExternalCommand}"
+                                                      CommandParameter="{Binding Url}" />
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
                                     <StackPanel Orientation="Horizontal" Spacing="3">
                                         <lucide:LucideIcon Kind="Globe" Size="11" VerticalAlignment="Center"
                                                            Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
@@ -93,7 +118,7 @@
                                    Text="{Binding TaskTitle}" TextTrimming="CharacterEllipsis" />
                     </Grid>
                 </Grid>
-                <arc:Button Grid.Column="4" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
+                <arc:Button Grid.Column="5" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
                             IsVisible="{Binding HasTaskUrl}"
                             Command="{Binding OpenTaskUrlCommand}"
                             AutomationProperties.Name="{Binding TaskUrl}"

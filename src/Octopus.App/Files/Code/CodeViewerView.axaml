@@ -15,10 +15,25 @@
                     <TextBlock Classes="headerMeta" Text="{Binding CursorStatusText}" IsVisible="{Binding HasCursorStatus}" />
                     <TextBlock Classes="headerMeta" Text="{Binding MetaText}" IsVisible="{Binding HasContent}" />
                     <arc:Badge Tone="Warning" Size="Small" Content="{l:AppLangResource MdUnsaved}" IsVisible="{Binding ShowUnsaved}" />
+                    <arc:Button x:Name="PreviewHtmlButton" Size="Small" Variant="Secondary"
+                                IsVisible="{Binding ShowHtmlPreview}" Command="{Binding PreviewHtmlCommand}"
+                                AutomationProperties.Name="{l:AppLangResource WebPreviewHtmlButton}"
+                                arc:Tooltip.Tip="{l:AppLangResource WebPreviewHtmlButtonTip}">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <lucide:LucideIcon Kind="Globe" Size="13" VerticalAlignment="Center" />
+                            <TextBlock Text="{l:AppLangResource WebPreviewHtmlButton}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
                     <arc:Button x:Name="SaveButton" Classes="icon header" IsVisible="{Binding ShowSave}" Command="{Binding SaveDocumentCommand}"
                                 AutomationProperties.Name="{l:AppLangResource MdSave}"
                                 arc:Tooltip.Tip="{l:AppLangResource MdSave}">
                         <lucide:LucideIcon Kind="Save" Size="14" />
+                    </arc:Button>
+                    <arc:Button x:Name="InlineAiButton" Classes="icon header" Classes.active="{Binding IsInlineAiOpen}"
+                                IsVisible="{Binding ShowInlineAiButton}" Command="{Binding OpenInlineAiCommand}"
+                                AutomationProperties.Name="{l:AppLangResource InlineAiTooltip}"
+                                arc:Tooltip.Tip="{l:AppLangResource InlineAiTooltip}">
+                        <lucide:LucideIcon Kind="Sparkles" Size="14" />
                     </arc:Button>
                     <arc:Button x:Name="FindButton" Classes="icon header" IsVisible="{Binding ShowEditorTools}" Command="{Binding RequestFindCommand}"
                                 AutomationProperties.Name="{Binding FindTooltip}"
@@ -74,8 +89,7 @@
                     <arc:Input x:Name="GoToLineInputBox" Size="Small" IsLabelVisible="False"
                                Label="{Binding GoToLineTooltip}"
                                Placeholder="{Binding GoToLinePlaceholder}"
-                               Text="{Binding GoToLineInput, Mode=TwoWay}"
-                               KeyDown="OnGoToLineKeyDown" />
+                               Text="{Binding GoToLineInput, Mode=TwoWay}" />
                     <arc:Button Grid.Column="1" Size="Small" Variant="Primary"
                                 Command="{Binding SubmitGoToLineCommand}"
                                 Content="{Binding GoToLineButtonLabel}" />
@@ -86,6 +100,60 @@
                         <lucide:LucideIcon Kind="X" Size="13" />
                     </arc:Button>
                 </Grid>
+            </Border>
+            <Border x:Name="InlineAiBar" IsVisible="{Binding IsInlineAiOpen}"
+                    Padding="12,8" Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1">
+                <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+                        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <arc:Button x:Name="InlineAiEditModeButton" Size="Small" Variant="Ghost"
+                                        Classes.active="{Binding IsInlineAiEditMode}"
+                                        Command="{Binding SetInlineAiEditModeCommand}"
+                                        Content="{l:AppLangResource InlineAiModeEdit}" />
+                            <arc:Button x:Name="InlineAiAskModeButton" Size="Small" Variant="Ghost"
+                                        Classes.active="{Binding IsInlineAiAskMode}"
+                                        Command="{Binding SetInlineAiAskModeCommand}"
+                                        Content="{l:AppLangResource InlineAiModeAsk}" />
+                        </StackPanel>
+                        <arc:Input x:Name="InlineAiPromptBox" Grid.Column="1" Size="Small" IsLabelVisible="False"
+                                   Label="{l:AppLangResource InlineAiTooltip}"
+                                   Placeholder="{Binding InlineAiPromptPlaceholder}"
+                                   Text="{Binding InlineAiPrompt, Mode=TwoWay}" />
+                        <arc:Badge x:Name="InlineAiProviderBadge" Grid.Column="2" Size="Small" Tone="Info"
+                                   VerticalAlignment="Center"
+                                   IsVisible="{Binding HasInlineAiProvider}"
+                                   Content="{Binding InlineAiProviderLabel}" />
+                        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <arc:Button x:Name="InlineAiSubmitButton" Size="Small" Variant="Primary"
+                                        IsVisible="{Binding !IsInlineAiStreaming}"
+                                        IsEnabled="{Binding CanSubmitInlineAi}"
+                                        Command="{Binding SubmitInlineAiCommand}"
+                                        Content="{Binding InlineAiSubmitLabel}" />
+                            <arc:Button x:Name="InlineAiStopButton" Size="Small" Variant="Secondary"
+                                        IsVisible="{Binding IsInlineAiStreaming}"
+                                        Command="{Binding CancelInlineAiStreamCommand}"
+                                        Content="{l:AppLangResource InlineAiStop}" />
+                        </StackPanel>
+                        <arc:Button x:Name="InlineAiCloseButton" Grid.Column="4" Classes="icon" Variant="Ghost"
+                                    Command="{Binding DiscardInlineAiCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource CloseItem}"
+                                    arc:Tooltip.Tip="{l:AppLangResource CloseItem}">
+                            <lucide:LucideIcon Kind="X" Size="13" />
+                        </arc:Button>
+                    </Grid>
+                    <Grid x:Name="InlineAiNoProviderBar" IsVisible="{Binding ShowInlineAiNoProviderHint}"
+                          ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Classes="hint" VerticalAlignment="Center" TextWrapping="Wrap"
+                                   Text="{l:AppLangResource InlineAiNoProviderHint}" />
+                        <arc:Button x:Name="InlineAiOpenProvidersButton" Grid.Column="1" Size="Small" Variant="Secondary"
+                                    Command="{Binding OpenInlineAiProvidersSettingsCommand}"
+                                    Content="{l:AppLangResource InlineAiOpenProviders}" />
+                    </Grid>
+                    <arc:Alert x:Name="InlineAiErrorAlert" Tone="Warning"
+                               IsVisible="{Binding HasInlineAiError}"
+                               Content="{Binding InlineAiError}" />
+                </StackPanel>
             </Border>
         </StackPanel>
 
@@ -104,6 +172,9 @@
                             BorderThickness="0"
                             CornerRadius="0"
                             AutomationProperties.Name="{Binding Location.Label}" />
+            <code:DebugEditorGutterOverlay x:Name="DebugOverlay"
+                                           IsVisible="{Binding ShowCodeEditor}"
+                                           IsHitTestVisible="False" />
             <code:CodeSurface x:Name="Fallback"
                               IsVisible="{Binding ShowReadOnlyFallback}"
                               Text="{Binding Text}"
@@ -114,6 +185,91 @@
             <arc:EmptyState IsVisible="{Binding HasNotice}" Description="{Binding Notice}"
                             Icon="{x:Static arc:ArcIcons.FileText}"
                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+            <!-- Reviewable DiffEditor overlay for Inline AI Edit mode (Issue #73) -->
+            <Border x:Name="InlineAiDiffOverlay" IsVisible="{Binding ShowInlineAiDiffOverlay}"
+                    Margin="12,8,12,12" VerticalAlignment="Top" CornerRadius="8"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                <Grid RowDefinitions="Auto,Auto">
+                    <Border Padding="10,6" Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1"
+                            CornerRadius="8,8,0,0">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"
+                                           Text="{l:AppLangResource InlineAiReviewTitle}" />
+                                <arc:Badge Tone="Info" Size="Small"
+                                           IsVisible="{Binding IsInlineAiStreaming}"
+                                           Content="{l:AppLangResource InlineAiStreaming}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <arc:Button x:Name="InlineAiAcceptButton" Size="Small" Variant="Primary"
+                                            IsEnabled="{Binding CanAcceptInlineAi}"
+                                            Command="{Binding AcceptInlineAiCommand}"
+                                            Content="{l:AppLangResource InlineAiAccept}"
+                                            arc:Tooltip.Tip="{l:AppLangResource InlineAiAcceptTip}" />
+                                <arc:Button x:Name="InlineAiRetryButton" Size="Small" Variant="Secondary"
+                                            IsEnabled="{Binding CanRetryInlineAi}"
+                                            Command="{Binding RetryInlineAiCommand}"
+                                            Content="{l:AppLangResource InlineAiRetry}" />
+                                <arc:Button x:Name="InlineAiDiscardButton" Size="Small" Variant="Ghost"
+                                            Command="{Binding DiscardInlineAiCommand}"
+                                            Content="{l:AppLangResource InlineAiDiscard}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <arc:DiffEditor x:Name="InlineAiDiff" Grid.Row="1"
+                                    Height="220"
+                                    LanguageId="{Binding EditorLanguageId}"
+                                    RenderSideBySide="False"
+                                    HideUnchangedRegions="False"
+                                    IsReadOnly="True"
+                                    FontSize="{Binding FontSize}"
+                                    BorderThickness="0"
+                                    CornerRadius="0,0,8,8" />
+                </Grid>
+            </Border>
+
+            <!-- Streaming Markdown answer overlay for Inline AI Ask mode (Issue #73) -->
+            <Border x:Name="InlineAiAnswerOverlay" IsVisible="{Binding ShowInlineAiAnswerOverlay}"
+                    Margin="12,8,12,12" VerticalAlignment="Top" CornerRadius="8"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                <Grid RowDefinitions="Auto,Auto">
+                    <Border Padding="10,6" Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1"
+                            CornerRadius="8,8,0,0">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"
+                                           Text="{l:AppLangResource InlineAiAnswerTitle}" />
+                                <arc:Badge Tone="Info" Size="Small"
+                                           IsVisible="{Binding IsInlineAiStreaming}"
+                                           Content="{l:AppLangResource InlineAiStreaming}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <arc:Button x:Name="InlineAiCopyAnswerButton" Size="Small" Variant="Secondary"
+                                            Command="{Binding CopyInlineAiAnswerCommand}"
+                                            Content="{Binding InlineAiCopyLabel}" />
+                                <arc:Button x:Name="InlineAiAskRetryButton" Size="Small" Variant="Ghost"
+                                            IsEnabled="{Binding CanRetryInlineAi}"
+                                            Command="{Binding RetryInlineAiCommand}"
+                                            Content="{l:AppLangResource InlineAiRetry}" />
+                                <arc:Button x:Name="InlineAiAskCloseButton" Classes="icon" Variant="Ghost"
+                                            Command="{Binding DiscardInlineAiCommand}"
+                                            AutomationProperties.Name="{l:AppLangResource CloseItem}"
+                                            arc:Tooltip.Tip="{l:AppLangResource CloseItem}">
+                                    <lucide:LucideIcon Kind="X" Size="13" />
+                                </arc:Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <arc:ScrollArea Grid.Row="1" Orientation="Vertical" FadeLength="0" MaxHeight="260">
+                        <arc:Markdown x:Name="InlineAiAnswerMarkdown" Margin="12,10" Text="{Binding InlineAiAnswerText}" />
+                    </arc:ScrollArea>
+                </Grid>
+            </Border>
         </Grid>
     </Grid>
 </UserControl>

@@ -359,6 +359,7 @@ public sealed class WorkspaceManager(
             BaseRef = request.CreateBranch ? request.BaseRef : null,
             Path = Path.GetFullPath(targetPath),
             Task = request.Task,
+            IsDelegated = request.IsDelegated,
             InitialHead = initialHead,
             CreatedAt = now,
             LastActivityAt = now,

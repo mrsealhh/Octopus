@@ -841,6 +841,216 @@ public sealed class ConfigBackupServiceTests : IDisposable
         Assert.False(result.Success);
     }
 
+    [Fact]
+    public async Task Selective_export_and_restore_respects_BackupSectionFilter_and_excludes_secrets()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sourceSecrets = new MemorySecretStore();
+        await sourceSecrets.SetAsync("Octopus/providers", "provider:p1", "sk-secret-key-must-never-export", ct);
+
+        using var sourceSettings = new JsonSettingsStore(_sourcePaths, sourceSecrets);
+        sourceSettings.Load();
+        sourceSettings.Update(s =>
+        {
+            s.Agents.DefaultAgentId = "claude";
+            s.Agents.DefaultSurface = AgentSurface.Terminal;
+            s.Agents.DefaultPermission = PermissionModes.AcceptEdits;
+            s.Agents.Collab.Enabled = true;
+            s.Agents.Profiles["claude"] = new AgentProfile
+            {
+                Model = "sonnet",
+                Env = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["ANTHROPIC_API_KEY"] = "sk-ant-should-be-stripped",
+                    ["SAFE_FLAG"] = "1",
+                },
+            };
+        });
+        sourceSettings.Flush();
+
+        var sourceProjects = new JsonProjectStore(_sourcePaths);
+        await sourceProjects.SaveAsync(new ProjectsDocument
+        {
+            Projects = [new Project { Id = "src-proj", Name = "SourceProj", Path = "/Users/alice/src" }],
+        }, ct);
+
+        var sourceProviders = new JsonProviderStore(_sourcePaths);
+        sourceProviders.Update(d => d.Providers.Add(new ModelProviderRecord
+        {
+            Id = "p1",
+            Name = "Custom Anthropic",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://api.example.test",
+            Headers = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["Authorization"] = "Bearer sk-header-secret",
+                ["X-Custom"] = "ok",
+            },
+            Models = [new ManagedModelSpec { Id = "claude-4" }],
+        }));
+
+        var sourceAccounts = new JsonAccountStore(_sourcePaths);
+        sourceAccounts.Update(d => d.Accounts.Add(new AgentAccountRecord { Id = "acc-1", AgentId = "claude", Label = "Work" }));
+
+        using var sourceBots = new JsonBotStore(_sourcePaths);
+        sourceBots.Update(d => d.Bots.Add(new BotDefinition { Id = "bot-1", Name = "SourceBot", Slug = "sourcebot" }));
+        sourceBots.Flush();
+
+        var sourceService = CreateService(
+            _sourcePaths,
+            sourceProjects,
+            sourceSettings,
+            sourceProviders,
+            sourceAccounts,
+            sourceBots,
+            new InMemoryBotGroupStore(),
+            new InMemorySandboxStore(),
+            new JsonPluginStateStore(_sourcePaths));
+
+        var archivePath = Path.Combine(_root, "portable.zip");
+        var exported = await sourceService.ExportBackupAsync(archivePath, BackupSectionFilter.PortableDefaults, ct);
+        Assert.True(exported.Success, exported.Error);
+        Assert.NotNull(exported.Manifest);
+        Assert.False(exported.Manifest!.IncludesSecrets);
+        Assert.Equal(1, exported.Manifest.Counts.Providers);
+        Assert.Equal(0, exported.Manifest.Counts.Projects);
+        Assert.Equal(0, exported.Manifest.Counts.Accounts);
+        Assert.Equal(0, exported.Manifest.Counts.Bots);
+
+        // Verify zero secret strings appear anywhere inside the archive bytes.
+        using (var zip = ZipFile.OpenRead(archivePath))
+        {
+            foreach (var entry in zip.Entries)
+            {
+                using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
+                var content = await reader.ReadToEndAsync(ct);
+                Assert.DoesNotContain("sk-secret-key-must-never-export", content, StringComparison.Ordinal);
+                Assert.DoesNotContain("sk-ant-should-be-stripped", content, StringComparison.Ordinal);
+                Assert.DoesNotContain("sk-header-secret", content, StringComparison.Ordinal);
+            }
+        }
+
+        // Prepare target with existing projects, accounts, bots that MUST remain untouched when restoring PortableDefaults in Overwrite mode.
+        using var targetSettings = new JsonSettingsStore(_targetPaths);
+        targetSettings.Load();
+        var targetProjects = new JsonProjectStore(_targetPaths);
+        await targetProjects.SaveAsync(new ProjectsDocument
+        {
+            Projects = [new Project { Id = "host-proj", Name = "CloudWorkspace", Path = "/home/octo/workspace" }],
+        }, ct);
+        var targetProviders = new JsonProviderStore(_targetPaths);
+        var targetAccounts = new JsonAccountStore(_targetPaths);
+        targetAccounts.Update(d => d.Accounts.Add(new AgentAccountRecord { Id = "host-acc", AgentId = "codex", Label = "HostAcc" }));
+        using var targetBots = new JsonBotStore(_targetPaths);
+        targetBots.Update(d => d.Bots.Add(new BotDefinition { Id = "host-bot", Name = "HostBot", Slug = "hostbot" }));
+        targetBots.Flush();
+
+        var targetService = CreateService(
+            _targetPaths,
+            targetProjects,
+            targetSettings,
+            targetProviders,
+            targetAccounts,
+            targetBots,
+            new InMemoryBotGroupStore(),
+            new InMemorySandboxStore(),
+            new JsonPluginStateStore(_targetPaths));
+
+        var restored = await targetService.RestoreBackupAsync(
+            archivePath,
+            new BackupRestoreOptions(BackupRestoreMode.Overwrite, BackupSectionFilter.PortableDefaults, PreserveHostIdentity: true),
+            ct);
+        Assert.True(restored.Success, restored.Error);
+
+        // Portable sections applied:
+        Assert.Equal("claude", targetSettings.Current.Agents.DefaultAgentId);
+        Assert.Equal(AgentSurface.Terminal, targetSettings.Current.Agents.DefaultSurface);
+        Assert.Equal(PermissionModes.AcceptEdits, targetSettings.Current.Agents.DefaultPermission);
+        Assert.Single(targetProviders.Current.Providers, p => p.Id == "p1");
+        Assert.DoesNotContain("Authorization", targetProviders.Current.Providers[0].Headers.Keys);
+        Assert.Equal("ok", targetProviders.Current.Providers[0].Headers["X-Custom"]);
+
+        // Excluded sections untouched despite Overwrite mode:
+        Assert.Equal("host-proj", Assert.Single((await targetProjects.LoadAsync(ct)).Projects).Id);
+        Assert.Equal("host-acc", Assert.Single(targetAccounts.Current.Accounts).Id);
+        Assert.Equal("host-bot", Assert.Single(targetBots.Current.Bots).Id);
+    }
+
+    [Fact]
+    public async Task Restore_with_PreserveHostIdentity_never_overwrites_remote_identity_workspace_root_or_shell_in_Overwrite_mode()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var sourceSettings = new JsonSettingsStore(_sourcePaths);
+        sourceSettings.Load();
+        sourceSettings.Update(s =>
+        {
+            s.Remote.DeviceName = "MacBook-Pro";
+            s.Remote.LanEnabled = false;
+            s.Remote.LanPort = 49999;
+            s.Remote.RelayHostEnabled = false;
+            s.Remote.PasswordAccessEnabled = false;
+            s.Workspaces.RootDirectory = "/Users/token/workspaces";
+            s.Terminal.Shell = "/bin/zsh";
+            s.Agents.DefaultAgentId = "codex";
+            s.Agents.UseSystemProxy = true;
+            s.Agents.Collab.Enabled = true;
+        });
+        sourceSettings.Flush();
+
+        var sourceService = new ConfigBackupService(
+            _sourcePaths,
+            new JsonProjectStore(_sourcePaths),
+            sourceSettings,
+            new JsonProviderStore(_sourcePaths));
+        var archivePath = Path.Combine(_root, "identity-test.zip");
+        var exported = await sourceService.ExportBackupAsync(archivePath, BackupSectionFilter.PortableDefaults, ct);
+        Assert.True(exported.Success, exported.Error);
+
+        // Target is a headless cloud/Linux host with its own identity, LAN/relay config, workspace root, and bash shell.
+        using var targetSettings = new JsonSettingsStore(_targetPaths);
+        targetSettings.Load();
+        targetSettings.Update(s =>
+        {
+            s.Remote.DeviceName = "Octopus-Cloud-01";
+            s.Remote.LanEnabled = true;
+            s.Remote.LanPort = 48231;
+            s.Remote.RelayHostEnabled = true;
+            s.Remote.PasswordAccessEnabled = true;
+            s.Workspaces.RootDirectory = "/home/octo/worktrees";
+            s.Terminal.Shell = "/bin/bash";
+            s.Agents.DefaultAgentId = "claude";
+            s.Agents.UseSystemProxy = false;
+        });
+        targetSettings.Flush();
+
+        // Also verifies ConfigBackupService works cleanly when optional Desktop-only stores are null (as in Octopus.Cli).
+        var targetService = new ConfigBackupService(
+            _targetPaths,
+            new JsonProjectStore(_targetPaths),
+            targetSettings,
+            new JsonProviderStore(_targetPaths));
+
+        var restored = await targetService.RestoreBackupAsync(
+            archivePath,
+            new BackupRestoreOptions(BackupRestoreMode.Overwrite, BackupSectionFilter.PortableDefaults, PreserveHostIdentity: true),
+            ct);
+        Assert.True(restored.Success, restored.Error);
+
+        // Host identity fields are strictly preserved:
+        Assert.Equal("Octopus-Cloud-01", targetSettings.Current.Remote.DeviceName);
+        Assert.True(targetSettings.Current.Remote.LanEnabled);
+        Assert.Equal(48231, targetSettings.Current.Remote.LanPort);
+        Assert.True(targetSettings.Current.Remote.RelayHostEnabled);
+        Assert.True(targetSettings.Current.Remote.PasswordAccessEnabled);
+        Assert.Equal("/home/octo/worktrees", targetSettings.Current.Workspaces.RootDirectory);
+        Assert.Equal("/bin/bash", targetSettings.Current.Terminal.Shell);
+
+        // Portable settings were applied:
+        Assert.Equal("codex", targetSettings.Current.Agents.DefaultAgentId);
+        Assert.True(targetSettings.Current.Agents.UseSystemProxy);
+        Assert.True(targetSettings.Current.Agents.Collab.Enabled);
+    }
+
     private ConfigBackupService CreateRestoreService(ISettingsStore settings, IProjectStore projects) =>
         new(_targetPaths, projects, settings, new InMemoryProviderStore(), new InMemoryAccountStore(),
             new InMemoryBotStore(), new InMemoryBotGroupStore(), new InMemorySandboxStore());

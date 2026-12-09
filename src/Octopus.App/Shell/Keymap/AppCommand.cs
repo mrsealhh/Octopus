@@ -23,5 +23,6 @@ public enum AppCommand
     EditorGoToLine,
     EditorAddNextOccurrence,
     EditorSelectAllOccurrences,
+    EditorInlineAi,
     Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9,
 }

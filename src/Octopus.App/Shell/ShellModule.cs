@@ -42,6 +42,8 @@ internal static class ShellModule
         services.AddSingleton<IItemOpener, ItemOpener>();
         services.AddSingleton<IRunConfigurationService, RunConfigurationService>();
         services.AddSingleton<Octopus.App.Files.Lsp.ILanguageServerManager, Octopus.App.Files.Lsp.LanguageServerManager>();
+        services.AddSingleton<Octopus.App.Debug.IBreakpointStore, Octopus.App.Debug.BreakpointStore>();
+        services.AddSingleton<Octopus.App.Debug.IDebugSessionManager, Octopus.App.Debug.DebugSessionManager>();
         services.AddSingleton<Octopus.App.Services.Workspaces.IGitHubTaskProvider, Octopus.App.Services.Workspaces.GhCliTaskProvider>();
         services.AddSingleton<Octopus.App.Services.Forge.IPullRequestProvider, Octopus.App.Services.Forge.GhCliPullRequestProvider>();
         services.AddSingleton<Octopus.App.Services.Forge.IPullRequestReviewSessionStore, Octopus.App.Services.Forge.PullRequestReviewSessionStore>();
@@ -71,7 +73,10 @@ internal static class ShellModule
         services.AddSingleton<Octopus.App.Remote.RemoteHostRuntime>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartOptions>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartService>();
+        services.AddSingleton<Octopus.App.Remote.TeamSyncService>();
+        services.AddSingleton<Octopus.Agents.Providers.ITeamProviderBridge>(p => p.GetRequiredService<Octopus.App.Remote.TeamSyncService>());
         services.AddSingleton<CloseConfirmation>();
+        services.AddSingleton<Octopus.App.Preview.WebViewAirspaceCoordinator>();
 
         // View models
         services.AddSingleton<EmptyStateViewModel>();
@@ -79,6 +84,7 @@ internal static class ShellModule
         services.AddSingleton<IWorkspaceCommands>(p => p.GetRequiredService<WorkspaceViewModel>());
         services.AddSingleton<Windows.IDetachedWindowService, Windows.DetachedWindowService>();
         services.AddSingleton<DeviceSwitcherViewModel>();
+        services.AddSingleton<TeamSpaceBarViewModel>();
         services.AddSingleton<Account.AccountViewModel>();
         services.AddSingleton<Octopus.App.Plugins.Marketplace.PluginMarketplaceViewModel>();
         services.AddSingleton<ProjectRailViewModel>();

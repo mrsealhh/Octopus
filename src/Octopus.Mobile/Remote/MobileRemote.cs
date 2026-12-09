@@ -31,6 +31,7 @@ public sealed class MobileRemote : IDisposable
     {
         var vault = new MobileVault(store);
         Common.MobilePreferences.Current.Load(store.DataDirectory);
+        Common.MobileSessionReadStore.Current.Load(store.DataDirectory);
         var settings = new MobileSettings(store.DataDirectory, officialServer ?? MobileBuild.ServiceUrl);
         _identity = new Lazy<Task<DeviceIdentity>>(() => DeviceIdentityStore.LoadOrCreateAsync(vault, Path.Combine(store.DataDirectory, "device.key")));
         _session = new RelaySession(() => settings.Server, vault, () => _identity.Value, kind: "phone");

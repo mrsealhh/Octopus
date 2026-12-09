@@ -31,6 +31,7 @@ public sealed partial class DeviceEntryViewModel : ObservableObject
     private readonly Func<DeviceEntryViewModel, Task>? _disconnect;
     private readonly Func<DeviceEntryViewModel, Task>? _remove;
     private readonly Action<DeviceEntryViewModel>? _toggleCollabMention;
+    private readonly Action<DeviceEntryViewModel>? _configureHost;
 
     public DeviceEntryViewModel(
         string key,
@@ -62,7 +63,8 @@ public sealed partial class DeviceEntryViewModel : ObservableObject
         Func<DeviceEntryViewModel, Task>? disconnect = null,
         Func<DeviceEntryViewModel, Task>? remove = null,
         bool isCollabMentionable = false,
-        Action<DeviceEntryViewModel>? toggleCollabMention = null)
+        Action<DeviceEntryViewModel>? toggleCollabMention = null,
+        Action<DeviceEntryViewModel>? configureHost = null)
     {
         _select = select;
         _changeIcon = changeIcon;
@@ -70,6 +72,7 @@ public sealed partial class DeviceEntryViewModel : ObservableObject
         _disconnect = disconnect;
         _remove = remove;
         _toggleCollabMention = toggleCollabMention;
+        _configureHost = configureHost;
         IsCollabMentionable = isCollabMentionable;
 
         Key = key;
@@ -173,6 +176,7 @@ public sealed partial class DeviceEntryViewModel : ObservableObject
     public bool CanConnectInline => IsRemote && !IsAccountDevice && !IsOrphaned && IsOffline && _reconnect is not null;
     public bool CanDisconnectInline => IsRemote && !IsAccountDevice && !IsOrphaned && (IsOnlineStatus || IsConnecting) && _disconnect is not null;
     public bool CanRemoveOrphan => IsOrphaned && _remove is not null;
+    public bool CanConfigureHost => IsRemote && !IsAccountDevice && !IsOrphaned && !string.IsNullOrWhiteSpace(TargetId) && _configureHost is not null;
     public bool ShowCustomizeIcon => !IsOrphaned;
     public string ReconnectLabel => AppLangResources.Get(IsCloud ? AppLangResourceKind.DeviceCloudTapToWake : AppLangResourceKind.DeviceReconnect);
     public string ConnectActionLabel => AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsConnect);
@@ -208,6 +212,7 @@ public sealed partial class DeviceEntryViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanConnectInline))] private Task ConnectAsync() => _reconnect?.Invoke(this) ?? Task.CompletedTask;
     [RelayCommand(CanExecute = nameof(CanDisconnectInline))] private Task DisconnectAsync() => _disconnect?.Invoke(this) ?? Task.CompletedTask;
     [RelayCommand(CanExecute = nameof(CanRemoveOrphan))] private Task RemoveAsync() => _remove?.Invoke(this) ?? Task.CompletedTask;
+    [RelayCommand(CanExecute = nameof(CanConfigureHost))] private void ConfigureHost() => _configureHost?.Invoke(this);
 
     private static string InitialOf(string name) =>
         string.IsNullOrWhiteSpace(name) ? "?" : char.ConvertFromUtf32(char.ConvertToUtf32(name.Trim(), 0)).ToUpperInvariant();

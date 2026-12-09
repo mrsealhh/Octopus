@@ -16,6 +16,7 @@ public sealed class GenericAcpDialect : IAcpDialect
 /// <summary>Registry mapping <c>AgentAcpDefinition.Dialect</c> names to their Orca-referenced compatibility adapters.</summary>
 public sealed class AcpDialectRegistry
 {
+    public static AcpDialectRegistry Shared { get; } = new();
     private readonly Dictionary<string, IAcpDialect> _dialects;
 
     public AcpDialectRegistry()
@@ -270,6 +271,21 @@ public sealed partial class AntigravityAcpDialect : IAcpDialect
         return null;
     }
 
+    public AcpNonJsonLineHandling? ClassifyNonJsonStdoutLine(string line)
+    {
+        const string signInMessage = "Antigravity CLI requires sign-in. Sign in with 'agy' in a terminal on this host.";
+        var trimmed = line.Trim();
+        if (AcpSignInUrlRedactor.ContainsSignInUrl(trimmed))
+        {
+            return new AcpNonJsonLineHandling(true, "Antigravity CLI Google sign-in URL redacted.", signInMessage);
+        }
+        if (trimmed.StartsWith("Open the following link to authenticate", StringComparison.OrdinalIgnoreCase))
+        {
+            return new AcpNonJsonLineHandling(true, "Antigravity CLI is asking for interactive sign-in.", null);
+        }
+        return null;
+    }
+
     public string? FormatPromptError(AcpRpcException error)
     {
         var text = error.DataSummary() ?? error.Message;
@@ -278,7 +294,8 @@ public sealed partial class AntigravityAcpDialect : IAcpDialect
         try
         {
             using var doc = JsonDocument.Parse(text[match.Length..]);
-            return DialectJsonHelpers.Str(DialectJsonHelpers.Obj(doc.RootElement, "error"), "message");
+            var message = DialectJsonHelpers.Str(DialectJsonHelpers.Obj(doc.RootElement, "error"), "message");
+            return string.IsNullOrWhiteSpace(message) ? null : AcpSignInUrlRedactor.Redact(message);
         }
         catch (JsonException) { return null; }
     }
@@ -976,8 +993,34 @@ public sealed class ClaudeAdapterDialect : IAcpDialect
 {
     public string Id => "claude-acp";
     public bool AdvertiseFormElicitation => true;
+    public bool AdvertisePromptSuggestions => true;
     public bool ReactiveWakeups => true;
+    public bool ReconnectOnCustomModelSwitch => true;
     public IReadOnlyCollection<string> WithheldCommands { get; } = ["clear", "logout", "exit"];
+
+    public void ApplyLaunchPreferences(IDictionary<string, string> env, string? modelId, string? effortId)
+    {
+        var model = string.IsNullOrWhiteSpace(modelId) ? null : modelId.Trim();
+        if (model is null || string.Equals(model, "default", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        // Preserve a concrete provider model materialized into ANTHROPIC_MODEL when the launch profile only holds a
+        // built-in slot alias (opus/sonnet/haiku/fable); otherwise write the explicit model id so custom third-party
+        // models take effect on start/reconnect.
+        var baseAlias = model.IndexOf('[') is var idx and > 0 ? model[..idx] : model;
+        var isBuiltInAlias = baseAlias.Equals("opus", StringComparison.OrdinalIgnoreCase)
+            || baseAlias.Equals("sonnet", StringComparison.OrdinalIgnoreCase)
+            || baseAlias.Equals("haiku", StringComparison.OrdinalIgnoreCase)
+            || baseAlias.Equals("fable", StringComparison.OrdinalIgnoreCase);
+        if (isBuiltInAlias && env.ContainsKey("ANTHROPIC_MODEL"))
+        {
+            return;
+        }
+
+        env["ANTHROPIC_MODEL"] = model;
+    }
 
     public void NormalizeToolUpdate(AcpToolCallUpdate update)
     {
@@ -1153,6 +1196,18 @@ public sealed class CodexAdapterDialect : IAcpDialect
             config["model_reasoning_effort"] = effort;
         }
         env["CODEX_CONFIG"] = config.ToJsonString();
+    }
+
+    public void ApplyPromptSuggestionPreference(IDictionary<string, string> env, bool enabled)
+    {
+        // codex-acp enables its internal PromptSuggestionGenerator whenever _meta.jetbrains.air is advertised
+        // unless CODEX_ACP_PROMPT_SUGGESTIONS=false is set. Set it when disabled so turning suggestions off
+        // avoids extra per-turn prediction requests while still honoring an explicit user override.
+        if (!enabled
+            && (!env.TryGetValue("CODEX_ACP_PROMPT_SUGGESTIONS", out var existing) || string.IsNullOrWhiteSpace(existing)))
+        {
+            env["CODEX_ACP_PROMPT_SUGGESTIONS"] = "false";
+        }
     }
 }
 

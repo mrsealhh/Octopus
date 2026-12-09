@@ -729,4 +729,56 @@ public class ItemOrderTests
         Assert.NotNull(topLeft);
         return topLeft.Value;
     }
+
+    [AvaloniaFact, FreshApp]
+    public void ItemRowContextMenu_CloseIsDestructiveAndFitsWithoutScrolling()
+    {
+        AppHost.Get<Appearance.ThemeService>().SetDensity(Octopus.Core.Settings.UiDensityValues.Comfortable);
+
+        var dir = Directory.CreateTempSubdirectory("octopus-ctx-menu-").FullName;
+        var window = new MainWindow { Width = 1100, Height = 900 };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Alpha" };
+            projects.AddItem(project, item);
+            Frames.Pump();
+
+            var rowView = window.GetVisualDescendants().OfType<ItemRowView>()
+                .First(v => v.DataContext is ItemRowViewModel { IsTopLevel: true } vm && vm.Id == item.Id);
+            var rowModel = Assert.IsType<ItemRowViewModel>(rowView.DataContext);
+
+            var menuEntries = ItemRowView.MenuOf(rowModel);
+            var closeSpec = menuEntries.Last();
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.CloseItem), closeSpec.Header);
+            Assert.True(closeSpec.IsDestructive);
+
+            var rowButton = rowView.FindControl<Avalonia.Controls.Button>("RowButton")!;
+            var menu = Assert.IsType<MenuSurface>(TKCode.Arc.ContextMenu.GetMenu(rowButton));
+            Assert.True(double.IsPositiveInfinity(menu.MaxHeight), $"Expected ContextMaxHeight to be Infinity, got {menu.MaxHeight}");
+
+            menu.OpenAt(rowButton, new Point(12, 12), MenuOpenFocus.Surface);
+            Frames.Pump();
+
+            var closeEntry = menu.Items.OfType<MenuEntry>().Last();
+            Assert.True(closeEntry.IsDestructive);
+            Assert.Contains(":destructive", closeEntry.Classes);
+
+            var scrollViewer = menu.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+            Assert.NotNull(scrollViewer);
+            Assert.True(
+                scrollViewer.Extent.Height <= scrollViewer.Viewport.Height + 0.5,
+                $"Context menu required scrolling: Extent={scrollViewer.Extent.Height}, Viewport={scrollViewer.Viewport.Height}");
+            Assert.True(closeEntry.Bounds.Height > 0);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 }

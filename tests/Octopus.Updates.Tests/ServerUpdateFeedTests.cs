@@ -131,4 +131,21 @@ public sealed class ServerUpdateFeedTests : IDisposable
         var ex = await Assert.ThrowsAsync<UpdateException>(() => Feed().FindAsync(V("1.2.0"), UpdateChannel.Stable, "win-x64", CancellationToken.None));
         Assert.Equal(UpdateErrorKind.RateLimited, ex.Kind);
     }
+
+    [Fact]
+    public async Task RejectsOfferWhoseManifestDoesNotContainRequestedTarget()
+    {
+        var (manifestBytes, sig) = SignedManifest("1.2.0", target: "osx-arm64");
+        var url = $"{CheckEndpoint}?current=1.0.0&channel=stable&target=win-x64";
+        _http.Json(url, JsonSerializer.Serialize(new ServerUpdateCheckResponse
+        {
+            UpdateAvailable = true,
+            LatestVersion = "1.2.0",
+            Version = "1.2.0",
+            Manifest = Convert.ToBase64String(manifestBytes),
+            Signature = sig,
+        }, UpdatesJsonContext.Default.ServerUpdateCheckResponse));
+
+        Assert.Null(await Feed().FindAsync(V("1.0.0"), UpdateChannel.Stable, "win-x64", CancellationToken.None));
+    }
 }

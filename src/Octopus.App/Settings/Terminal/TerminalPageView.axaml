@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:common="using:Octopus.App.Common"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:settings="using:Octopus.App.Settings"
              xmlns:terminal="using:Octopus.App.Settings.Terminal"
@@ -35,11 +36,26 @@
             </arc:SettingsRow>
             <arc:SettingsRow Header="{l:AppLangResource SettingsFont}"
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsFontHint}">
-                <arc:Input Text="{Binding FontFamily, Mode=TwoWay}"
-                           Size="Small"
-                           Label="{l:AppLangResource SettingsFont}"
-                           IsLabelVisible="False"
-                           Placeholder="{l:AppLangResource SettingsFontPlaceholder}" />
+                <StackPanel Spacing="6">
+                    <common:SearchableSelect x:Name="TerminalFontSelect"
+                                             HorizontalAlignment="Stretch"
+                                             PopupMinWidth="260"
+                                             PopupMaxWidth="420"
+                                             PopupMaxHeight="320"
+                                             EnableSearch="True"
+                                             SearchPlaceholder="{l:AppLangResource SettingsUiFontSearchPlaceholder}"
+                                             AutomationProperties.Name="{l:AppLangResource SettingsFont}"
+                                             ItemsSource="{Binding FontOptions}"
+                                             SelectedValue="{Binding SelectedFontFamily, Mode=TwoWay}" />
+                    <arc:Input x:Name="TerminalFontInput"
+                               Text="{Binding FontFamily, Mode=TwoWay}"
+                               Size="Small"
+                               Label="{l:AppLangResource SettingsFontStack}"
+                               AutomationProperties.Name="{l:AppLangResource SettingsFontStack}"
+                               IsLabelVisible="False"
+                               Placeholder="{l:AppLangResource SettingsFontPlaceholder}"
+                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />
+                </StackPanel>
             </arc:SettingsRow>
             <arc:SettingsRow Header="{Binding TerminalLightThemeHeader}"
                              settings:SettingHelp.Tip="{Binding TerminalThemeHint}"

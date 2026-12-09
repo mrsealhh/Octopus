@@ -57,6 +57,12 @@ internal static class ProjectsDocumentNormalizer
             {
                 project.AgentAccounts.Remove(key);
             }
+            project.AgentBackends ??= [];
+            project.RemoteItemBackends ??= [];
+            foreach (var key in project.RemoteItemBackends.Keys.Where(k => string.IsNullOrWhiteSpace(k) || string.IsNullOrWhiteSpace(project.RemoteItemBackends[k])).ToList())
+            {
+                project.RemoteItemBackends.Remove(key);
+            }
             project.RunConfigurations ??= [];
             HashSet<string> runConfigIds = [with(StringComparer.Ordinal)];
             project.RunConfigurations.RemoveAll(c => c is null || string.IsNullOrWhiteSpace(c.Id) || !runConfigIds.Add(c.Id));
