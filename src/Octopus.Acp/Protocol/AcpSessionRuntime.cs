@@ -138,6 +138,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private long _v1PromptSeq;
     private long _v1SettledSeq;
     private string? _v1SettledSessionId;
+    private readonly object _pullPromptSuggestionGate = new();
+    private long _pullPromptSuggestionGeneration;
+    private CancellationTokenSource? _pullPromptSuggestionCts;
+    private bool _disposed;
     private readonly CancelDeliveryTracker _cancelDeliveryTracker;
     private int _activeTurnOutputCount;
     private volatile bool _suppressingPriorTurnEvents;
@@ -202,6 +206,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 Volatile.Read(ref _v2PromptTurn)?.Idle.TrySetResult(null);
                 Volatile.Write(ref _v1SettledSessionId, null);
                 Volatile.Write(ref _v1SettledSeq, 0);
+                CancelPendingPullPromptSuggestion();
                 _cancelDeliveryTracker.CancelPending();
                 Emit(new AcpClosedEvent(err));
             },
@@ -361,6 +366,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             }
 
             string? resumeFallbackReason = null;
+            var currentMcpServers = mcpServers;
             if (!string.IsNullOrWhiteSpace(resumeSessionId))
             {
                 var tryResumeAfterLoad = true;
@@ -381,6 +387,18 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         }
                         catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                         {
+                            if (_options.Dialect.DropFailedMcpServersOnStartup
+                                && currentMcpServers.Count > 0
+                                && IsMcpServerStartupError(ex)
+                                && TryCreateMcpStartupFallbackServers(currentMcpServers, ex, out var fallbackServers, out var failureSummary))
+                            {
+                                Emit(new AcpDiagnosticEvent(
+                                    $"session/load failed to start MCP server(s) ({failureSummary}); retrying session/load without the failed MCP server(s) " +
+                                    $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
+                                currentMcpServers = fallbackServers;
+                                baseParams["mcpServers"] = currentMcpServers.DeepClone();
+                                continue;
+                            }
                             if (IsSessionBusyError(ex))
                             {
                                 if (attempt < retryDelays.Count && !_peer.IsClosed)
@@ -435,37 +453,71 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         Emit(new AcpReplayResetEvent { IsReplay = true, SessionId = resumeSessionId });
                         _isLoadingHistory = true;
                     }
-                    try
+                    while (true)
                     {
-                        var resumed = await _peer.RequestAsync("session/resume", resumeParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-                        return AcpProtocolParser.ParseSessionStart("resume", resumeSessionId, resumed, _options.Dialect);
-                    }
-                    catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
-                    {
-                        if (IsSessionBusyError(ex) || IsNonFallbackLoadError(ex) || _peer.IsClosed)
+                        try
                         {
-                            var enrichedResume = EnrichRpcError(ex);
-                            Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {enrichedResume.Code}): {enrichedResume.Message}"));
-                            throw enrichedResume;
+                            var resumed = await _peer.RequestAsync("session/resume", resumeParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+                            return AcpProtocolParser.ParseSessionStart("resume", resumeSessionId, resumed, _options.Dialect);
                         }
-                        var detail = ExtractDetailedErrorMessage(ex);
-                        resumeFallbackReason = detail;
-                        Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {ex.Code}: {detail}); falling back to session/new."));
+                        catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
+                        {
+                            if (_options.Dialect.DropFailedMcpServersOnStartup
+                                && currentMcpServers.Count > 0
+                                && IsMcpServerStartupError(ex)
+                                && TryCreateMcpStartupFallbackServers(currentMcpServers, ex, out var fallbackServers, out var failureSummary))
+                            {
+                                Emit(new AcpDiagnosticEvent(
+                                    $"session/resume failed to start MCP server(s) ({failureSummary}); retrying session/resume without the failed MCP server(s) " +
+                                    $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
+                                currentMcpServers = fallbackServers;
+                                baseParams["mcpServers"] = currentMcpServers.DeepClone();
+                                resumeParams["mcpServers"] = currentMcpServers.DeepClone();
+                                continue;
+                            }
+                            if (IsSessionBusyError(ex) || IsNonFallbackLoadError(ex) || _peer.IsClosed)
+                            {
+                                var enrichedResume = EnrichRpcError(ex);
+                                Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {enrichedResume.Code}): {enrichedResume.Message}"));
+                                throw enrichedResume;
+                            }
+                            var detail = ExtractDetailedErrorMessage(ex);
+                            resumeFallbackReason = detail;
+                            Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {ex.Code}: {detail}); falling back to session/new."));
+                            break;
+                        }
+                        finally { _isLoadingHistory = false; }
                     }
-                    finally { _isLoadingHistory = false; }
                 }
             }
 
             JsonElement created;
-            try
+            while (true)
             {
-                created = await _peer.RequestAsync("session/new", baseParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-            }
-            catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
-            {
-                var enriched = EnrichRpcError(ex);
-                Emit(new AcpDiagnosticEvent($"session/new failed (code {enriched.Code}, mcpServers={mcpServers.Count}): {enriched.Message}"));
-                throw enriched;
+                try
+                {
+                    created = await _peer.RequestAsync("session/new", baseParams.DeepClone(), TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+                catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
+                {
+                    if (_options.Dialect.DropFailedMcpServersOnStartup
+                        && currentMcpServers.Count > 0
+                        && IsMcpServerStartupError(ex)
+                        && TryCreateMcpStartupFallbackServers(currentMcpServers, ex, out var fallbackServers, out var failureSummary))
+                    {
+                        Emit(new AcpDiagnosticEvent(
+                            $"session/new failed to start MCP server(s) ({failureSummary}); retrying session/new without the failed MCP server(s) " +
+                            $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
+                        currentMcpServers = fallbackServers;
+                        baseParams["mcpServers"] = currentMcpServers.DeepClone();
+                        continue;
+                    }
+
+                    var enriched = EnrichRpcError(ex);
+                    Emit(new AcpDiagnosticEvent($"session/new failed (code {enriched.Code}, mcpServers={currentMcpServers.Count}): {enriched.Message}"));
+                    throw enriched;
+                }
             }
             var startedNew = AcpProtocolParser.ParseSessionStart("new", null, created, _options.Dialect);
             startedNew.ResumeFallbackReason = resumeFallbackReason;
@@ -631,8 +683,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         using var turnCancelSignal = new CancellationTokenSource();
         using var combinedCancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, turnCancelSignal.Token);
         var (turnEpoch, priorServerSettled, hadRecentCancel) = BeginTurnTracking(turnCancelSignal);
+        CancelPendingPullPromptSuggestion();
         var v2 = _initialized?.UsesV2WireFormat == true;
         var v2PromptSeq = v2 ? Interlocked.Increment(ref _v2PromptSeq) : 0;
+        var v1PromptSeq = 0L;
         try
         {
             // If a previous locally-aborted prompt has not yet received its server reply, wait briefly
@@ -695,7 +749,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     }
                     else
                     {
-                        Interlocked.Increment(ref _v1PromptSeq);
+                        v1PromptSeq = Interlocked.Increment(ref _v1PromptSeq);
                         var (responseTask, serverSettled) = _peer.SendRequestWithSettlement(
                             "session/prompt", req, timeout: null, cancellationToken, onWritten: written);
                         SetCurrentPromptServerSettled(serverSettled);
@@ -780,6 +834,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 else
                 {
                     ClearCancelTimestamp();
+                    if (string.Equals(parsed.StopReason, "end_turn", StringComparison.OrdinalIgnoreCase))
+                    {
+                        TriggerPullPromptSuggestionsIfSupported(sessionId, v2, v2PromptSeq, v1PromptSeq);
+                    }
                 }
                 return parsed;
             }
@@ -850,6 +908,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (_started is null) return Task.CompletedTask;
         Volatile.Write(ref _v1SettledSessionId, null);
         Volatile.Write(ref _v1SettledSeq, 0);
+        CancelPendingPullPromptSuggestion();
         List<string> cancellableNow;
         bool hasActiveTurn;
         bool hasUnsettledPriorPrompt;
@@ -1508,6 +1567,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        CancelPendingPullPromptSuggestion(markDisposed: true);
         _cancelDeliveryTracker.Dispose();
         await _peer.DisposeAsync().ConfigureAwait(false);
     }
@@ -1517,6 +1577,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         _started = started;
         Volatile.Write(ref _v1SettledSessionId, null);
         Volatile.Write(ref _v1SettledSeq, 0);
+        CancelPendingPullPromptSuggestion();
         if (started.Modes is not null)
         {
             long emitSeq;
@@ -1856,7 +1917,24 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             if (_options.Dialect.TryTranslateNotification(method, parameters) is { } translated)
             {
-                Emit(translated);
+                if (translated is AcpPromptSuggestionsUpdatedEvent promptSuggestions)
+                {
+                    var targetSessionId = promptSuggestions.SessionId;
+                    if (!string.IsNullOrEmpty(targetSessionId)
+                        && !string.IsNullOrEmpty(_started?.SessionId)
+                        && !string.Equals(targetSessionId, _started.SessionId, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+                    EmitPromptSuggestions(
+                        promptSuggestions.Suggestions,
+                        targetSessionId ?? _started?.SessionId,
+                        promptSuggestions.IsReplay || _isLoadingHistory);
+                }
+                else
+                {
+                    Emit(translated);
+                }
             }
             return;
         }
@@ -2177,6 +2255,119 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         });
     }
 
+    private void TriggerPullPromptSuggestionsIfSupported(string sessionId, bool isV2, long v2PromptSeq, long v1PromptSeq)
+    {
+        if (!_options.EnablePromptSuggestions || _peer.IsClosed)
+        {
+            return;
+        }
+
+        long generation;
+        AcpPromptSuggestionPullRequest? pullRequest;
+        CancellationTokenSource cts;
+        lock (_pullPromptSuggestionGate)
+        {
+            if (_disposed || _peer.IsClosed)
+            {
+                return;
+            }
+            generation = Interlocked.Increment(ref _pullPromptSuggestionGeneration);
+            pullRequest = _options.Dialect.BuildPromptSuggestionPullRequest(sessionId, generation);
+            if (pullRequest is null)
+            {
+                return;
+            }
+            if (_pullPromptSuggestionCts is { } previous)
+            {
+                _pullPromptSuggestionCts = null;
+                try { previous.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            cts = new CancellationTokenSource();
+            _pullPromptSuggestionCts = cts;
+        }
+
+        _ = PullPromptSuggestionsAsync(pullRequest, sessionId, generation, isV2, v2PromptSeq, v1PromptSeq, cts);
+    }
+
+    private async Task PullPromptSuggestionsAsync(
+        AcpPromptSuggestionPullRequest pullRequest,
+        string sessionId,
+        long generation,
+        bool isV2,
+        long v2PromptSeq,
+        long v1PromptSeq,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            var timeout = pullRequest.Timeout ?? TimeSpan.FromSeconds(15);
+            var response = await _peer.RequestAsync(pullRequest.Method, pullRequest.Params, timeout, cts.Token).ConfigureAwait(false);
+            if (cts.IsCancellationRequested || _peer.IsClosed)
+            {
+                return;
+            }
+            if (Volatile.Read(ref _pullPromptSuggestionGeneration) != generation
+                || !string.Equals(_started?.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                return;
+            }
+            if (isV2)
+            {
+                if (Volatile.Read(ref _v2PromptSeq) != v2PromptSeq || Volatile.Read(ref _v2IdleSeq) != v2PromptSeq)
+                {
+                    return;
+                }
+            }
+            else if (Volatile.Read(ref _v1PromptSeq) != v1PromptSeq || Volatile.Read(ref _v1SettledSeq) != v1PromptSeq)
+            {
+                return;
+            }
+
+            if (_options.Dialect.TryParsePromptSuggestionPullResponse(response, generation, out var suggestions))
+            {
+                EmitPromptSuggestions(suggestions, sessionId, isReplay: false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (AcpConnectionClosedException)
+        {
+        }
+        catch (Exception ex) when (ex is AcpException or JsonException)
+        {
+            Emit(new AcpDiagnosticEvent($"Follow-up prompt suggestion request '{pullRequest.Method}' failed: {ex.Message}"));
+        }
+        finally
+        {
+            lock (_pullPromptSuggestionGate)
+            {
+                if (ReferenceEquals(_pullPromptSuggestionCts, cts))
+                {
+                    _pullPromptSuggestionCts = null;
+                }
+            }
+            cts.Dispose();
+        }
+    }
+
+    private void CancelPendingPullPromptSuggestion(bool markDisposed = false)
+    {
+        lock (_pullPromptSuggestionGate)
+        {
+            if (markDisposed)
+            {
+                _disposed = true;
+            }
+            Interlocked.Increment(ref _pullPromptSuggestionGeneration);
+            if (_pullPromptSuggestionCts is { } cts)
+            {
+                _pullPromptSuggestionCts = null;
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+        }
+    }
+
     private static bool IsTurnScopedSessionUpdate(string kind) => kind is
         "agent_message_chunk"
         or "agent_thought_chunk"
@@ -2249,6 +2440,102 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             || ex.Message.Contains("in use by another Codex client", StringComparison.OrdinalIgnoreCase)
             || ex.Message.Contains("already open in another process", StringComparison.OrdinalIgnoreCase)
             || ex.Message.Contains("session is locked", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsMcpServerStartupError(AcpRpcException ex)
+    {
+        if (ex.ErrorData is { ValueKind: JsonValueKind.Object } data
+            && string.Equals(AcpProtocolParser.TryStr(data, "reason"), "mcp_server_start_failed", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var combined = ExtractDetailedErrorMessage(ex);
+        return combined.Contains("mcp_server_start_failed", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("MCP server startup failed", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryCreateMcpStartupFallbackServers(
+        JsonArray servers,
+        AcpRpcException ex,
+        out JsonArray fallbackServers,
+        out string failureSummary)
+    {
+        var failures = ExtractMcpStartupFailures(ex);
+        fallbackServers = new JsonArray();
+        failureSummary = failures.Count == 0
+            ? "no per-server details"
+            : string.Join(", ", failures.Select(f =>
+                string.IsNullOrWhiteSpace(f.ErrorCode)
+                    ? $"{f.Name} [{f.State ?? "failed"}]"
+                    : $"{f.Name} [{f.State ?? "failed"}, errorCode={f.ErrorCode}]"));
+
+        if (failures.Count == 0)
+        {
+            // Some agents report the startup class without naming the server. Keeping the session usable is safer
+            // than failing the whole session; the diagnostic above records that MCP was disabled for this attempt.
+            return true;
+        }
+
+        var failedNames = new HashSet<string>(failures.Select(f => f.Name), StringComparer.Ordinal);
+        var removedAny = false;
+        foreach (var server in servers)
+        {
+            var name = TryGetMcpServerName(server);
+            if (!string.IsNullOrEmpty(name) && failedNames.Contains(name))
+            {
+                removedAny = true;
+                continue;
+            }
+            fallbackServers.Add(server?.DeepClone());
+        }
+        return removedAny;
+    }
+
+    private static string? TryGetMcpServerName(JsonNode? server)
+    {
+        if (server is not JsonObject obj
+            || !obj.TryGetPropertyValue("name", out var nameNode)
+            || nameNode is not JsonValue value
+            || !value.TryGetValue<string>(out var name))
+        {
+            return null;
+        }
+        return name;
+    }
+
+    private static IReadOnlyList<(string Name, string? State, string? ErrorCode)> ExtractMcpStartupFailures(AcpRpcException ex)
+    {
+        if (ex.ErrorData is not { ValueKind: JsonValueKind.Object } data
+            || !data.TryGetProperty("servers", out var serversElement)
+            || serversElement.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var failures = new List<(string Name, string? State, string? ErrorCode)>();
+        foreach (var entry in serversElement.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object
+                || !entry.TryGetProperty("name", out var nameElement)
+                || nameElement.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+            var name = nameElement.GetString();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+            var state = entry.TryGetProperty("state", out var stateElement) && stateElement.ValueKind == JsonValueKind.String
+                ? stateElement.GetString()
+                : null;
+            var errorCode = entry.TryGetProperty("errorCode", out var errorCodeElement) && errorCodeElement.ValueKind == JsonValueKind.String
+                ? errorCodeElement.GetString()
+                : null;
+            failures.Add((name, state, errorCode));
+        }
+        return failures;
     }
 
     private static bool IsNonFallbackLoadError(AcpRpcException ex)

@@ -998,7 +998,7 @@ public sealed partial class AgentGuiTabViewModel
         void CollectEnv(IReadOnlyDictionary<string, string>? env)
         {
             if (env is not { Count: > 0 }) return;
-            foreach (var key in (string[])["PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME"])
+            foreach (var key in (string[])["PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"])
             {
                 if (env.TryGetValue(key, out var dir) && !string.IsNullOrWhiteSpace(dir))
                 {
@@ -1008,7 +1008,7 @@ public sealed partial class AgentGuiTabViewModel
         }
         CollectEnv(_item.Launch?.Env);
         CollectEnv(_settings.Current.Agents.ProfileOf(AgentId).Env);
-        if (_appPaths is not null && AgentId is PiSessionSource.OmpId or PiSessionSource.PiId)
+        if (_appPaths is not null && AgentId is PiSessionSource.OmpId or PiSessionSource.PiId or GrokSessionSource.Id)
         {
             var providerHomes = Path.Combine(_appPaths.DataDirectory, "provider-homes", AgentId);
             if (Directory.Exists(providerHomes))

@@ -455,6 +455,15 @@
                                                              ItemsSource="{Binding AgentOptions}"
                                                              IsEnabled="{Binding CanChangeSettings}" SelectedValue="{Binding SelectedAgentId, Mode=TwoWay}" />
                                 </Grid>
+                                <Border Classes="bot-settings-sep" IsVisible="{Binding HasProviderOptions}" />
+                                <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10" Margin="12,6" IsVisible="{Binding HasProviderOptions}">
+                                    <lucide:LucideIcon Kind="Server" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Classes="body" Text="{l:AppLangResource BotSettingsProvider}" VerticalAlignment="Center" />
+                                    <common:SearchableSelect x:Name="BotProviderSelect" Grid.Column="2" HorizontalAlignment="Stretch" MinWidth="104"
+                                                             EnableSearch="True" Alignment="End"
+                                                             ItemsSource="{Binding ProviderOptions}"
+                                                             IsEnabled="{Binding CanChangeExtendedSettings}" SelectedValue="{Binding SelectedBackendRef, Mode=TwoWay}" />
+                                </Grid>
                                 <Border Classes="bot-settings-sep" IsVisible="{Binding HasModelOptions}" />
                                 <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10" Margin="12,6" IsVisible="{Binding HasModelOptions}">
                                     <lucide:LucideIcon Kind="Sparkles" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />

@@ -13,6 +13,9 @@ internal static class Frames
     {
         for (var i = 0; i < 4; i++)
         {
+            // Avalonia's Dispatcher.RunJobs only promotes due DispatcherTimers at the end of ExecuteJob;
+            // enqueueing a no-op ensures timers fire in headless tests even when the UI queue is otherwise idle.
+            Dispatcher.UIThread.Post(static () => { }, DispatcherPriority.Background);
             Dispatcher.UIThread.RunJobs();
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         }

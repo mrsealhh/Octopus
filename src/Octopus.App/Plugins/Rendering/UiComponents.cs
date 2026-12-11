@@ -33,70 +33,84 @@ namespace Octopus.App.Plugins.Rendering;
 /// </summary>
 internal static class UiComponents
 {
-    private static readonly Dictionary<string, IUiComponent> All = new(StringComparer.Ordinal)
+    private static readonly IUiComponentCatalog[] ExtensionCatalogs =
+    [
+        new SpecialComponents(),
+    ];
+
+    private static readonly Dictionary<string, IUiComponent> All = BuildCatalog();
+
+    private static Dictionary<string, IUiComponent> BuildCatalog()
     {
-        ["Column"] = new Flex(Orientation.Vertical),
-        ["Row"] = new Flex(Orientation.Horizontal),
-        ["Form"] = new Flex(Orientation.Vertical),
-        ["Field"] = new Flex(Orientation.Vertical),
-        ["Grid"] = new GridComponent(),
-        ["Stack"] = new StackComponent(),
-        ["Scroll"] = new ScrollComponent(),
-        ["Card"] = new CardComponent(),
-        ["Section"] = new SectionComponent(),
-        ["Toolbar"] = new Flex(Orientation.Horizontal, defaultGap: 1),
-        ["Tabs"] = new TabsComponent(),
-        ["Split"] = new SplitComponent(),
-        ["Divider"] = new DividerComponent(),
-        ["Spacer"] = new SpacerComponent(),
-        ["Text"] = new TextComponent(),
-        ["Markdown"] = new MarkdownComponent(),
-        ["Code"] = new CodeComponent(),
-        ["Icon"] = new IconComponent(),
-        ["Avatar"] = new AvatarComponent(),
-        ["Image"] = new ImageComponent(),
-        ["QrCode"] = new QrCodeComponent(),
-        ["Badge"] = new BadgeComponent(),
-        ["Kbd"] = new KbdComponent(),
-        ["Progress"] = new ProgressComponent(),
-        ["Spinner"] = new SpinnerComponent(),
-        ["Skeleton"] = new SkeletonComponent(),
-        ["Alert"] = new AlertComponent(),
-        ["EmptyState"] = new EmptyStateComponent(),
-        ["Link"] = new LinkComponent(),
-        ["Tooltip"] = new TooltipComponent(),
-        ["Meter"] = new MeterComponent(),
-        ["Ring"] = new RingComponent(),
-        ["Countdown"] = new CountdownComponent(),
-        ["RelativeTime"] = new RelativeTimeComponent(),
-        ["Stat"] = new StatComponent(),
-        ["BarChart"] = new BarChartComponent(),
-        ["LineChart"] = new LineChartComponent(),
-        ["Sparkline"] = new SparklineComponent(),
-        ["JsonView"] = new JsonViewComponent(),
-        ["Button"] = new ButtonComponent(icon: false),
-        ["IconButton"] = new ButtonComponent(icon: true),
-        ["Input"] = new TextFieldComponent<Input>(),
-        ["Textarea"] = new TextFieldComponent<Textarea>(),
-        ["Password"] = new TextFieldComponent<PasswordField>(),
-        ["Search"] = new TextFieldComponent<SearchField>(),
-        ["NumberField"] = new NumberComponent(),
-        ["Select"] = new SelectComponent(),
-        ["Combobox"] = new SelectComponent(),
-        ["Checkbox"] = new CheckComponent(isSwitch: false),
-        ["Switch"] = new CheckComponent(isSwitch: true),
-        ["RadioGroup"] = new RadioComponent(),
-        ["Segmented"] = new SegmentedComponent(),
-        ["Slider"] = new SliderComponent(),
-        ["DatePicker"] = new DatePickerComponent(),
-        ["TagInput"] = new TagInputComponent(),
-        ["PathPicker"] = new PathPickerComponent(),
-        ["List"] = new ListComponent(),
-        ["Tree"] = new TreeComponent(),
-        ["Table"] = new TableComponent(),
-        ["Menu"] = new MenuComponent(),
-        ["Popover"] = new PopoverComponent(),
-    };
+        Dictionary<string, IUiComponent> map = [with(capacity: 64, StringComparer.Ordinal)];
+        map["Column"] = new Flex(Orientation.Vertical);
+        map["Row"] = new Flex(Orientation.Horizontal);
+        map["Form"] = new Flex(Orientation.Vertical);
+        map["Field"] = new Flex(Orientation.Vertical);
+        map["Grid"] = new GridComponent();
+        map["Stack"] = new StackComponent();
+        map["Scroll"] = new ScrollComponent();
+        map["Card"] = new CardComponent();
+        map["Section"] = new SectionComponent();
+        map["Toolbar"] = new Flex(Orientation.Horizontal, defaultGap: 1);
+        map["Tabs"] = new TabsComponent();
+        map["Split"] = new SplitComponent();
+        map["Divider"] = new DividerComponent();
+        map["Spacer"] = new SpacerComponent();
+        map["Text"] = new TextComponent();
+        map["Markdown"] = new MarkdownComponent();
+        map["Code"] = new CodeComponent();
+        map["Icon"] = new IconComponent();
+        map["Avatar"] = new AvatarComponent();
+        map["Image"] = new ImageComponent();
+        map["QrCode"] = new QrCodeComponent();
+        map["Badge"] = new BadgeComponent();
+        map["Kbd"] = new KbdComponent();
+        map["Progress"] = new ProgressComponent();
+        map["Spinner"] = new SpinnerComponent();
+        map["Skeleton"] = new SkeletonComponent();
+        map["Alert"] = new AlertComponent();
+        map["EmptyState"] = new EmptyStateComponent();
+        map["Link"] = new LinkComponent();
+        map["Tooltip"] = new TooltipComponent();
+        map["Meter"] = new MeterComponent();
+        map["Ring"] = new RingComponent();
+        map["Countdown"] = new CountdownComponent();
+        map["RelativeTime"] = new RelativeTimeComponent();
+        map["Stat"] = new StatComponent();
+        map["BarChart"] = new BarChartComponent();
+        map["LineChart"] = new LineChartComponent();
+        map["Sparkline"] = new SparklineComponent();
+        map["JsonView"] = new JsonViewComponent();
+        map["Button"] = new ButtonComponent(icon: false);
+        map["IconButton"] = new ButtonComponent(icon: true);
+        map["Input"] = new TextFieldComponent<Input>();
+        map["Textarea"] = new TextFieldComponent<Textarea>();
+        map["Password"] = new TextFieldComponent<PasswordField>();
+        map["Search"] = new TextFieldComponent<SearchField>();
+        map["NumberField"] = new NumberComponent();
+        map["Select"] = new SelectComponent();
+        map["Combobox"] = new SelectComponent();
+        map["Checkbox"] = new CheckComponent(isSwitch: false);
+        map["Switch"] = new CheckComponent(isSwitch: true);
+        map["RadioGroup"] = new RadioComponent();
+        map["Segmented"] = new SegmentedComponent();
+        map["Slider"] = new SliderComponent();
+        map["DatePicker"] = new DatePickerComponent();
+        map["TagInput"] = new TagInputComponent();
+        map["PathPicker"] = new PathPickerComponent();
+        map["List"] = new ListComponent();
+        map["Tree"] = new TreeComponent();
+        map["Table"] = new TableComponent();
+        map["Menu"] = new MenuComponent();
+        map["Popover"] = new PopoverComponent();
+
+        foreach (var catalog in ExtensionCatalogs)
+        {
+            catalog.Register(map);
+        }
+        return map;
+    }
 
     public static IUiComponent? Find(string type) => All.GetValueOrDefault(type);
 
@@ -114,6 +128,8 @@ internal static class UiDrag
 /// <summary>Column and Row: children in a line, spaced by <c>gap</c>; a child with <c>grow</c> takes the free space.</summary>
 internal sealed class Flex(Orientation orientation, double defaultGap = 0) : IUiComponent
 {
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+
     public bool HasChildren => true;
 
     public Control Create(NodeState state, UiRenderer renderer)
@@ -193,7 +209,7 @@ internal sealed class Flex(Orientation orientation, double defaultGap = 0) : IUi
             UiRenderer.BindBrush(state, border, Border.BorderBrushProperty, null, null);
         }
         border.Cursor = UiRenderer.Handler(p, "onClick") is not null || Str(p, "command") is not null
-            ? new Cursor(StandardCursorType.Hand)
+            ? HandCursor
             : null;
         if (Arr(p, "menu") is { Count: > 0 } menu)
         {
@@ -306,32 +322,90 @@ internal sealed class Flex(Orientation orientation, double defaultGap = 0) : IUi
     /// <summary>Gives the grid these rows; when it has them already nothing is touched, so the grid is not laid out again for nothing.</summary>
     internal static void SetRows(Grid grid, IReadOnlyList<GridLength> heights)
     {
-        if (grid.RowDefinitions.Select(r => r.Height).SequenceEqual(heights)) return;
-        grid.RowDefinitions.Clear();
-        foreach (var height in heights) grid.RowDefinitions.Add(new RowDefinition(height));
+        var defs = grid.RowDefinitions;
+        if (defs.Count == heights.Count)
+        {
+            var same = true;
+            for (var i = 0; i < heights.Count; i++)
+            {
+                if (defs[i].Height != heights[i])
+                {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return;
+        }
+        defs.Clear();
+        for (var i = 0; i < heights.Count; i++) defs.Add(new RowDefinition(heights[i]));
     }
 
     /// <summary>Gives the grid these columns; when it has them already nothing is touched.</summary>
     internal static void SetColumns(Grid grid, IReadOnlyList<GridLength> widths)
     {
-        if (grid.ColumnDefinitions.Select(c => c.Width).SequenceEqual(widths)) return;
-        grid.ColumnDefinitions.Clear();
-        foreach (var width in widths) grid.ColumnDefinitions.Add(new ColumnDefinition(width));
+        var defs = grid.ColumnDefinitions;
+        if (defs.Count == widths.Count)
+        {
+            var same = true;
+            for (var i = 0; i < widths.Count; i++)
+            {
+                if (defs[i].Width != widths[i])
+                {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return;
+        }
+        defs.Clear();
+        for (var i = 0; i < widths.Count; i++) defs.Add(new ColumnDefinition(widths[i]));
     }
 
     internal static void Replace(Avalonia.Controls.Controls target, IReadOnlyList<Control> children)
     {
-        if (target.Count == children.Count && target.Zip(children).All(pair => ReferenceEquals(pair.First, pair.Second)))
+        if (target.Count == children.Count)
         {
+            var same = true;
+            for (var i = 0; i < children.Count; i++)
+            {
+                if (!ReferenceEquals(target[i], children[i]))
+                {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return;
+        }
+
+        if (children.Count == 0)
+        {
+            target.Clear();
             return;
         }
-        target.Clear();
-        foreach (var child in children)
+
+        // Remove only controls dropped from the new tree so surviving controls stay attached (preserving focus/scroll/state).
+        HashSet<Control> wanted = [with(capacity: children.Count, ReferenceEqualityComparer.Instance), .. children];
+        for (var i = target.Count - 1; i >= 0; i--)
         {
+            if (!wanted.Contains(target[i])) target.RemoveAt(i);
+        }
+
+        for (var i = 0; i < children.Count; i++)
+        {
+            var child = children[i];
+            if (i < target.Count && ReferenceEquals(target[i], child)) continue;
+
+            var existingIndex = target.IndexOf(child);
+            if (existingIndex >= 0)
+            {
+                target.Move(existingIndex, i);
+                continue;
+            }
+
             if (child.Parent is Panel old) old.Children.Remove(child);
             else if (child.Parent is Decorator decorator) decorator.Child = null;
             else if (child.Parent is ContentControl content) content.Content = null;
-            target.Add(child);
+            target.Insert(i, child);
         }
     }
 }
@@ -2906,7 +2980,7 @@ internal sealed class ListComponent : IUiComponent
         if (row.Subtitle is { } subtitle)
         {
             var sub = new TextBlock { Text = subtitle, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 11 };
-            ArcTokens.Bind(sub, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextSecondary, Avalonia.Data.BindingPriority.LocalValue);
+            BindTokenWhileAttached(sub, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextSecondary);
             texts.Children.Add(sub);
         }
         Grid.SetColumn(texts, 1);
@@ -2947,10 +3021,34 @@ internal sealed class ListComponent : IUiComponent
         return grid;
     }
 
+    private static void BindTokenWhileAttached(Control target, AvaloniaProperty property, ArcDesignTokenKind kind)
+    {
+        IDisposable? subscription = null;
+        target.AttachedToVisualTree += (_, _) =>
+        {
+            subscription ??= ArcTokens.Bind(target, property, kind, Avalonia.Data.BindingPriority.LocalValue);
+        };
+        target.DetachedFromVisualTree += (_, _) =>
+        {
+            subscription?.Dispose();
+            subscription = null;
+        };
+    }
+
     public void Update(Control control, NodeState state, UiRenderer renderer)
     {
         var (list, empty) = ((ListBox, TextBlock))state.Extra!;
-        var rows = (Arr(state.Props, "items") ?? []).OfType<JsonObject>().Take(5000).Select(i => new ListRow((JsonObject)i.DeepClone())).ToList();
+        var rawItems = Arr(state.Props, "items");
+        List<ListRow> rows = [with(capacity: Math.Min(rawItems?.Count ?? 0, 5000))];
+        if (rawItems is not null)
+        {
+            foreach (var item in rawItems)
+            {
+                if (item is not JsonObject obj) continue;
+                rows.Add(new ListRow(obj));
+                if (rows.Count == 5000) break;
+            }
+        }
         var emptyText = Str(state.Props, "emptyText");
         empty.Text = emptyText ?? "";
         UiRenderer.BindToken(state, empty, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextMuted);
@@ -2996,7 +3094,15 @@ internal sealed class TreeComponent : IUiComponent
     public void Update(Control control, NodeState state, UiRenderer renderer)
     {
         var tree = (ArcTreeView)control;
-        var rows = (Arr(state.Props, "items") ?? []).OfType<JsonObject>().Select(i => new ListRow((JsonObject)i.DeepClone())).ToList();
+        var rawItems = Arr(state.Props, "items");
+        List<ListRow> rows = [with(capacity: rawItems?.Count ?? 0)];
+        if (rawItems is not null)
+        {
+            foreach (var item in rawItems)
+            {
+                if (item is JsonObject obj) rows.Add(new ListRow(obj));
+            }
+        }
         if (tree.ItemsSource is not List<ListRow> old || !old.SequenceEqual(rows)) tree.ItemsSource = rows;
     }
 }
@@ -3112,10 +3218,32 @@ internal sealed class TableComponent : IUiComponent
             }
             state.Extra = signature;
         }
-        var rows = (Arr(state.Props, "rows") ?? []).OfType<JsonObject>().Take(5000)
-            .Select(r => new TableRow(r["id"]?.DeepClone(), r["cells"] as JsonArray is { } cells ? (JsonArray)cells.DeepClone() : [])).ToList();
+        var rawRows = Arr(state.Props, "rows");
+        List<TableRow> rows = [with(capacity: Math.Min(rawRows?.Count ?? 0, 5000))];
+        if (rawRows is not null)
+        {
+            foreach (var item in rawRows)
+            {
+                if (item is not JsonObject r) continue;
+                rows.Add(new TableRow(r["id"], r["cells"] as JsonArray ?? []));
+                if (rows.Count == 5000) break;
+            }
+        }
         // Only a real change (or new columns, whose cells are read from the rows again): new rows rebuild every row.
-        if (newColumns || table.ItemsSource is not List<TableRow> old || old.Count != rows.Count || !old.Zip(rows).All(pair => pair.First.SameAs(pair.Second))) table.ItemsSource = rows;
+        var sameRows = false;
+        if (!newColumns && table.ItemsSource is List<TableRow> oldRows && oldRows.Count == rows.Count)
+        {
+            sameRows = true;
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (!oldRows[i].SameAs(rows[i]))
+                {
+                    sameRows = false;
+                    break;
+                }
+            }
+        }
+        if (!sameRows) table.ItemsSource = rows;
     }
 
     private static GridLength? ParseColumnWidth(JsonNode? node) => node switch

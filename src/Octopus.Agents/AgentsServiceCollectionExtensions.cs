@@ -74,6 +74,7 @@ public static class AgentsServiceCollectionExtensions
         services.AddSingleton<ISessionSource, ClaudeSessionSource>();
         services.AddSingleton<ISessionSource, CodexSessionSource>();
         services.AddSingleton<ISessionSource, AgySessionSource>();
+        services.AddSingleton<ISessionSource, GrokSessionSource>();
         services.AddSingleton<ISessionSource, DevinSessionSource>();
         services.AddSingleton<ISessionSource, OpenCodeSessionSource>();
         services.AddSingleton<ISessionSource>(_ => new PiSessionSource(PiSessionSource.OmpId));

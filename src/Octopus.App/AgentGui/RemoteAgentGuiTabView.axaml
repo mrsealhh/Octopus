@@ -6,6 +6,7 @@
              xmlns:appearance="using:Octopus.App.Appearance"
              xmlns:common="using:Octopus.App.Common"
              xmlns:mentions="using:Octopus.App.Common.Mentions"
+             xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:gui="using:Octopus.App.AgentGui"
              x:Class="Octopus.App.AgentGui.RemoteAgentGuiTabView"
              x:DataType="gui:RemoteAgentGuiTabViewModel">
@@ -348,7 +349,8 @@
                                     <ItemsControl ItemsSource="{Binding MentionSuggestions}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="gui:FileMentionSuggestion">
-                                                <Button Classes="row" Classes.selected="{Binding IsSelected}" Padding="7,4"
+                                                <Button Classes="row" Classes.selected="{Binding IsSelected}"
+                                                        common:ScrollIntoView.When="{Binding IsSelected}" Padding="7,4"
                                                         Command="{Binding $parent[gui:RemoteAgentGuiTabView].((gui:RemoteAgentGuiTabViewModel)DataContext).InsertMentionCommand}"
                                                         CommandParameter="{Binding}">
                                                     <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
@@ -384,7 +386,8 @@
                                     <ItemsControl ItemsSource="{Binding FilteredCommands}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="gui:SlashCommandSuggestion">
-                                                <Button Classes="row" Classes.selected="{Binding IsSelected}" Padding="7,4"
+                                                <Button Classes="row" Classes.selected="{Binding IsSelected}"
+                                                        common:ScrollIntoView.When="{Binding IsSelected}" Padding="7,4"
                                                         Command="{Binding $parent[gui:RemoteAgentGuiTabView].((gui:RemoteAgentGuiTabViewModel)DataContext).InsertSlashCommandCommand}"
                                                         CommandParameter="{Binding}">
                                                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -543,12 +546,13 @@
                                                 arc:Tooltip.Tip="{l:AppLangResource AgentGuiAttachImage}">
                                         <lucide:LucideIcon Kind="ImagePlus" Size="14" />
                                     </arc:Button>
+                                    <plugins:PluginComposerToolbarStrip />
 
                                     <!-- Dynamic Mode Selector -->
                                     <arc:Popover x:Name="ModePickerPopover"
                                                  VerticalAlignment="Center"
                                                  Placement="Top" Alignment="Start" Offset="6"
-                                                 IsVisible="{Binding Composer.ShowModeSelector}"
+                                                 IsVisible="{Binding ShowStandaloneModeSelector}"
                                                  IsOpen="{Binding Composer.IsModePickerOpen, Mode=TwoWay}">
                                         <arc:Popover.Trigger>
                                             <Button x:Name="ModeSelector"
@@ -603,7 +607,7 @@
                                     <arc:Popover x:Name="PermissionPickerPopover"
                                                  VerticalAlignment="Center"
                                                  Placement="Top" Alignment="Start" Offset="6"
-                                                 IsVisible="{Binding Composer.ShowPermissionSelector}"
+                                                 IsVisible="{Binding ShowStandalonePermissionSelector}"
                                                  IsOpen="{Binding Composer.IsPermissionPickerOpen, Mode=TwoWay}">
                                         <arc:Popover.Trigger>
                                             <Button x:Name="PermissionSelector"
@@ -614,7 +618,9 @@
                                                     AutomationProperties.Name="{l:AppLangResource AgentGuiPermissionLabel}"
                                                     arc:Tooltip.Tip="{l:AppLangResource AgentGuiPermissionLabel}">
                                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5" VerticalAlignment="Center">
-                                                    <lucide:LucideIcon Grid.Column="0" Kind="{Binding Composer.PermissionIcon}" Size="12" VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon Grid.Column="0" Kind="{Binding Composer.PermissionIcon}" Size="12"
+                                                                       Foreground="{Binding Composer.PermissionAccentBrush}"
+                                                                       VerticalAlignment="Center" />
                                                     <TextBlock Grid.Column="1" Text="{Binding Composer.SelectedPermissionLabel}"
                                                                FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                                                FontWeight="Medium"
@@ -626,400 +632,21 @@
                                                 </Grid>
                                             </Button>
                                         </arc:Popover.Trigger>
-                                        <StackPanel MinWidth="240" MaxWidth="420" Spacing="1">
-                                            <TextBlock Classes="hint" Margin="8,4,8,4" Text="{l:AppLangResource AgentGuiPermissionLabel}" />
+                                        <StackPanel MinWidth="288" MaxWidth="420" Spacing="1">
                                             <common:DeferredContent IsRealized="{Binding #PermissionPickerPopover.IsOpen}">
                                                 <DataTemplate x:DataType="gui:RemoteAgentGuiTabViewModel">
-                                                    <ItemsControl ItemsSource="{Binding Composer.PermissionChoices}">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="gui:ComposerChoiceItem">
-                                                                <Button Classes="row" Classes.selected="{Binding IsSelected}" Padding="8,5"
-                                                                        Command="{Binding SelectCommand}">
-                                                                    <Grid ColumnDefinitions="Auto,*,18" ColumnSpacing="7">
-                                                                        <lucide:LucideIcon Classes="permIcon" Classes.danger="{Binding IsDanger}"
-                                                                                           Kind="{Binding DisplayIcon}" Size="13" VerticalAlignment="Center" />
-                                                                        <TextBlock Grid.Column="1" Classes="body" FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                                                                                   Text="{Binding Label}" VerticalAlignment="Center" />
-                                                                        <lucide:LucideIcon Grid.Column="2" Kind="Check" Size="13"
-                                                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                                                                           IsVisible="{Binding IsSelected}"
-                                                                                           HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                                                    </Grid>
-                                                                </Button>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
+                                                    <gui:PermissionSegmentedPanel Margin="6,4" DataContext="{Binding Composer}" />
                                                 </DataTemplate>
                                             </common:DeferredContent>
                                         </StackPanel>
                                     </arc:Popover>
 
-                                    <!-- Unified Engine Capsule (Left: Agent Switcher | Middle: Model Picker | Right: 1-Click Cycle Effort) -->
-                                    <Border x:Name="SplitModelCapsule"
-                                            Classes="splitModelCapsule"
-                                            Classes.open="{Binding IsEngineCapsuleOpen}"
-                                            IsVisible="{Binding ShowEngineCapsule}">
-                                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" VerticalAlignment="Center">
-                                            <!-- Segment 1: Remote In-Session Agent Switcher Popover (logo-only when paired with Model; falls back to name when sole segment) -->
-                                            <arc:Popover x:Name="AgentPickerPopover"
-                                                         Grid.Column="0"
-                                                         VerticalAlignment="Center"
-                                                         Placement="Top" Alignment="Start" Offset="8"
-                                                         IsVisible="{Binding CanSwitchAgent}"
-                                                         IsOpen="{Binding IsAgentPickerOpen, Mode=TwoWay}">
-                                                <arc:Popover.Trigger>
-                                                    <Button x:Name="AgentSwitcherButton"
-                                                            Classes="splitCapsulePart"
-                                                            Classes.agentLogo="{Binding !ShowAgentNameInCapsule}"
-                                                            Classes.open="{Binding IsAgentPickerOpen}"
-                                                            Classes.active="{Binding HasPendingHandoff}"
-                                                            AutomationProperties.Name="{l:AppLangResource AgentGuiSwitchAgentLabel}"
-                                                            arc:Tooltip.Tip="{Binding AgentSwitcherTooltip}">
-                                                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                                            <Panel Width="14" Height="14" VerticalAlignment="Center" ClipToBounds="False">
-                                                                <common:AgentIcon AgentId="{Binding AgentId}"
-                                                                                  AgentName="{Binding AgentName}"
-                                                                                  Size="13"
-                                                                                  IsVisible="{Binding !IsSwitchingAgent}"
-                                                                                  HorizontalAlignment="Center"
-                                                                                  VerticalAlignment="Center" />
-                                                                <arc:ArcSpinner Width="11" Height="11"
-                                                                                IsVisible="{Binding IsSwitchingAgent}"
-                                                                                HorizontalAlignment="Center"
-                                                                                VerticalAlignment="Center" />
-                                                                <Border Width="5" Height="5"
-                                                                        CornerRadius="999"
-                                                                        Background="{arc:ArcDesignTokenResource AccentStrong}"
-                                                                        IsVisible="{Binding HasPendingHandoff}"
-                                                                        HorizontalAlignment="Right"
-                                                                        VerticalAlignment="Top"
-                                                                        Margin="0,-1,-2,0" />
-                                                            </Panel>
-                                                            <TextBlock Text="{Binding AgentName}"
-                                                                       IsVisible="{Binding ShowAgentNameInCapsule}"
-                                                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                                                                       FontWeight="SemiBold"
-                                                                       MaxWidth="130"
-                                                                       TextTrimming="CharacterEllipsis"
-                                                                       VerticalAlignment="Center" />
-                                                            <lucide:LucideIcon Classes="chevronPop"
-                                                                               Classes.open="{Binding IsAgentPickerOpen}"
-                                                                               IsVisible="{Binding ShowAgentNameInCapsule}"
-                                                                               Kind="ChevronDown" Size="11" Opacity="0.65" VerticalAlignment="Center" />
-                                                        </StackPanel>
-                                                    </Button>
-                                                </arc:Popover.Trigger>
-                                                <StackPanel Width="300" Spacing="5">
-                                                    <Grid ColumnDefinitions="*,Auto" Margin="8,4,8,0">
-                                                        <TextBlock Grid.Column="0" Classes="hint" FontWeight="SemiBold"
-                                                                   Text="{l:AppLangResource AgentGuiSwitchAgentLabel}"
-                                                                   VerticalAlignment="Center" />
-                                                        <arc:ArcSpinner Grid.Column="1" Width="11" Height="11"
-                                                                        IsVisible="{Binding IsSwitchingAgent}"
-                                                                        VerticalAlignment="Center" />
-                                                    </Grid>
-                                                    <arc:ScrollArea MaxHeight="240" Orientation="Vertical" FadeLength="0">
-                                                        <ItemsControl ItemsSource="{Binding SwitchableAgents}"
-                                                                      IsEnabled="{Binding CanSelectSwitchTarget}">
-                                                            <ItemsControl.ItemTemplate>
-                                                                <DataTemplate x:DataType="gui:AgentSwitchChoiceViewModel">
-                                                                    <Button Classes="row" Classes.selected="{Binding IsCurrent}" Padding="8,6"
-                                                                            Command="{Binding SelectCommand}">
-                                                                        <Grid ColumnDefinitions="Auto,*,Auto,18" ColumnSpacing="8">
-                                                                            <common:AgentIcon Grid.Column="0"
-                                                                                              AgentId="{Binding AgentId}"
-                                                                                              AgentName="{Binding AgentName}"
-                                                                                              Size="15"
-                                                                                              VerticalAlignment="Center" />
-                                                                            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                                                                <TextBlock Classes="body" FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                                                                                           FontWeight="Medium" Text="{Binding AgentName}"
-                                                                                           TextTrimming="CharacterEllipsis" />
-                                                                                <TextBlock Classes="hint" Text="{Binding Subtitle}"
-                                                                                           IsVisible="{Binding HasSubtitle}"
-                                                                                           TextTrimming="CharacterEllipsis" />
-                                                                            </StackPanel>
-                                                                            <Border Grid.Column="2"
-                                                                                    IsVisible="{Binding ShowInSessionBadge}"
-                                                                                    Padding="5,1" CornerRadius="999"
-                                                                                    Background="{arc:ArcDesignTokenResource AccentSubtle}"
-                                                                                    VerticalAlignment="Center">
-                                                                                <TextBlock Text="{l:AppLangResource AgentGuiSwitchPreviouslyUsed}"
-                                                                                           FontSize="9.5" FontWeight="SemiBold"
-                                                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                                                                            </Border>
-                                                                            <lucide:LucideIcon Grid.Column="3" Kind="Check" Size="13"
-                                                                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                                                                               IsVisible="{Binding IsCurrent}"
-                                                                                               HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                                                        </Grid>
-                                                                    </Button>
-                                                                </DataTemplate>
-                                                            </ItemsControl.ItemTemplate>
-                                                        </ItemsControl>
-                                                    </arc:ScrollArea>
-                                                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                                                            BorderThickness="0,1,0,0"
-                                                            Padding="8,6,8,4">
-                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                            <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
-                                                                <TextBlock Classes="body" FontSize="11.5" FontWeight="Medium"
-                                                                           Text="{l:AppLangResource AgentGuiSwitchCarryContext}" />
-                                                                <TextBlock Classes="hint" FontSize="10.5"
-                                                                           Text="{Binding SwitchContextHint}"
-                                                                           TextWrapping="Wrap" />
-                                                            </StackPanel>
-                                                            <arc:Switch Grid.Column="1" VerticalAlignment="Center"
-                                                                        IsChecked="{Binding SwitchCarryContext, Mode=TwoWay}" />
-                                                        </Grid>
-                                                    </Border>
-                                                </StackPanel>
-                                            </arc:Popover>
-                                            <Border Grid.Column="1" Width="1" Height="13" Margin="1,0"
-                                                    Background="{arc:ArcDesignTokenResource Border}"
-                                                    IsVisible="{Binding ShowAgentCapsuleDivider}"
-                                                    VerticalAlignment="Center" />
-                                            <arc:Popover x:Name="ModelPickerPopover"
-                                                         Grid.Column="2"
-                                                         Placement="Top" Alignment="Start" Offset="8"
-                                                         IsVisible="{Binding Composer.ShowModelSelector}"
-                                                         IsOpen="{Binding Composer.IsModelPickerOpen, Mode=TwoWay}">
-                                                <arc:Popover.Trigger>
-                                                    <Button x:Name="ModelSelector"
-                                                            Classes="splitCapsulePart"
-                                                            Classes.open="{Binding Composer.IsModelPickerOpen}"
-                                                            AutomationProperties.Name="{l:AppLangResource AgentGuiModelLabel}"
-                                                            arc:Tooltip.Tip="{Binding Composer.SelectedModelLabel}">
-                                                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="5" VerticalAlignment="Center">
-                                                            <common:ModelIconView Grid.Column="0" IconKey="{Binding Composer.SelectedModelIconKey}" Size="13" VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="1" Text="{Binding Composer.SelectedModelLabel}"
-                                                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                                                                       FontWeight="SemiBold"
-                                                                       MaxWidth="220"
-                                                                       TextTrimming="CharacterEllipsis"
-                                                                       VerticalAlignment="Center" />
-                                                            <Border Grid.Column="2" Classes="splitModelProviderBadgeHost" VerticalAlignment="Center">
-                                                                <Border IsVisible="{Binding Composer.HasSelectedModelProviderTag}"
-                                                                        Padding="5,0" CornerRadius="999"
-                                                                        Background="{arc:ArcDesignTokenResource AccentSubtle}"
-                                                                        VerticalAlignment="Center">
-                                                                    <TextBlock Text="{Binding Composer.SelectedModelProviderTagBadge}"
-                                                                               FontSize="9.5" FontWeight="SemiBold"
-                                                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                                                               MaxWidth="72" TextTrimming="CharacterEllipsis" />
-                                                                </Border>
-                                                            </Border>
-                                                            <lucide:LucideIcon Grid.Column="3" Classes="chevronPop" Classes.open="{Binding Composer.IsModelPickerOpen}"
-                                                                               Kind="ChevronDown" Size="11" Opacity="0.65" VerticalAlignment="Center" />
-                                                        </Grid>
-                                                    </Button>
-                                                </arc:Popover.Trigger>
-                                                <StackPanel MinWidth="370" MaxWidth="540" Spacing="5">
-                                                    <arc:SearchField x:Name="ModelSearchBox"
-                                                                     Margin="2,2,2,0"
-                                                                     Size="Small"
-                                                                     IsLabelVisible="False"
-                                                                     IsVisible="{Binding Composer.ShowModelSearch}"
-                                                                     Label="{l:AppLangResource SearchModels}"
-                                                                     Placeholder="{l:AppLangResource SearchModels}"
-                                                                     Text="{Binding Composer.ModelSearchQuery, Mode=TwoWay}" />
-                                                    <TextBlock Classes="hint" Margin="8,4,8,2"
-                                                               IsVisible="{Binding !Composer.ShowModelSearch}"
-                                                               Text="{l:AppLangResource AgentGuiModelLabel}" />
-
-                                                    <common:DeferredContent IsRealized="{Binding #ModelPickerPopover.IsOpen}">
-                                                        <DataTemplate x:DataType="gui:RemoteAgentGuiTabViewModel">
-                                                            <StackPanel Spacing="5">
-                                                                <!-- Pinned / Favorite Quick Chips -->
-                                                                <WrapPanel Orientation="Horizontal" Margin="2,0,2,1"
-                                                                           IsVisible="{Binding Composer.HasPinnedModels}">
-                                                                    <TextBlock Classes="hint" FontSize="10.5" FontWeight="SemiBold"
-                                                                               Margin="4,0,6,3" VerticalAlignment="Center"
-                                                                               Text="{Binding Composer.PinnedModelsLabel}" />
-                                                                    <ItemsControl ItemsSource="{Binding Composer.PinnedModelChoices}">
-                                                                        <ItemsControl.ItemsPanel>
-                                                                            <ItemsPanelTemplate>
-                                                                                <WrapPanel Orientation="Horizontal" />
-                                                                            </ItemsPanelTemplate>
-                                                                        </ItemsControl.ItemsPanel>
-                                                                        <ItemsControl.ItemTemplate>
-                                                                            <DataTemplate x:DataType="gui:ComposerChoiceItem">
-                                                                                <Button Classes="pinnedQuickChip"
-                                                                                        Classes.selected="{Binding IsSelected}"
-                                                                                        Margin="0,0,4,3"
-                                                                                        Command="{Binding SelectCommand}">
-                                                                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                                                        <lucide:LucideIcon Kind="Star" Size="10" Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
-                                                                                        <TextBlock Text="{Binding Label}" FontSize="11" FontWeight="Medium" MaxWidth="130" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                                                    </StackPanel>
-                                                                                </Button>
-                                                                            </DataTemplate>
-                                                                        </ItemsControl.ItemTemplate>
-                                                                    </ItemsControl>
-                                                                </WrapPanel>
-
-                                                                <!-- Provider Tag filter pills -->
-                                                                <ItemsControl x:Name="ModelProviderTagsList"
-                                                                              Margin="2,0,2,1"
-                                                                              IsVisible="{Binding Composer.ShowModelProviderTags}"
-                                                                              ItemsSource="{Binding Composer.ModelProviderTags}">
-                                                                    <ItemsControl.ItemsPanel>
-                                                                        <ItemsPanelTemplate>
-                                                                            <WrapPanel Orientation="Horizontal" />
-                                                                        </ItemsPanelTemplate>
-                                                                    </ItemsControl.ItemsPanel>
-                                                                    <ItemsControl.ItemTemplate>
-                                                                        <DataTemplate x:DataType="gui:ModelProviderTagItem">
-                                                                            <Button Classes="providerTagChip"
-                                                                                    Classes.selected="{Binding IsSelected}"
-                                                                                    Margin="0,0,4,4"
-                                                                                    Command="{Binding SelectCommand}">
-                                                                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                                                    <TextBlock Text="{Binding Label}" FontSize="11" FontWeight="Medium" VerticalAlignment="Center" />
-                                                                                    <TextBlock Text="{Binding CountText}"
-                                                                                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                                               FontSize="10" Opacity="0.68" VerticalAlignment="Center" />
-                                                                                </StackPanel>
-                                                                            </Button>
-                                                                        </DataTemplate>
-                                                                    </ItemsControl.ItemTemplate>
-                                                                </ItemsControl>
-
-                                                                <arc:ScrollArea MaxHeight="260" Orientation="Vertical" FadeLength="0">
-                                                                    <StackPanel Spacing="1">
-                                                                        <TextBlock Classes="hint"
-                                                                                   Margin="10,12"
-                                                                                   HorizontalAlignment="Center"
-                                                                                   IsVisible="{Binding Composer.ShowNoModelMatches}"
-                                                                                   Text="{l:AppLangResource ExplorerNoMatches}" />
-                                                                        <ItemsControl ItemsSource="{Binding Composer.FilteredModelChoices}">
-                                                                            <ItemsControl.ItemsPanel>
-                                                                                <ItemsPanelTemplate>
-                                                                                    <StackPanel Spacing="1" />
-                                                                                </ItemsPanelTemplate>
-                                                                            </ItemsControl.ItemsPanel>
-                                                                            <ItemsControl.ItemTemplate>
-                                                                                <DataTemplate x:DataType="gui:ComposerChoiceItem">
-                                                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="2">
-                                                                                        <Button Grid.Column="0" Classes="row"
-                                                                                                Classes.selected="{Binding IsSelected}"
-                                                                                                Classes.kbFocus="{Binding IsKeyboardFocused}"
-                                                                                                Padding="8,5"
-                                                                                                Command="{Binding SelectCommand}"
-                                                                                                AutomationProperties.Name="{Binding Label}"
-                                                                                                arc:Tooltip.Tip="{Binding Label}">
-                                                                                            <Grid ColumnDefinitions="Auto,*,Auto,16" ColumnSpacing="8">
-                                                                                                <common:ModelIconView Grid.Column="0" IconKey="{Binding ModelIconKey}" Size="15" VerticalAlignment="Center" />
-                                                                                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                                                                                    <TextBlock Classes="body" FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                                                                                                               FontWeight="Medium"
-                                                                                                               Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
-                                                                                                    <TextBlock Classes="hint" Text="{Binding Description}"
-                                                                                                               IsVisible="{Binding HasDescription}" TextTrimming="CharacterEllipsis" />
-                                                                                                </StackPanel>
-                                                                                                <Border Grid.Column="2"
-                                                                                                        IsVisible="{Binding HasDisplayTag}"
-                                                                                                        Padding="5,1" CornerRadius="999"
-                                                                                                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                                                                                                        VerticalAlignment="Center">
-                                                                                                    <TextBlock Classes="hint"
-                                                                                                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                                                               FontSize="10"
-                                                                                                               Text="{Binding DisplayTag}"
-                                                                                                               MaxWidth="140"
-                                                                                                               TextTrimming="CharacterEllipsis"
-                                                                                                               VerticalAlignment="Center" />
-                                                                                                </Border>
-                                                                                                <lucide:LucideIcon Grid.Column="3" Kind="Check" Size="13"
-                                                                                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                                                                                                   IsVisible="{Binding IsSelected}"
-                                                                                                                   HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                                                                            </Grid>
-                                                                                        </Button>
-                                                                                        <Button Grid.Column="1" Classes="pinStar"
-                                                                                                Classes.pinned="{Binding IsPinned}"
-                                                                                                IsVisible="{Binding CanPin}"
-                                                                                                VerticalAlignment="Center"
-                                                                                                Margin="0,0,2,0"
-                                                                                                Command="{Binding TogglePinCommand}"
-                                                                                                AutomationProperties.Name="{l:AppLangResource CommonTogglePin}"
-                                                                                                arc:Tooltip.Tip="{l:AppLangResource CommonTogglePin}">
-                                                                                            <lucide:LucideIcon Kind="Star" Size="11" />
-                                                                                        </Button>
-                                                                                    </Grid>
-                                                                                </DataTemplate>
-                                                                            </ItemsControl.ItemTemplate>
-                                                                        </ItemsControl>
-                                                                    </StackPanel>
-                                                                </arc:ScrollArea>
-
-                                                                <Border IsVisible="{Binding Composer.ShowEffortSelector}"
-                                                                        Margin="0,2,0,0"
-                                                                        Padding="10,9,10,6"
-                                                                        CornerRadius="10"
-                                                                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                                                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                                                                        BorderThickness="1">
-                                                                    <StackPanel Spacing="7">
-                                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                                                <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}" FontWeight="SemiBold"
-                                                                                           Foreground="{arc:ArcDesignTokenResource Foreground}"
-                                                                                           Text="{l:AppLangResource AgentGuiEffortLabel}" VerticalAlignment="Center" />
-                                                                                <TextBlock Classes="hint" FontSize="10.5"
-                                                                                           Text="{Binding Composer.EffortSliderHint}" VerticalAlignment="Center" />
-                                                                            </StackPanel>
-                                                                            <Border Grid.Column="1" Padding="7,1" CornerRadius="999"
-                                                                                    Background="{arc:ArcDesignTokenResource AccentSubtle}"
-                                                                                    VerticalAlignment="Center">
-                                                                                <TextBlock Text="{Binding Composer.SelectedEffortLabel}"
-                                                                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                                           FontSize="10.5" FontWeight="SemiBold"
-                                                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                                                                            </Border>
-                                                                        </Grid>
-                                                                        <common:SteppedPillSlider Labels="{Binding Composer.EffortStepLabels}"
-                                                                                                  SelectedIndex="{Binding Composer.SelectedEffortIndex, Mode=TwoWay}" />
-                                                                    </StackPanel>
-                                                                </Border>
-
-                                                                <Grid Margin="4,0,4,1" ColumnDefinitions="*,Auto">
-                                                                    <TextBlock Grid.Column="1" Classes="hint"
-                                                                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                               FontSize="10" Opacity="0.72"
-                                                                               Text="{Binding Composer.ModelPopoverShortcutHint}" />
-                                                                </Grid>
-                                                            </StackPanel>
-                                                        </DataTemplate>
-                                                    </common:DeferredContent>
-                                                </StackPanel>
-                                            </arc:Popover>
-                                            <Border Grid.Column="3" Width="1" Height="13" Margin="1,0"
-                                                    Background="{arc:ArcDesignTokenResource Border}"
-                                                    IsVisible="{Binding Composer.ShowSplitEffortInCapsule}"
-                                                    VerticalAlignment="Center" />
-                                            <Button x:Name="EffortCycleButton"
-                                                    Grid.Column="4"
-                                                    Classes="splitCapsulePart"
-                                                    IsVisible="{Binding Composer.ShowSplitEffortInCapsule}"
-                                                    Command="{Binding Composer.CycleEffortCommand}"
-                                                    AutomationProperties.Name="{Binding Composer.EffortCycleTip}"
-                                                    arc:Tooltip.Tip="{Binding Composer.EffortCycleTip}">
-                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                    <StackPanel Orientation="Horizontal" Spacing="2" Height="10" VerticalAlignment="Center">
-                                                        <Border Classes="effortBar" Classes.on="{Binding Composer.IsEffortBar1On}" Height="4" />
-                                                        <Border Classes="effortBar" Classes.on="{Binding Composer.IsEffortBar2On}" Height="6" />
-                                                        <Border Classes="effortBar" Classes.on="{Binding Composer.IsEffortBar3On}" Height="8" />
-                                                        <Border Classes="effortBar" Classes.on="{Binding Composer.IsEffortBar4On}" Height="10" />
-                                                    </StackPanel>
-                                                    <TextBlock Text="{Binding Composer.SelectedEffortLabel}"
-                                                               FontSize="{arc:ArcDesignTokenResource TypeXS}" FontWeight="SemiBold"
-                                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                                               MaxWidth="90" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                </StackPanel>
-                                            </Button>
-                                        </Grid>
-                                    </Border>
+                                    <!-- Unified engine picker: agent + provider + model + effort, fed by what the host mirrors -->
+                                    <Panel x:Name="EnginePickerHost"
+                                           VerticalAlignment="Center"
+                                           IsVisible="{Binding ShowEngineCapsule}">
+                                        <gui:EnginePickerView DataContext="{Binding EnginePicker}" />
+                                    </Panel>
 
                                     <!-- Standalone Effort Selector (when model selector is unavailable) -->
                                     <arc:Popover x:Name="EffortPickerPopover"
@@ -1076,7 +703,7 @@
                                     <Button x:Name="FastToggleGroup"
                                             Classes="composerChip"
                                             Classes.active="{Binding Composer.FastMode}"
-                                            IsVisible="{Binding Composer.ShowFastToggle}"
+                                            IsVisible="{Binding ShowStandaloneFastToggle}"
                                             Command="{Binding Composer.ToggleFastCommand}"
                                             AutomationProperties.Name="{l:AppLangResource AgentGuiFastLabel}"
                                             arc:Tooltip.Tip="{l:AppLangResource AgentGuiFastLabel}">
@@ -1091,7 +718,7 @@
                                     <Button x:Name="ThinkingToggleGroup"
                                             Classes="composerChip"
                                             Classes.active="{Binding Composer.ThinkingEnabled}"
-                                            IsVisible="{Binding Composer.ShowThinkingToggle}"
+                                            IsVisible="{Binding ShowStandaloneThinkingToggle}"
                                             Command="{Binding Composer.ToggleThinkingCommand}"
                                             AutomationProperties.Name="{l:AppLangResource AgentGuiThinkingLabel}"
                                             arc:Tooltip.Tip="{l:AppLangResource AgentGuiThinkingLabel}">
@@ -1106,7 +733,7 @@
                                     <arc:Popover x:Name="CustomOptionsPickerPopover"
                                                  VerticalAlignment="Center"
                                                  Placement="Top" Alignment="Start" Offset="6"
-                                                 IsVisible="{Binding Composer.ShowCustomOptionsButton}"
+                                                 IsVisible="{Binding ShowStandaloneCustomOptions}"
                                                  IsOpen="{Binding Composer.IsCustomOptionsPickerOpen, Mode=TwoWay}">
                                         <arc:Popover.Trigger>
                                             <Button x:Name="CustomOptionsSelector"
@@ -1175,7 +802,7 @@
                                     <Border Classes="composerInlineHintHost" VerticalAlignment="Center">
                                         <TextBlock x:Name="ComposerInlineHint" Classes="hint" Opacity="0.6" VerticalAlignment="Center"
                                                    IsVisible="{Binding !IsTurnActive}"
-                                                   Text="{l:AppLangResource AgentGuiComposerHint}" />
+                                                   Text="{Binding ComposerHint}" />
                                     </Border>
                                     <arc:Button x:Name="SendButton"
                                                 Size="Small"
@@ -1213,7 +840,13 @@
                                                       IsTargetFocused="{Binding #ComposerCard.IsKeyboardFocusWithin}" />
                     <appearance:ThemeSnowOverlay CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                  IsAgentWorking="{Binding IsTurnActive}" />
+                    <appearance:PluginOverlayLayer CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
+                                                   IsAgentWorking="{Binding IsTurnActive}" />
                     <appearance:ThemeMascotOverlay IsAgentWorking="{Binding IsTurnActive}" />
+                    <!-- Drag to set the input's height; double-click returns to auto height (ComposerResizeGrip). -->
+                    <Border x:Name="ComposerHeightGrip" Classes="composerResizeGrip">
+                        <Border Classes="composerResizeGripPill" />
+                    </Border>
                 </Panel>
 
                 <!-- Minimal frameless input footer caption (matching local AgentGuiTabView) -->

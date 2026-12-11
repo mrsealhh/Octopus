@@ -1,0 +1,336 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+             xmlns:l="using:Octopus.Mobile.Localization"
+             xmlns:vm="using:Octopus.Mobile.Bots"
+             x:Class="Octopus.Mobile.Bots.BotsTabView"
+             x:DataType="vm:BotsTabViewModel">
+    <!-- "Bot" tab content: cross-host Bot Groups + expandable Bot cards (design: octopus-mobile-inbox-tab-spec.md §12). -->
+    <StackPanel Name="BotsTabContent" Spacing="12">
+        <!-- Inline error banner -->
+        <Border Margin="16,0" Padding="12,8" CornerRadius="10"
+                Background="{arc:ArcDesignTokenResource DangerSubtle}"
+                IsVisible="{Binding HasError}">
+            <TextBlock Text="{Binding ErrorMessage}"
+                       Foreground="{arc:ArcDesignTokenResource Danger}"
+                       TextWrapping="Wrap"
+                       FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+        </Border>
+
+        <!-- Search + filter chips when bots or groups exist -->
+        <StackPanel Spacing="8" IsVisible="{Binding HasAnyBotsOrGroups}">
+            <arcm:TextField Name="BotsSearchField"
+                            Classes="hostSearch"
+                            Margin="16,0"
+                            Text="{Binding SearchQuery, Mode=TwoWay}"
+                            PlaceholderText="{l:MobileLangResource BotsSearchPlaceholder}" />
+
+            <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="16,0">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Button Name="BotsFilterAllChip" Classes="chipBtn" Classes.active="{Binding IsFilterAll}"
+                            Command="{Binding SelectFilterAllCommand}">
+                        <TextBlock Text="{Binding FilterAllText}" />
+                    </Button>
+                    <Button Name="BotsFilterNeedsChip" Classes="chipBtn attention" Classes.active="{Binding IsFilterNeeds}"
+                            Command="{Binding SelectFilterNeedsCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <Border Classes="statusDot warning" />
+                            <TextBlock Text="{Binding FilterNeedsText}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Name="BotsFilterWorkingChip" Classes="chipBtn" Classes.active="{Binding IsFilterWorking}"
+                            Command="{Binding SelectFilterWorkingCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <Border Classes="statusDot accent" />
+                            <TextBlock Text="{Binding FilterWorkingText}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </ScrollViewer>
+        </StackPanel>
+
+        <!-- Bot Groups section above single Bots -->
+        <StackPanel Name="BotGroupsSection" Spacing="8" IsVisible="{Binding HasAnyBotsOrGroups}">
+            <Grid ColumnDefinitions="*,Auto" Margin="18,0">
+                <TextBlock Classes="sectionHeader"
+                           Text="{l:MobileLangResource BotGroupsSectionHeader}"
+                           VerticalAlignment="Center" />
+                <Button Name="BotsNewGroupInlineButton"
+                        Grid.Column="1"
+                        Classes="inlineLinkBtn"
+                        Command="{Binding OpenNewGroupCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Plus}" Size="12"
+                                      Foreground="{arc:ArcDesignTokenResource Accent}"
+                                      VerticalAlignment="Center" />
+                        <TextBlock Text="{l:MobileLangResource BotGroupsNewButton}" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <ItemsControl Name="BotGroupsList" ItemsSource="{Binding VisibleGroups}" IsVisible="{Binding HasVisibleGroups}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Spacing="10" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:BotGroupCardViewModel">
+                        <Border Classes="projectCard"
+                                Classes.attention="{Binding HasAttention}"
+                                Margin="16,0">
+                            <Button Classes="cardHeaderBtn" Command="{Binding OpenCommand}" Padding="12,11">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="11">
+                                    <!-- Avatar cluster -->
+                                    <ItemsControl Grid.Column="0" ItemsSource="{Binding MemberAvatars}" VerticalAlignment="Center">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Orientation="Horizontal" Spacing="-6" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:BotGroupAvatarViewModel">
+                                                <Border Classes="groupAvatarPip" Background="{Binding Background}">
+                                                    <TextBlock Text="{Binding Initial}" />
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                                                <TextBlock Grid.Column="0" Classes="projectCardTitle" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                <Border Grid.Column="1" Classes="branchTag" IsVisible="{Binding HasOverflow}">
+                                                    <TextBlock Text="{Binding OverflowText}" />
+                                                </Border>
+                                            </Grid>
+                                            <TextBlock Grid.Column="1"
+                                                       Classes="muted"
+                                                       Text="{Binding LatestTimeText}"
+                                                       IsVisible="{Binding HasLatestTime}"
+                                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+                                        <TextBlock Classes="projectCardPath" Text="{Binding MemberCountText}" />
+                                        <TextBlock Classes="secondary"
+                                                   Text="{Binding LatestPreview}"
+                                                   IsVisible="{Binding HasLatestPreview}"
+                                                   MaxLines="1"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Border Classes="pill compact waiting" IsVisible="{Binding HasPendingApprovals}">
+                                            <TextBlock Text="{Binding ApprovalBadgeText}" />
+                                        </Border>
+                                        <Border Classes="pill compact working" IsVisible="{Binding StatusIsWorking}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <arc:ArcSpinner />
+                                                <TextBlock Text="{l:MobileLangResource BotsStatusWorking}" />
+                                            </StackPanel>
+                                        </Border>
+                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronRight}" Size="15"
+                                                      Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                      VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+
+        <!-- Single Bots section header when groups are also shown -->
+        <TextBlock Classes="sectionHeader"
+                   Margin="18,4,18,-4"
+                   Text="{l:MobileLangResource BotGroupsSingleBotsHeader}"
+                   IsVisible="{Binding ShowSingleBotsHeader}" />
+
+        <!-- Expandable Bot cards with read-only status badges & embedded active sessions -->
+        <ItemsControl Name="BotAccordionList" ItemsSource="{Binding VisibleBots}" IsVisible="{Binding HasVisibleBots}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <StackPanel Spacing="12" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:BotAccordionCardViewModel">
+                    <Border Classes="projectCard"
+                            Classes.attention="{Binding HasAttention}"
+                            Margin="16,0">
+                        <StackPanel>
+                            <!-- Card header: avatar + name/host/active count + status pill + quick "+" + chevron -->
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                                <Button Grid.Column="0" Classes="cardHeaderBtn" Command="{Binding ToggleExpandedCommand}">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="11">
+                                        <Panel Grid.Column="0" Width="38" Height="38" VerticalAlignment="Center">
+                                            <Border Width="38" Height="38" CornerRadius="10"
+                                                    Classes="octoLogoTile"
+                                                    IsVisible="{Binding UsesAppLogo}">
+                                                <Image Source="avares://Octopus.Mobile/Assets/logo.png"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       RenderOptions.BitmapInterpolationMode="HighQuality" />
+                                            </Border>
+                                            <Border Width="38" Height="38" CornerRadius="10"
+                                                    Background="{Binding AvatarBrush}"
+                                                    IsVisible="{Binding !UsesAppLogo}">
+                                                <TextBlock Text="{Binding Initial}" Foreground="White" FontSize="15" FontWeight="Bold"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <Border Classes="cornerBadge waiting" IsVisible="{Binding HasCornerBadge}">
+                                                <TextBlock Text="{Binding CornerBadgeText}" />
+                                            </Border>
+                                        </Panel>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Classes="projectCardTitle" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Classes="projectCardPath" Text="{Binding SubtitleText}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,10,0">
+                                    <Border Classes="pill compact"
+                                            Classes.waiting="{Binding StatusIsWaiting}"
+                                            Classes.working="{Binding StatusIsWorking}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <arc:ArcSpinner IsVisible="{Binding StatusIsWorking}" />
+                                            <TextBlock Text="{Binding StatusPillText}" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Button Classes="projectPlusBtn" Command="{Binding NewChatCommand}"
+                                            AutomationProperties.Name="{l:MobileLangResource BotsNewChatShort}">
+                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Plus}" Size="14"
+                                                      Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Button>
+                                    <Button Classes="projectChevronBtn" Command="{Binding ToggleExpandedCommand}"
+                                            AutomationProperties.Name="{l:MobileLangResource ToggleExpand}">
+                                        <arc:ArcGlyph Classes="disclosure-chevron"
+                                                      Classes.expanded="{Binding IsExpanded}"
+                                                      Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"
+                                                      Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Collapsible body: active chats + card footer (actionable approvals live in Activity tab) -->
+                            <StackPanel IsVisible="{Binding IsExpanded}">
+                                <!-- Read-only summary of pending decisions (tapping opens Bot Home; single actionable place is Activity tab) -->
+                                <ItemsControl ItemsSource="{Binding PendingWorkItems}" IsVisible="{Binding HasPendingWorkItems}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:BotWorkItemRowViewModel">
+                                            <Border Classes="botTodoStrip">
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock Classes="sessionTitle" Text="{Binding Question}" TextWrapping="Wrap" />
+                                                    <TextBlock Classes="secondary" FontSize="11.5" Text="{Binding StatusText}" />
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <!-- Embedded active chats (Home Chat + parallel sub-chats) -->
+                                <Border Classes="projectSessionList" IsVisible="{Binding HasActiveChats}">
+                                    <ItemsControl ItemsSource="{Binding ActiveChats}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:BotChatItemViewModel">
+                                                <arcm:ListItem Classes="cardSessionRow" ShowChevron="True" Command="{Binding OpenCommand}">
+                                                    <arcm:ListItem.Trailing>
+                                                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                            <Border Classes="pill compact"
+                                                                    Classes.waiting="{Binding IsWaiting}"
+                                                                    Classes.working="{Binding IsWorking}"
+                                                                    IsVisible="{Binding HasStatus}">
+                                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                    <arc:ArcSpinner IsVisible="{Binding IsWorking}" />
+                                                                    <TextBlock Text="{Binding StatusText}" />
+                                                                </StackPanel>
+                                                            </Border>
+                                                            <TextBlock Classes="muted" Text="{Binding TimeText}" VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </arcm:ListItem.Trailing>
+                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,3">
+                                                        <Border Grid.Column="0"
+                                                                Classes="badge"
+                                                                Classes.tinted="{Binding AgentTint, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                                Background="{Binding AgentTint}">
+                                                            <TextBlock Text="{Binding AgentInitial}" />
+                                                        </Border>
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                                                                <TextBlock Grid.Column="0" Classes="sessionTitle" Text="{Binding Title}" VerticalAlignment="Center" />
+                                                                <Border Grid.Column="1" Classes="guiTag" IsVisible="{Binding IsHome}">
+                                                                    <TextBlock Text="{l:MobileLangResource BotsHomeChatTag}" />
+                                                                </Border>
+                                                                <Border Grid.Column="2" Classes="guiTag" IsVisible="{Binding IsChannel}">
+                                                                    <TextBlock Text="{l:MobileLangResource BotsChannelChatTag}" />
+                                                                </Border>
+                                                            </Grid>
+                                                            <TextBlock Classes="secondary" Text="{Binding Subtitle}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </arcm:ListItem>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Border>
+
+                                <!-- Footer quick actions: All Sessions / Connectors / Settings / + New chat -->
+                                <Border Classes="projectCardFooter">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <ScrollViewer Grid.Column="0"
+                                                      HorizontalScrollBarVisibility="Hidden"
+                                                      VerticalScrollBarVisibility="Disabled">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <Button Classes="projectFooterBtn" Command="{Binding OpenHomeCommand}">
+                                                    <TextBlock Text="{l:MobileLangResource BotWorkspaceTabChat}" />
+                                                </Button>
+                                                <Button Classes="projectFooterBtn" Command="{Binding OpenSessionsCommand}">
+                                                    <TextBlock Text="{Binding AllSessionsButtonText}" />
+                                                </Button>
+                                                <Button Classes="projectFooterBtn" Command="{Binding OpenConnectorsCommand}">
+                                                    <TextBlock Text="{Binding ConnectorsButtonText}" />
+                                                </Button>
+                                                <Button Classes="projectFooterBtn" Command="{Binding OpenSettingsCommand}">
+                                                    <TextBlock Text="{l:MobileLangResource BotsSettingsShort}" />
+                                                </Button>
+                                            </StackPanel>
+                                        </ScrollViewer>
+                                        <Button Grid.Column="1" Classes="projectFooterBtn primary" Command="{Binding NewChatCommand}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Plus}" Size="12" VerticalAlignment="Center" />
+                                                <TextBlock Text="{l:MobileLangResource BotsNewChatShort}" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- Empty state when 0 Bots exist -->
+        <Border Name="BotsEmptyCard" Classes="surfaceCard" Margin="16,12" IsVisible="{Binding IsEmpty}">
+            <StackPanel Spacing="12" HorizontalAlignment="Stretch">
+                <TextBlock Classes="detailTitle" Text="{l:MobileLangResource BotsEmptyTitle}" HorizontalAlignment="Center" />
+                <TextBlock Classes="secondary" Text="{l:MobileLangResource BotsEmptyHint}" TextWrapping="Wrap" TextAlignment="Center" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                    <arcm:Button Grid.Column="0" Variant="Filled" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                 Content="{l:MobileLangResource BotsNewButton}" Command="{Binding OpenNewBotCommand}" />
+                    <arcm:Button Grid.Column="1" Variant="Tinted" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                 Content="{l:MobileLangResource BotsImportButton}" Command="{Binding OpenImportBotCommand}" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Filtered empty -->
+        <Border Classes="emptyCard" Margin="16,0" IsVisible="{Binding IsFilteredEmpty}">
+            <TextBlock Classes="muted" Text="{l:MobileLangResource BotsSessionsEmpty}" TextAlignment="Center" />
+        </Border>
+    </StackPanel>
+</UserControl>

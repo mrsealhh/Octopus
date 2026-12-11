@@ -518,7 +518,7 @@ internal sealed class FakeHostWorkspace : IHostWorkspace
                 ?? throw new RemoteException(RemoteMethods.NotFound, "No such item.");
             if (item.Surface != ItemSurfaces.Gui) throw new RemoteException(RemoteMethods.NotAllowed, "Not a GUI conversation.");
         }
-        return Task.FromResult<IAcpAttachment>(ConversationOf(itemId).Attach(updated));
+        return Task.FromResult<IAcpAttachment>(ConversationOf(itemId).Attach(updated, reconnect));
     }
 
     public List<AcpMentionTargetMessage> MentionTargets { get; } = [];
@@ -900,7 +900,9 @@ internal sealed class FakeConversation(string itemId)
     ];
     private string _state = AcpStates.Waiting;
     private string? _statusDetail = "等待确认";
+    private string? _errorText;
     private string _selectedModel = "opus-5";
+    public bool RecoverOnReconnect { get; set; }
     private List<AcpSlashCommandMessage> _commands = [];
     private int _nextId = 2;
 
@@ -939,10 +941,16 @@ internal sealed class FakeConversation(string itemId)
         }
     }
 
-    public IAcpAttachment Attach(Action<AcpUpdateMessage> updated)
+    public IAcpAttachment Attach(Action<AcpUpdateMessage> updated, bool reconnect = false)
     {
         lock (_gate)
         {
+            if (reconnect && RecoverOnReconnect && _state == AcpStates.Error)
+            {
+                _state = AcpStates.Ready;
+                _statusDetail = "";
+                _errorText = null;
+            }
             _listeners.Add(updated);
             var snapshot = new AcpSnapshotMessage
             {
@@ -950,6 +958,7 @@ internal sealed class FakeConversation(string itemId)
                 AgentName = "Claude",
                 State = _state,
                 StatusDetail = _statusDetail,
+                ErrorText = _errorText,
                 Entries = [.. _entries],
                 Composer = BuildComposer(),
             };
@@ -1041,6 +1050,19 @@ internal sealed class FakeConversation(string itemId)
     public void SetCommands(params AcpSlashCommandMessage[] commands)
     {
         lock (_gate) _commands = [.. commands];
+    }
+
+    /// <summary>Pushes an arbitrary update to every attached listener (state changes, errors, removals).</summary>
+    public void Push(AcpUpdateMessage update)
+    {
+        Action<AcpUpdateMessage>[] listeners;
+        lock (_gate)
+        {
+            if (update.State is not null) _state = update.State;
+            if (update.ErrorText is not null) _errorText = update.ErrorText;
+            listeners = [.. _listeners];
+        }
+        foreach (var listener in listeners) listener(update);
     }
 
     public void PushCommands(params AcpSlashCommandMessage[] commands)

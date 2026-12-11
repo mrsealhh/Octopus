@@ -36,8 +36,9 @@ public partial class BotRightPanelView : UserControl
         SizeChanged += (_, _) => ApplyTrailingInset();
         Tabs.SizeChanged += (_, _) => { if (!Tabs.IsLabelAnimating) ApplyTrailingInset(); };
         Tabs.LabelsSettled += ScheduleTrailingInset;
-        ArcLanguage.Changed += (_, _) => BuildTabs();
     }
+
+    private void OnLanguageChanged(object? sender, EventArgs e) => BuildTabs();
 
     /// <summary>Enter commits the pending LostFocus binding immediately by moving focus onward (standard form behavior).</summary>
     private void OnSettingsInputKeyDown(object? sender, KeyEventArgs e)
@@ -70,10 +71,13 @@ public partial class BotRightPanelView : UserControl
     {
         base.OnAttachedToVisualTree(e);
         _window = this.FindAncestorOfType<Window>();
+        ArcLanguage.Changed -= OnLanguageChanged;
+        ArcLanguage.Changed += OnLanguageChanged;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        ArcLanguage.Changed -= OnLanguageChanged;
         _window = null;
         base.OnDetachedFromVisualTree(e);
     }

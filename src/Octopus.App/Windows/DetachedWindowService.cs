@@ -154,6 +154,7 @@ public sealed class DetachedWindowService : IDetachedWindowService, IDisposable
                 TrailingInset = 0,
             };
             explorer.FileOpenRequested += (_, path) => _services.GetService<IItemOpener>()?.OpenFile(path);
+            explorer.FileOpenAtRequested += (_, request) => _services.GetService<IItemOpener>()?.OpenFile(request.Path, request.Line, request.Column, request.Length);
             explorer.DiffRequested += (_, request) => _services.GetService<IWorkspaceCommands>()?.OpenDiff(request);
             return explorer;
         };

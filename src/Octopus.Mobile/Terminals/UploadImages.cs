@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using Avalonia;
@@ -32,11 +33,35 @@ public static class UploadImages
     public static PickedImage Prepare(PickedImage picked)
     {
         var extension = ClipboardImages.ImageExtension(picked.Name);
+        var orientation = ExifOrientation(picked.Data);
+        var probed = Octopus.App.Files.Images.ImageProbe.TryRead(picked.Data);
+        if (probed is { Width: > 0, Height: > 0 } info)
+        {
+            var probedEdge = Math.Max(info.Width, info.Height);
+            var fastKeep = extension is not null
+                && orientation == 1
+                && (picked.Data.Length <= KeepBytes || extension == ".gif")
+                && picked.Data.Length <= RemoteMethods.UploadMaxBytes
+                && probedEdge <= KeepEdge;
+            if (fastKeep) return picked;
+        }
+
         Bitmap decoded;
+        var decodedDownscaled = false;
         try
         {
             using var stream = new MemoryStream(picked.Data, writable: false);
-            decoded = new Bitmap(stream);
+            if (probed is { Width: > 0, Height: > 0 } header && Math.Max(header.Width, header.Height) > MaxEdge)
+            {
+                decodedDownscaled = true;
+                decoded = header.Width >= header.Height
+                    ? Bitmap.DecodeToWidth(stream, MaxEdge, BitmapInterpolationMode.HighQuality)
+                    : Bitmap.DecodeToHeight(stream, MaxEdge, BitmapInterpolationMode.HighQuality);
+            }
+            else
+            {
+                decoded = new Bitmap(stream);
+            }
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
@@ -47,10 +72,10 @@ public static class UploadImages
 
         using (decoded)
         {
-            var orientation = ExifOrientation(picked.Data);
             var size = decoded.PixelSize;
             var edge = Math.Max(size.Width, size.Height);
-            var keep = extension is not null
+            var keep = !decodedDownscaled
+                && extension is not null
                 && orientation == 1
                 && (picked.Data.Length <= KeepBytes || extension == ".gif")
                 && picked.Data.Length <= RemoteMethods.UploadMaxBytes
@@ -113,56 +138,89 @@ public static class UploadImages
     {
         var size = source.PixelSize;
         var stride = size.Width * 4;
-        var pixels = new byte[stride * size.Height];
-        var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        try { source.CopyPixels(new PixelRect(size), handle.AddrOfPinnedObject(), pixels.Length, stride); }
-        finally { handle.Free(); }
-
-        var format = source.Format ?? PixelFormat.Bgra8888;
-        var premultiplied = source.AlphaFormat != AlphaFormat.Unpremul;
-        // Orientations 5 to 8 swap the sides.
-        var swap = orientation >= 5;
-        var (width, height) = swap ? (size.Height, size.Width) : (size.Width, size.Height);
-        var upright = new byte[width * height * 4];
-        for (var y = 0; y < size.Height; y++)
-        {
-            for (var x = 0; x < size.Width; x++)
-            {
-                var (tx, ty) = orientation switch
-                {
-                    2 => (size.Width - 1 - x, y),
-                    3 => (size.Width - 1 - x, size.Height - 1 - y),
-                    4 => (x, size.Height - 1 - y),
-                    5 => (y, x),
-                    6 => (size.Height - 1 - y, x),
-                    7 => (size.Height - 1 - y, size.Width - 1 - x),
-                    8 => (y, size.Width - 1 - x),
-                    _ => (x, y),
-                };
-                var from = y * stride + x * 4;
-                var to = (ty * width + tx) * 4;
-                // On white: what is see-through in a PNG would be black in a JPEG.
-                var alpha = pixels[from + 3];
-                for (var c = 0; c < 3; c++)
-                {
-                    var channel = pixels[from + c];
-                    upright[to + c] = premultiplied
-                        ? (byte)Math.Min(255, channel + (255 - alpha))
-                        : (byte)((channel * alpha + 255 * (255 - alpha) + 127) / 255);
-                }
-                upright[to + 3] = 255;
-            }
-        }
-
-        var pinned = GCHandle.Alloc(upright, GCHandleType.Pinned);
+        var byteCount = stride * size.Height;
+        var pixels = ArrayPool<byte>.Shared.Rent(byteCount);
+        byte[]? rotated = null;
         try
         {
-            using var result = new Bitmap(format, AlphaFormat.Opaque, pinned.AddrOfPinnedObject(), new PixelSize(width, height), new Vector(96, 96), width * 4);
-            using var output = new MemoryStream();
-            result.Save(output, new JpegBitmapEncoderOptions { Quality = JpegQuality });
-            return output.ToArray();
+            var handle = GCHandle.Alloc(pixels, GCHandleType.Pinned);
+            try { source.CopyPixels(new PixelRect(size), handle.AddrOfPinnedObject(), byteCount, stride); }
+            finally { handle.Free(); }
+
+            var format = source.Format ?? PixelFormat.Bgra8888;
+            var premultiplied = source.AlphaFormat != AlphaFormat.Unpremul;
+            // Orientations 5 to 8 swap the sides.
+            var swap = orientation >= 5;
+            var (width, height) = swap ? (size.Height, size.Width) : (size.Width, size.Height);
+            byte[] upright;
+            if (orientation == 1)
+            {
+                // Composite onto white in-place to halve peak LOH memory on mobile devices.
+                upright = pixels;
+                for (var offset = 0; offset < byteCount; offset += 4)
+                {
+                    var alpha = upright[offset + 3];
+                    if (alpha == 255) continue;
+                    for (var c = 0; c < 3; c++)
+                    {
+                        var channel = upright[offset + c];
+                        upright[offset + c] = premultiplied
+                            ? (byte)Math.Min(255, channel + (255 - alpha))
+                            : (byte)((channel * alpha + 255 * (255 - alpha) + 127) / 255);
+                    }
+                    upright[offset + 3] = 255;
+                }
+            }
+            else
+            {
+                rotated = ArrayPool<byte>.Shared.Rent(byteCount);
+                upright = rotated;
+                for (var y = 0; y < size.Height; y++)
+                {
+                    for (var x = 0; x < size.Width; x++)
+                    {
+                        var (tx, ty) = orientation switch
+                        {
+                            2 => (size.Width - 1 - x, y),
+                            3 => (size.Width - 1 - x, size.Height - 1 - y),
+                            4 => (x, size.Height - 1 - y),
+                            5 => (y, x),
+                            6 => (size.Height - 1 - y, x),
+                            7 => (size.Height - 1 - y, size.Width - 1 - x),
+                            8 => (y, size.Width - 1 - x),
+                            _ => (x, y),
+                        };
+                        var from = y * stride + x * 4;
+                        var to = (ty * width + tx) * 4;
+                        // On white: what is see-through in a PNG would be black in a JPEG.
+                        var alpha = pixels[from + 3];
+                        for (var c = 0; c < 3; c++)
+                        {
+                            var channel = pixels[from + c];
+                            upright[to + c] = premultiplied
+                                ? (byte)Math.Min(255, channel + (255 - alpha))
+                                : (byte)((channel * alpha + 255 * (255 - alpha) + 127) / 255);
+                        }
+                        upright[to + 3] = 255;
+                    }
+                }
+            }
+
+            var pinned = GCHandle.Alloc(upright, GCHandleType.Pinned);
+            try
+            {
+                using var result = new Bitmap(format, AlphaFormat.Opaque, pinned.AddrOfPinnedObject(), new PixelSize(width, height), new Vector(96, 96), width * 4);
+                using var output = new MemoryStream();
+                result.Save(output, new JpegBitmapEncoderOptions { Quality = JpegQuality });
+                return output.ToArray();
+            }
+            finally { pinned.Free(); }
         }
-        finally { pinned.Free(); }
+        finally
+        {
+            if (rotated is not null) ArrayPool<byte>.Shared.Return(rotated);
+            ArrayPool<byte>.Shared.Return(pixels);
+        }
     }
 
     // Only a file name for the host to take the extension from; the folders of the phone stay on the phone.

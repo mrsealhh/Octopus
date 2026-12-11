@@ -277,7 +277,11 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 {
                     throw new RemoteException(RemoteProtocol.InvalidParams, "TargetAgentId is required.");
                 }
-                if (!await model.SwitchAgentByIdAsync(request.TargetAgentId, request.CarryContext))
+                // A backend, model or effort chosen together with the agent (hosts that advertise acp.switchBackend).
+                var target = request.ApplyBackend || !string.IsNullOrWhiteSpace(request.TargetModelId) || !string.IsNullOrWhiteSpace(request.TargetEffortId)
+                    ? new SessionEngineTarget(request.TargetBackendRef, request.ApplyBackend, request.TargetModelId, request.TargetEffortId)
+                    : null;
+                if (!await model.SwitchAgentByIdAsync(request.TargetAgentId, request.CarryContext, target))
                 {
                     var detail = !string.IsNullOrWhiteSpace(model.ErrorBanner)
                         ? model.ErrorBanner!
@@ -650,7 +654,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         {
             if (!Model.CanSwitchAgent) return [];
             Model.RefreshSwitchableAgents();
-            return
+            List<AcpSwitchableAgentMessage> agents =
             [
                 .. Model.FilteredSwitchableAgents.Select(a => new AcpSwitchableAgentMessage
                 {
@@ -661,6 +665,8 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                     WasInSession = a.WasInSession,
                 }),
             ];
+            HostEngineOptions.Describe(agents, Model);
+            return agents;
         }
 
         private static (int Length, ulong Hash) FingerprintSwitchable(List<AcpSwitchableAgentMessage> items) =>

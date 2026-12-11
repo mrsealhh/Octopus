@@ -6,7 +6,7 @@
 
 **开源跨平台 ADE（智能体开发环境）与原生 AI 编码智能体工作台**
 
-按项目组织终端、61 款 AI 编码智能体（Claude Code、Codex CLI、Gemini CLI、OpenCode 等）、文件、Git 工作树、沙盒隔离、SSH 隧道与远程设备 —— NativeAOT 原生编译，端到端加密。
+按项目组织终端、62 款 AI 编码智能体（Claude Code、Codex CLI、Gemini CLI、OpenCode 等）、文件、Git 工作树、沙盒隔离、SSH 隧道与远程设备 —— NativeAOT 原生编译，端到端加密。
 
 [English](README.md) · **简体中文**
 
@@ -17,7 +17,7 @@
 [![Avalonia 12.2](https://img.shields.io/badge/Avalonia-12.2.0-8B44AC?style=flat-square)](https://avaloniaui.net/)
 [![TKCode.Arc 1.3](https://img.shields.io/badge/TKCode.Arc-1.3.1-0EA5E9?style=flat-square)](https://docs.tkcode.si)
 
-[官网](https://octoterm.si/) · [什么是 ADE？](https://octoterm.si/docs/concepts/ade) · [文档中心](https://octoterm.si/docs) · [61 款智能体](https://octoterm.si/agents) · [下载安装包](https://octoterm.si/download) · [X (@octoterm)](https://x.com/octoterm) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/AIDotNet/Octopus/issues) · [交流群](#交流群)
+[官网](https://octoterm.si/) · [什么是 ADE？](https://octoterm.si/docs/concepts/ade) · [文档中心](https://octoterm.si/docs) · [62 款智能体](https://octoterm.si/agents) · [下载安装包](https://octoterm.si/download) · [X (@octoterm)](https://x.com/octoterm) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/AIDotNet/Octopus/issues) · [交流群](#交流群)
 
 </div>
 
@@ -25,14 +25,14 @@
 
 ## 什么是 ADE（智能体开发环境）？
 
-传统 IDE 为单人逐行写代码而设计，而 **Octopus** 是面向多 AI 智能体并行协作时代打造的开源跨平台 **ADE（Agentic Development Environment，智能体开发环境）** —— 内置 **61 款编码智能体**、**49 款真终端 ⇄ ACP 图形审批双模式**、一键 **Git Worktree 与多后端沙盒隔离**，并支持通过 iOS / Android 端到端加密随时远程接管。查看完整 [ADE 与 IDE 架构对比](https://octoterm.si/docs/concepts/ade) 或浏览 [61 款支持智能体目录](https://octoterm.si/agents)。
+传统 IDE 为单人逐行写代码而设计，而 **Octopus** 是面向多 AI 智能体并行协作时代打造的开源跨平台 **ADE（Agentic Development Environment，智能体开发环境）** —— 内置 **62 款编码智能体**、**50 款真终端 ⇄ ACP 图形审批双模式**、一键 **Git Worktree 与多后端沙盒隔离**，并支持通过 iOS / Android 端到端加密随时远程接管。查看完整 [ADE 与 IDE 架构对比](https://octoterm.si/docs/concepts/ade) 或浏览 [62 款支持智能体目录](https://octoterm.si/agents)。
 
 ## 核心一览
 
 | 维度 | Octopus 提供的能力 |
 | --- | --- |
 | **原生高性能** | 基于 .NET 11、Avalonia 12 与 NativeAOT 原生编译，覆盖 macOS / Windows / Linux —— 启动快、内存占用低，无浏览器内核开销。 |
-| **61 款智能体 · 双模式** | 自动探测 61 款主流编码智能体 CLI；其中 **49 款支持 ACP 图形界面**，可在真终端与图形对话间无缝切换，支持多订阅账户隔离。 |
+| **62 款智能体 · 双模式** | 自动探测 62 款主流编码智能体 CLI；其中 **50 款支持 ACP 图形界面**，可在真终端与图形对话间无缝切换，支持多订阅账户隔离。 |
 | **零知识远程接管** | 通过局域网直连、官方密文中转或自托管服务，在另一台电脑或 Android 手机端继续操控主机 —— 私钥永不出设备。 |
 | **插件与透明安全** | 内置 `Jaunt` 独立 JS 插件引擎与细粒度授权、92 天多账户用量账单导出，以及 ECDSA P-256 签名校验的自动更新。 |
 
@@ -47,9 +47,9 @@
 - **Collab 委派**可用已验证的源快照建立隔离的本地工作树。独立裁判要求双方使用已知且不同的模型供应商。单一供应商的路由可在「设置 → 服务商 → 高级」填写实际供应商。`read_delegated_artifact` 仅在 macOS arm64/x64 和 Linux x64 上提供验证后的产物读取。Windows 与其他 Linux 架构会返回 `artifact_unavailable`。
 - **精致桌面体验**：支持**紧凑 / 宽松**界面风格切换、明暗主题与中英双语界面；支持系统托盘 / 菜单栏常驻、重启后自动恢复标签与智能体会话，并在 `~/.octopus/logs/` 记录异常日志保障主程序稳定运行。
 
-### 61 款内置 AI 编码智能体与 ACP 图形界面
+### 62 款内置 AI 编码智能体与 ACP 图形界面
 - **双模式工作流（终端 ⇄ ACP GUI）**：
-  - 既可在原生终端中运行任意智能体 CLI，也可一键切换至 **ACP（Agent Client Protocol）图形界面**（内置 **49 款**智能体支持，涵盖原生 ACP 与官方适配器，另支持自定义智能体定义与可选 ACP Registry）。
+  - 既可在原生终端中运行任意智能体 CLI，也可一键切换至 **ACP（Agent Client Protocol）图形界面**（内置 **50 款**智能体支持，涵盖原生 ACP 与官方适配器，另支持自定义智能体定义与可选 ACP Registry）。
   - 提供统一工作时间线与停靠式活动托盘、可视化权限确认卡片与表单问答、可折叠工具调用与内联代码 Diff、提示词队列与**立即发送**、内置模型 / 服务商品牌图标、第三方 API 模型自动发现与切换，以及一键**在终端中继续**无缝接力。
 - **多订阅账户与会话管理**：
   - 支持为同一智能体配置多个订阅账户（按环境变量隔离独立目录并发运行，或按系统钥匙串保存 / 切换登录快照），可绑定项目专属账户或启动时按需选用。
@@ -59,19 +59,20 @@
   - 默认自动向命令行及 ACP 子进程注入系统代理（`HTTP_PROXY` / `HTTPS_PROXY`），且不会覆盖用户显式设置的代理变量。
 
 <details>
-<summary><strong>查看全部 61 款内置编码智能体（28 款原生 ACP · 21 款 ACP 适配器 · 12 款终端 CLI）</strong></summary>
+<summary><strong>查看全部 62 款内置编码智能体（29 款原生 ACP · 21 款 ACP 适配器 · 12 款终端 CLI）</strong></summary>
 
-#### 原生 ACP + 终端模式（28）
+#### 原生 ACP + 终端模式（29）
 
 | | | | |
 | --- | --- | --- | --- |
 | Antigravity CLI (`agy`) | Augment Code (Auggie) | Autohand Code | Cline |
-| CodeBuddy Code | Cursor Agent | Devin CLI | Factory Droid |
-| Gemini CLI | GitHub Copilot CLI | Goose | Grok CLI |
-| Hermes Agent | IBM Bob | Junie | Kilo Code |
-| Kimi Code CLI | Kiro | MiMo Code | Muse Code |
-| omp | OpenCode | OpenHands CLI | Qoder CLI |
-| Qoder CLI CN | Qwen Code | Stakpak | VT Code |
+| CodeBuddy Code | Cursor Agent | Devin CLI | Doubao CLI |
+| Factory Droid | Gemini CLI | GitHub Copilot CLI | Goose |
+| Grok CLI | Hermes Agent | IBM Bob | Junie |
+| Kilo Code | Kimi Code CLI | Kiro | MiMo Code |
+| Muse Code | omp | OpenCode | OpenHands CLI |
+| Qoder CLI | Qoder CLI CN | Qwen Code | Stakpak |
+| VT Code | | | |
 
 #### ACP 适配器 + 终端模式（21）
 
@@ -157,7 +158,7 @@
 ## 终端使用提示与平台说明
 
 <details>
-<summary><strong>快捷键、历史滚动、路径跳转与 Windows ConPTY 说明</strong></summary>
+<summary><strong>快捷键、历史滚动、路径跳转与 Windows / Linux 平台说明</strong></summary>
 
 ### 常用交互与快捷键
 - **历史滚动**：存在历史输出时，终端右侧自动显示滚动条；支持滚轮、`Shift+PageUp` / `Shift+PageDown` 翻页及 `Shift+Home` / `Shift+End` 跳至顶部 / 底部。当程序开启鼠标上报时，普通滚轮交由程序处理，按住 `Shift` 滚轮可翻看终端历史。全屏备用屏（`vim`、`less` 等）由程序自行管理滚动。
@@ -173,6 +174,25 @@
 - 终端启动时自动合并注册表中最新的用户 / 系统 `PATH`，新安装的命令行工具无需重启 Octopus 即可直接使用。
 - npm 等工具安装的 `.cmd` / `.bat` 智能体通过 `cmd.exe` 执行探测（保留输出捕获与超时控制），ACP 原生适配器也会自动解析 Windows 批处理包装脚本。
 - 为兼容商店版 PowerShell，终端沿用 ConPTY 控制台会话生命周期，不强制把子进程放入 Job Object；关闭终端会结束控制台会话，但不会强行终止已独立拉起的 GUI 程序。
+
+### Linux 平台说明
+- 桌面端在 Linux 上使用 Avalonia X11 后端（在 KDE Plasma 6 / Kubuntu 26 等 Wayland 桌面下通过 XWayland 运行）。Octopus 默认采用 **EGL → GLX → Software** 优先级，开启 EGL 局部提交（`UsePartialPresentation`），并启用 MIT-SHM 共享内存（`UseXShmFramebuffer`）与保留帧缓冲（`UseRetainedFramebuffer`）以保证回退 CPU 渲染时依然流畅；若环境设置了 `LIBGL_ALWAYS_SOFTWARE=1`，会跳过软件 OpenGL（`llvmpipe`）直接使用 `Software + MIT-SHM`。
+- 如在特定显卡驱动、双显卡、分数缩放、高刷屏或 Wayland / XWayland 合成器下遇到界面卡顿或掉帧，可通过环境变量切换渲染模式排查：
+  ```bash
+  # 指定渲染后端优先级（支持逗号分隔；始终保留 software 兜底）
+  OCTOPUS_LINUX_RENDERER=egl octopus       # 默认（egl -> glx -> software）
+  OCTOPUS_LINUX_RENDERER=vulkan octopus    # 尝试 Vulkan
+  OCTOPUS_LINUX_RENDERER=glx octopus       # 尝试 GLX
+  OCTOPUS_LINUX_RENDERER=software octopus  # 强制 CPU + MIT-SHM 渲染
+
+  # 若特定驱动/合成器存在兼容性问题，可单独关闭局部提交或 MIT-SHM
+  OCTOPUS_LINUX_PARTIAL_PRESENTATION=0 octopus
+  OCTOPUS_LINUX_XSHM=0 octopus
+
+  # 仅打字卡顿时可临时禁用输入法集成以定位 fcitx5 / IBus 问题
+  AVALONIA_IM_MODULE=none octopus
+  ```
+- 启动日志 `~/.octopus/logs/startup-*.log` 会自动记录 Linux 显示会话/输入法环境变量、实际生效的 X11 渲染配置、合成器 GPU Interop 状态以及窗口缩放与透明状态，反馈问题时可附带该日志。
 
 </details>
 
@@ -206,7 +226,7 @@ src/
 ├── Octopus.Storage                           本地持久化（projects.json、settings.json 等）
 ├── Octopus.Platform(.MacOS/.Linux/.Windows)  Shell 发现、环境、路径、系统钥匙串与数据迁移
 ├── Octopus.Terminal(.MiniPty/.Avalonia)      PTY 抽象、MiniPty 后端与 Avalonia 终端控件
-├── Octopus.Agents                            61 款智能体定义、扫描、多账户、会话与状态信号
+├── Octopus.Agents                            62 款智能体定义、扫描、多账户、会话与状态信号
 ├── Octopus.Acp                               ACP JSON-RPC 引擎、19 种方言适配与适配器托管
 ├── Octopus.SignalForwarder                   随附的 NativeAOT 本地信号转发器（octopus-signal）
 ├── Octopus.FileSystem                        文件树、监听、搜索与目录浏览

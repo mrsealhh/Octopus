@@ -177,7 +177,7 @@ public sealed class ModelProviderService : IModelProviderService
 
     public async Task<string?> ReadSecretAsync(string providerId, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(providerId)) return null;
+        if (string.IsNullOrWhiteSpace(providerId) || !_secrets.IsAvailable) return null;
         return await _secrets.GetAsync(SecretServiceName, providerId.Trim(), cancellationToken).ConfigureAwait(false);
     }
 

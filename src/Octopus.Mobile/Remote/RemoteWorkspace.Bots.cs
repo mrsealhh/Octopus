@@ -435,6 +435,9 @@ internal sealed partial class RemoteWorkspace
             item.Options = i.Options;
             item.ChatId = i.ChatId;
             item.Meta = i.Meta;
+            item.StartAt = i.StartAt;
+            item.DueAt = i.DueAt;
+            item.Progress = i.Progress;
             return item;
         }).ToList();
         Replace(bot.Items, items);

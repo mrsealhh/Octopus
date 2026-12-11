@@ -162,7 +162,7 @@
                         <lucide:LucideIcon IsVisible="{Binding IsWebPreview}" Kind="Globe" Size="{DynamicResource OctopusItemIconSize}" Margin="{DynamicResource OctopusItemIconMargin}" />
                     </Panel>
                     <TextBlock Grid.Column="1" Classes="body" VerticalAlignment="Center" Text="{Binding Title}"
-                               TextTrimming="CharacterEllipsis" />
+                               TextTrimming="CharacterEllipsis" arc:Tooltip.Tip="{Binding TitleTip}" />
                     <StackPanel x:Name="StatusIndicators" Grid.Column="2" Orientation="Horizontal" Spacing="5" Margin="4,0,0,0" VerticalAlignment="Center">
                         <!-- Direct spawned child agents pill (Scheme C): compact count toggle with warning tint if any child awaits approval. -->
                         <Button x:Name="SpawnedChildrenToggleButton" Classes="row" Height="18" VerticalAlignment="Center"

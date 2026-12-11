@@ -699,6 +699,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
         Files.OpenRequested += (_, path) => OpenBotFile(path);
         Search.OpenRequested += (_, path) => OpenBotFile(path);
+        Search.OpenMatchRequested += (_, request) => OpenBotFile(request.Path, request.Line, request.Column, request.Length);
 
         _bots.Changed += OnBotsChanged;
         _activity?.Changed += OnActivityChanged;
@@ -776,7 +777,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         _hydrating = true;
         try
         {
-            BuildModelOptions(bot.AgentId, bot.Model);
+            BuildProviderOptions(bot.AgentId, bot.BackendRef);
+            SelectedBackendRef = HasProviderOptions ? (bot.BackendRef ?? "") : "";
+            BuildModelOptions(bot.AgentId, bot.Model, bot.BackendRef);
             SelectedModelId = HasModelOptions ? (bot.Model ?? "") : "";
         }
         finally
@@ -821,6 +824,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public ObservableCollection<BotChatRowViewModel> FilteredChats { get; } = [];
     public ObservableCollection<SelectOption> StaleDayOptions { get; } = [];
     public ObservableCollection<SelectOption> AgentOptions { get; } = [];
+    public ObservableCollection<SelectOption> ProviderOptions { get; } = [];
     public ObservableCollection<SelectOption> ModelOptions { get; } = [];
     public ObservableCollection<SelectOption> BotGroupOptions { get; } = [];
     public ObservableCollection<SelectOption> PermissionOptions { get; } = [];
@@ -855,6 +859,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [ObservableProperty] public partial IBrush BotAgentAccent { get; private set; } = SolidColorBrush.Parse("#d97757");
     [ObservableProperty] public partial string BotAgentName { get; private set; } = "";
     [ObservableProperty] public partial string SelectedAgentId { get; set; } = "";
+    [ObservableProperty] public partial string SelectedBackendRef { get; set; } = "";
+    [ObservableProperty] public partial bool HasProviderOptions { get; private set; }
     [ObservableProperty] public partial string SelectedModelId { get; set; } = "";
     [ObservableProperty] public partial bool HasModelOptions { get; private set; }
     [ObservableProperty] public partial string BotHostDisplayName { get; private set; } = "";
@@ -1041,7 +1047,17 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         {
             b.AgentId = value;
             b.Model = null;
+            b.BackendRef = null;
         });
+    }
+
+    partial void OnSelectedBackendRefChanged(string value)
+    {
+        if (_hydrating || value is null || CurrentBot is not { } bot) return;
+        if (!IsLocal && !CanChangeExtendedSettings) return;
+        var normalized = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        if (string.Equals(bot.BackendRef, normalized, StringComparison.Ordinal)) return;
+        UpdateSettings(bot, b => b.BackendRef = normalized);
     }
 
     partial void OnSelectedModelIdChanged(string value)
@@ -1160,26 +1176,74 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         }
     }
 
-    private void BuildModelOptions(string? agentId, string? currentModel)
+    private void BuildProviderOptions(string? agentId, string? currentBackendRef)
     {
         IReadOnlyList<SelectOption> next;
         if (_remoteRow is { } remote)
         {
-            next = _shared?.ModelOptionsFor(remote.HostId, agentId, currentModel) ?? [];
+            next = _shared?.ProviderOptionsFor(remote.HostId, agentId, currentBackendRef) ?? [];
         }
         else
         {
-            var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
-            var profile = definition is null ? null : _settings?.Current.Agents.ProfileOf(definition.Id);
-            var discovered = definition is not null
-                && (NewBotDialogViewModel.IsLocalHostKey(_bots.CurrentBot?.HostDeviceKey)
-                    || !string.Equals(definition.Capabilities.Model?.Discover?.Kind, "acp", StringComparison.OrdinalIgnoreCase))
-                && _discoveredModels.TryGetValue(definition.Id, out var cached) ? cached : null;
             var hostKey = _bots.CurrentBot?.HostDeviceKey;
-            var compatibleProviders = definition is not null && _providers is not null && NewBotDialogViewModel.IsLocalHostKey(hostKey)
-                ? _providers.ListCompatibleProviders(definition)
-                : null;
-            next = NewBotDialogViewModel.BuildModelSelectOptions(definition, profile, discovered, currentModel, compatibleProviders);
+            if (!string.IsNullOrWhiteSpace(hostKey) && hostKey.StartsWith("remote:", StringComparison.Ordinal))
+            {
+                next = _shared?.ProviderOptionsFor(hostKey["remote:".Length..], agentId, currentBackendRef) ?? [];
+            }
+            else
+            {
+                var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
+                var compatibleProviders = definition is not null && _providers is not null && definition.SupportsManagedProviders
+                    ? _providers.ListCompatibleProviders(definition)
+                    : null;
+                next = NewBotDialogViewModel.BuildLocalProviderSelectOptions(compatibleProviders, currentBackendRef);
+            }
+        }
+
+        HasProviderOptions = next.Count > 1;
+        if (ProviderOptions.Count == next.Count
+            && !ProviderOptions.Where((opt, i) =>
+                !Equals(opt.Value, next[i].Value)
+                || opt.Label != next[i].Label
+                || opt.Meta != next[i].Meta).Any())
+        {
+            return;
+        }
+
+        ProviderOptions.Clear();
+        foreach (var opt in next)
+        {
+            ProviderOptions.Add(opt);
+        }
+    }
+
+    private void BuildModelOptions(string? agentId, string? currentModel, string? backendRef = null)
+    {
+        IReadOnlyList<SelectOption> next;
+        if (_remoteRow is { } remote)
+        {
+            next = _shared?.ModelOptionsFor(remote.HostId, agentId, currentModel, backendRef) ?? [];
+        }
+        else
+        {
+            var hostKey = _bots.CurrentBot?.HostDeviceKey;
+            if (!string.IsNullOrWhiteSpace(hostKey) && hostKey.StartsWith("remote:", StringComparison.Ordinal))
+            {
+                next = _shared?.ModelOptionsFor(hostKey["remote:".Length..], agentId, currentModel, backendRef) ?? [];
+            }
+            else
+            {
+                var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
+                var profile = definition is null ? null : _settings?.Current.Agents.ProfileOf(definition.Id);
+                var discovered = definition is not null
+                    && (NewBotDialogViewModel.IsLocalHostKey(hostKey)
+                        || !string.Equals(definition.Capabilities.Model?.Discover?.Kind, "acp", StringComparison.OrdinalIgnoreCase))
+                    && _discoveredModels.TryGetValue(definition.Id, out var cached) ? cached : null;
+                var compatibleProviders = definition is not null && _providers is not null && NewBotDialogViewModel.IsLocalHostKey(hostKey)
+                    ? _providers.ListCompatibleProviders(definition)
+                    : null;
+                next = NewBotDialogViewModel.BuildModelSelectOptions(definition, profile, discovered, currentModel, compatibleProviders, backendRef);
+            }
         }
 
         HasModelOptions = next.Count > 0;
@@ -1261,7 +1325,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                 _hydrating = true;
                 try
                 {
-                    BuildModelOptions(current.AgentId, current.Model);
+                    BuildProviderOptions(current.AgentId, current.BackendRef);
+                    SelectedBackendRef = HasProviderOptions ? (current.BackendRef ?? "") : "";
+                    BuildModelOptions(current.AgentId, current.Model, current.BackendRef);
                     SelectedModelId = HasModelOptions ? (current.Model ?? "") : "";
                 }
                 finally
@@ -1301,6 +1367,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             BotHomePath = "";
             BotWorkingDirectory = "";
             SelectedBotGroup = "";
+            HasProviderOptions = false;
+            ProviderOptions.Clear();
+            SelectedBackendRef = "";
             HasModelOptions = false;
             ModelOptions.Clear();
             SelectedModelId = "";
@@ -1352,7 +1421,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             BotAgentName = _catalog.Find(bot.AgentId)?.Name ?? bot.AgentId;
             BuildAgentOptions(bot.AgentId);
             SelectedAgentId = bot.AgentId;
-            BuildModelOptions(bot.AgentId, bot.Model);
+            BuildProviderOptions(bot.AgentId, bot.BackendRef);
+            SelectedBackendRef = HasProviderOptions ? (bot.BackendRef ?? "") : "";
+            BuildModelOptions(bot.AgentId, bot.Model, bot.BackendRef);
             SelectedModelId = HasModelOptions ? (bot.Model ?? "") : "";
             BotHostDisplayName = _remoteRow is null ? FormatHostName(bot.HostDeviceKey) : _shared!.Hosts.FirstOrDefault(h => h.HostId == _remoteRow.HostId)?.Name ?? _remoteRow.HostId;
             PermissionModeLabel = FormatPermissionMode(bot.PermissionMode);
@@ -1817,11 +1888,11 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         Files.Load(BotHomePath, tree);
     }
 
-    private void OpenBotFile(string path)
+    private void OpenBotFile(string path, int? line = null, int? column = null, int? length = null)
     {
         if (CurrentBot is not { } bot) return;
         if (_remoteRow is { } row) _ = _shared!.OpenPanelFileAsync(row, path);
-        else _bots.OpenFile(bot.Id, path);
+        else _bots.OpenFile(bot.Id, path, line, column, length);
     }
 
     private async Task RenameChatAsync(BotChatRowViewModel row)
@@ -1847,7 +1918,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             {
                 BuildAgentOptions(bot.AgentId);
                 SelectedAgentId = bot.AgentId;
-                BuildModelOptions(bot.AgentId, bot.Model);
+                BuildProviderOptions(bot.AgentId, bot.BackendRef);
+                SelectedBackendRef = HasProviderOptions ? (bot.BackendRef ?? "") : "";
+                BuildModelOptions(bot.AgentId, bot.Model, bot.BackendRef);
                 SelectedModelId = HasModelOptions ? (bot.Model ?? "") : "";
             }
             finally

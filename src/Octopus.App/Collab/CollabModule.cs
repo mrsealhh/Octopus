@@ -17,6 +17,7 @@ internal static class CollabModule
         services.AddSingleton<CollabMcpServer>();
         services.AddSingleton<Snapshots.ICollabSourceSnapshotService>(sp => new Snapshots.CollabSourceSnapshotService(sp.GetRequiredService<Octopus.Git.IGitService>()));
         services.AddSingleton<CollabCliMcpInjector>();
+        services.AddSingleton<ICollabCliAttachmentPlanner>(sp => sp.GetRequiredService<CollabCliMcpInjector>());
         services.AddSingleton<CollabStateStore>();
         services.AddSingleton<ICollabPolicy, DefaultCollabPolicy>();
         // The MCP tools agents see. Add a tool to CollabToolRegistry.BuiltIn, or register more ICollabTool services here.

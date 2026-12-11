@@ -195,10 +195,10 @@ public sealed class TimelineSelectionAndRichCopyTests
             var richBtn = timeline.GetVisualDescendants().OfType<RichCopyButton>().First(b => b.Format == RichCopyFormat.Markdown);
             var rawBtn = timeline.GetVisualDescendants().OfType<RichCopyButton>().First(b => b.Format == RichCopyFormat.RawMarkdown);
 
-            // Primary Copy button writes BOTH semantic HTML + Markdown plain text.
+            // Primary Copy button writes BOTH semantic HTML + readable plain text (no Markdown markers, #303).
             Assert.True(await richBtn.CopyAsync());
             var (plain, html) = await ReadClipboardDualFormatAsync(window);
-            Assert.Equal(replyMd, plain);
+            Assert.Equal("Summary\n\n- Bold item with docs\n- code item", plain);
             Assert.NotNull(html);
             Assert.Contains("<h2>Summary</h2>", html);
             Assert.Contains("<strong>Bold</strong>", html);
@@ -245,7 +245,7 @@ public sealed class TimelineSelectionAndRichCopyTests
 
             Assert.True(await timeline.CopySelectionAsync());
             var (plain, html) = await ReadClipboardDualFormatAsync(window);
-            Assert.Equal("question about **architecture**\n\n## Answer\n\nSee **details** and [link](https://example.com).", plain);
+            Assert.Equal("question about **architecture**\n\nAnswer\n\nSee details and link.", plain);
             Assert.NotNull(html);
             Assert.Contains("<p>question about **architecture**</p>", html);
             Assert.Contains("<h2>Answer</h2>", html);
@@ -282,7 +282,7 @@ public sealed class TimelineSelectionAndRichCopyTests
 
             Assert.True(await timeline.CopySelectionAsync());
             var (plain, html) = await ReadClipboardDualFormatAsync(window);
-            Assert.Equal("**bold middle** and [click here](https://example.com)", plain);
+            Assert.Equal("bold middle and click here", plain);
             Assert.NotNull(html);
             Assert.Contains("<strong>bold middle</strong> and <a href=\"https://example.com\">click here</a>", html);
             Assert.DoesNotContain("Prefix", html);

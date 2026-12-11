@@ -18,6 +18,7 @@ public sealed class MobileProjectIconCache
 
     private readonly string? _rootDirectory;
     private readonly Lock _gate = new();
+    private readonly Lock _diskGate = new();
     private readonly Dictionary<string, Bitmap?> _bitmaps = new(StringComparer.Ordinal);
 
     public MobileProjectIconCache(string? dataDirectory)
@@ -89,16 +90,19 @@ public sealed class MobileProjectIconCache
         var filePath = FilePath(hostId, imageKey);
         if (filePath is not null)
         {
-            try
+            lock (_diskGate)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
-                var tmp = $"{filePath}.{Guid.NewGuid():N}.tmp";
-                File.WriteAllBytes(tmp, bytes);
-                File.Move(tmp, filePath, overwrite: true);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                // Still keep the in-memory bitmap even if disk persistence fails.
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
+                    var tmp = $"{filePath}.{Guid.NewGuid():N}.tmp";
+                    File.WriteAllBytes(tmp, bytes);
+                    File.Move(tmp, filePath, overwrite: true);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Still keep the in-memory bitmap even if disk persistence fails.
+                }
             }
         }
 
@@ -136,19 +140,23 @@ public sealed class MobileProjectIconCache
 
         var hostDir = HostDirectory(hostId);
         if (hostDir is null || !Directory.Exists(hostDir)) return;
-        try
+        lock (_diskGate)
         {
-            foreach (var file in Directory.GetFiles(hostDir))
+            try
             {
-                var name = Path.GetFileName(file);
-                if (!activeImageKeys.Contains(name))
+                foreach (var file in Directory.GetFiles(hostDir))
                 {
-                    TryDelete(file);
+                    var name = Path.GetFileName(file);
+                    if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!activeImageKeys.Contains(name))
+                    {
+                        TryDelete(file);
+                    }
                 }
             }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
         }
     }
 

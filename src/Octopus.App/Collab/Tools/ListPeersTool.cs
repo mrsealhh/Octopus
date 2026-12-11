@@ -56,7 +56,7 @@ public sealed class ListPeersTool : ICollabTool
         {
             var aliasArr = new JsonArray();
             foreach (var al in a.Aliases) aliasArr.Add((JsonNode)JsonValue.Create(al));
-            agentsArr.Add((JsonNode)new JsonObject
+            var agentObj = new JsonObject
             {
                 ["agent_id"] = a.AgentId,
                 ["name"] = a.Name,
@@ -66,7 +66,12 @@ public sealed class ListPeersTool : ICollabTool
                 ["model_vendor"] = a.ModelVendor,
                 ["model_vendor_source"] = a.ModelVendorSource,
                 ["backend_ref_kind"] = a.BackendRefKind,
-            });
+            };
+            if (!string.IsNullOrWhiteSpace(a.DefaultModel))
+            {
+                agentObj["default_model"] = a.DefaultModel;
+            }
+            agentsArr.Add((JsonNode)agentObj);
         }
 
         var payload = new JsonObject
@@ -114,6 +119,22 @@ public sealed class ListPeersTool : ICollabTool
             }
             payload["devices"] = arr;
             payload["device_hint"] = "Pass device=<device_id> and target=<agent_id> to delegate_task to run that computer's agent in a new git worktree of your project there.";
+        }
+        var localProjects = ops.ListLocalProjects(callerItemId);
+        if (localProjects.Count > 0)
+        {
+            var arr = new JsonArray();
+            foreach (var project in localProjects)
+            {
+                arr.Add((JsonNode)new JsonObject
+                {
+                    ["project_id"] = project.ProjectId,
+                    ["name"] = project.Name,
+                    ["path"] = project.Path,
+                });
+            }
+            payload["projects"] = arr;
+            payload["project_hint"] = "Pass a project_id from projects to delegate_task to run the delegated chat in that folder (a git worktree of it is used when isolation allows); without one the target Bot's own directory is used.";
         }
         var bots = await ops.ListDelegatableBotsAsync(callerItemId, ct).ConfigureAwait(false);
         if (bots.Count > 0)

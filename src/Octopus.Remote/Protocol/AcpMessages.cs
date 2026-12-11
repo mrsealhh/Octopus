@@ -637,6 +637,19 @@ public sealed class AcpSwitchAgentMessage
     public string? TargetAgentId { get; set; }
     /// <summary>Whether to carry conversation context via portable handoff (default true).</summary>
     public bool CarryContext { get; set; } = true;
+    /// <summary>
+    /// True when <see cref="TargetBackendRef"/> is an explicit choice of backend (account or provider on the host); an
+    /// empty reference then means the agent's own default login. Hosts without <c>acp.switchBackend</c> ignore it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ApplyBackend { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetBackendRef { get; set; }
+    /// <summary>The model to start the target engine with; null keeps the agent's default.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetModelId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetEffortId { get; set; }
 }
 
 /// <summary>One ACP-capable agent available for mid-session switching on the host.</summary>
@@ -647,6 +660,59 @@ public sealed class AcpSwitchableAgentMessage
     public string? Subtitle { get; set; }
     public bool IsCurrent { get; set; }
     public bool WasInSession { get; set; }
+
+    /// <summary><c>available</c> when the host offers other accounts / providers for this agent, <c>locked</c> under a team policy; absent otherwise.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BackendSwitch { get; set; }
+    /// <summary>Accounts and managed providers of the host this agent can run on (only with <see cref="BackendSwitch"/> <c>available</c>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AcpSwitchableBackendMessage>? Backends { get; set; }
+    /// <summary>Models of the agent's own login (providers carry theirs in <see cref="AcpSwitchableBackendMessage.Models"/>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AcpSwitchableModelMessage>? Models { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AcpSwitchableEffortMessage>? Efforts { get; set; }
+    /// <summary>On the running agent: the backend it runs on (empty for the default login) and its display name.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CurrentBackendRef { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CurrentBackendLabel { get; set; }
+}
+
+public static class AcpSwitchableBackendKinds
+{
+    public const string Account = "account";
+    public const string Provider = "provider";
+}
+
+/// <summary>One account or provider an agent can run on (see <see cref="AcpSwitchableAgentMessage.Backends"/>).</summary>
+public sealed class AcpSwitchableBackendMessage
+{
+    public string Ref { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string? Meta { get; set; }
+    public string Kind { get; set; } = AcpSwitchableBackendKinds.Account;
+    public bool IsDefault { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AcpSwitchableModelMessage>? Models { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AcpSwitchableEffortMessage>? Efforts { get; set; }
+}
+
+public sealed class AcpSwitchableModelMessage
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Note { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProviderName { get; set; }
+}
+
+public sealed class AcpSwitchableEffortMessage
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
 }
 
 /// <summary>Payload for <see cref="AcpEntryKinds.AgentSwitch"/> timeline dividers.</summary>

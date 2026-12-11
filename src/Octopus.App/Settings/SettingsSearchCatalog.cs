@@ -501,6 +501,12 @@ public static class SettingsSearchCatalog
             "Find in editor, replace in editor, go to line, add next occurrence, and select all occurrences.",
             "shortcut editor find replace go to line multi cursor occurrence 快捷键 编辑器 查找 替换 跳转 多光标",
             "Find in editor", "编辑器内查找"),
+        Option("shortcuts.composer-send", "shortcuts", "快捷键", "Shortcuts",
+            "发送与换行快捷键（Enter / Ctrl+Enter）", "Send & Newline Shortcut (Enter / Ctrl+Enter)",
+            "在聊天输入框中选择使用 Enter 发送或 Ctrl+Enter / Cmd+Enter 发送、Enter 换行。",
+            "Choose between Enter to send (Shift+Enter newline) and Ctrl+Enter / Cmd+Enter to send (Enter newline) in chat composers.",
+            "shortcut send newline enter shift+enter ctrl+enter cmd+enter composer chat 发送 换行 回车 快捷键 输入框",
+            "Send & newline shortcut", "发送与换行快捷键"),
 
         // =====================================================================
         // 17. Plugins (plugins)
@@ -547,6 +553,12 @@ public static class SettingsSearchCatalog
             "Enable local LSP diagnostics/navigation and detect or install language servers on PATH.",
             "lsp language server pyright typescript rust-analyzer gopls clangd rescan install 语言服务器 检测 安装",
             "Language server", "语言服务器"),
+        Option("experiments.inline-completion", "experiments", "实验性功能", "Experiments",
+            "编辑器内联 AI Tab 补全（灰字建议）", "Inline AI Tab Completion (Ghost Text)",
+            "默认关闭；开启后在编辑器打字停顿时显示灰字补全建议（Tab 接受、Esc 拒绝、Alt+] 切换候选），支持远程文件隐私开关。",
+            "Opt-in ghost-text code completions in the editor (Tab accept, Esc dismiss, Alt+] next candidate) with remote-file privacy toggle.",
+            "inline ai tab completion ghost text autocomplete copilot ssh remote 补全 灰字 内联 自动补全",
+            "Inline AI Tab completion", "编辑器内联 AI Tab 补全"),
 
         // =====================================================================
         // 19. About (about)

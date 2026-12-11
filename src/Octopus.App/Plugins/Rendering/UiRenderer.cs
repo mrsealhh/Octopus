@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
@@ -55,6 +56,7 @@ internal sealed class TokenBinding(ArcDesignTokenKind kind, IDisposable subscrip
 public sealed class UiRenderer(IUiEventSink sink, string? packageDirectory = null, Func<IReadOnlyList<string>>? allowedNetHosts = null)
 {
     public const int MaxNodes = 20_000;
+    private static readonly ConcurrentDictionary<Color, SolidColorBrush> HexBrushCache = new();
 
     private int _nodes;
 
@@ -151,14 +153,14 @@ public sealed class UiRenderer(IUiEventSink sink, string? packageDirectory = nul
     /// <summary>Keyed children keep their control by key; unkeyed ones by position among the unkeyed.</summary>
     private List<Control> ReconcileChildren(List<Control> old, JsonArray? nodes)
     {
-        var result = new List<Control>();
         if (nodes is null)
         {
             foreach (var child in old) DisposeTree(child);
-            return result;
+            return [];
         }
-        Dictionary<string, Control> byKey = [with(StringComparer.Ordinal)];
-        var unkeyed = new Queue<Control>();
+        List<Control> result = [with(capacity: nodes.Count)];
+        Dictionary<string, Control> byKey = [with(capacity: old.Count, StringComparer.Ordinal)];
+        var unkeyed = new Queue<Control>(old.Count);
         foreach (var child in old)
         {
             if (child.Tag is NodeState { Key: { } k }) byKey.TryAdd(k, child);
@@ -254,7 +256,7 @@ public sealed class UiRenderer(IUiEventSink sink, string? packageDirectory = nul
         if (UiLayout.TryHexColor(value, out var color))
         {
             if (state.Bindings.Remove((target, property), out var existing)) existing.Subscription.Dispose();
-            target.SetValue(property, (IBrush?)new SolidColorBrush(color));
+            target.SetValue(property, CachedBrush(color));
             return;
         }
         if (fallback is { } kind)
@@ -264,6 +266,14 @@ public sealed class UiRenderer(IUiEventSink sink, string? packageDirectory = nul
         }
         if (state.Bindings.Remove((target, property), out var old)) old.Subscription.Dispose();
         target.SetValue(property, null);
+    }
+
+    private static IBrush CachedBrush(Color color)
+    {
+        if (HexBrushCache.TryGetValue(color, out var cached)) return cached;
+        var brush = new SolidColorBrush(color);
+        if (HexBrushCache.Count < 512) HexBrushCache.TryAdd(color, brush);
+        return brush;
     }
 
     internal static Control Placeholder(string message)

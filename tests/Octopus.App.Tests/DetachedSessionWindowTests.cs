@@ -453,6 +453,48 @@ public sealed class DetachedSessionWindowTests
     }
 
     [AvaloniaFact, FreshApp]
+    public void DetachedSessionWindow_right_drawer_column_is_resizable_when_open_and_collapsed_when_closed()
+    {
+        var vm = new DetachedSessionWindowViewModel(
+            key: "item-drawer",
+            kind: DetachedSessionKind.ProjectAgent,
+            title: "Drawer",
+            subtitle: "Octopus",
+            leftInset: 0,
+            showsCaptionButtons: false,
+            hasRightPanel: true);
+
+        var window = new DetachedSessionWindow(vm, new FakeTabControl(), rightDrawerFactory: () => new Border(), onClosed: null);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var column = window.FindControl<Grid>("BodyGrid")!.ColumnDefinitions[2];
+
+            // Closed: the hidden drawer must not keep reserving space.
+            Assert.False(vm.IsRightPanelOpen);
+            Assert.Equal(0, column.Width.Value);
+
+            // Open: the splitter drives the column, so the limits must be on the column (not only on the Border).
+            vm.ToggleRightPanelCommand.Execute(null);
+            Assert.Equal(DetachedSessionWindow.RightDrawerDefaultWidth, column.Width.Value);
+            Assert.Equal(DetachedSessionWindow.RightDrawerMinWidth, column.MinWidth);
+            Assert.Equal(DetachedSessionWindow.RightDrawerMaxWidth, column.MaxWidth);
+
+            // A width the user dragged to survives closing and reopening the drawer.
+            column.Width = new GridLength(400);
+            vm.ToggleRightPanelCommand.Execute(null);
+            Assert.Equal(0, column.Width.Value);
+            vm.ToggleRightPanelCommand.Execute(null);
+            Assert.Equal(400, column.Width.Value);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
     public void DetachedSessionWindow_ActivateAndExpand_restores_expands_and_focuses_hosted_content()
     {
         var hosted = new FakeTabControl();

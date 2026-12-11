@@ -41,13 +41,13 @@ internal sealed class Phone : IDisposable
     /// <param name="official">The build knows the official service; without one "Sign in" asks for an address.</param>
     /// <param name="updater">The app's updater; none (no update row) unless the test is about updates.</param>
     public Phone(bool signedIn = true, TimeSpan? signInDelay = null, TimeSpan? pairingDelay = null, bool localOnly = false, bool official = true,
-                 Octopus.Mobile.Updates.MobileUpdater? updater = null, bool useBotHomeRoot = false)
+                 Octopus.Mobile.Updates.MobileUpdater? updater = null, bool useBotHomeRoot = false, bool useMainTabsRoot = false)
     {
         Workspace = new DemoWorkspace(localOnly) { PairingDelay = pairingDelay ?? Short };
         Account = new DemoAccount { SignInDelay = signInDelay ?? Short, OfficialServer = official ? "https://octopus.example" : null };
         if (!signedIn || localOnly) Account.SignOut();
         if (localOnly) Account.UseLocalOnly();
-        Shell = new MobileShell(Workspace, Account, uri => Opened = uri, updater, useBotHomeRoot: useBotHomeRoot);
+        Shell = new MobileShell(Workspace, Account, uri => Opened = uri, updater, useBotHomeRoot: useBotHomeRoot, useMainTabsRoot: useMainTabsRoot);
         Window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = Shell };
         Window.Show();
         Pump();

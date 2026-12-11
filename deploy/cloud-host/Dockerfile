@@ -48,7 +48,7 @@ ARG BASE_IMAGE_VERSION=2026.12.04
 
 LABEL org.octopus.base-image-version="${BASE_IMAGE_VERSION}"
 
-# Base developer toolchain + Avalonia Skia runtime libraries (libfontconfig1, libicu, etc.).
+# Base developer toolchain + .NET runtime libraries (libicu, libssl, zlib; octopus-host has zero Avalonia/Skia/fontconfig deps).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
@@ -61,8 +61,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         locales \
         openssh-client \
         libicu74 \
-        libfontconfig1 \
-        libfreetype6 \
         libssl3 \
         zlib1g \
     && locale-gen en_US.UTF-8 \

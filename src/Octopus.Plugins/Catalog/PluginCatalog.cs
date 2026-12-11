@@ -75,7 +75,7 @@ public sealed class PluginCatalog(PluginPaths paths, IPluginStateStore state, Pl
         }
 
         var document = state.Current;
-        var packages = new List<PluginPackage>();
+        List<PluginPackage> packages = [with(capacity: found.Count)];
         foreach (var group in found.GroupBy(f => f.Result.Manifest?.Id ?? Path.GetFileName(f.Directory), StringComparer.Ordinal))
         {
             // Development beats installed beats built-in; within a source the first found wins.

@@ -28,6 +28,8 @@ public interface INavigator
     void ShowBot(RemoteBot bot, BotDetailTab initialTab = BotDetailTab.Sessions) { }
     /// <summary>Opens a multi-bot Group Room (optionally focused on a specific thread).</summary>
     void ShowBotGroup(RemoteBotGroup group, string? threadId = null) { }
+    /// <summary>Opens the mobile Bot Calendar &amp; Follow-up agenda page (Phase 3).</summary>
+    void ShowBotCalendar(RemoteBot? scopeBot = null) { }
     /// <summary>A session's terminal, or its GUI conversation when the host supports it (its details otherwise).</summary>
     void ShowSession(RemoteSession session);
     /// <summary>Switches from the current session page directly to another session without stacking session pages.</summary>

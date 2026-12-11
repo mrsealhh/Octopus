@@ -53,6 +53,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         ThemeLabels = BuildThemeLabels();
         LanguageLabels = BuildLanguageLabels();
         UpdateDeferLabels = BuildUpdateDeferLabels();
+        NotificationTierLabels = BuildNotificationTierLabels();
 
         CacheLimitLabels = [.. CacheLimitMbOptions.Select(mb => $"{mb} MB")];
         CacheUsageSummary = MobileLangResources.Get(MobileLangResourceKind.SettingsCacheUsageLoading);
@@ -72,15 +73,24 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial IReadOnlyList<string> ThemeLabels { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<string> LanguageLabels { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<string> UpdateDeferLabels { get; private set; }
+    [ObservableProperty] public partial IReadOnlyList<string> NotificationTierLabels { get; private set; }
     public IReadOnlyList<string> CacheLimitLabels { get; }
 
     [ObservableProperty] public partial int SelectedThemeIndex { get; set; }
     [ObservableProperty] public partial int SelectedLanguageIndex { get; set; }
     [ObservableProperty] public partial int SelectedUpdateDeferIndex { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowApprovalFailedToggles))]
+    [NotifyPropertyChangedFor(nameof(ShowCompletedToggle))]
+    public partial int SelectedNotificationTierIndex { get; set; }
+    [ObservableProperty] public partial bool QuietHoursEnabled { get; set; }
     [ObservableProperty] public partial bool CompactDensity { get; set; }
     [ObservableProperty] public partial bool SuspendStreamInBackground { get; set; }
     [ObservableProperty] public partial bool SnapshotResyncOnResume { get; set; }
-    [ObservableProperty] public partial bool BackgroundNotificationsEnabled { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowApprovalFailedToggles))]
+    [NotifyPropertyChangedFor(nameof(ShowCompletedToggle))]
+    public partial bool BackgroundNotificationsEnabled { get; set; }
     [ObservableProperty] public partial bool NotifyApprovals { get; set; }
     [ObservableProperty] public partial bool NotifyCompleted { get; set; }
     [ObservableProperty] public partial bool NotifyFailed { get; set; }
@@ -101,6 +111,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public bool CanClearCache => !IsClearingCache && !IsLoadingCacheUsage && (CacheDiskBytes > 0 || CacheMemoryBytes > 0);
     public bool IsNotificationPermissionDenied => NotificationPermissionStatus == NotificationPermissionStatus.Denied;
+    public bool ShowApprovalFailedToggles => BackgroundNotificationsEnabled && SelectedNotificationTierIndex != (int)MobileNotificationTier.Silent;
+    public bool ShowCompletedToggle => BackgroundNotificationsEnabled && SelectedNotificationTierIndex == (int)MobileNotificationTier.All;
+    public string QuietHoursHintText => MobileLangResources.Format(
+        MobileLangResourceKind.SettingsQuietHoursHint,
+        MobilePreferences.Current.QuietHoursStartHour,
+        MobilePreferences.Current.QuietHoursEndHour);
 
     /// <summary>Unified single toggle for background stream suspension + single-snapshot resume recovery.</summary>
     public bool BackgroundAntiFreezeProtection
@@ -157,6 +173,24 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         if (_syncingPrefs || value < 0 || value >= UpdateDeferDayOptions.Length) return;
         MobilePreferences.Current.UpdateDeferDays = UpdateDeferDayOptions[value];
+    }
+
+    partial void OnSelectedNotificationTierIndexChanged(int value)
+    {
+        if (_syncingPrefs) return;
+        var tier = value switch
+        {
+            1 => MobileNotificationTier.ActionRequiredOnly,
+            2 => MobileNotificationTier.Silent,
+            _ => MobileNotificationTier.All,
+        };
+        MobilePreferences.Current.NotificationTier = tier;
+    }
+
+    partial void OnQuietHoursEnabledChanged(bool value)
+    {
+        if (_syncingPrefs) return;
+        MobilePreferences.Current.QuietHoursEnabled = value;
     }
 
     partial void OnCompactDensityChanged(bool value)
@@ -413,6 +447,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             SuspendStreamInBackground = prefs.SuspendStreamInBackground;
             SnapshotResyncOnResume = prefs.SnapshotResyncOnResume;
             BackgroundNotificationsEnabled = prefs.BackgroundNotificationsEnabled;
+            SelectedNotificationTierIndex = (int)prefs.NotificationTier;
+            QuietHoursEnabled = prefs.QuietHoursEnabled;
             NotifyApprovals = prefs.NotifyApprovals;
             NotifyCompleted = prefs.NotifyCompleted;
             NotifyFailed = prefs.NotifyFailed;
@@ -421,6 +457,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             SelectedCacheLimitIndex = IndexOfCacheLimit(prefs.MarkdownImageCacheMaxMb);
             SelectedUpdateDeferIndex = IndexOfUpdateDeferDays(prefs.UpdateDeferDays);
             OnPropertyChanged(nameof(BackgroundAntiFreezeProtection));
+            OnPropertyChanged(nameof(QuietHoursHintText));
             OnPropertyChanged(nameof(HasUpdateDeferHint));
             OnPropertyChanged(nameof(UpdateDeferHintText));
         }
@@ -489,18 +526,22 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 ThemeLabels = BuildThemeLabels();
                 LanguageLabels = BuildLanguageLabels();
                 UpdateDeferLabels = BuildUpdateDeferLabels();
+                NotificationTierLabels = BuildNotificationTierLabels();
                 SelectedThemeIndex = (int)prefs.ThemeMode;
                 SelectedLanguageIndex = (int)prefs.LanguageMode;
                 SelectedUpdateDeferIndex = IndexOfUpdateDeferDays(prefs.UpdateDeferDays);
+                SelectedNotificationTierIndex = (int)prefs.NotificationTier;
                 OnPropertyChanged(nameof(SelectedThemeIndex));
                 OnPropertyChanged(nameof(SelectedLanguageIndex));
                 OnPropertyChanged(nameof(SelectedUpdateDeferIndex));
+                OnPropertyChanged(nameof(SelectedNotificationTierIndex));
             }
             finally
             {
                 _syncingPrefs = false;
             }
             OnPropertyChanged(nameof(TerminalFontPreviewText));
+            OnPropertyChanged(nameof(QuietHoursHintText));
             OnPropertyChanged(nameof(VoiceEngineName));
             OnPropertyChanged(nameof(HasUpdateDeferHint));
             OnPropertyChanged(nameof(UpdateDeferHintText));
@@ -531,6 +572,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer7Days),
         MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer14Days),
         MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer30Days),
+    ];
+
+    private static IReadOnlyList<string> BuildNotificationTierLabels() =>
+    [
+        MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationTierAll),
+        MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationTierActionOnly),
+        MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationTierSilent),
     ];
 
     public void Dispose()

@@ -51,6 +51,29 @@ public sealed partial class DiffViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string? RemovedText { get; private set; }
     [ObservableProperty] public partial double NumberWidth { get; private set; }
     [ObservableProperty] public partial bool IsWrapped { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSelectedCommentableLine), nameof(CommentOnLineLabel), nameof(SelectedLineContext))]
+    public partial DiffLineRow? SelectedLine { get; set; }
+    [ObservableProperty] public partial bool IsLineFeedbackOpen { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSendLineFeedback))]
+    public partial string LineFeedbackText { get; set; } = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSendLineFeedback))]
+    public partial bool IsSendingLineFeedback { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasFeedbackError))]
+    public partial string? FeedbackErrorText { get; private set; }
+
+    public bool HasSelectedCommentableLine => SelectedLine is { IsHunk: false, IsNote: false };
+    public bool CanSendLineFeedback => !IsSendingLineFeedback && HasSelectedCommentableLine && !string.IsNullOrWhiteSpace(LineFeedbackText);
+    public bool HasFeedbackError => !string.IsNullOrWhiteSpace(FeedbackErrorText);
+    public string CommentOnLineLabel => SelectedLine is { Number.Length: > 0 } row
+        ? MobileLangResources.Format(MobileLangResourceKind.DiffCommentOnLineAction, row.Number)
+        : MobileLangResources.Get(MobileLangResourceKind.DiffCommentOnSelectedLineAction);
+    public string SelectedLineContext => SelectedLine is { } row
+        ? (row.Number.Length > 0 ? $"{Change.Path}:{row.Number}" : Change.Path)
+        : Change.Path;
 
     /// <summary>True when this diff represents a renamed file (rendered with an arrow icon beside the old path).</summary>
     public bool IsRename => Change.OriginalPath is { Length: > 0 };
@@ -137,6 +160,63 @@ public sealed partial class DiffViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void ToggleWrap() => IsWrapped = !IsWrapped;
+
+    [RelayCommand]
+    private void OpenLineFeedback()
+    {
+        if (!HasSelectedCommentableLine) return;
+        FeedbackErrorText = null;
+        IsLineFeedbackOpen = true;
+    }
+
+    [RelayCommand]
+    private async Task SendLineFeedbackAsync()
+    {
+        if (!CanSendLineFeedback || SelectedLine is not { } line) return;
+        IsSendingLineFeedback = true;
+        FeedbackErrorText = null;
+        try
+        {
+            var snippet = line.Text.Trim();
+            if (snippet.Length > 120) snippet = snippet[..120] + "…";
+            var prompt = $"[{SelectedLineContext}] `{snippet}`\n{LineFeedbackText.Trim()}";
+
+            var session = Project.Sessions
+                .Where(s => s.IsGui && (string.IsNullOrWhiteSpace(WorkspacePath) || string.Equals(RemoteFolders.WorkspacePathOf(s), WorkspacePath, StringComparison.OrdinalIgnoreCase)))
+                .OrderByDescending(s => s.Activity != SessionActivity.Idle)
+                .FirstOrDefault()
+                ?? Project.Sessions.FirstOrDefault(s => s.IsGui);
+
+            if (session is not null && session.IsGui && _workspace.SupportsConversations(Project.Host))
+            {
+                using var conv = await _workspace.OpenConversationAsync(session, _lifetime.Token);
+                await conv.SendAsync(prompt, cancellationToken: _lifetime.Token);
+                LineFeedbackText = "";
+                IsLineFeedbackOpen = false;
+                _navigator.ShowSession(session);
+                return;
+            }
+
+            var agentId = Project.Host.Agents.FirstOrDefault()?.Id ?? "claude";
+            var created = await _workspace.CreateSessionAsync(
+                Project,
+                new NewSessionRequest(agentId, Model: null, Effort: null, Prompt: prompt, LaunchAsGui: true),
+                _lifetime.Token);
+            LineFeedbackText = "";
+            IsLineFeedbackOpen = false;
+            _navigator.ShowSession(created);
+        }
+        catch (IOException ex)
+        {
+            FeedbackErrorText = string.IsNullOrWhiteSpace(ex.Message)
+                ? MobileLangResources.Get(MobileLangResourceKind.StatusError)
+                : ex.Message;
+        }
+        finally
+        {
+            IsSendingLineFeedback = false;
+        }
+    }
 
     // One number per line: the new file's, or the old one's for a removed line. Two columns do not fit a phone.
     private static DiffLineRow RowOf(RemoteDiffLine line) => line.Kind switch

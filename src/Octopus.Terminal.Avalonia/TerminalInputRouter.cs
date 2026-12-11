@@ -322,7 +322,7 @@ public sealed class TerminalInputRouter(
                 _ = PasteAsync();
                 return true;
             case TerminalShortcut.Clear:
-                session.Use(c => { if (c.IsParserGround) c.Clear(ClearTarget.All); });
+                session.ClearScreen();
                 return true;
             case TerminalShortcut.Find:
                 openSearch();

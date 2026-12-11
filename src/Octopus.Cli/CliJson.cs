@@ -161,6 +161,42 @@ internal sealed record TeamAuditEventOutput(
     string? Summary,
     DateTimeOffset? CreatedAt);
 
+internal sealed record ScheduleRunOutput(
+    string Id,
+    DateTimeOffset ScheduledAt,
+    DateTimeOffset ExecutedAt,
+    string Status,
+    string? SessionItemId,
+    string? Summary,
+    string? Error);
+
+internal sealed record ScheduleOutput(
+    string Id,
+    string ProjectId,
+    string? ProjectName,
+    string Title,
+    string AgentId,
+    string? Model,
+    string? Effort,
+    string Prompt,
+    string Kind,
+    DateTimeOffset? RunAt,
+    string? TimeOfDay,
+    int[]? DaysOfWeek,
+    string? Cron,
+    string TimeZoneId,
+    string MisfirePolicy,
+    bool Enabled,
+    bool IsCompleted,
+    DateTimeOffset? NextRunAt,
+    DateTimeOffset? LastRunAt,
+    string? LastRunStatus,
+    string? LastRunError,
+    string? LastSessionItemId,
+    int RunCount,
+    string? CreatedBy,
+    DateTimeOffset CreatedAt);
+
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -170,6 +206,9 @@ internal sealed record TeamAuditEventOutput(
 [JsonSerializable(typeof(HostEntryOutput[]))]
 [JsonSerializable(typeof(CloudMachineOutput[]))]
 [JsonSerializable(typeof(ProjectOutput[]))]
+[JsonSerializable(typeof(ScheduleOutput))]
+[JsonSerializable(typeof(ScheduleOutput[]))]
+[JsonSerializable(typeof(ScheduleRunOutput[]))]
 [JsonSerializable(typeof(AgentOutput[]))]
 [JsonSerializable(typeof(DoctorOutput))]
 [JsonSerializable(typeof(UpdateCheckOutput))]

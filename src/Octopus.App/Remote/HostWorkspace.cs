@@ -25,6 +25,7 @@ using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Usage;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
+using Octopus.Runtime.Remote;
 using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
@@ -38,7 +39,7 @@ namespace Octopus.App.Remote;
 /// and sessions the window shows. Requests arrive on network threads and are carried out on the UI thread, where the
 /// project service lives. What a device adds appears in the window too, but never takes its front tab or project.
 /// </summary>
-public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
+public sealed partial class HostWorkspace : IHostWorkspaceRuntime
 {
     private readonly IProjectService _projects;
     private readonly IItemLaunchService _launcher;
@@ -80,6 +81,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     private readonly IConfigBackupService? _configBackup;
     private readonly ITeamConfigService? _teamConfig;
     private readonly HostConversations _conversations;
+    private readonly HostReadablePaths _readablePaths = new([ClipboardImages.DefaultFolder]);
     private readonly Lock _agentsSignatureGate = new();
     private readonly CancellationTokenSource _agentScanLoopStop = new();
     private string _lastExposedAgentsSignature;
@@ -322,10 +324,15 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             };
             RemoteTunnelProviderSpec? tunnelSpec = null;
             string? tunnelLoopback = null;
+            string? requestedBackendRef = null;
             if (teamProxy is null && request.TunnelProvider is { } tp && !string.IsNullOrWhiteSpace(tp.LoopbackBaseUrl))
             {
                 tunnelLoopback = tp.LoopbackBaseUrl;
                 tunnelSpec = ToTunnelSpec(tp);
+            }
+            else if (teamProxy is null)
+            {
+                requestedBackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef);
             }
             var requestedPermission = ResolveRemotePermission(definition, request.Permission);
             item = new ProjectItem
@@ -349,6 +356,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                     Surface = requestedSurface,
                     TunnelProvider = tunnelSpec,
                     TunnelLoopbackBaseUrl = tunnelLoopback,
+                    BackendRef = requestedBackendRef,
+                    BackendPinned = requestedBackendRef is not null,
                     CollabDeliveryId = Blank(request.CollabDeliveryId),
                 },
             };
@@ -864,14 +873,15 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             foreach (var installation in _scanner.Current.Installations)
             {
                 if (_catalog.Find(installation.AgentId) is not { } definition || !agents.ProfileOf(definition.Id).Enabled) continue;
+                var profile = agents.ProfileOf(definition.Id);
                 var capabilities = definition.Capabilities;
                 list.Add(new AgentMessage
                 {
                     Id = definition.Id,
                     Name = definition.Name,
-                    Models = [.. _agentModels.GetModels(definition, installation.Path, agents.ProfileOf(definition.Id))
+                    Models = [.. _agentModels.GetModels(definition, installation.Path, profile)
                         .Select(option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
-                    DefaultModel = agents.ProfileOf(definition.Id).Model,
+                    DefaultModel = profile.Model,
                     AllowCustomModel = capabilities.Model?.AllowCustom ?? false,
                     EffortLabel = capabilities.Effort is null ? null : capabilities.Effort.Label ?? "Effort",
                     Efforts = [.. (capabilities.Effort?.Options ?? []).Select(option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
@@ -881,6 +891,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                     DefaultSurface = definition.SupportsAcp && AgentSurfaceResolver.Resolve(definition, agents) == AgentSurface.Gui
                         ? ItemSurfaces.Gui
                         : ItemSurfaces.Terminal,
+                    DefaultBackend = profile.DefaultBackend,
+                    Providers = HostProviderSettingsHelper.BuildAgentProviders(_providers, definition),
                 });
             }
             return list;
@@ -959,9 +971,21 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider, bool reconnect) => OnUi(() =>
     {
         var (project, item) = FindConversation(itemId, reopenClosedBotChat: true);
+        var workingDirectory = item.WorkingDirectory ?? project.Path;
         var tunnelUpdated = ApplyTunnelProvider(item, tunnelProvider);
         ApplyEnforcedAgentLaunchPolicy(project, item);
-        return _conversations.Attach(project, item, updated, reconnect: reconnect, tunnelUpdated: tunnelUpdated);
+        var attachment = _conversations.Attach(
+            project,
+            item,
+            update =>
+            {
+                _readablePaths.RecordFromUpdate(update, workingDirectory, ResolveRealPath);
+                updated(update);
+            },
+            reconnect: reconnect,
+            tunnelUpdated: tunnelUpdated);
+        _readablePaths.RecordFromSnapshot(attachment.Snapshot, workingDirectory, ResolveRealPath);
+        return attachment;
     });
 
     internal static void ApplyTeamSessionProxy(ProjectItem item, TeamSessionProxyContext? teamProxy)
@@ -1188,7 +1212,9 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     public Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request) => OnUi(() =>
     {
         var (project, item) = FindConversation(request.ItemId);
-        return _conversations.ReadHistory(project, item, request);
+        var history = _conversations.ReadHistory(project, item, request);
+        _readablePaths.RecordFromHistory(history, item.WorkingDirectory ?? project.Path, ResolveRealPath);
+        return history;
     });
 
     public Task PromptAsync(AcpPromptMessage prompt) => PromptAsync(prompt, sender: null);
@@ -1309,13 +1335,13 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     public async Task<bool> ExistsAsync(string path)
     {
-        var full = await InsideProjectAsync(path).ConfigureAwait(false);
+        var full = await InsideProjectAsync(path, allowReadOnly: true).ConfigureAwait(false);
         return File.Exists(full) || Directory.Exists(full);
     }
 
     public async Task<(byte[] Data, long Size)> ReadAsync(string path, long offset, int length)
     {
-        var full = await InsideProjectAsync(path).ConfigureAwait(false);
+        var full = await InsideProjectAsync(path, allowReadOnly: true).ConfigureAwait(false);
         return await IoAsync(() =>
         {
             if (!File.Exists(full)) throw new RemoteException(RemoteMethods.NotFound, $"The file '{full}' does not exist on the host.");
@@ -1644,8 +1670,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         return roots;
     }
 
-    /// <summary>The full path, when it is a project's folder or lies in one; anything else is refused (design/12 §5.4).</summary>
-    private async Task<string> InsideProjectAsync(string path)
+    /// <summary>The full path, when it is a project's folder or lies in one; read-only calls may also reach agent artifacts and conversation-referenced files (design/12 §5.4).</summary>
+    private async Task<string> InsideProjectAsync(string path, bool allowReadOnly = false)
     {
         string full;
         try { full = Path.GetFullPath(ExpandHome(path.Trim())); }
@@ -1653,6 +1679,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         var realFull = ResolveRealPath(full);
         var roots = await OnUi(LocalRoots).ConfigureAwait(false);
         return roots.Any(root => IsWithin(ResolveRealPath(root), realFull))
+            || (allowReadOnly && _readablePaths.IsReadOnlyAllowed(realFull, ResolveRealPath))
             ? full
             : throw new RemoteException(RemoteMethods.NotAllowed, "Only the folders of the host's projects can be reached.");
     }
@@ -2137,7 +2164,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             request.Soul,
             HostDeviceKey: "local",
             Model: request.Model,
-            Surface: request.Surface));
+            Surface: request.Surface,
+            BackendRef: HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef)));
         return ToBotMessage(bot);
     });
 
@@ -2252,7 +2280,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             bots.SetBotPaused(bot.Id, request.IsPaused.Value);
         }
         if (request.LookAroundEnabled.HasValue || request.TidyUpMemoryEnabled.HasValue || !string.IsNullOrWhiteSpace(agent)
-            || model is not null || request.PermissionMode is not null || request.WhoCanAsk is not null
+            || model is not null || request.BackendRef is not null || request.PermissionMode is not null || request.WhoCanAsk is not null
             || request.LookAroundIntervalHours.HasValue || request.StaleAfterDays.HasValue
             || request.NotifyNeedsPermission.HasValue || request.NotifyTaskCompleted.HasValue || request.NotifyUnableToComplete.HasValue)
         {
@@ -2262,6 +2290,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                 if (request.TidyUpMemoryEnabled.HasValue) target.TidyUpMemoryEnabled = request.TidyUpMemoryEnabled.Value;
                 if (!string.IsNullOrWhiteSpace(agent)) target.AgentId = agent;
                 if (model is not null) target.Model = model.Length == 0 ? null : model;
+                if (request.BackendRef is not null) target.BackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef);
                 if (request.PermissionMode is not null) target.PermissionMode = request.PermissionMode;
                 if (request.WhoCanAsk is not null) target.WhoCanAsk = request.WhoCanAsk;
                 if (request.LookAroundIntervalHours is { } hours) target.LookAroundIntervalHours = hours;
@@ -2974,6 +3003,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             Slug = bot.Slug,
             AgentId = bot.AgentId,
             Model = bot.Model,
+            BackendRef = bot.BackendRef,
             SettingsVersion = 1,
             PermissionMode = bot.PermissionMode,
             WhoCanAsk = bot.WhoCanAsk,

@@ -6,6 +6,7 @@
              xmlns:appearance="using:Octopus.App.Appearance"
              xmlns:common="using:Octopus.App.Common"
              xmlns:mentions="using:Octopus.App.Common.Mentions"
+             xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:gui="using:Octopus.App.AgentGui"
              x:Class="Octopus.App.AgentGui.AgentComposerView"
              x:DataType="gui:IAgentComposerContext">
@@ -103,6 +104,8 @@
                                             arc:Tooltip.Tip="{l:AppLangResource AgentGuiAttachImage}">
                                     <lucide:LucideIcon Kind="ImagePlus" Size="14" />
                                 </arc:Button>
+
+                                <plugins:PluginComposerToolbarStrip />
 
                                 <arc:Button x:Name="FanOutComposerButton"
                                             Classes="icon composerIcon" Variant="Ghost"
@@ -462,7 +465,7 @@
                                 <Border Classes="composerInlineHintHost" VerticalAlignment="Center">
                                     <TextBlock x:Name="ComposerInlineHint" Classes="hint" Opacity="0.6" VerticalAlignment="Center"
                                                IsVisible="{Binding !IsTurnActive}"
-                                               Text="{l:AppLangResource AgentGuiComposerHint}" />
+                                               Text="{Binding ComposerHint}" />
                                 </Border>
                                 <arc:Button x:Name="SendButton"
                                             Size="Small"
@@ -502,5 +505,12 @@
                 <appearance:ThemeSnowOverlay x:Name="ComposerSnowOverlay"
                                              CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                              IsAgentWorking="{Binding IsTurnActive}" />
+                <appearance:PluginOverlayLayer x:Name="ComposerPluginOverlay"
+                                               CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
+                                               IsAgentWorking="{Binding IsTurnActive}" />
+                <!-- Drag to set the input's height; double-click returns to auto height (ComposerResizeGrip). -->
+                <Border x:Name="ComposerHeightGrip" Classes="composerResizeGrip">
+                    <Border Classes="composerResizeGripPill" />
+                </Border>
                 </Panel>
 </UserControl>

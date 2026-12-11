@@ -35,7 +35,10 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
     private readonly PluginSkillInstaller _skillInstaller;
     private readonly ISettingsStore _settings;
     private readonly IProjectService _projects;
+    private readonly PluginOverlays? _overlays;
+    private readonly PluginTimelineService? _timeline;
     private readonly List<MarketplacePluginRowViewModel> _allMarketItems = [];
+    private DispatcherTimer? _perfTimer;
     private bool _loadingThemes;
     private bool _marketLoadedOnce;
     private bool _suppressMarketFilterRefresh;
@@ -59,7 +62,9 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
         PluginMarketplaceClient marketplace,
         PluginSkillInstaller skillInstaller,
         ISettingsStore settings,
-        IProjectService projects)
+        IProjectService projects,
+        PluginOverlays? overlays = null,
+        PluginTimelineService? timeline = null)
     {
         Config = config;
         _catalog = catalog;
@@ -73,6 +78,8 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
         _skillInstaller = skillInstaller;
         _settings = settings;
         _projects = projects;
+        _overlays = overlays;
+        _timeline = timeline;
         _catalog.Changed += OnCatalogChanged;
         _state.Changed += OnStateChanged;
         _manager.HostChanged += OnHostChanged;
@@ -90,9 +97,11 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
     public ObservableCollection<MarketplaceCategoryChipViewModel> MarketCategoryChips { get; } = [];
     public ObservableCollection<SelectOption> MarketSortOptions { get; } = [];
     public ObservableCollection<SkillTargetRowViewModel> SkillTargets { get; } = [];
+    public ObservableCollection<PluginPerformanceRowViewModel> PerformanceItems { get; } = [];
     public bool HasBuiltin => Builtin.Count > 0;
     public bool HasInstalled => Installed.Count > 0;
     public bool HasMarketItems => MarketItems.Count > 0;
+    public bool HasPerformanceItems => PerformanceItems.Count > 0;
     public bool ShowFeaturedSection =>
         FeaturedMarketItems.Count > 0
         && string.Equals(MarketCategory, "all", StringComparison.OrdinalIgnoreCase)
@@ -107,10 +116,27 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsInstalledTab))]
     [NotifyPropertyChangedFor(nameof(IsMarketplaceTab))]
+    [NotifyPropertyChangedFor(nameof(IsPerformanceTab))]
     public partial string ActiveTab { get; set; } = "installed";
 
     public bool IsInstalledTab => ActiveTab == "installed";
     public bool IsMarketplaceTab => ActiveTab == "marketplace";
+    public bool IsPerformanceTab => ActiveTab == "performance";
+
+    internal bool IsPerformanceTimerRunning => _perfTimer?.IsEnabled == true;
+
+    [ObservableProperty] public partial string PerfRunningText { get; private set; } = "0 / 0";
+    [ObservableProperty] public partial string PerfTurnsText { get; private set; } = "0";
+    [ObservableProperty] public partial string PerfCoalescedSubText { get; private set; } = "";
+    [ObservableProperty] public partial string PerfTimersText { get; private set; } = "0";
+    [ObservableProperty] public partial string PerfMemorySubText { get; private set; } = "0 B";
+    [ObservableProperty] public partial string PerfOverlayFrameText { get; private set; } = "0 ms";
+    [ObservableProperty] public partial string PerfOverlaySubText { get; private set; } = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPerfAlert))]
+    public partial string? PerfAlertText { get; private set; }
+    [ObservableProperty] public partial AlertTone PerfAlertTone { get; private set; } = AlertTone.Warning;
+    public bool HasPerfAlert => !string.IsNullOrWhiteSpace(PerfAlertText);
 
     [ObservableProperty] public partial string MarketQuery { get; set; } = "";
     [ObservableProperty] public partial string MarketCategory { get; set; } = "all";
@@ -146,6 +172,126 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
             _marketLoadedOnce = true;
             _ = RefreshMarketplaceAsync();
         }
+        if (value == "performance")
+        {
+            RefreshPerformance();
+            StartPerformanceTimer();
+        }
+        else
+        {
+            StopPerformanceTimer();
+        }
+    }
+
+    private void StartPerformanceTimer()
+    {
+        if (_perfTimer is not null)
+        {
+            if (!_perfTimer.IsEnabled) _perfTimer.Start();
+            return;
+        }
+        _perfTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(1500), DispatcherPriority.Background, (_, _) => RefreshPerformance());
+        _perfTimer.Start();
+    }
+
+    private void StopPerformanceTimer()
+    {
+        if (_perfTimer is null) return;
+        _perfTimer.Stop();
+    }
+
+    [RelayCommand]
+    public void RefreshPerformance()
+    {
+        var (summary, items) = PluginWatchdog.Capture(_catalog, _manager, _overlays, _timeline);
+
+        PerfRunningText = $"{summary.RunningCount} / {summary.TotalEnabledCount}";
+        PerfTurnsText = $"{summary.TotalTurns:N0}";
+        PerfCoalescedSubText = PluginText.Get(
+            $"已合并省下 {summary.TotalCoalescedDropped:N0} 次推送",
+            $"{summary.TotalCoalescedDropped:N0} coalesced");
+        PerfTimersText = $"{summary.TotalActiveTimers}";
+        PerfMemorySubText = PluginWatchdog.FormatBytes(summary.TotalTrackedBytes);
+        PerfOverlayFrameText = summary.TotalOverlays > 0
+            ? PluginWatchdog.FormatDuration(summary.LastOverlayFrameMs)
+            : "—";
+        PerfOverlaySubText = summary.TotalOverlays > 0
+            ? PluginText.Get(
+                $"峰值 {PluginWatchdog.FormatDuration(summary.PeakOverlayFrameMs)} · 活跃 {summary.TotalOverlays} 层 · 超预算 {summary.OverlayBudgetOverruns}",
+                $"Peak {PluginWatchdog.FormatDuration(summary.PeakOverlayFrameMs)} · {summary.TotalOverlays} active · {summary.OverlayBudgetOverruns} overruns")
+            : PluginText.Get("无活跃覆盖层", "No active overlays");
+
+        if (summary.HasAutoPausedOverlays)
+        {
+            PerfAlertTone = AlertTone.Danger;
+            PerfAlertText = PluginText.Get(
+                "部分插件覆盖层因连续超出 8ms 渲染预算已自动暂停，可在下方检查后手动恢复或停用。",
+                "One or more plugin overlays repeatedly exceeded the 8ms frame budget and were auto-paused. Inspect below to resume or disable.");
+        }
+        else if (summary.WarningOrCriticalCount > 0)
+        {
+            var hasCritical = items.Any(i => i.Health == PluginHealthGrade.Critical);
+            PerfAlertTone = hasCritical ? AlertTone.Danger : AlertTone.Warning;
+            PerfAlertText = PluginText.Get(
+                $"看门狗检测到 {summary.WarningOrCriticalCount} 个插件存在性能偏高或异常状态，已优先置顶显示。",
+                $"Watchdog flagged {summary.WarningOrCriticalCount} plugin(s) with elevated load or errors (sorted first below).");
+        }
+        else
+        {
+            PerfAlertText = null;
+        }
+
+        // Reconcile rows in-place by plugin id to preserve scroll position & button states.
+        var existingById = PerformanceItems.ToDictionary(r => r.Id, StringComparer.Ordinal);
+        List<PluginPerformanceRowViewModel> ordered = [with(capacity: items.Count)];
+        foreach (var snap in items)
+        {
+            if (existingById.TryGetValue(snap.Id, out var row))
+            {
+                row.Apply(snap);
+                ordered.Add(row);
+            }
+            else
+            {
+                ordered.Add(new PluginPerformanceRowViewModel(
+                    snap,
+                    ReloadPluginByIdAsync,
+                    DisablePluginByIdAsync,
+                    SetPluginOverlayPaused));
+            }
+        }
+        if (!PerformanceItems.SequenceEqual(ordered))
+        {
+            PerformanceItems.Clear();
+            foreach (var row in ordered) PerformanceItems.Add(row);
+        }
+        OnPropertyChanged(nameof(HasPerformanceItems));
+    }
+
+    [RelayCommand]
+    private void ResetPerformancePeaks()
+    {
+        foreach (var host in _manager.Hosts) host.ResetPeakStats();
+        (_overlays ?? PluginOverlays.Current)?.ResetTelemetry();
+        RefreshPerformance();
+    }
+
+    private async Task ReloadPluginByIdAsync(string id)
+    {
+        await _manager.ReloadAsync(id);
+        RefreshPerformance();
+    }
+
+    private async Task DisablePluginByIdAsync(string id)
+    {
+        await _manager.SetEnabledAsync(id, false);
+        RefreshPerformance();
+    }
+
+    private void SetPluginOverlayPaused(string id, bool paused)
+    {
+        (_overlays ?? PluginOverlays.Current)?.SetPluginPaused(id, paused);
+        RefreshPerformance();
     }
 
     partial void OnMarketQueryChanged(string value)
@@ -1049,6 +1195,8 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
 
     public void Dispose()
     {
+        StopPerformanceTimer();
+        _perfTimer = null;
         var cts = Interlocked.Exchange(ref _marketRequestCts, null);
         if (cts is not null)
         {
@@ -1254,6 +1402,10 @@ public sealed partial class PluginRowViewModel : ObservableObject
         Add("命令", "Commands", c.Commands.Select(m => m.Localized.Pick(language, "title") ?? m.Title));
         Add("主题", "Themes", c.Themes.Select(t => t.Localized.Pick(language, "label") ?? t.Label));
         Add("面板", "Panels", c.Panels.Select(p => p.Localized.Pick(language, "title") ?? p.Title ?? p.Id));
+        Add("输入框动作", "Composer actions", c.ComposerActions.Select(a => a.Localized.Pick(language, "title") ?? a.Title));
+        Add("斜杠命令", "Slash commands", c.SlashCommands.Select(s => "/" + s.Name));
+        Add("消息动作", "Timeline actions", c.TimelineActions.Select(a => a.Localized.Pick(language, "title") ?? a.Title));
+        Add("消息卡片", "Timeline cards", c.TimelineCards.Select(card => card.Localized.Pick(language, "title") ?? card.Title));
         return lines;
     }
 

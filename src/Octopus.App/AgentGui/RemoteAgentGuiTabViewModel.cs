@@ -8,8 +8,10 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
+using Octopus.Agents.Engine;
 using Octopus.App.Collab;
 using Octopus.App.Common.Mentions;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Services;
@@ -17,6 +19,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
+using Octopus.Storage;
 using Octopus.Terminal.Avalonia;
 using TKCode.Arc.Icons.Lucide;
 using TKCode.Arc.Localization;
@@ -29,7 +32,7 @@ namespace Octopus.App.AgentGui;
 /// (<c>acp/*</c>), projects snapshots &amp; sequence-ordered deltas directly into <see cref="AgentTimelineItem"/> instances
 /// rendered 1:1 by <see cref="AgentTimelineView"/>, and forwards prompts, approvals, option changes, and uploads back.
 /// </summary>
-public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisposable, IAgentConversationContext, IAgentQueuedPromptsContext
+public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisposable, IAgentConversationContext, IAgentQueuedPromptsContext, IEngineSessionHost
 {
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(25);
     private static readonly ICommand NoOpCommand = new RelayCommand(() => { }, () => false);
@@ -86,6 +89,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private readonly List<(string RemotePath, AttachmentChipViewModel Chip)> _pendingAttachments = [];
     // Maps each mirrored QueuedPrompt to its host-side queue item id for acp/queueAction commands.
     private readonly Dictionary<QueuedPrompt, string> _queuedRemoteIds = [];
+    private readonly ISettingsStore? _settings;
 
     public RemoteAgentGuiTabViewModel(
         Project project,
@@ -98,7 +102,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         ICollabCoordinator? collab = null,
         IProjectService? projects = null,
         Services.Workspaces.IWorkspaceManager? workspaces = null,
-        Func<RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null)
+        Func<RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null,
+        ISettingsStore? settings = null)
     {
         _project = project;
         _item = item;
@@ -109,10 +114,15 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _projects = projects;
         _workspaces = workspaces;
         _tunnelProviderFactory = tunnelProviderFactory;
+        _settings = settings ?? AppHost.TryGetExisting<ISettingsStore>();
         // The host the conversation runs on: the project's, or (a workspace of a local project on another computer,
         // design/27) the workspace's.
         _hostId = hostId ?? project.RemoteHost ?? "";
         _isCloudHost = isCloudHost || runtime.IsCloudHost(_hostId);
+        if (_hostId.Length > 0)
+        {
+            MarkdownImageCacheService.TryCurrent?.RegisterRemoteHost(_hostId);
+        }
 
         AgentId = item.AgentId ?? "";
         AgentName = string.IsNullOrWhiteSpace(item.Title) ? (item.AgentId ?? "Agent") : item.Title;
@@ -157,6 +167,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
         _runtime.StateChanged += OnHostStateChanged;
         _projects?.Changed += OnProjectsChanged;
+        _settings?.Changed += OnSettingsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
         IsTeamReadOnlyViewer = _runtime.IsTeamReadOnlyViewer(_hostId);
     }
@@ -179,6 +190,21 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             if (_disposed) return;
             OnPropertyChanged(nameof(TeamReadOnlyBadgeText));
             OnPropertyChanged(nameof(TeamReadOnlyBadgeTip));
+            OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(ComposerHint));
+            OnPropertyChanged(nameof(SendButtonTooltip));
+        });
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        Ui(() =>
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(ComposerHint));
+            OnPropertyChanged(nameof(SendButtonTooltip));
         });
     }
 
@@ -363,10 +389,61 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public partial string PendingHandoffBannerText { get; private set; } = "";
 
     private bool _hasRemoteSwitchedAgents;
+    private readonly RemoteEngineSnapshot _engineSnapshot = new();
+    private EnginePickerViewModel? _enginePicker;
+
+    /// <summary>The unified agent / provider / model / effort picker, fed by what the host mirrors.</summary>
+    public EnginePickerViewModel EnginePicker => _enginePicker ??= new EnginePickerViewModel(_engineSnapshot.Engines, _engineSnapshot.Agents, this);
+
+    public string CurrentBackendRef => SessionBackend.Normalize(_engineSnapshot.CurrentBackendRef);
+    public string? CurrentBackendLabel => _engineSnapshot.CurrentBackendLabel;
+    public bool HasConversation => Timeline.Any(static i => i is UserTurnItem or AssistantTurnItem);
+
+    public EngineContext CreateEngineContext() => new(
+        EngineMode.Session,
+        _project,
+        IsRemoteHost: false,
+        CurrentAgentId: AgentId,
+        SessionAgentIds: SwitchableAgents.Where(a => a.WasInSession).Select(a => a.AgentId).ToHashSet(StringComparer.OrdinalIgnoreCase),
+        Language: _settings?.Current.Appearance.Language);
+
+    /// <summary>Applies an engine picker choice: model and effort of the running engine directly, anything else on the host.</summary>
+    public async Task<bool> CommitEngineAsync(string agentId, SessionEngineTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        var backendChange = target.ApplyBackend && !SessionBackend.Same(target.BackendRef, CurrentBackendRef);
+        if (string.Equals(agentId, AgentId, StringComparison.OrdinalIgnoreCase) && !backendChange)
+        {
+            if (!string.IsNullOrWhiteSpace(target.ModelId)) Composer.SelectedModelId = target.ModelId;
+            if (!string.IsNullOrWhiteSpace(target.EffortId)) Composer.SelectedEffortId = target.EffortId;
+            return true;
+        }
+        if (_client is null || _disposed || IsTurnActive || IsSwitchingAgent) return false;
+        await SendSwitchAgentActionAsync(AcpSwitchAgentActions.Switch, agentId, SwitchCarryContext, target);
+        return true;
+    }
+
+    public void StopTurn() => _ = CancelTurnAsync();
+
+    partial void OnIsAgentPickerOpenChanged(bool value)
+    {
+        // The agent switcher is part of the unified picker: opening it opens the picker with the agent rail in front.
+        if (value && !Composer.IsModelPickerOpen)
+        {
+            Composer.IsModelPickerOpen = true;
+        }
+    }
     public bool HasPendingHandoff => !string.IsNullOrWhiteSpace(PendingHandoffBannerText);
     public bool CanSwitchAgent => SwitchableAgents.Count > 1;
     /// <summary>Unified engine capsule is visible whenever either the agent switcher or the model picker is available.</summary>
     public bool ShowEngineCapsule => CanSwitchAgent || Composer.ShowModelSelector;
+
+    /// <summary>Fallback standalone toolbar pickers shown only when the unified engine capsule is unavailable.</summary>
+    public bool ShowStandaloneModeSelector => !ShowEngineCapsule && Composer.ShowModeSelector;
+    public bool ShowStandalonePermissionSelector => !ShowEngineCapsule && Composer.ShowPermissionSelector;
+    public bool ShowStandaloneFastToggle => !ShowEngineCapsule && Composer.ShowFastToggle;
+    public bool ShowStandaloneThinkingToggle => !ShowEngineCapsule && Composer.ShowThinkingToggle;
+    public bool ShowStandaloneCustomOptions => !ShowEngineCapsule && Composer.ShowCustomOptionsButton;
     /// <summary>Vertical separator inside the engine capsule between the agent logo and model selector.</summary>
     public bool ShowAgentCapsuleDivider => CanSwitchAgent && Composer.ShowModelSelector;
     /// <summary>When the agent has no model picker, show the agent name + chevron inside the capsule.</summary>
@@ -526,14 +603,34 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
                 OnPropertyChanged(nameof(ShowEngineCapsule));
                 OnPropertyChanged(nameof(ShowAgentCapsuleDivider));
                 OnPropertyChanged(nameof(ShowAgentNameInCapsule));
+                OnPropertyChanged(nameof(ShowStandaloneModeSelector));
+                OnPropertyChanged(nameof(ShowStandalonePermissionSelector));
+                OnPropertyChanged(nameof(ShowStandaloneFastToggle));
+                OnPropertyChanged(nameof(ShowStandaloneThinkingToggle));
+                OnPropertyChanged(nameof(ShowStandaloneCustomOptions));
                 break;
             case nameof(AgentComposerCapabilities.IsModelPickerOpen):
                 OnPropertyChanged(nameof(IsEngineCapsuleOpen));
                 break;
+            case nameof(AgentComposerCapabilities.ShowModeSelector):
+                OnPropertyChanged(e.PropertyName);
+                OnPropertyChanged(nameof(ShowStandaloneModeSelector));
+                break;
+            case nameof(AgentComposerCapabilities.ShowPermissionSelector):
+                OnPropertyChanged(e.PropertyName);
+                OnPropertyChanged(nameof(ShowStandalonePermissionSelector));
+                break;
+            case nameof(AgentComposerCapabilities.ShowFastToggle):
+                OnPropertyChanged(nameof(ShowStandaloneFastToggle));
+                break;
+            case nameof(AgentComposerCapabilities.ShowThinkingToggle):
+                OnPropertyChanged(nameof(ShowStandaloneThinkingToggle));
+                break;
+            case nameof(AgentComposerCapabilities.ShowCustomOptionsButton):
+                OnPropertyChanged(nameof(ShowStandaloneCustomOptions));
+                break;
             case nameof(AgentComposerCapabilities.ShowModelSearch):
             case nameof(AgentComposerCapabilities.ShowNoModelMatches):
-            case nameof(AgentComposerCapabilities.ShowModeSelector):
-            case nameof(AgentComposerCapabilities.ShowPermissionSelector):
             case nameof(AgentComposerCapabilities.ShowEffortSelector):
             case nameof(AgentComposerCapabilities.ShowSplitEffortInCapsule):
             case nameof(AgentComposerCapabilities.ShowStandaloneEffortSelector):
@@ -559,7 +656,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             _ => AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected),
         };
 
-    public string ComposerPlaceholder => AppLangResources.Format(AppLangResourceKind.AgentGuiComposerPlaceholder, AgentName);
+    internal string ComposerSendShortcutMode => ComposerSendShortcut.ResolveMode(_settings);
+    public string ComposerPlaceholder => ComposerSendShortcut.FormatComposerPlaceholder(AgentName, ComposerSendShortcutMode);
+    public string ComposerHint => ComposerSendShortcut.FormatComposerHint(ComposerSendShortcutMode);
 
     public bool HasDraftContent => !string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0 || Quotes.Count > 0;
     public bool CanSend => !_disposed && !IsUploading && State is AgentGuiState.Ready or AgentGuiState.Working or AgentGuiState.Waiting && HasDraftContent;
@@ -568,7 +667,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public string SendButtonTooltip => ShowComposerLoading
         ? AppLangResources.Get(AppLangResourceKind.AgentGuiStop)
         : IsTurnActive
-            ? AppLangResources.Get(AppLangResourceKind.AgentGuiQueuePromptTip)
+            ? ComposerSendShortcut.FormatQueuePromptTooltip(ComposerSendShortcutMode)
             : AppLangResources.Get(AppLangResourceKind.AgentGuiSend);
 
     public event EventHandler<bool>? ScrollToBottomRequested;
@@ -1355,10 +1454,26 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     // ---- File & modal previews ----
 
-    public void OpenRemoteFile(string path)
+    public void OpenRemoteFile(string path) =>
+        OpenRemoteFileCore(path, line: null, column: null, preferWebPreviewForHtml: false);
+
+    public void OpenRemoteMarkdownLink(string path, int? line = null, int? column = null) =>
+        OpenRemoteFileCore(path, line, column, preferWebPreviewForHtml: true);
+
+    private void OpenRemoteFileCore(string path, int? line, int? column, bool preferWebPreviewForHtml)
     {
         if (_opener is null || string.IsNullOrWhiteSpace(path)) return;
-        _ = _opener.OpenRemoteFileAsync(path);
+        var resolved = AgentMarkdownLinks.ResolveRemoteTarget(path, WorkingDirectory);
+        var remotePath = resolved?.Path ?? path.Trim();
+        var targetLine = line ?? resolved?.Line;
+        var targetCol = column ?? resolved?.Column;
+        _ = _opener.OpenRemoteFileAsync(
+            remotePath,
+            targetLine,
+            targetCol,
+            hostId: _hostId.Length > 0 ? _hostId : null,
+            targetProject: _project,
+            preferWebPreviewForHtml: preferWebPreviewForHtml);
     }
 
     public void OpenPlanPreview(string title, string markdown)
@@ -2119,7 +2234,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
                     openScript: OpenToolScript,
                     isReplay: !message.IsStreaming,
                     workingDirectory: WorkingDirectory,
-                    openPlanPreview: OpenPlanPreview)
+                    openPlanPreview: OpenPlanPreview,
+                    remoteHostId: _hostId)
                 {
                     ShowAgentBadge = _hasRemoteSwitchedAgents,
                 };
@@ -2132,6 +2248,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     private void ApplySwitchableAgents(IReadOnlyList<AcpSwitchableAgentMessage>? agents)
     {
+        _engineSnapshot.Update(agents);
+        OnPropertyChanged(nameof(CurrentBackendRef));
+        OnPropertyChanged(nameof(CurrentBackendLabel));
         SwitchableAgents.Clear();
         if (agents is { Count: > 0 })
         {
@@ -2148,6 +2267,11 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         }
         OnPropertyChanged(nameof(CanSwitchAgent));
         OnPropertyChanged(nameof(ShowEngineCapsule));
+        OnPropertyChanged(nameof(ShowStandaloneModeSelector));
+        OnPropertyChanged(nameof(ShowStandalonePermissionSelector));
+        OnPropertyChanged(nameof(ShowStandaloneFastToggle));
+        OnPropertyChanged(nameof(ShowStandaloneThinkingToggle));
+        OnPropertyChanged(nameof(ShowStandaloneCustomOptions));
         OnPropertyChanged(nameof(ShowAgentCapsuleDivider));
         OnPropertyChanged(nameof(ShowAgentNameInCapsule));
         OnPropertyChanged(nameof(IsEngineCapsuleOpen));
@@ -2203,14 +2327,23 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     [RelayCommand]
     private Task RevertPendingSwitchAsync() => SendSwitchAgentActionAsync(AcpSwitchAgentActions.Revert);
 
-    private async Task SendSwitchAgentActionAsync(string action, string? targetAgentId = null, bool carryContext = true)
+    private async Task SendSwitchAgentActionAsync(string action, string? targetAgentId = null, bool carryContext = true, SessionEngineTarget? target = null)
     {
         if (_client is null || _disposed) return;
         IsSwitchingAgent = true;
         try
         {
             using var cts = new CancellationTokenSource(CallTimeout);
-            await _client.SwitchConversationAgentAsync(_item.Id, targetAgentId, carryContext, action, cts.Token);
+            await _client.SwitchConversationAgentAsync(
+                _item.Id,
+                targetAgentId,
+                carryContext,
+                action,
+                cts.Token,
+                target?.ApplyBackend ?? false,
+                target?.BackendRef,
+                target?.ModelId,
+                target?.EffortId);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -2225,6 +2358,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private void RewriteRemoteMarkdownImages(AcpEntryMessage message)
     {
         if (_hostId.Length == 0) return;
+        MarkdownImageCacheService.TryCurrent?.RegisterRemoteHost(_hostId);
         if (!string.IsNullOrEmpty(message.Text))
         {
             message.Text = Octopus.Core.Common.RemoteMarkdownImageUri.RewriteHostImageTargets(message.Text, _hostId, WorkingDirectory);
@@ -2529,8 +2663,10 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     {
         if (_disposed) return;
         _disposed = true;
+        _enginePicker?.Dispose();
         _runtime.StateChanged -= OnHostStateChanged;
         _projects?.Changed -= OnProjectsChanged;
+        _settings?.Changed -= OnSettingsChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
         Composer.PropertyChanged -= OnComposerPropertyChanged;
         Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;

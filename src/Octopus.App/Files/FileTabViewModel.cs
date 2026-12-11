@@ -31,9 +31,9 @@ public sealed class FileTabViewModel : ObservableObject, IRecipient<FileLineNavi
         FileName = System.IO.Path.GetFileName(Path);
         var project = (AppHost.Services.GetService(typeof(IProjectService)) as IProjectService)?.FindProjectOf(item.Id);
         var root = projectRoot ?? project?.Path;
-        // A copy of a file on an SSH host: the tab names the file where it is there, and the copy is read-only.
+        // A copy of a file on an SSH or remote Octopus host: the tab names the file where it is there.
         Location = viewerContext?.Location ?? (item.RemotePath is { } remote
-            ? new FileLocation(Path, remote[..Math.Max(remote.LastIndexOf('/'), 1)], remote)
+            ? BuildRemoteLocation(Path, remote)
             : FileLocation.Of(Path, root));
         Kind = Path.Length == 0 ? FileKind.Code : FileKinds.Detect(Path);
         var terminal = settings.Current.Terminal;
@@ -42,9 +42,7 @@ public sealed class FileTabViewModel : ObservableObject, IRecipient<FileLineNavi
             string.IsNullOrWhiteSpace(terminal.FontFamily) ? null : terminal.FontFamily,
             terminal.FontSize is > 6 and < 60 ? terminal.FontSize : 13,
             dialogs ?? AppHost.Get<IDialogService>(),
-            Remote: item.RemotePath is { } remotePath && AppHost.Get<Remote.RemoteProjectAccess>().TreeOf(project, remotePath) is { } tree
-                ? new RemoteCopy(tree, remotePath, File.Exists(Path) ? File.ReadAllBytes(Path) : [], dialogs ?? AppHost.Get<IDialogService>(), Remote.RemoteProjectAccess.MachineOf(project, remotePath))
-                : null,
+            Remote: TryCreateRemoteCopy(project, item, Path, dialogs ?? AppHost.Get<IDialogService>()),
             ProjectRoot: root,
             Settings: settings);
         Viewer = FileViewers.For(Kind).CreateModel(context);
@@ -59,7 +57,7 @@ public sealed class FileTabViewModel : ObservableObject, IRecipient<FileLineNavi
         WeakReferenceMessenger.Default.Register(this);
         if (FileLineNavigation.TryConsumePending(_itemId, out var pendingNav))
         {
-            Viewer.NavigateToLine(pendingNav.Line, pendingNav.Column);
+            Viewer.NavigateToLine(pendingNav.Line, pendingNav.Column, pendingNav.Length);
         }
         _ = Viewer.LoadAsync();
     }
@@ -70,7 +68,7 @@ public sealed class FileTabViewModel : ObservableObject, IRecipient<FileLineNavi
         FileLineNavigation.ClearPending(_itemId);
         _ui.Post(() =>
         {
-            if (!_disposed) Viewer.NavigateToLine(message.Line, message.Column);
+            if (!_disposed) Viewer.NavigateToLine(message.Line, message.Column, message.Length);
         });
     }
 
@@ -126,5 +124,33 @@ public sealed class FileTabViewModel : ObservableObject, IRecipient<FileLineNavi
         WeakReferenceMessenger.Default.UnregisterAll(this);
         _watch?.Dispose();
         Viewer.Dispose();
+    }
+
+    private static FileLocation BuildRemoteLocation(string localCopyPath, string remotePath)
+    {
+        var cut = remotePath.LastIndexOfAny(['/', '\\']);
+        var folder = cut > 0 ? remotePath[..cut] : cut == 0 ? remotePath[..1] : "";
+        return new FileLocation(localCopyPath, folder, remotePath);
+    }
+
+    private static RemoteCopy? TryCreateRemoteCopy(Project? project, ProjectItem item, string localCopyPath, IDialogService dialogs)
+    {
+        if (item.RemotePath is not { Length: > 0 } remotePath) return null;
+        var remoteAccess = AppHost.Get<Remote.RemoteProjectAccess>();
+        var machineId = !string.IsNullOrWhiteSpace(item.RemoteHostId)
+            ? item.RemoteHostId
+            : Remote.RemoteProjectAccess.MachineOf(project, remotePath);
+        IRemoteFileTree? tree;
+        if (!string.IsNullOrWhiteSpace(item.RemoteHostId) && !string.Equals(project?.SshHost, item.RemoteHostId, StringComparison.Ordinal))
+        {
+            tree = remoteAccess.TreeOfHost(item.RemoteHostId);
+        }
+        else
+        {
+            tree = remoteAccess.TreeOf(project, remotePath);
+        }
+        if (tree is null) return null;
+        var synced = File.Exists(localCopyPath) ? File.ReadAllBytes(localCopyPath) : [];
+        return new RemoteCopy(tree, remotePath, synced, dialogs, machineId);
     }
 }

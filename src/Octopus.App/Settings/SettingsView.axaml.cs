@@ -23,9 +23,16 @@ public partial class SettingsView : UserControl
 {
     private Window? _hostWindow;
     private SettingsSearchResult? _pendingSearchTarget;
+    private IDisposable? _pageBinding;
 
     public SettingsView()
+        : this(initialSection: null)
     {
+    }
+
+    public SettingsView(string? initialSection)
+    {
+        InitialSection = initialSection;
         // Own model from the start: this view's bindings are typed to SettingsViewModel, and until it has a DataContext of
         // its own it would inherit the shell's, which they cannot read (an InvalidCastException in every binding).
         DataContext = ActivatorUtilities.CreateInstance<SettingsViewModel>(AppHost.Services);
@@ -53,6 +60,25 @@ public partial class SettingsView : UserControl
 
     protected void RequestClose() => CloseRequested?.Invoke(this, EventArgs.Empty);
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (DataContext is not SettingsViewModel)
+        {
+            DataContext = ActivatorUtilities.CreateInstance<SettingsViewModel>(AppHost.Services);
+        }
+        var viewModel = (SettingsViewModel)DataContext!;
+        viewModel.Show(InitialSection);
+        // Bind PageHost after Show(InitialSection) selects the requested section so opening a non-default
+        // section (e.g. "general" or "providers") never eagerly instantiates the default Agents page first.
+        if (_pageBinding is null)
+        {
+            _pageBinding = PageHost.Bind(
+                ContentControl.ContentProperty,
+                CompiledBinding.Create((SettingsViewModel vm) => vm.Page, source: viewModel));
+        }
+    }
+
     protected override void OnLoaded(RoutedEventArgs e)
     {
         base.OnLoaded(e);
@@ -67,6 +93,12 @@ public partial class SettingsView : UserControl
         viewModel.SearchTargetActivated += OnSearchTargetActivated;
         viewModel.NavigationChanged += OnNavigationChanged;
         viewModel.Show(InitialSection);
+        if (_pageBinding is null)
+        {
+            _pageBinding = PageHost.Bind(
+                ContentControl.ContentProperty,
+                CompiledBinding.Create((SettingsViewModel vm) => vm.Page, source: viewModel));
+        }
         BuildNavigation(viewModel);
         ArcLanguage.Changed += OnLanguageChanged;
         ScrollToTop();
@@ -78,6 +110,9 @@ public partial class SettingsView : UserControl
         base.OnUnloaded(e);
         AttachHostWindow(null);
         _pendingSearchTarget = null;
+        _pageBinding?.Dispose();
+        _pageBinding = null;
+        PageHost.Content = null;
         // Writes what is still being typed, then lets go of the pages.
         ArcLanguage.Changed -= OnLanguageChanged;
         if (DataContext is SettingsViewModel viewModel)

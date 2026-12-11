@@ -18,7 +18,10 @@ internal static class RemoteBotCreation
         var agent = available.FirstOrDefault(a => a.Id == request.AgentId && SharedBotsViewModel.IsGuiAgent(a))
             ?? throw new InvalidOperationException("主机当前未提供所选的图形智能体。请检查该机的安装和启用状态。");
         var model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim();
-        if (model is not null && !agent.AllowCustomModel && agent.DefaultModel != model && agent.Models.All(m => m.Id != model))
+        var backendRef = Octopus.Runtime.Remote.HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef);
+        var isProviderModel = model is not null
+            && agent.Providers.Any(p => p.Models.Any(m => string.Equals(m.Id, model, StringComparison.OrdinalIgnoreCase)));
+        if (model is not null && !agent.AllowCustomModel && agent.DefaultModel != model && agent.Models.All(m => m.Id != model) && !isProviderModel)
         {
             throw new InvalidOperationException("所选模型不在主机提供的模型列表中，请重新打开创建对话框选择。");
         }
@@ -35,6 +38,7 @@ internal static class RemoteBotCreation
                     Name = request.Name,
                     AgentId = request.AgentId,
                     Model = model,
+                    BackendRef = backendRef,
                     TemplateId = request.TemplateId,
                     Color = request.Color,
                     Soul = request.Soul,

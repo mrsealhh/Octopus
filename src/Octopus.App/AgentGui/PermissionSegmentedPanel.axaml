@@ -1,0 +1,123 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:gui="using:Octopus.App.AgentGui"
+             x:Class="Octopus.App.AgentGui.PermissionSegmentedPanel"
+             x:DataType="gui:AgentComposerCapabilities">
+    <UserControl.Styles>
+        <Style Selector="Button.permSegBtn">
+            <Setter Property="Height" Value="36" />
+            <Setter Property="MinWidth" Value="36" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_Hit"
+                            Background="Transparent"
+                            CornerRadius="999">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+        </Style>
+
+        <Style Selector="Border.permSegCircle">
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.14" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Button.permSegBtn:pointerover Border.permSegCircle">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        </Style>
+        <Style Selector="Button.permSegBtn.selected Border.permSegCircle">
+            <Setter Property="Background" Value="#FFFFFF" />
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="10">
+        <TextBlock Text="{l:AppLangResource AgentGuiPermissionLabel}"
+                   FontSize="12"
+                   FontWeight="Medium"
+                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                   Margin="2,0,0,0" />
+
+        <Border CornerRadius="999"
+                Padding="3"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1">
+            <ItemsControl ItemsSource="{Binding PermissionChoices}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Rows="1" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="gui:ComposerChoiceItem">
+                        <Button Classes="permSegBtn"
+                                Classes.selected="{Binding IsSelected}"
+                                Click="OnSegmentClicked"
+                                PointerEntered="OnSegmentPointerEntered"
+                                PointerExited="OnSegmentPointerExited"
+                                AutomationProperties.Name="{Binding Label}"
+                                arc:Tooltip.Tip="{Binding Label}">
+                            <Panel Width="34" Height="34">
+                                <Border Classes="permSegCircle"
+                                        BorderBrush="Transparent"
+                                        IsVisible="{Binding !IsSelected}">
+                                    <lucide:LucideIcon Kind="{Binding DisplayIcon}"
+                                                       Size="15"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                </Border>
+                                <Border Classes="permSegCircle"
+                                        BorderBrush="{Binding AccentBrush}"
+                                        IsVisible="{Binding IsSelected}">
+                                    <lucide:LucideIcon Kind="{Binding DisplayIcon}"
+                                                       Size="15"
+                                                       Foreground="{Binding AccentBrush}"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                </Border>
+                            </Panel>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Border>
+
+        <StackPanel Spacing="3" Margin="2,2,2,0">
+            <TextBlock Text="{Binding DisplayedPermissionLabel}"
+                       FontSize="14.5"
+                       FontWeight="SemiBold"
+                       Foreground="{arc:ArcDesignTokenResource Foreground}" />
+            <TextBlock Text="{Binding DisplayedPermissionDescription}"
+                       FontSize="12"
+                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                       TextWrapping="Wrap" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

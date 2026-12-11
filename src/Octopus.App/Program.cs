@@ -29,6 +29,7 @@ internal static class Program
                 .AfterSetup(_ =>
                 {
                     Services.StartupTrace.Log("avalonia:after-setup");
+                    Services.LinuxRenderingOptions.StartRuntimeGraphicsProbe();
                     Services.CrashLog.AttachDispatcher();
                 })
                 .StartWithClassicDesktopLifetime(args);
@@ -53,6 +54,12 @@ internal static class Program
                                 .UsePlatformDetect()
                                 .With(new SkiaOptions { MaxGpuResourceSizeBytes = 48 * 1024 * 1024 })
                                 .UseArcApp();
+        if (OperatingSystem.IsLinux())
+        {
+            var x11Options = Services.LinuxRenderingOptions.Create();
+            Services.LinuxRenderingOptions.LogConfiguredOptions(x11Options);
+            builder = builder.With(x11Options);
+        }
 #if DEBUG
         builder = builder.LogToTrace();
 #endif

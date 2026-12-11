@@ -3,6 +3,7 @@ using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Core.Projects;
+using Octopus.Mobile.Bots;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
@@ -24,6 +25,7 @@ public sealed partial class InboxApprovalOptionViewModel : ObservableObject
 
     public RemoteApprovalOption Option { get; }
     public string Label => Option.Label;
+    public string? Kind => Option.Kind;
     public bool IsAllow => Option.IsAllow;
     public bool IsReject => Option.IsReject;
 
@@ -40,25 +42,52 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
     public InboxApprovalCardViewModel(
         RemotePendingApproval approval,
         Func<RemotePendingApproval, string, Task> respond,
-        Action<RemotePendingApproval> openSession)
+        Action<RemotePendingApproval> openSession,
+        DateTimeOffset? firstObservedAt = null)
     {
         Approval = approval;
         _respond = respond;
         _openSession = openSession;
-        Options = [.. approval.Options.Select(o => new InboxApprovalOptionViewModel(o, ChooseOptionAsync))];
+        HasExactCreatedAt = approval.CreatedAtMs is > 0;
+        FirstObservedAt = HasExactCreatedAt
+            ? DateTimeOffset.FromUnixTimeMilliseconds(approval.CreatedAtMs!.Value)
+            : (firstObservedAt ?? DateTimeOffset.UtcNow);
 
+        string? rawBranch = null;
+        string? defaultBranch = null;
         var session = approval.Host.Projects
             .SelectMany(p => p.Sessions)
             .FirstOrDefault(s => string.Equals(s.Id, approval.ItemId, StringComparison.Ordinal));
         if (session is not null)
         {
-            var rawBranch = !string.IsNullOrWhiteSpace(session.WorkspaceBranch)
+            defaultBranch = session.Project.DefaultBranch;
+            rawBranch = !string.IsNullOrWhiteSpace(session.WorkspaceBranch)
                 ? session.WorkspaceBranch
-                : session.Project.DefaultBranch;
+                : defaultBranch;
             var shortBranch = ProjectWorkspace.FormatShortBranchName(rawBranch);
             BranchName = string.IsNullOrEmpty(shortBranch) ? null : shortBranch;
             OriginText = SessionRowViewModel.OriginOf(session);
         }
+
+        IsCloudIsolatedBranch = approval.Host.IsCloud && !ApprovalRiskClassifier.IsOnDefaultBranch(rawBranch, defaultBranch);
+        var heuristic = ApprovalRiskClassifier.Classify(
+            approval.Title,
+            approval.Detail,
+            approval.Warning,
+            approval.Host.IsCloud,
+            rawBranch,
+            defaultBranch,
+            approval.Kind);
+        Risk = ApprovalRiskClassifier.CombineWithProtocolRisk(heuristic, approval.Risk);
+
+        var filteredOptions = Risk.ShouldHideAllowAlways
+            ? approval.Options.Where(o => !string.Equals(o.Kind, "allow_always", StringComparison.OrdinalIgnoreCase)).ToList()
+            : approval.Options.ToList();
+        if (filteredOptions.Count == 0) filteredOptions = [.. approval.Options];
+        Options = [.. filteredOptions.Select(o => new InboxApprovalOptionViewModel(o, ChooseOptionAsync))];
+
+        IsHostOnline = approval.Host.IsOnline;
+        WaitingDurationText = FormatWaitingDuration(FirstObservedAt, DateTimeOffset.UtcNow, HasExactCreatedAt);
     }
 
     public RemotePendingApproval Approval { get; }
@@ -79,6 +108,50 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
             : MobileLangResourceKind.InboxApprovalPermBadge);
     public string? Detail => Approval.Detail;
     public bool HasDetail => !string.IsNullOrWhiteSpace(Approval.Detail);
+    public string? Summary => Approval.Summary;
+    public bool HasSummary => !string.IsNullOrWhiteSpace(Approval.Summary);
+    public bool HasExactCreatedAt { get; }
+
+    // Phase 1 Risk Heuristic (§4)
+    public ApprovalRiskAssessment Risk { get; }
+    public ApprovalRiskLevel RiskLevel => Risk.Level;
+    public bool IsHighRisk => Risk.IsHigh;
+    public bool IsMediumRisk => Risk.IsMedium;
+    public bool IsLowRisk => Risk.IsLow;
+    public bool IsCloudIsolatedBranch { get; }
+    public string RiskBadgeText => Risk.BadgeText;
+    public string RiskReasonText => Risk.ReasonText;
+    public bool ShowHighRiskNoAlwaysHint => Risk.ShouldHideAllowAlways && Approval.Options.Any(o => string.Equals(o.Kind, "allow_always", StringComparison.OrdinalIgnoreCase));
+
+    // Wait duration (§6 — first-observed timestamp until protocol adds created_at in Phase 2)
+    public DateTimeOffset FirstObservedAt { get; }
+    [ObservableProperty] public partial string WaitingDurationText { get; private set; } = "";
+
+    // Collapsible 1-line detail (§4)
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DetailMaxLines), nameof(DetailToggleText))]
+    public partial bool IsDetailExpanded { get; set; }
+    public int DetailMaxLines => IsDetailExpanded ? 0 : 1;
+    public string DetailToggleText => MobileLangResources.Get(
+        IsDetailExpanded ? MobileLangResourceKind.InboxDetailCollapse : MobileLangResourceKind.InboxDetailExpand);
+
+    // Tappable risk reason disclosure (§4)
+    [ObservableProperty] public partial bool IsRiskReasonOpen { get; set; }
+
+    // Offline host & stale approval guardrails (§5)
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsHostOffline), nameof(CanAct))]
+    public partial bool IsHostOnline { get; set; }
+    public bool IsHostOffline => !IsHostOnline;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanAct))]
+    public partial bool IsStale { get; set; }
+
+    [ObservableProperty] public partial bool IsHighlighted { get; set; }
+    public bool FromPushDeepLink { get; set; }
+    public string? LastChosenOptionKind { get; private set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Warning), nameof(HasWarning), nameof(HasError))]
     public partial string? ErrorText { get; set; }
@@ -86,13 +159,47 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
     public string? Warning => !string.IsNullOrWhiteSpace(ErrorText) ? ErrorText : Approval.Warning;
     public bool HasWarning => !string.IsNullOrWhiteSpace(Warning);
     public IReadOnlyList<InboxApprovalOptionViewModel> Options { get; }
-    [ObservableProperty] public partial bool IsBusy { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanAct))]
+    public partial bool IsBusy { get; set; }
+
+    public bool CanAct => IsHostOnline && !IsBusy && !IsStale;
+
+    public void RefreshRuntimeState(DateTimeOffset now)
+    {
+        IsHostOnline = Approval.Host.IsOnline;
+        WaitingDurationText = FormatWaitingDuration(FirstObservedAt, now, HasExactCreatedAt);
+    }
+
+    public static string FormatWaitingDuration(DateTimeOffset firstObservedAt, DateTimeOffset now, bool isExact = false)
+    {
+        var minutes = (int)Math.Floor((now - firstObservedAt).TotalMinutes);
+        if (minutes < 1) return MobileLangResources.Get(MobileLangResourceKind.InboxWaitingJustNow);
+        return MobileLangResources.Format(
+            isExact ? MobileLangResourceKind.InboxWaitingExactMinutes : MobileLangResourceKind.InboxWaitingAtLeastMinutes,
+            minutes);
+    }
+
+    [RelayCommand]
+    private void ToggleDetailExpanded() => IsDetailExpanded = !IsDetailExpanded;
+
+    [RelayCommand]
+    private void ToggleRiskReason()
+    {
+        IsRiskReasonOpen = !IsRiskReasonOpen;
+        if (IsRiskReasonOpen)
+        {
+            MobileActivityTelemetry.RecordRiskBadgeOpened(Risk.RuleId);
+        }
+    }
 
     private async Task ChooseOptionAsync(RemoteApprovalOption option)
     {
-        if (IsBusy) return;
+        if (!CanAct) return;
         IsBusy = true;
         ErrorText = null;
+        LastChosenOptionKind = option.Kind;
         try
         {
             await _respond(Approval, option.Id);
@@ -105,6 +212,65 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
 
     [RelayCommand]
     private void OpenSession() => _openSession(Approval);
+}
+
+/// <summary>C-class Bot NeedsYou decision card unified into the Activity tab (single actionable surface, spec §2 &amp; §9).</summary>
+public sealed partial class InboxBotDecisionCardViewModel : ObservableObject
+{
+    private readonly Action<RemoteBot> _openBot;
+
+    public InboxBotDecisionCardViewModel(
+        RemoteBot bot,
+        RemoteBotWorkItem item,
+        Func<RemoteBot, RemoteBotWorkItem, string?, Task> resolve,
+        Action<RemoteBot> openBot)
+    {
+        Bot = bot;
+        Item = item;
+        _openBot = openBot;
+        Key = $"{bot.Host.Id}\0{bot.Id}\0{item.Id}";
+        BotName = bot.Name;
+        HostName = bot.Host.Name;
+        Title = !string.IsNullOrWhiteSpace(item.Question) ? item.Question! : item.Title;
+        Subtitle = $"{bot.Name} · {bot.Host.Name}";
+        IsHostOnline = bot.Host.IsOnline;
+        Options = [.. item.Options.Select(opt => new BotWorkItemOptionViewModel(opt, chosen => resolve(bot, item, chosen)))];
+    }
+
+    public RemoteBot Bot { get; }
+    public RemoteBotWorkItem Item { get; }
+    public string Key { get; }
+    public string BotName { get; }
+    public string HostName { get; }
+    public string Title { get; }
+    public string Subtitle { get; }
+    public bool IsHostOnline { get; }
+    public bool IsHostOffline => !IsHostOnline;
+    public IReadOnlyList<BotWorkItemOptionViewModel> Options { get; }
+
+    [RelayCommand]
+    private void OpenBot() => _openBot(Bot);
+}
+
+/// <summary>D-class disconnect alert card synthesized when an offline host still has running sessions (spec §6).</summary>
+public sealed partial class DisconnectedHostAlertViewModel : ObservableObject
+{
+    private readonly Func<Task> _reconnect;
+
+    public DisconnectedHostAlertViewModel(RemoteHost host, int workingSessionCount, Func<Task> reconnect)
+    {
+        Host = host;
+        WorkingSessionCount = workingSessionCount;
+        _reconnect = reconnect;
+        Title = MobileLangResources.Format(MobileLangResourceKind.InboxDisconnectAlertTitle, host.Name, workingSessionCount);
+    }
+
+    public RemoteHost Host { get; }
+    public int WorkingSessionCount { get; }
+    public string Title { get; }
+
+    [RelayCommand]
+    private Task ReconnectAsync() => _reconnect();
 }
 
 /// <summary>One quick-jump project or Desktop project group chip shown inside the root Workspace hero card.</summary>

@@ -15,7 +15,10 @@ public sealed record RemotePendingApproval(
     string Title,
     string? Detail,
     string? Warning,
-    IReadOnlyList<RemoteApprovalOption> Options);
+    IReadOnlyList<RemoteApprovalOption> Options,
+    string? Risk = null,
+    string? Summary = null,
+    long? CreatedAtMs = null);
 
 public sealed record RemoteApprovalOption(string Id, string Label, string? Kind)
 {
@@ -203,7 +206,10 @@ internal static class PlatformModelMapper
         m.Title,
         m.Detail,
         m.Warning,
-        [.. m.Options.Select(o => new RemoteApprovalOption(o.Id, o.Label, o.Detail))]);
+        [.. m.Options.Select(o => new RemoteApprovalOption(o.Id, o.Label, o.Detail))],
+        m.Risk,
+        m.Summary,
+        m.CreatedAtMs);
 
     public static RemoteUsageSummary Map(HostUsageSummaryMessage m) => new(
         m.UpdatedAt,

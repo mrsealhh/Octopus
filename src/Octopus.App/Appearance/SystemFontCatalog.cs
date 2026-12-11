@@ -17,7 +17,9 @@ public sealed class SystemFontCatalog : ISystemFontCatalog
     private const float MonospaceProbeSize = 16f;
     private const float MonospaceWidthTolerance = 0.01f;
 
+    private readonly Lock _installedLock = new();
     private readonly Lock _monospacedLock = new();
+    private IReadOnlyList<string>? _installedFonts;
     private IReadOnlyList<string>? _monospacedFonts;
 
     /// <summary>
@@ -51,18 +53,37 @@ public sealed class SystemFontCatalog : ISystemFontCatalog
 
     public IReadOnlyList<string> GetInstalledFontFamilies()
     {
-        try
+        var cached = Volatile.Read(ref _installedFonts);
+        if (cached is not null)
         {
-            var fonts = FontManager.Current?.SystemFonts;
-            if (fonts is null)
+            return cached;
+        }
+
+        lock (_installedLock)
+        {
+            if (_installedFonts is not null)
+            {
+                return _installedFonts;
+            }
+
+            try
+            {
+                var fonts = FontManager.Current?.SystemFonts;
+                if (fonts is null)
+                {
+                    return [];
+                }
+                var filtered = FilterAndSort(fonts.Select(f => f.Name));
+                if (filtered.Count > 0)
+                {
+                    Volatile.Write(ref _installedFonts, filtered);
+                }
+                return filtered;
+            }
+            catch (Exception)
             {
                 return [];
             }
-            return FilterAndSort(fonts.Select(f => f.Name));
-        }
-        catch (Exception)
-        {
-            return [];
         }
     }
 

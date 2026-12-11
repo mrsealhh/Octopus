@@ -218,4 +218,76 @@ public sealed class FileSearchReplaceTests : IDisposable
         public Task<bool> AnyRunningChildAsync() => Task.FromResult(false);
         public Task<bool> AnyUnsavedChangesAsync() => Task.FromResult(false);
     }
+
+    [Fact]
+    public async Task RequestOpen_OnContentMatch_ReportsExactOriginalColumnAndLength_IncludingIndentedAndLongLines()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(_root, "sample.cs");
+        var longPrefix = new string('x', 320);
+        await File.WriteAllTextAsync(
+            file,
+            $"foo();\n    // find the Needle here\n\t\tAnalysisSupplement();\n{longPrefix}NeedleEnd();\n",
+            ct);
+
+        var vm = new FileSearchViewModel(_service);
+        vm.SetRoot(_root);
+        vm.ModeKey = "content";
+
+        // 1. Space-indented line: "    // find the Needle here" -> Needle is at 0-based 16 (1-based 17), length 6.
+        vm.Query = "Needle";
+        await vm.SearchNowAsync();
+
+        SearchOpenRequest? opened = null;
+        vm.OpenMatchRequested += (_, request) => opened = request;
+
+        var indentedMatch = vm.Results.First(row => row.IsMatch && row.Line == 2);
+        vm.RequestOpen(indentedMatch);
+        Assert.NotNull(opened);
+        Assert.Equal(file, opened!.Path);
+        Assert.Equal(2, opened.Line);
+        Assert.Equal(17, opened.Column);
+        Assert.Equal(6, opened.Length);
+
+        // 2. Long line (> 300 chars clipped in preview): NeedleEnd starts at 0-based 320 (1-based 321), length 6.
+        opened = null;
+        var longLineMatch = vm.Results.First(row => row.IsMatch && row.Line == 4);
+        vm.RequestOpen(longLineMatch);
+        Assert.NotNull(opened);
+        Assert.Equal(4, opened!.Line);
+        Assert.Equal(321, opened.Column);
+        Assert.Equal(6, opened.Length);
+
+        // 3. Tab-indented line: "\t\tAnalysisSupplement();" -> 0-based 2 (1-based 3), length 18.
+        vm.Query = "AnalysisSupplement";
+        await vm.SearchNowAsync();
+        opened = null;
+        var tabMatch = vm.Results.First(row => row.IsMatch && row.Line == 3);
+        vm.RequestOpen(tabMatch);
+        Assert.NotNull(opened);
+        Assert.Equal(3, opened!.Line);
+        Assert.Equal(3, opened.Column);
+        Assert.Equal(18, opened.Length);
+    }
+
+    [Fact]
+    public async Task RequestOpen_OnContentMatch_FallsBackToOpenRequested_WhenNoMatchSubscriber()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(_root, "fallback.cs");
+        await File.WriteAllTextAsync(file, "    var target = 1;\n", ct);
+
+        var vm = new FileSearchViewModel(_service);
+        vm.SetRoot(_root);
+        vm.ModeKey = "content";
+        vm.Query = "target";
+        await vm.SearchNowAsync();
+
+        string? openedPath = null;
+        vm.OpenRequested += (_, path) => openedPath = path;
+        var match = vm.Results.First(row => row.IsMatch);
+        vm.RequestOpen(match);
+
+        Assert.Equal(file, openedPath);
+    }
 }

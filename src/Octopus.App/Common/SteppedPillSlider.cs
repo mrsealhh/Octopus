@@ -42,6 +42,9 @@ public sealed partial class SteppedPillSlider : Control
     public static readonly StyledProperty<bool> EnableMaxAfterburnerProperty =
         AvaloniaProperty.Register<SteppedPillSlider, bool>(nameof(EnableMaxAfterburner), defaultValue: true);
 
+    public static readonly StyledProperty<bool> SleekStyleProperty =
+        AvaloniaProperty.Register<SteppedPillSlider, bool>(nameof(SleekStyle), defaultValue: false);
+
     private const double TrackHeight = 22.0;
     private const double TrackTop = 3.0;
     private const double TrackAreaHeight = 28.0;
@@ -78,6 +81,10 @@ public sealed partial class SteppedPillSlider : Control
     private static readonly Pen TrackLightBorder = new(new SolidColorBrush(Color.FromArgb(0x16, 0x0F, 0x17, 0x2A)), 1.0);
     private static readonly SolidColorBrush TrackDarkFill = new(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
     private static readonly Pen TrackDarkBorder = new(new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF)), 1.0);
+    private static readonly SolidColorBrush SleekTrackDarkFill = new(Color.FromArgb(0x12, 0xFF, 0xFF, 0xFF));
+    private static readonly Pen SleekTrackDarkBorder = new(new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)), 1.0);
+    private static readonly SolidColorBrush SleekTrackLightFill = new(Color.FromArgb(0x16, 0x0F, 0x17, 0x2A));
+    private static readonly Pen SleekTrackLightBorder = new(new SolidColorBrush(Color.FromArgb(0x1C, 0x0F, 0x17, 0x2A)), 1.0);
     private static readonly SolidColorBrush TickPassedFill = new(Color.FromArgb(0x96, 0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush TickLightRestFill = new(Color.FromArgb(0x45, 0x0F, 0x17, 0x2A));
     private static readonly SolidColorBrush TickDarkRestFill = new(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF));
@@ -122,6 +129,9 @@ public sealed partial class SteppedPillSlider : Control
     private RainbowLabelCacheEntry _rainbowLabelCache;
     private Color _cachedAccentColor;
     private LinearGradientBrush? _cachedAccentFillBrush;
+    private bool _cachedSleekDark;
+    private Color _cachedSleekAccentColor;
+    private LinearGradientBrush? _cachedSleekFillBrush;
 
     static SteppedPillSlider()
     {
@@ -133,7 +143,8 @@ public sealed partial class SteppedPillSlider : Control
             SelectedIndexProperty,
             ShowLabelsProperty,
             IsEnabledProperty,
-            EnableMaxAfterburnerProperty);
+            EnableMaxAfterburnerProperty,
+            SleekStyleProperty);
     }
 
     public SteppedPillSlider()
@@ -163,6 +174,13 @@ public sealed partial class SteppedPillSlider : Control
     {
         get => GetValue(EnableMaxAfterburnerProperty);
         set => SetValue(EnableMaxAfterburnerProperty, value);
+    }
+
+    /// <summary>Uses the refined luminous indigo-tint pill groove and inset rounded-square thumb from the model picker.</summary>
+    public bool SleekStyle
+    {
+        get => GetValue(SleekStyleProperty);
+        set => SetValue(SleekStyleProperty, value);
     }
 
     internal bool IsAtMaxStep => StepCount > 1 && ClampedIndex == StepCount - 1;
@@ -234,6 +252,7 @@ public sealed partial class SteppedPillSlider : Control
         _labelTextCache = null;
         _rainbowLabelCache = default;
         _cachedAccentFillBrush = null;
+        _cachedSleekFillBrush = null;
         _isDragging = false;
         _isPointerHovering = false;
         _hoveredLabelIndex = -1;
@@ -246,6 +265,7 @@ public sealed partial class SteppedPillSlider : Control
         _labelTextCache = null;
         _rainbowLabelCache = default;
         _cachedAccentFillBrush = null;
+        _cachedSleekFillBrush = null;
         InvalidateVisual();
     }
 
@@ -1106,31 +1126,52 @@ public sealed partial class SteppedPillSlider : Control
             }
             else
             {
+                var sleek = SleekStyle;
+                var effectiveTrackHeight = sleek ? 26.0 : TrackHeight;
+                var effectiveTrackTop = sleek ? 1.0 : TrackTop;
+                var effectiveTrackRadius = effectiveTrackHeight * 0.5;
+                var effectiveTrackRect = sleek ? new Rect(0, effectiveTrackTop, width, effectiveTrackHeight) : trackRect;
+                var effectiveFillWidth = sleek
+                    ? Math.Clamp(thumbCenterX + effectiveTrackRadius * 0.65, effectiveTrackHeight, width)
+                    : fillWidth;
+                var effectiveFillRect = sleek ? new Rect(0, effectiveTrackTop, effectiveFillWidth, effectiveTrackHeight) : fillRect;
+                var effectiveCenterY = effectiveTrackTop + effectiveTrackRadius;
+
                 // 1. Pill groove track
                 context.DrawRectangle(
-                    isDark ? TrackDarkFill : TrackLightFill,
-                    isDark ? TrackDarkBorder : TrackLightBorder,
-                    trackRect,
-                    trackRadius,
-                    trackRadius);
+                    sleek
+                        ? (isDark ? SleekTrackDarkFill : SleekTrackLightFill)
+                        : (isDark ? TrackDarkFill : TrackLightFill),
+                    sleek
+                        ? (isDark ? SleekTrackDarkBorder : SleekTrackLightBorder)
+                        : (isDark ? TrackDarkBorder : TrackLightBorder),
+                    effectiveTrackRect,
+                    effectiveTrackRadius,
+                    effectiveTrackRadius);
 
-                // 2. Vibrant active accent fill spanning left cap to thumb center
-                context.DrawRectangle(GetCachedAccentFillBrush(accentColor, accentLight), null, fillRect, trackRadius, trackRadius);
+                // 2. Active accent fill spanning left cap to thumb center
+                var activeFillBrush = sleek
+                    ? GetCachedSleekFillBrush(accentColor, isDark)
+                    : GetCachedAccentFillBrush(accentColor, accentLight);
+                context.DrawRectangle(activeFillBrush, null, effectiveFillRect, effectiveTrackRadius, effectiveTrackRadius);
 
                 // 2b. Static rainbow spectrum fill when at Max under Reduced Motion
                 if (fi > 0.01)
                 {
-                    context.DrawRectangle(CreateRainbowFillBrush(fi, 0.0, isDark), null, fillRect, trackRadius, trackRadius);
+                    context.DrawRectangle(CreateRainbowFillBrush(fi, 0.0, isDark), null, effectiveFillRect, effectiveTrackRadius, effectiveTrackRadius);
                 }
 
                 // Subtle upper specular highlight inside the active fill
-                var sheenRect = new Rect(4, TrackTop + 1, Math.Max(0, fillWidth - 8), 1.2);
-                if (sheenRect.Width > 2)
+                if (!sleek || fi > 0.01)
                 {
-                    var sheenBrush = fi > 0.01
-                        ? new SolidColorBrush(Color.FromArgb((byte)Math.Clamp((int)((0.22 + fi * 0.22) * 255), 0, 255), 255, 255, 255))
-                        : TopSheenFill;
-                    context.DrawRectangle(sheenBrush, null, sheenRect, 1, 1);
+                    var sheenRect = new Rect(4, effectiveTrackTop + 1, Math.Max(0, effectiveFillWidth - 8), 1.2);
+                    if (sheenRect.Width > 2)
+                    {
+                        var sheenBrush = fi > 0.01
+                            ? new SolidColorBrush(Color.FromArgb((byte)Math.Clamp((int)((0.22 + fi * 0.22) * 255), 0, 255), 255, 255, 255))
+                            : TopSheenFill;
+                        context.DrawRectangle(sheenBrush, null, sheenRect, 1, 1);
+                    }
                 }
 
                 // 3. Concentric discrete tick dots
@@ -1138,14 +1179,15 @@ public sealed partial class SteppedPillSlider : Control
                 var passedTickBrush = fi > 0.01
                     ? new SolidColorBrush(Color.FromArgb((byte)Math.Clamp((int)((0.60 + fi * 0.28) * 255), 0, 255), 255, 255, 255))
                     : TickPassedFill;
+                var dotRadius = sleek ? 2.0 : TickRadius;
                 for (var i = 0; i < StepCount; i++)
                 {
                     var tickX = StepCount == 1 ? width * 0.5 : XForFraction(FractionForIndex(i), width);
                     var passed = tickX <= thumbCenterX + 0.5;
-                    context.DrawEllipse(passed ? passedTickBrush : restTickBrush, null, new Point(tickX, thumbCenterY), TickRadius, TickRadius);
+                    context.DrawEllipse(passed ? passedTickBrush : restTickBrush, null, new Point(tickX, effectiveCenterY), dotRadius, dotRadius);
                 }
 
-                var thumbCenter = new Point(thumbCenterX, thumbCenterY);
+                var thumbCenter = new Point(thumbCenterX, effectiveCenterY);
                 if (_afterburnerWarmupPending && !reduceMotion && EnableMaxAfterburner && IsEnabled && StepCount > 1)
                 {
                     // Must run right before the opaque thumb so the thumb overdraws every warm-up pixel.
@@ -1154,23 +1196,45 @@ public sealed partial class SteppedPillSlider : Control
                     _afterburnerWarmupPending = false;
                 }
 
-                // 5. Elevated circular tactile white thumb
-                context.DrawEllipse(ShadowOuter, null, new Point(thumbCenter.X, thumbCenter.Y + 2.2), thumbRadius + 1.0, thumbRadius + 1.0);
-                context.DrawEllipse(ShadowInner, null, new Point(thumbCenter.X, thumbCenter.Y + 1.0), thumbRadius + 0.3, thumbRadius + 0.3);
-
+                // 5. Tactile white thumb (inset rounded squircle for SleekStyle, circular pill otherwise)
                 var thumbPen = fi > 0.2
                     ? CreateRimPen(fi, 15.0)
                     : (isDark ? ThumbBorderDark : ThumbBorderLight);
 
-                context.DrawEllipse(ThumbFill, thumbPen, thumbCenter, thumbRadius, thumbRadius);
-
-                // Subtle warm/rainbow edge bounce on the rear side of the white thumb (reduced motion static Max)
-                if (fi > 0.08)
+                if (sleek)
                 {
-                    var thumbRect = new Rect(thumbCenter.X - thumbRadius + 0.5, thumbCenter.Y - thumbRadius + 0.5, (thumbRadius - 0.5) * 2.0, (thumbRadius - 0.5) * 2.0);
-                    using (context.PushClip(new RoundedRect(thumbRect, thumbRadius)))
+                    var thumbSize = _isDragging ? 22.8 : _isPointerHovering ? 22.2 : 21.4;
+                    var half = thumbSize * 0.5;
+                    var corner = 8.5;
+                    var shadowOuterRect = new Rect(thumbCenter.X - half - 0.6, thumbCenter.Y - half + 1.4, thumbSize + 1.2, thumbSize + 1.2);
+                    var shadowInnerRect = new Rect(thumbCenter.X - half, thumbCenter.Y - half + 0.7, thumbSize, thumbSize);
+                    var sleekThumbRect = new Rect(thumbCenter.X - half, thumbCenter.Y - half, thumbSize, thumbSize);
+                    context.DrawRectangle(ShadowOuter, null, shadowOuterRect, corner + 0.5, corner + 0.5);
+                    context.DrawRectangle(ShadowInner, null, shadowInnerRect, corner, corner);
+                    context.DrawRectangle(ThumbFill, thumbPen, sleekThumbRect, corner, corner);
+
+                    if (fi > 0.08)
                     {
-                        context.DrawRectangle(CreateReflectionBrush(fi, 28.0), null, thumbRect);
+                        using (context.PushClip(new RoundedRect(sleekThumbRect, corner)))
+                        {
+                            context.DrawRectangle(CreateReflectionBrush(fi, 28.0), null, sleekThumbRect);
+                        }
+                    }
+                }
+                else
+                {
+                    context.DrawEllipse(ShadowOuter, null, new Point(thumbCenter.X, thumbCenter.Y + 2.2), thumbRadius + 1.0, thumbRadius + 1.0);
+                    context.DrawEllipse(ShadowInner, null, new Point(thumbCenter.X, thumbCenter.Y + 1.0), thumbRadius + 0.3, thumbRadius + 0.3);
+                    context.DrawEllipse(ThumbFill, thumbPen, thumbCenter, thumbRadius, thumbRadius);
+
+                    // Subtle warm/rainbow edge bounce on the rear side of the white thumb (reduced motion static Max)
+                    if (fi > 0.08)
+                    {
+                        var thumbRect = new Rect(thumbCenter.X - thumbRadius + 0.5, thumbCenter.Y - thumbRadius + 0.5, (thumbRadius - 0.5) * 2.0, (thumbRadius - 0.5) * 2.0);
+                        using (context.PushClip(new RoundedRect(thumbRect, thumbRadius)))
+                        {
+                            context.DrawRectangle(CreateReflectionBrush(fi, 28.0), null, thumbRect);
+                        }
                     }
                 }
             }
@@ -1310,6 +1374,39 @@ public sealed partial class SteppedPillSlider : Control
             },
         };
         return _cachedAccentFillBrush;
+    }
+
+    private LinearGradientBrush GetCachedSleekFillBrush(Color accentColor, bool isDark)
+    {
+        if (_cachedSleekFillBrush is not null && _cachedSleekDark == isDark && _cachedSleekAccentColor == accentColor)
+        {
+            return _cachedSleekFillBrush;
+        }
+
+        _cachedSleekDark = isDark;
+        _cachedSleekAccentColor = accentColor;
+        var start = isDark
+            ? Color.FromArgb(0x2E, 0x5B, 0x73, 0xA8)
+            : Color.FromArgb(0x28, accentColor.R, accentColor.G, accentColor.B);
+        var mid = isDark
+            ? Color.FromArgb(0x52, 0x5A, 0x76, 0xB8)
+            : Color.FromArgb(0x52, accentColor.R, accentColor.G, accentColor.B);
+        var end = isDark
+            ? Color.FromArgb(0x7A, 0x6A, 0x89, 0xCF)
+            : Color.FromArgb(0x88, accentColor.R, accentColor.G, accentColor.B);
+
+        _cachedSleekFillBrush = new LinearGradientBrush
+        {
+            StartPoint = new RelativePoint(0, 0.5, RelativeUnit.Relative),
+            EndPoint = new RelativePoint(1, 0.5, RelativeUnit.Relative),
+            GradientStops =
+            {
+                new GradientStop(start, 0.0),
+                new GradientStop(mid, 0.55),
+                new GradientStop(end, 1.0),
+            },
+        };
+        return _cachedSleekFillBrush;
     }
 
     private FormattedText GetCachedRainbowLabelText(string text, FontFamily fontFamily, FontWeight weight, double rawShift, bool isDark)

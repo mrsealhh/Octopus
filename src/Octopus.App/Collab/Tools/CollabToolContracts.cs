@@ -35,6 +35,11 @@ public interface ICollabOperations
     IReadOnlyList<CollabRemoteProjectInfo> ListRemoteProjects();
     /// <summary>Paired computers whose agents may be delegated to (their switch is on); empty when none.</summary>
     IReadOnlyList<CollabDeviceInfo> ListDevices() => [];
+    /// <summary>
+    /// Local projects a caller without project authority may bind a delegated task to (today only a Bot chat, which has no
+    /// project of its own). Empty for ordinary callers: their own project is the default and needs no listing.
+    /// </summary>
+    IReadOnlyList<CollabLocalProjectInfo> ListLocalProjects(string callerItemId) => [];
     Task<IReadOnlyList<(string Id, string Name)>> ListDelegatableBotsAsync(string callerItemId, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<(string Id, string Name)>>([]);
     CollabIsolationMode DefaultIsolation { get; }
@@ -103,7 +108,10 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     public string? Model { get; init; }
     public string? Effort { get; init; }
     public IReadOnlyList<string> ContextFiles { get; init; } = [];
-    /// <summary>A remote project to start the agent in (another computer); null for the caller's own project.</summary>
+    /// <summary>
+    /// A project to start the agent in: a remote project (another computer), or, when the target is a Bot, a local project
+    /// of this computer. Null uses the caller's own project, or the target Bot's directory.
+    /// </summary>
     public string? ProjectId { get; init; }
     /// <summary>
     /// A device id from <c>list_peers.devices</c>: the agent runs on that computer, in a new branch workspace of the
@@ -182,6 +190,9 @@ public sealed record CollabReplyRequest(string ThreadId, string Message)
 
 /// <summary>A project of a paired computer, as <c>list_peers</c> reports it.</summary>
 public sealed record CollabRemoteProjectInfo(string ProjectId, string Name, string Host, string Path);
+
+/// <summary>A local project a delegated Bot chat can run in, as <c>list_peers</c> reports it.</summary>
+public sealed record CollabLocalProjectInfo(string ProjectId, string Name, string Path);
 
 /// <summary>
 /// A paired computer whose agents may be mentioned and delegated to (its switch is on; design/27 §7): a delegate there

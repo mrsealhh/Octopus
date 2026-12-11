@@ -147,6 +147,20 @@ public sealed partial class DemoWorkspace
         return Task.FromResult<IReadOnlyList<RemotePendingApproval>>(_demoPendingApprovals.Where(a => a.Host.Id == host.Id).ToList());
     }
 
+    /// <summary>Adds a custom pending approval sample for Phase 1 risk/folding/state-matrix verification and demos.</summary>
+    public void AddDemoPendingApproval(RemotePendingApproval approval)
+    {
+        EnsureDemoPlatformSeeded();
+        _demoPendingApprovals.Add(approval);
+    }
+
+    /// <summary>Clears all seeded demo pending approvals (e.g. to reproduce the All-Clear state in demos &amp; tests).</summary>
+    public void ClearDemoPendingApprovals()
+    {
+        EnsureDemoPlatformSeeded();
+        _demoPendingApprovals.Clear();
+    }
+
     public Task RespondPendingApprovalAsync(RemotePendingApproval approval, string optionId, CancellationToken cancellationToken = default)
     {
         EnsureDemoPlatformSeeded();

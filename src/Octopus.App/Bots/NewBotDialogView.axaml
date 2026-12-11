@@ -270,6 +270,13 @@
 
         <TextBlock Classes="hint" IsVisible="{Binding IsSshHost}" Text="{Binding SshHostHint}" TextWrapping="Wrap" />
 
+        <!-- Row 3a: Optional Model Provider selector (local or remote/cloud host providers) -->
+        <common:SearchableSelect x:Name="ProviderSelect" EnableSearch="True"
+                                 IsVisible="{Binding HasProviderOptions}"
+                                 Label="{l:AppLangResource BotSettingsProvider}"
+                                 ItemsSource="{Binding ProviderOptions}"
+                                 SelectedValue="{Binding SelectedBackendRef, Mode=TwoWay}" />
+
         <!-- Row 3b: Optional Default Model selector (searchable + provider-tag grouped + adaptive popup width) -->
         <common:SearchableSelect x:Name="ModelSelect" EnableSearch="True" GroupByTag="True" ShowModelIcons="True"
                                  IsVisible="{Binding HasModelOptions}"

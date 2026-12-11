@@ -54,6 +54,9 @@ public sealed partial class FileSearchViewModel(
     /// <summary>Raised with the absolute path of a file to open.</summary>
     public event EventHandler<string>? OpenRequested;
 
+    /// <summary>Raised for a content match: open the file and place the caret on the match, optionally selecting it.</summary>
+    public event EventHandler<SearchOpenRequest>? OpenMatchRequested;
+
     /// <summary>Provider of dirty (unsaved) file paths currently open in editors, so Replace skips them safely.</summary>
     public Func<IReadOnlySet<string>>? DirtyFilesProvider { get; set; } = tabs is null ? null : tabs.GetUnsavedFilePaths;
 
@@ -490,6 +493,22 @@ public sealed partial class FileSearchViewModel(
             RebuildContentRows();
             return;
         }
+        if (row.IsMatch)
+        {
+            if (OpenMatchRequested is { } matchHandler)
+            {
+                matchHandler.Invoke(this, new SearchOpenRequest(
+                    row.Path,
+                    row.Line,
+                    row.Column >= 1 ? row.Column : null,
+                    row.MatchLength > 0 ? row.MatchLength : null));
+            }
+            else
+            {
+                OpenRequested?.Invoke(this, row.Path);
+            }
+            return;
+        }
         OpenRequested?.Invoke(this, row.Path);
     }
 
@@ -501,3 +520,6 @@ public sealed partial class FileSearchViewModel(
         return relative is null or "." ? "" : relative;
     }
 }
+
+/// <summary>A content-search hit to open at a 1-based line/column (and optionally select a length of text).</summary>
+public sealed record SearchOpenRequest(string Path, int Line, int? Column = null, int? Length = null);

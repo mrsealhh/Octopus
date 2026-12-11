@@ -35,6 +35,18 @@
                 <arc:Switch x:Name="DebuggerSwitch"
                             IsChecked="{Binding Debugger, Mode=TwoWay}" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsExpInlineCompletion}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsExpInlineCompletionHint}">
+                <arc:Switch x:Name="InlineCompletionSwitch"
+                            IsChecked="{Binding InlineCompletion, Mode=TwoWay}"
+                            IsEnabled="{Binding CanConfigureInlineCompletion}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsExpInlineCompletionRemote}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsExpInlineCompletionRemoteHint}">
+                <arc:Switch x:Name="InlineCompletionRemoteSwitch"
+                            IsChecked="{Binding InlineCompletionAllowRemote, Mode=TwoWay}"
+                            IsEnabled="{Binding CanConfigureInlineCompletionRemote}" />
+            </arc:SettingsRow>
         </arc:SettingsGroup>
 
         <StackPanel Spacing="8">

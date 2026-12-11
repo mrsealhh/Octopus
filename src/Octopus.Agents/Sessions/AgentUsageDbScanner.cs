@@ -122,12 +122,12 @@ public static class AgentUsageDbScanner
 
             var rows = new List<UsageDbRow>();
             HashSet<string> seenInBatch = [with(StringComparer.Ordinal)];
+            Dictionary<string, HashSet<string>>? priorBySession = null;
             var maxRowId = afterRowId;
             var fetched = 0;
 
-            SqliteCommand? priorCheck = null;
+            SqliteCommand? priorQuery = null;
             SqliteParameter? pSid = null;
-            SqliteParameter? pReq = null;
             try
             {
                 using var reader = cmd.ExecuteReader();
@@ -165,10 +165,14 @@ public static class AgentUsageDbScanner
                         if (!seenInBatch.Add(requestId)) continue;
                         if (afterRowId > 0 && sessionId.Length > 0)
                         {
-                            priorCheck ??= CreateDevinPriorRequestCheck(connection, afterRowId, out pSid, out pReq);
-                            pSid!.Value = sessionId;
-                            pReq!.Value = requestId;
-                            if (priorCheck.ExecuteScalar() is not null) continue;
+                            priorBySession ??= new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+                            if (!priorBySession.TryGetValue(sessionId, out var priorSet))
+                            {
+                                priorQuery ??= CreateDevinPriorSessionRequestsQuery(connection, afterRowId, out pSid);
+                                priorSet = LoadDevinPriorRequestIds(priorQuery, pSid!, sessionId, ct);
+                                priorBySession[sessionId] = priorSet;
+                            }
+                            if (priorSet.Contains(requestId)) continue;
                         }
                     }
                     else
@@ -193,7 +197,7 @@ public static class AgentUsageDbScanner
             }
             finally
             {
-                priorCheck?.Dispose();
+                priorQuery?.Dispose();
             }
 
             return new UsageDbScanPage(rows, maxRowId, Done: true);
@@ -204,28 +208,46 @@ public static class AgentUsageDbScanner
         }
     }
 
-    private static SqliteCommand CreateDevinPriorRequestCheck(
+    private static SqliteCommand CreateDevinPriorSessionRequestsQuery(
         SqliteConnection connection,
         long afterRowId,
-        out SqliteParameter sidParam,
-        out SqliteParameter reqParam)
+        out SqliteParameter sidParam)
     {
-        var check = connection.CreateCommand();
-        check.CommandText = """
-            SELECT 1
+        var query = connection.CreateCommand();
+        query.CommandText = """
+            SELECT DISTINCT json_extract(chat_message, '$.metadata.request_id')
             FROM message_nodes
             WHERE session_id = $sid
               AND row_id <= $afterRowId
               AND json_extract(chat_message, '$.role') = 'assistant'
-              AND json_extract(chat_message, '$.metadata.request_id') = $req
               AND json_extract(chat_message, '$.metadata.metrics') IS NOT NULL
               AND json_extract(metadata, '$.extensions."compact/prior_node_ids"') IS NULL
-            LIMIT 1
+              AND json_extract(chat_message, '$.metadata.request_id') IS NOT NULL
             """;
-        check.Parameters.AddWithValue("$afterRowId", afterRowId);
-        sidParam = check.Parameters.Add("$sid", SqliteType.Text);
-        reqParam = check.Parameters.Add("$req", SqliteType.Text);
-        return check;
+        query.Parameters.AddWithValue("$afterRowId", afterRowId);
+        sidParam = query.Parameters.Add("$sid", SqliteType.Text);
+        return query;
+    }
+
+    private static HashSet<string> LoadDevinPriorRequestIds(
+        SqliteCommand query,
+        SqliteParameter sidParam,
+        string sessionId,
+        CancellationToken ct)
+    {
+        sidParam.Value = sessionId;
+        HashSet<string> ids = [with(StringComparer.Ordinal)];
+        using var reader = query.ExecuteReader();
+        while (reader.Read())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!reader.IsDBNull(0))
+            {
+                var reqId = reader.GetString(0);
+                if (!string.IsNullOrEmpty(reqId)) ids.Add(reqId);
+            }
+        }
+        return ids;
     }
 
     private static UsageDbScanPage ScanOpenCode(

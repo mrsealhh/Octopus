@@ -505,7 +505,8 @@ public sealed class TabContentRegistry(
             services.GetService<Octopus.App.Bots.Channels.BotChannelRuntime>(),
             services.GetService<IAgentCatalog>(),
             services.GetService<Octopus.Agents.Sessions.IAgentSessionService>(),
-            services.GetService<ITeamConfigService>());
+            services.GetService<ITeamConfigService>(),
+            services.GetService<Octopus.Agents.Engine.IEngineCatalog>());
     }
 
     public Control GetOrCreateDiff(DiffTabRequest request)

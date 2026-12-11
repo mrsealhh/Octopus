@@ -52,6 +52,7 @@ public sealed partial class AgentGuiTabViewModel
             exportRaw: tool => _ = ExportToolRawAsync(tool))
         {
             ShowAgentBadge = _hasSwitchedAgents,
+            BackendRef = _item.Launch?.BackendRef,
         };
 
     /// <summary>Opens the complete un-truncated tool output in a native file viewer tab (or preview modal fallback).</summary>

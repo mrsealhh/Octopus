@@ -347,10 +347,12 @@
         </StackPanel>
 
         <!-- ==================== VIEW 1: STEP 2 WIZARD / PROVIDER EDITOR ==================== -->
-        <StackPanel DataContext="{Binding Editor}"
-                    x:DataType="vm:ProviderEditorViewModel"
-                    IsVisible="{Binding $parent[UserControl].((vm:ProvidersSettingsViewModel)DataContext).ShowEditor}"
-                    Spacing="14">
+        <StackPanel IsVisible="{Binding ShowEditor}">
+            <common:DeferredContent IsRealized="{Binding ShowEditor}">
+                <DataTemplate x:DataType="vm:ProvidersSettingsViewModel">
+                    <StackPanel DataContext="{Binding Editor}"
+                                x:DataType="vm:ProviderEditorViewModel"
+                                Spacing="14">
             <!-- Top Wizard / Editor Header -->
             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
                 <arc:Button Variant="Ghost"
@@ -572,26 +574,39 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:ManagedModelRowViewModel">
                                             <Border Classes="model-row">
-                                                <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
-                                                    <arc:Checkbox IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                                                <Grid ColumnDefinitions="Auto,*,Auto"
+                                                      RowDefinitions="Auto,Auto"
+                                                      ColumnSpacing="8"
+                                                      RowSpacing="8">
+                                                    <arc:Checkbox Grid.RowSpan="2"
+                                                                  IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                                  VerticalAlignment="Center" />
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                                                        <TextBlock Classes="mono" FontWeight="Medium" Text="{Binding Id}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Classes="mono"
+                                                                   FontWeight="Medium"
+                                                                   Text="{Binding Id}"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   arc:Tooltip.Tip="{Binding Id}" />
                                                         <arc:Input Text="{Binding DisplayName, Mode=TwoWay}"
-                                                                   Placeholder="Display name (optional)"
+                                                                   Placeholder="{l:AppLangResource ProvidersModelDisplayNamePlaceholder}"
                                                                    Size="Small"
                                                                    IsLabelVisible="False" />
                                                     </StackPanel>
-                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                    <Grid Grid.Row="1"
+                                                          Grid.Column="1"
+                                                          ColumnDefinitions="Auto,*,Auto"
+                                                          ColumnSpacing="6">
                                                         <arc:Button Size="Small"
                                                                     Variant="Secondary"
                                                                     IsVisible="{Binding IsAutoEfforts}"
                                                                     Content="{Binding AutoEffortsLabel}"
+                                                                    VerticalAlignment="Center"
                                                                     arc:Tooltip.Tip="{Binding AutoEffortsTooltip}"
                                                                     Command="{Binding ApplyRecommendedEffortsCommand}" />
-                                                        <ItemsControl ItemsSource="{Binding Efforts}" VerticalAlignment="Center">
+                                                        <ItemsControl Grid.Column="1" ItemsSource="{Binding Efforts}" VerticalAlignment="Center">
                                                             <ItemsControl.ItemsPanel>
                                                                 <ItemsPanelTemplate>
-                                                                    <StackPanel Orientation="Horizontal" Spacing="3" />
+                                                                    <WrapPanel Orientation="Horizontal" ItemSpacing="3" LineSpacing="3" />
                                                                 </ItemsPanelTemplate>
                                                             </ItemsControl.ItemsPanel>
                                                             <ItemsControl.ItemTemplate>
@@ -603,14 +618,20 @@
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>
                                                         </ItemsControl>
-                                                    </StackPanel>
-                                                    <arc:Select Grid.Column="3"
+                                                        <arc:Select Grid.Column="2"
+                                                                    Size="Small"
+                                                                    MinWidth="128"
+                                                                    IsVisible="{Binding ShowTier}"
+                                                                    ItemsSource="{Binding TierOptions}"
+                                                                    SelectedValue="{Binding SelectedTier, Mode=TwoWay}"
+                                                                    VerticalAlignment="Center" />
+                                                    </Grid>
+                                                    <arc:Button Grid.Column="2"
+                                                                Grid.RowSpan="2"
+                                                                Variant="Ghost"
                                                                 Size="Small"
-                                                                MinWidth="128"
-                                                                IsVisible="{Binding ShowTier}"
-                                                                ItemsSource="{Binding TierOptions}"
-                                                                SelectedValue="{Binding SelectedTier, Mode=TwoWay}" />
-                                                    <arc:Button Grid.Column="4" Variant="Ghost" Size="Small" Command="{Binding RemoveCommand}"
+                                                                Command="{Binding RemoveCommand}"
+                                                                VerticalAlignment="Center"
                                                                 AutomationProperties.Name="{l:AppLangResource AccountRemove}"
                                                                 arc:Tooltip.Tip="{l:AppLangResource AccountRemove}">
                                                         <lucide:LucideIcon Kind="X" Size="13" />
@@ -798,12 +819,18 @@
                                 IsEnabled="{Binding !IsBusy}"
                                 Content="{l:AppLangResource ProvidersWizardSaveAndEnable}"
                                 Command="{Binding SaveCommand}" />
-                </Grid>
-            </Border>
+                        </Grid>
+                    </Border>
+                    </StackPanel>
+                </DataTemplate>
+            </common:DeferredContent>
         </StackPanel>
 
         <!-- ==================== VIEW 2: STEP 1 TEMPLATE GALLERY (SCHEME B) ==================== -->
-        <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" IsVisible="{Binding ShowTemplateGallery}">
+        <StackPanel IsVisible="{Binding ShowTemplateGallery}">
+            <common:DeferredContent IsRealized="{Binding ShowTemplateGallery}">
+                <DataTemplate x:DataType="vm:ProvidersSettingsViewModel">
+                    <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}">
             <!-- Wizard Top Bar -->
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                 <arc:Button Variant="Ghost" Size="Small" VerticalAlignment="Center" Command="{Binding CancelWizardCommand}">
@@ -915,7 +942,7 @@
                           Margin="-5">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <UniformGrid Columns="{Binding #Root.GalleryColumns}" />
+                        <UniformGrid Columns="{Binding $parent[vm:ProvidersPageView].GalleryColumns}" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
@@ -1034,8 +1061,11 @@
                                 VerticalAlignment="Center"
                                 Content="{l:AppLangResource ProvidersWizardBlankAction}"
                                 Command="{Binding AddCustomCommand}" />
-                </Grid>
-            </Border>
+                        </Grid>
+                    </Border>
+                    </StackPanel>
+                </DataTemplate>
+            </common:DeferredContent>
         </StackPanel>
     </Panel>
 </UserControl>

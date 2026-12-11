@@ -586,4 +586,26 @@ public class SettingsStoreTests
         Assert.Equal("", reloaded.Current.ShortcutOverrides["CloseTab"]);
         Assert.Equal("", reloaded.Current.ShortcutOverrides["QuickOpen"]);
     }
+
+    [Fact]
+    public void ComposerSendShortcutNormalizesAndRoundTrips()
+    {
+        using var paths = new TempPaths();
+        using (var store = new JsonSettingsStore(paths))
+        {
+            Assert.Equal(ComposerSendShortcuts.Enter, store.Current.ComposerSendShortcut);
+
+            store.Update(s => s.ComposerSendShortcut = "ctrlEnter");
+            Assert.Equal(ComposerSendShortcuts.ModEnter, store.Current.ComposerSendShortcut);
+            store.Flush();
+        }
+
+        using (var reloaded = new JsonSettingsStore(paths))
+        {
+            reloaded.Load();
+            Assert.Equal(ComposerSendShortcuts.ModEnter, reloaded.Current.ComposerSendShortcut);
+            reloaded.Update(s => s.ComposerSendShortcut = "unknown-value");
+            Assert.Equal(ComposerSendShortcuts.Enter, reloaded.Current.ComposerSendShortcut);
+        }
+    }
 }

@@ -1013,11 +1013,22 @@
                       ColumnSpacing="8"
                       Margin="14,8,14,0"
                       VerticalAlignment="Top">
-                    <!-- Top-Left Circular Apple Liquid Glass Menu Button (= minimalist bars + micro badge) -->
+                    <!-- Top-Left: Back button when pushed from 4-tab shell, or Left Drawer trigger in standalone root mode -->
                     <Panel Grid.Column="0" VerticalAlignment="Top" Margin="0,4,0,0">
-                        <arc:GlassCard Classes="appleGlassCircle">
+                        <arc:GlassCard Classes="appleGlassCircle" IsVisible="{Binding IsSecondaryWorkspace}">
+                            <Button Name="WorkspaceBackButton"
+                                    Classes="appleGlassHit"
+                                    IsVisible="{Binding IsSecondaryWorkspace}"
+                                    Command="{Binding GoBackCommand}"
+                                    AutomationProperties.Name="{l:MobileLangResource Back}">
+                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronLeft}" Size="19"
+                                              Foreground="{arc:ArcDesignTokenResource Foreground}" />
+                            </Button>
+                        </arc:GlassCard>
+                        <arc:GlassCard Classes="appleGlassCircle" IsVisible="{Binding IsRootWorkspace}">
                             <Button Name="LeftDrawerButton"
                                     Classes="appleGlassHit"
+                                    IsVisible="{Binding IsRootWorkspace}"
                                     Command="{Binding ToggleLeftDrawerCommand}"
                                     AutomationProperties.Name="{l:MobileLangResource BotHomeMenuOpen}">
                                 <Panel Width="24" Height="24">
@@ -1047,9 +1058,14 @@
                             </Button>
                         </arc:GlassCard>
                         <Border Classes="cornerBadge waiting"
-                                IsVisible="{Binding HasAttention}"
                                 IsHitTestVisible="False"
                                 Margin="0,-2,-2,0">
+                            <Border.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                    <Binding Path="IsRootWorkspace" />
+                                    <Binding Path="HasAttention" />
+                                </MultiBinding>
+                            </Border.IsVisible>
                             <TextBlock Text="{Binding AttentionBadgeText}" />
                         </Border>
                     </Panel>
@@ -1256,10 +1272,11 @@
                     </arc:GlassCard>
                 </Panel>
 
-                <!-- ==================== LAYER 2: Apple iOS 26 Liquid Glass Bottom 5-Tab Bar (图1 ~ 图8) ==================== -->
+                <!-- ==================== LAYER 2: Bottom Workspace Dock (3 labeled tabs in secondary mode; 5 in root rollback mode) ==================== -->
                 <arc:GlassTabBar Name="WorkspaceBottomDock"
                                  Classes="appleBotDock"
-                                 ShowLabels="False"
+                                 Classes.labeled="{Binding IsSecondaryWorkspace}"
+                                 ShowLabels="{Binding IsSecondaryWorkspace}"
                                  IsVisible="{Binding ShowBottomWorkspaceDock}"
                                  VerticalAlignment="Bottom"
                                  HorizontalAlignment="Stretch"
@@ -1274,14 +1291,16 @@
                                   Badge="{Binding SessionsDockBadge}" />
                     <arc:GlassTab Name="DockTabCapabilities"
                                   Content="{l:MobileLangResource BotWorkspaceTabCapabilities}"
-                                  Icon="{lucide:LucideGeometry Kind=Plug}" />
+                                  Icon="{lucide:LucideGeometry Kind=Plug}"
+                                  IsVisible="{Binding IsRootWorkspace}" />
                     <arc:GlassTab Name="DockTabTasks"
                                   Content="{l:MobileLangResource BotWorkspaceTabTasks}"
                                   Icon="{lucide:LucideGeometry Kind=SquareCheck}"
                                   Badge="{Binding TasksDockBadge}" />
                     <arc:GlassTab Name="DockTabSpace"
                                   Content="{l:MobileLangResource BotWorkspaceTabSpace}"
-                                  Icon="{lucide:LucideGeometry Kind=LayoutGrid}" />
+                                  Icon="{lucide:LucideGeometry Kind=LayoutGrid}"
+                                  IsVisible="{Binding IsRootWorkspace}" />
                 </arc:GlassTabBar>
             </Panel>
         </Border>
@@ -1301,7 +1320,7 @@
             </Button.Template>
         </Button>
 
-        <!-- ==================== Floating Rounded Left Drawer (Preserved Global Navigation) ==================== -->
+        <!-- ==================== Floating Rounded Left Drawer (Extracted to BotHomeLeftDrawer) ==================== -->
         <Border Name="LeftDrawerCard"
                 Classes="glassDrawerCard"
                 Width="292"
@@ -1309,279 +1328,7 @@
                 VerticalAlignment="Stretch"
                 Margin="10,8,0,10"
                 IsVisible="{Binding IsLeftDrawerOpen}">
-            <Grid RowDefinitions="*,Auto">
-                <ScrollViewer Grid.Row="0"
-                              VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="12,12,12,16" Spacing="14">
-
-                        <!-- 1. Merged User Profile + Wallet + Octopus Cloud Hero Card -->
-                        <Border Classes="drawerHeroCard">
-                            <StackPanel Spacing="10">
-                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                                    <Border Grid.Column="0" Width="38" Height="38" CornerRadius="19"
-                                            Background="{arc:ArcDesignTokenResource Foreground}">
-                                        <TextBlock Text="{Binding AccountInitial}"
-                                                   Foreground="{arc:ArcDesignTokenResource Background}"
-                                                   FontSize="15"
-                                                   FontWeight="Bold"
-                                                   HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center" />
-                                    </Border>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                        <TextBlock Name="DrawerAccountNameText"
-                                                   Text="{Binding AccountName}"
-                                                   FontSize="14"
-                                                   FontWeight="SemiBold"
-                                                   MaxLines="1"
-                                                   TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding AccountServerDisplay}"
-                                                   FontSize="11"
-                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                                   MaxLines="1"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
-                                    <Button Grid.Column="2"
-                                            Classes="drawerMiniChip"
-                                            IsVisible="{Binding HasWalletBalance}"
-                                            Command="{Binding OpenWalletCommand}"
-                                            Padding="8,4"
-                                            MinHeight="26">
-                                        <TextBlock Text="{Binding WalletBalanceText}"
-                                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                   FontSize="11"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{arc:ArcDesignTokenResource Success}" />
-                                    </Button>
-                                </Grid>
-
-                                <Button Name="DrawerCloudButton"
-                                        Classes="drawerCloudStrip"
-                                        IsVisible="{Binding ShowCloudStrip}"
-                                        Command="{Binding ActOnCloudCommand}">
-                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                        <arc:ArcGlyph Grid.Column="0" Data="{x:Static arc:ArcIcons.Cloud}" Size="15"
-                                                      Foreground="{arc:ArcDesignTokenResource Accent}"
-                                                      VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1"
-                                                   Text="{Binding CloudDisplayName}"
-                                                   FontSize="12"
-                                                   FontWeight="SemiBold"
-                                                   MaxLines="1"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center" />
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                            <Border Width="6" Height="6" CornerRadius="3"
-                                                    Background="{arc:ArcDesignTokenResource Success}"
-                                                    IsVisible="{Binding IsCloudOnline}"
-                                                    VerticalAlignment="Center" />
-                                            <arc:ArcSpinner Width="10" Height="10"
-                                                            IsVisible="{Binding IsCloudActionBusy}"
-                                                            VerticalAlignment="Center" />
-                                            <TextBlock Text="{Binding CloudStatusText}"
-                                                       FontSize="11"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                                       VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Button>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- 2. My Bots -->
-                        <StackPanel Spacing="4">
-                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                                <TextBlock Grid.Column="0" Classes="drawerSectionHeader"
-                                           Text="{l:MobileLangResource BotHomeDrawerBots}"
-                                           VerticalAlignment="Center" />
-                                <Button Grid.Column="1" Classes="drawerMiniChip" Padding="7,3" MinHeight="26"
-                                        Command="{Binding OpenImportBotCommand}"
-                                        AutomationProperties.Name="{l:MobileLangResource BotsImportButton}">
-                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ExternalLink}" Size="12"
-                                                  Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
-                                </Button>
-                                <Button Grid.Column="2" Classes="drawerMiniChip" Padding="7,3" MinHeight="26"
-                                        Command="{Binding OpenNewBotCommand}"
-                                        AutomationProperties.Name="{l:MobileLangResource BotsNewButton}">
-                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Plus}" Size="12"
-                                                  Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
-                                </Button>
-                            </Grid>
-
-                            <ItemsControl Name="DrawerBotsList"
-                                          ItemsSource="{Binding DrawerBots}"
-                                          IsVisible="{Binding HasDrawerBots}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <StackPanel Spacing="2" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:BotHomeDrawerItemViewModel">
-                                        <Button Classes="drawerRow"
-                                                Classes.active="{Binding IsActive}"
-                                                Command="{Binding SelectCommand}">
-                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                                                <Panel Grid.Column="0" Width="32" Height="32" VerticalAlignment="Center">
-                                                    <Border Width="32" Height="32" CornerRadius="16"
-                                                            Classes="octoLogoTile"
-                                                            IsVisible="{Binding UsesAppLogo}">
-                                                        <Image Source="avares://Octopus.Mobile/Assets/logo.png"
-                                                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                               RenderOptions.BitmapInterpolationMode="HighQuality" />
-                                                    </Border>
-                                                    <Border Width="32" Height="32" CornerRadius="16"
-                                                            Background="{Binding AvatarBrush}"
-                                                            IsVisible="{Binding !UsesAppLogo}">
-                                                        <TextBlock Text="{Binding Initial}"
-                                                                   Foreground="White" FontSize="12" FontWeight="Bold"
-                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                    </Border>
-                                                </Panel>
-                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                                    <StackPanel Orientation="Horizontal" Spacing="5">
-                                                        <TextBlock Text="{Binding Name}"
-                                                                   FontSize="13" FontWeight="SemiBold"
-                                                                   MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                        <Border CornerRadius="6" Padding="5,1"
-                                                                Background="{DynamicResource BotHomeBrandSubtleBrush}"
-                                                                IsVisible="{Binding IsDefault}"
-                                                                VerticalAlignment="Center">
-                                                            <TextBlock Text="{l:MobileLangResource BotHomeDefaultTag}"
-                                                                       FontSize="9.5" FontWeight="SemiBold"
-                                                                       Foreground="{DynamicResource BotHomeBrandBrush}" />
-                                                        </Border>
-                                                    </StackPanel>
-                                                    <TextBlock Text="{Binding HostName}"
-                                                               FontSize="11"
-                                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                               MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                    <Border CornerRadius="99" Padding="6,1"
-                                                            Background="{arc:ArcDesignTokenResource WarningSubtle}"
-                                                            IsVisible="{Binding HasBadge}">
-                                                        <TextBlock Text="{Binding BadgeText}"
-                                                                   FontSize="10" FontWeight="Bold"
-                                                                   Foreground="{arc:ArcDesignTokenResource Warning}" />
-                                                    </Border>
-                                                    <Border Width="6" Height="6" CornerRadius="3"
-                                                            Background="{arc:ArcDesignTokenResource Success}"
-                                                            IsVisible="{Binding IsHostOnline}" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-
-                        <!-- 3. Bot Groups -->
-                        <StackPanel Spacing="4" IsVisible="{Binding HasDrawerGroups}">
-                            <TextBlock Classes="drawerSectionHeader" Text="{l:MobileLangResource BotHomeDrawerGroups}" />
-                            <ItemsControl ItemsSource="{Binding DrawerGroups}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <StackPanel Spacing="2" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:BotGroupCardViewModel">
-                                        <Button Classes="drawerRow" Command="{Binding OpenCommand}">
-                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                                <Border Grid.Column="0" Width="30" Height="30" CornerRadius="10"
-                                                        Background="{arc:ArcDesignTokenResource AccentSubtle}">
-                                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Users}" Size="15"
-                                                                  Foreground="{arc:ArcDesignTokenResource Accent}"
-                                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                </Border>
-                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold"
-                                                               MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding MemberCountText}" FontSize="11"
-                                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                               MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-
-                        <!-- 4. Global Navigation Menu -->
-                        <StackPanel Spacing="2">
-                            <TextBlock Classes="drawerSectionHeader" Text="{l:MobileLangResource BotHomeDrawerMenu}" />
-
-                            <Button Name="DrawerHostsButton" Classes="drawerRow" Command="{Binding OpenHostsDashboardCommand}">
-                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                                    <arc:ArcGlyph Grid.Column="0" Data="{x:Static arc:ArcIcons.Monitor}" Size="16"
-                                                  Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Text="{l:MobileLangResource BotHomeDrawerHosts}"
-                                               FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <Border CornerRadius="99" Padding="6,1"
-                                                Background="{arc:ArcDesignTokenResource WarningSubtle}"
-                                                IsVisible="{Binding HasAttention}">
-                                            <TextBlock Text="{Binding AttentionBadgeText}" FontSize="10.5" FontWeight="Bold"
-                                                       Foreground="{arc:ArcDesignTokenResource Warning}" />
-                                        </Border>
-                                        <TextBlock Text="{Binding HostsSummaryText}"
-                                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                   FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                   VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Grid>
-                            </Button>
-
-                            <Button Name="DrawerWorkspacesButton" Classes="drawerRow" Command="{Binding OpenWorkspacesCommand}">
-                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                    <arc:ArcGlyph Grid.Column="0" Data="{x:Static arc:ArcIcons.Folder}" Size="16"
-                                                  Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Text="{l:MobileLangResource BotHomeDrawerWorkspaces}"
-                                               FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
-                                </Grid>
-                            </Button>
-
-                            <Button Name="DrawerPairHostButton" Classes="drawerRow" Command="{Binding PairHostCommand}">
-                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                    <arc:ArcGlyph Grid.Column="0" Data="{x:Static arc:ArcIcons.Plus}" Size="16"
-                                                  Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Text="{l:MobileLangResource BotHomeDrawerPairHost}"
-                                               FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
-                                </Grid>
-                            </Button>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-
-                <!-- Bottom Utility Bar inside Floating Left Drawer -->
-                <Border Grid.Row="1"
-                        BorderBrush="{arc:ArcDesignTokenResource Border}"
-                        BorderThickness="0,1,0,0"
-                        Padding="10,9">
-                    <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
-                        <Button Name="DrawerSettingsButton" Grid.Column="0" Classes="drawerMiniChip" Command="{Binding OpenSettingsCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Settings}" Size="13"
-                                              Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
-                                <TextBlock Text="{l:MobileLangResource SettingsTitle}" FontSize="11.5" FontWeight="SemiBold" />
-                            </StackPanel>
-                        </Button>
-                        <Button Name="DrawerAccountButton" Grid.Column="1" Classes="drawerMiniChip" Command="{Binding OpenAccountCommand}">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.User}" Size="13"
-                                              Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
-                                <TextBlock Text="{l:MobileLangResource BotHomeDrawerAccount}" FontSize="11.5" FontWeight="SemiBold" />
-                            </StackPanel>
-                        </Button>
-                        <Button Grid.Column="3" Classes="drawerMiniChip" Command="{Binding CloseLeftDrawerCommand}">
-                            <TextBlock Text="{l:MobileLangResource BotHomeDrawerCollapse}" FontSize="11.5" FontWeight="SemiBold" />
-                        </Button>
-                    </Grid>
-                </Border>
-            </Grid>
+            <vm:BotHomeLeftDrawer />
         </Border>
     </Panel>
 

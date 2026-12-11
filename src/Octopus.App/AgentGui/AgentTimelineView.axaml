@@ -5,6 +5,7 @@
              xmlns:l="using:Octopus.App.Localization"
              xmlns:common="using:Octopus.App.Common"
              xmlns:gui="using:Octopus.App.AgentGui"
+             xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:ticker="using:Octopus.Ticker"
              x:Class="Octopus.App.AgentGui.AgentTimelineView"
              x:Name="RootControl">
@@ -775,6 +776,10 @@
                                             Value="{Binding PromptText}"
                                             AutomationProperties.Name="{l:AppLangResource AgentGuiCopyPrompt}"
                                             arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyPrompt}" />
+                        <plugins:PluginTimelineActionStrip Role="user"
+                                                           MessageText="{Binding PromptText}"
+                                                           IsTurnComplete="True"
+                                                           VerticalAlignment="Center" />
                     </StackPanel>
                 </StackPanel>
 
@@ -1052,7 +1057,20 @@
                                         Value="{Binding CopyReplyValue}"
                                         AutomationProperties.Name="{l:AppLangResource AgentGuiCopyAsMarkdown}"
                                         arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyAsMarkdown}" />
+                    <plugins:PluginTimelineActionStrip Role="assistant"
+                                                       MessageText="{Binding CopyReplyValue}"
+                                                       AgentId="{Binding AgentId}"
+                                                       AgentName="{Binding AgentName}"
+                                                       IsTurnComplete="{Binding CanCopyReply}"
+                                                       VerticalAlignment="Center" />
                 </StackPanel>
+
+                <!-- Plugin-contributed inline timeline cards (collapsed to zero height when unused) -->
+                <plugins:PluginTimelineCardHost Role="assistant"
+                                                MessageText="{Binding CopyReplyValue}"
+                                                AgentId="{Binding AgentId}"
+                                                AgentName="{Binding AgentName}"
+                                                IsTurnComplete="{Binding CanCopyReply}" />
 
                 <!-- Reassuring live loading status & rotating i18n whimsical phrases at the bottom while working -->
                 <Border Classes="liveStatusBar"

@@ -887,6 +887,7 @@ internal static class BotSettingsPatch
         Name = old.Name == draft.Name ? null : draft.Name,
         AgentId = old.AgentId == draft.AgentId ? null : draft.AgentId,
         Model = (old.Model ?? "") == (draft.Model ?? "") ? null : draft.Model ?? "",
+        BackendRef = (old.BackendRef ?? "") == (draft.BackendRef ?? "") ? null : draft.BackendRef ?? "",
         IsPaused = old.IsPaused == draft.IsPaused ? null : draft.IsPaused,
         LookAroundEnabled = old.LookAroundEnabled == draft.LookAroundEnabled ? null : draft.LookAroundEnabled,
         LookAroundIntervalHours = old.LookAroundIntervalHours == draft.LookAroundIntervalHours ? null : draft.LookAroundIntervalHours,
@@ -898,7 +899,7 @@ internal static class BotSettingsPatch
         NotifyTaskCompleted = old.NotifyTaskCompleted == draft.NotifyTaskCompleted ? null : draft.NotifyTaskCompleted,
         NotifyUnableToComplete = old.NotifyUnableToComplete == draft.NotifyUnableToComplete ? null : draft.NotifyUnableToComplete,
     };
-    public static bool HasChanges(UpdateBotMessage patch) => patch.Name is not null || patch.AgentId is not null || patch.Model is not null
+    public static bool HasChanges(UpdateBotMessage patch) => patch.Name is not null || patch.AgentId is not null || patch.Model is not null || patch.BackendRef is not null
         || patch.IsPaused.HasValue || patch.LookAroundEnabled.HasValue || patch.LookAroundIntervalHours.HasValue
         || patch.TidyUpMemoryEnabled.HasValue || patch.StaleAfterDays.HasValue || patch.PermissionMode is not null
         || patch.WhoCanAsk is not null || patch.NotifyNeedsPermission.HasValue || patch.NotifyTaskCompleted.HasValue || patch.NotifyUnableToComplete.HasValue;

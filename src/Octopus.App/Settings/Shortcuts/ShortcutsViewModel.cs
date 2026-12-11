@@ -2,9 +2,12 @@ using System.Collections.ObjectModel;
 using Avalonia.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.AgentGui;
 using Octopus.App.Common;
 using Octopus.App.Shell.Keymap;
+using Octopus.Core.Settings;
 using Octopus.Storage;
+using TKCode.Arc;
 using TKCode.Arc.Localization;
 
 namespace Octopus.App.Settings.Shortcuts;
@@ -26,11 +29,15 @@ public sealed partial class ShortcutsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private ShortcutItemViewModel? _capturingItem;
 
+    [ObservableProperty]
+    private IReadOnlyList<SelectOption> _composerSendShortcutOptions;
+
     public ShortcutsViewModel(IAppKeymap keymap, ISettingsStore? settings = null)
     {
         _keymap = keymap;
         _settings = settings;
         _entries = ShortcutCatalog.For(keymap);
+        _composerSendShortcutOptions = ComposerSendShortcut.BuildSettingsOptions();
         foreach (var descriptor in ShortcutCatalog.Descriptors)
         {
             Items.Add(new ShortcutItemViewModel(descriptor, this));
@@ -38,6 +45,22 @@ public sealed partial class ShortcutsViewModel : ObservableObject, IDisposable
         RefreshItems();
         ArcLanguage.Changed += OnLanguageChanged;
         _keymap.Changed += OnKeymapChanged;
+        _settings?.Changed += OnSettingsChanged;
+    }
+
+    public string ComposerSendShortcutMode
+    {
+        get => ComposerSendShortcuts.Normalize(_settings?.Current.ComposerSendShortcut);
+        set
+        {
+            var normalized = ComposerSendShortcuts.Normalize(value);
+            if (_settings is null || string.Equals(_settings.Current.ComposerSendShortcut, normalized, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _settings.Update(s => s.ComposerSendShortcut = normalized);
+            RefreshItems();
+        }
     }
 
     public ObservableCollection<ShortcutItemViewModel> Items { get; } = [];
@@ -233,7 +256,11 @@ public sealed partial class ShortcutsViewModel : ObservableObject, IDisposable
     {
         CancelCapture();
         ClearAllConflicts();
-        _settings?.Update(s => s.ShortcutOverrides = []);
+        _settings?.Update(s =>
+        {
+            s.ShortcutOverrides = [];
+            s.ComposerSendShortcut = ComposerSendShortcuts.Enter;
+        });
         RefreshItems();
     }
 
@@ -296,7 +323,8 @@ public sealed partial class ShortcutsViewModel : ObservableObject, IDisposable
                 anyOverride = true;
             }
         }
-        HasAnyOverride = anyOverride;
+        HasAnyOverride = anyOverride || ComposerSendShortcutMode != ComposerSendShortcuts.Enter;
+        OnPropertyChanged(nameof(ComposerSendShortcutMode));
         OnPropertyChanged(nameof(ResetAllLabel));
         OnPropertyChanged(nameof(HelperSubtitle));
     }
@@ -305,6 +333,7 @@ public sealed partial class ShortcutsViewModel : ObservableObject, IDisposable
         UiContext.Run(() =>
         {
             if (_disposed) return;
+            ComposerSendShortcutOptions = ComposerSendShortcut.BuildSettingsOptions();
             RefreshItems();
             if (_pendingConflict is { } pending)
             {
@@ -314,6 +343,13 @@ public sealed partial class ShortcutsViewModel : ObservableObject, IDisposable
         });
 
     private void OnKeymapChanged(object? sender, EventArgs e) =>
+        UiContext.Run(() =>
+        {
+            if (_disposed) return;
+            RefreshItems();
+        });
+
+    private void OnSettingsChanged(object? sender, EventArgs e) =>
         UiContext.Run(() =>
         {
             if (_disposed) return;
@@ -330,5 +366,6 @@ public sealed partial class ShortcutsViewModel : ObservableObject, IDisposable
         CancelCapture();
         ArcLanguage.Changed -= OnLanguageChanged;
         _keymap.Changed -= OnKeymapChanged;
+        _settings?.Changed -= OnSettingsChanged;
     }
 }

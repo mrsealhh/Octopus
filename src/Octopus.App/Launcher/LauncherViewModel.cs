@@ -880,18 +880,38 @@ public sealed partial class LauncherViewModel : ObservableObject
         }
 
         IReadOnlyList<ModelProviderRecord>? compatibleProviders = null;
+        IReadOnlyList<ModelProviderRecord>? remoteHostProviders = null;
         string? preferredBackendRef = null;
-        if (_providers is not null && definition.SupportsManagedProviders)
+        Octopus.Remote.Protocol.AgentMessage? remoteAgentForPanel = null;
+        if (panelTargetHost is { } panelHostForProviders)
         {
-            compatibleProviders = _providers.ListCompatibleProviders(definition, requireRemoteTunnel: isRemoteHost);
+            var remoteRuntime = ResolveRemoteRuntime();
+            remoteAgentForPanel = remoteRuntime?.AgentsOf(panelHostForProviders)
+                .FirstOrDefault(a => string.Equals(a.Id, agent.Id, StringComparison.OrdinalIgnoreCase));
+            if (remoteAgentForPanel is { Providers.Count: > 0 })
+            {
+                remoteHostProviders = [.. remoteAgentForPanel.Providers.Select(Octopus.Runtime.Remote.HostProviderSettingsHelper.ToSyntheticRecord)];
+            }
+        }
+        if (definition.SupportsManagedProviders)
+        {
+            if (_providers is not null)
+            {
+                compatibleProviders = _providers.ListCompatibleProviders(definition, requireRemoteTunnel: isRemoteHost);
+            }
 
             if (isRemoteHost && currentProject is { RemoteHost: null } deviceProject)
             {
-                preferredBackendRef = DeviceDefaultBackend(definition.Id, deviceProject, panelTargetHost!);
+                preferredBackendRef = DeviceDefaultBackend(definition.Id, deviceProject, panelTargetHost!)
+                    ?? remoteAgentForPanel?.DefaultBackend;
             }
             else if (isRemoteHost)
             {
-                currentProject?.AgentBackends?.TryGetValue(definition.Id, out preferredBackendRef);
+                if (currentProject?.AgentBackends?.TryGetValue(definition.Id, out preferredBackendRef) != true
+                    || string.IsNullOrWhiteSpace(preferredBackendRef))
+                {
+                    preferredBackendRef = remoteAgentForPanel?.DefaultBackend;
+                }
             }
             else if (_backends is not null)
             {
@@ -977,7 +997,8 @@ public sealed partial class LauncherViewModel : ObservableObject
             onPin: _providers is null ? null : preset => _providers.PinPreset(preset),
             onOpenProviders: OpenProviderSettings,
             sandboxNotice: sandboxNotice,
-            globalDefaultModel: current.DefaultModel);
+            globalDefaultModel: current.DefaultModel,
+            remoteHostProviders: remoteHostProviders);
         _panels[agent.Id] = panel;
         return panel;
     }

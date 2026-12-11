@@ -10,6 +10,7 @@ public static class StorageServiceCollectionExtensions
     public static IServiceCollection AddOctopusStorage(this IServiceCollection services)
     {
         services.AddSingleton<IProjectStore, JsonProjectStore>();
+        services.AddSingleton<IProjectScheduleStore, JsonProjectScheduleStore>();
         services.AddSingleton<ISettingsStore, JsonSettingsStore>();
         services.AddSingleton<IAccountStore, JsonAccountStore>();
         services.AddSingleton<IProviderStore, JsonProviderStore>();

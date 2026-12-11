@@ -227,6 +227,47 @@ public sealed class InMemorySandboxStore(SandboxesDocument? initial = null) : IS
     }
 }
 
+/// <summary>An in-memory <see cref="IProjectScheduleStore"/> for headless tests.</summary>
+public sealed class InMemoryProjectScheduleStore(ProjectSchedulesDocument? initial = null) : IProjectScheduleStore
+{
+    private readonly Lock _gate = new();
+    private ProjectSchedulesDocument _current = JsonProjectScheduleStore.Normalize(initial);
+
+    public ProjectSchedulesDocument Current
+    {
+        get { lock (_gate) return _current; }
+    }
+
+    public event EventHandler? Changed;
+
+    public void Load() => Changed?.Invoke(this, EventArgs.Empty);
+
+    public void Update(Action<ProjectSchedulesDocument> mutate)
+    {
+        ArgumentNullException.ThrowIfNull(mutate);
+        TryUpdate(doc =>
+        {
+            mutate(doc);
+            return true;
+        });
+    }
+
+    public bool TryUpdate(Func<ProjectSchedulesDocument, bool> mutate)
+    {
+        ArgumentNullException.ThrowIfNull(mutate);
+        bool changed;
+        lock (_gate)
+        {
+            changed = mutate(_current);
+            if (changed) _current = JsonProjectScheduleStore.Normalize(_current);
+        }
+        if (changed) Changed?.Invoke(this, EventArgs.Empty);
+        return changed;
+    }
+
+    public void Flush() { }
+}
+
 /// <summary>An in-memory <see cref="ISessionStatsStore"/> for unit tests.</summary>
 public sealed class InMemorySessionStatsStore(
     int retentionDays = 92,

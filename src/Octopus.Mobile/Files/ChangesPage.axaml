@@ -27,7 +27,7 @@
         </arcm:Navbar>
     </arcm:Page.Header>
 
-    <Grid RowDefinitions="Auto,Auto,*">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
         <Border Classes="strip" Grid.Row="0" Padding="14,5">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                 <TextBlock Name="SubtitleText" Classes="secondary" Text="{Binding Subtitle}" VerticalAlignment="Center" />
@@ -41,16 +41,83 @@
             </Grid>
         </Border>
 
+        <!-- L1 Intent Overview + L2 Category Filter Chips (Phase 2 §4.4) -->
+        <StackPanel Name="ChangesIntentPanel" Grid.Row="1" Margin="14,8,14,4" Spacing="8" IsVisible="{Binding ShowIntentSummary}">
+            <!-- Sensitive/config file alert -->
+            <Border Name="ChangesSensitiveBanner"
+                    Padding="10,8"
+                    CornerRadius="10"
+                    Background="{arc:ArcDesignTokenResource WarningSubtle}"
+                    IsVisible="{Binding HasSensitiveChanges}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                    <arc:ArcGlyph Grid.Column="0"
+                                  Data="{x:Static arc:ArcIcons.CircleAlert}"
+                                  Size="15"
+                                  Foreground="{arc:ArcDesignTokenResource Warning}"
+                                  VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding SensitiveWarningText}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{arc:ArcDesignTokenResource Warning}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <!-- Action status notice (fetch-back / feedback) -->
+            <Border Name="ChangesActionNotice"
+                    Padding="10,8"
+                    CornerRadius="10"
+                    Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                    IsVisible="{Binding HasActionNotice}">
+                <TextBlock Text="{Binding ActionNoticeText}"
+                           FontSize="12"
+                           Foreground="{arc:ArcDesignTokenResource Accent}"
+                           TextWrapping="Wrap" />
+            </Border>
+
+            <!-- Impact module filter pills -->
+            <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Button Name="ChangesFilterAllChip" Classes="chipBtn" Classes.active="{Binding IsFilterAll}"
+                            Command="{Binding SelectCategoryCommand}" CommandParameter="0">
+                        <TextBlock Text="{Binding FilterAllLabel}" />
+                    </Button>
+                    <Button Name="ChangesFilterCoreChip" Classes="chipBtn" Classes.active="{Binding IsFilterCore}"
+                            IsVisible="{Binding HasCoreRows}"
+                            Command="{Binding SelectCategoryCommand}" CommandParameter="1">
+                        <TextBlock Text="{Binding FilterCoreLabel}" />
+                    </Button>
+                    <Button Name="ChangesFilterTestsChip" Classes="chipBtn" Classes.active="{Binding IsFilterTests}"
+                            IsVisible="{Binding HasTestRows}"
+                            Command="{Binding SelectCategoryCommand}" CommandParameter="2">
+                        <TextBlock Text="{Binding FilterTestsLabel}" />
+                    </Button>
+                    <Button Name="ChangesFilterSensitiveChip" Classes="chipBtn attention" Classes.active="{Binding IsFilterSensitive}"
+                            IsVisible="{Binding HasSensitiveRows}"
+                            Command="{Binding SelectCategoryCommand}" CommandParameter="3">
+                        <TextBlock Text="{Binding FilterSensitiveLabel}" />
+                    </Button>
+                    <Button Name="ChangesFilterDocsChip" Classes="chipBtn" Classes.active="{Binding IsFilterDocs}"
+                            IsVisible="{Binding HasDocsRows}"
+                            Command="{Binding SelectCategoryCommand}" CommandParameter="4">
+                        <TextBlock Text="{Binding FilterDocsLabel}" />
+                    </Button>
+                </StackPanel>
+            </ScrollViewer>
+        </StackPanel>
+
         <!-- Client-side instant filter for large change sets (hundreds/thousands of changed files). -->
         <arcm:TextField Name="SearchField"
-                        Grid.Row="1"
+                        Grid.Row="2"
                         Classes="hostSearch"
-                        Margin="16,8,16,4"
+                        Margin="16,4,16,4"
                         Text="{Binding SearchQuery, Mode=TwoWay}"
                         PlaceholderText="{l:MobileLangResource ChangesSearchPlaceholder}"
                         IsVisible="{Binding ShowSearch}" />
 
-        <Panel Grid.Row="2">
+        <Panel Grid.Row="3">
             <arcm:PullToRefresh IsRefreshing="{Binding IsRefreshing, Mode=TwoWay}"
                                 Command="{Binding RefreshCommand}">
                 <!-- Virtualized change list: handles hundreds or thousands of modified files smoothly. -->
@@ -81,9 +148,16 @@
                                         </Border>
                                     </arcm:ListItem.Leading>
                                     <arcm:ListItem.Trailing>
-                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="{Binding HasCounts}">
-                                            <TextBlock Classes="diffStat added" Text="{Binding AddedText}" IsVisible="{Binding HasAdded}" />
-                                            <TextBlock Classes="diffStat removed" Text="{Binding RemovedText}" IsVisible="{Binding HasRemoved}" />
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.CircleAlert}"
+                                                          Size="13"
+                                                          Foreground="{arc:ArcDesignTokenResource Warning}"
+                                                          IsVisible="{Binding IsSensitive}"
+                                                          VerticalAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="{Binding HasCounts}">
+                                                <TextBlock Classes="diffStat added" Text="{Binding AddedText}" IsVisible="{Binding HasAdded}" />
+                                                <TextBlock Classes="diffStat removed" Text="{Binding RemovedText}" IsVisible="{Binding HasRemoved}" />
+                                            </StackPanel>
                                         </StackPanel>
                                     </arcm:ListItem.Trailing>
                                 </arcm:ListItem>
@@ -120,5 +194,56 @@
                        HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,36" TextWrapping="Wrap" TextAlignment="Center"
                        IsVisible="{Binding IsNotRepository}" />
         </Panel>
+
+        <!-- L3 Bottom Review Closure Action Bar (§4.4) -->
+        <Border Name="ChangesReviewActionBar"
+                Grid.Row="4"
+                Classes="strip"
+                Padding="14,10"
+                IsVisible="{Binding ShowReviewActionBar}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <arcm:Button Name="ChangesFeedbackButton"
+                             Grid.Column="0"
+                             Variant="Filled"
+                             HorizontalAlignment="Stretch"
+                             HorizontalContentAlignment="Center"
+                             Content="{l:MobileLangResource ChangesFeedbackAction}"
+                             Command="{Binding OpenFeedbackCommand}" />
+                <arcm:Button Name="ChangesFetchBackButton"
+                             Grid.Column="1"
+                             Variant="Tinted"
+                             IsEnabled="{Binding !IsFetchingBack}"
+                             IsVisible="{Binding CanFetchBack}"
+                             Content="{l:MobileLangResource WorkspaceFetchBackAction}"
+                             Command="{Binding FetchBackCommand}" />
+            </Grid>
+        </Border>
     </Grid>
+
+    <arcm:Page.Overlay>
+        <arcm:Sheet Name="ChangesFeedbackSheet"
+                    IsOpen="{Binding IsFeedbackOpen, Mode=TwoWay}"
+                    Title="{l:MobileLangResource ChangesFeedbackSheetTitle}">
+            <StackPanel Margin="16,4,16,24" Spacing="12">
+                <TextBlock Classes="secondary" Text="{Binding Subtitle}" />
+                <arcm:TextArea Name="ChangesFeedbackInput"
+                               Text="{Binding FeedbackText, Mode=TwoWay}"
+                               AcceptsReturn="True"
+                               TextWrapping="Wrap"
+                               MinLines="3"
+                               MinHeight="88"
+                               ShowClearButton="False"
+                               VerticalContentAlignment="Top"
+                               PlaceholderText="{l:MobileLangResource ChangesFeedbackPlaceholder}"
+                               AutomationProperties.Name="{l:MobileLangResource ChangesFeedbackSheetTitle}" />
+                <arcm:Button Name="ChangesFeedbackSendButton"
+                             Variant="Filled"
+                             HorizontalAlignment="Stretch"
+                             HorizontalContentAlignment="Center"
+                             IsEnabled="{Binding CanSendFeedback}"
+                             Content="{l:MobileLangResource ChangesFeedbackSend}"
+                             Command="{Binding SendFeedbackCommand}" />
+            </StackPanel>
+        </arcm:Sheet>
+    </arcm:Page.Overlay>
 </arcm:Page>

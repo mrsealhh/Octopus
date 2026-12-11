@@ -24,6 +24,9 @@ internal static class CodeEditorInterop
     /// <summary>Stable decoration owner id reserved for Octopus debug paused-line decorations.</summary>
     internal const int DebugDecorationOwnerId = 9072;
 
+    /// <summary>Stable decoration owner id reserved for Octopus inline AI ghost-text decorations.</summary>
+    internal const int InlineCompletionDecorationOwnerId = 9073;
+
     /// <summary>Gutter column id for Octopus debug breakpoints.</summary>
     internal const string BreakpointGutterColumnId = "octopus.debug.breakpoints";
 
@@ -212,6 +215,105 @@ internal static class CodeEditorInterop
         [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model,
         string decorationId);
 
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetLineContent")]
+    private static extern string GetLineContentCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model,
+        int lineNumber);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetLineCount")]
+    private static extern int GetLineCountCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model);
+
+    // ---- Ghost-text & context-key accessors (Issue #73 P1) -----------------------------------------------------
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    [return: UnsafeAccessorType("TKCode.Arc.GhostTextView, TKCode.Arc.Editor.Controls")]
+    private static extern object CreateGhostTextViewCore(CodeEditor editor);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    [return: UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationInjectedTextOptions, TKCode.Arc.Editor")]
+    private static extern object CreateInjectedTextOptionsCore(string content);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_InlineClassName")]
+    private static extern void SetInjectedInlineClassNameCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationInjectedTextOptions, TKCode.Arc.Editor")] object options,
+        string? value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_After")]
+    private static extern void SetDecorationAfterCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")] object options,
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationInjectedTextOptions, TKCode.Arc.Editor")] object? value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ShowIfCollapsed")]
+    private static extern void SetDecorationShowIfCollapsedCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")] object options,
+        bool value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_InlineClassName")]
+    private static extern void SetDecorationInlineClassNameCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")] object options,
+        string? value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    [return: UnsafeAccessorType("TKCode.Arc.GhostTextLinesControl, TKCode.Arc.Editor.Controls")]
+    private static extern object CreateGhostTextLinesControlCore(
+        CodeEditor editor,
+        IReadOnlyList<string> lines,
+        string? originalSuffix);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    [return: UnsafeAccessorType("TKCode.Arc.CodeEditorViewZone, TKCode.Arc.Editor.Controls")]
+    private static extern object CreateViewZoneCore();
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AfterLineNumber")]
+    private static extern void SetViewZoneAfterLineNumberCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorViewZone, TKCode.Arc.Editor.Controls")] object zone,
+        int value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_HeightInLines")]
+    private static extern void SetViewZoneHeightInLinesCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorViewZone, TKCode.Arc.Editor.Controls")] object zone,
+        double? value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_Control")]
+    private static extern void SetViewZoneControlCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorViewZone, TKCode.Arc.Editor.Controls")] object zone,
+        Control? value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ShowInHiddenAreas")]
+    private static extern void SetViewZoneShowInHiddenAreasCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorViewZone, TKCode.Arc.Editor.Controls")] object zone,
+        bool value);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    [return: UnsafeAccessorType("TKCode.Arc.CodeEditor+ZoneAccessor, TKCode.Arc.Editor.Controls")]
+    private static extern object CreateZoneAccessorCore(CodeEditor editor);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "AddZone")]
+    private static extern string AddZoneCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditor+ZoneAccessor, TKCode.Arc.Editor.Controls")] object accessor,
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorViewZone, TKCode.Arc.Editor.Controls")] object zone);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "RemoveZone")]
+    private static extern void RemoveZoneCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditor+ZoneAccessor, TKCode.Arc.Editor.Controls")] object accessor,
+        string id);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ApplyViewZones")]
+    private static extern void ApplyViewZonesCore(CodeEditor editor);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "LayoutWidgets")]
+    private static extern void LayoutWidgetsCore(CodeEditor editor);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_ContextKeyService")]
+    [return: UnsafeAccessorType("TKCode.Arc.Editor.Platform.ContextKeyService, TKCode.Arc.Editor")]
+    private static extern object? GetContextKeyServiceCore(CodeEditor editor);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetContextKeyValue")]
+    private static extern object? GetContextKeyValueCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Platform.AbstractContextKeyService, TKCode.Arc.Editor")] object service,
+        string key);
+
     // ---- Public internal wrappers ------------------------------------------------------------------------------
 
     internal static bool RunAction(CodeEditor editor, string actionId)
@@ -317,6 +419,117 @@ internal static class CodeEditorInterop
         if (string.IsNullOrEmpty(decorationId)) return null;
         var model = GetModelCore(editor);
         return model is null ? null : GetDecorationRangeCore(model, decorationId);
+    }
+
+    internal static bool HasInlineCompletionWidgetConflict(CodeEditor editor)
+    {
+        var contextKeys = GetContextKeyServiceCore(editor);
+        if (contextKeys is null) return false;
+        return IsContextKeyTrue(contextKeys, "suggestWidgetVisible")
+            || IsContextKeyTrue(contextKeys, "inSnippetMode")
+            || IsContextKeyTrue(contextKeys, "renameInputVisible")
+            || IsContextKeyTrue(contextKeys, "findWidgetVisible")
+            || IsContextKeyTrue(contextKeys, "codeActionMenuVisible")
+            || IsContextKeyTrue(contextKeys, "parameterHintsVisible");
+    }
+
+    private static bool IsContextKeyTrue(object contextKeys, string key) =>
+        GetContextKeyValueCore(contextKeys, key) is true;
+
+    internal static GhostTextHost CreateGhostTextHost(CodeEditor editor) => new(editor);
+
+    internal sealed class GhostTextHost : IDisposable
+    {
+        private readonly CodeEditor _editor;
+        private readonly IDisposable _styleRegistration;
+        private string? _zoneId;
+        private int _disposed;
+
+        public GhostTextHost(CodeEditor editor)
+        {
+            _editor = editor;
+            // Constructing GhostTextView registers "ghost-text-decoration" and "ghost-text-hidden"
+            // using Arc's active theme tokens and disposes them cleanly when this host is disposed.
+            _styleRegistration = (IDisposable)CreateGhostTextViewCore(editor);
+        }
+
+        public void Show(int lineNumber, int column, string? text)
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            Clear();
+            if (string.IsNullOrEmpty(text) || lineNumber < 1 || column < 1) return;
+
+            var model = GetModelCore(_editor);
+            if (model is null) return;
+            var lineCount = GetLineCountCore(model);
+            if (lineNumber > lineCount) return;
+
+            var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+            var lines = normalized.Split('\n');
+            var lineContent = GetLineContentCore(model, lineNumber);
+            var clampedCol = Math.Clamp(column, 1, lineContent.Length + 1);
+            var accessor = CreateDecorationsAccessorCore(model, InlineCompletionDecorationOwnerId);
+
+            if (lines[0].Length > 0)
+            {
+                var injected = CreateInjectedTextOptionsCore(lines[0]);
+                SetInjectedInlineClassNameCore(injected, "ghost-text-decoration");
+                var opts = CreateDecorationOptionsCore("octopus-inline-completion");
+                SetDecorationAfterCore(opts, injected);
+                SetDecorationShowIfCollapsedCore(opts, true);
+                AddDecorationCore(accessor, new TextRange(lineNumber, clampedCol, lineNumber, clampedCol), opts);
+            }
+
+            if (lines.Length > 1)
+            {
+                string? originalSuffix = null;
+                if (clampedCol <= lineContent.Length)
+                {
+                    originalSuffix = lineContent[(clampedCol - 1)..];
+                    var hideOpts = CreateDecorationOptionsCore("octopus-inline-completion-hidden");
+                    SetDecorationInlineClassNameCore(hideOpts, "ghost-text-hidden");
+                    AddDecorationCore(accessor, new TextRange(lineNumber, clampedCol, lineNumber, lineContent.Length + 1), hideOpts);
+                }
+
+                var extraLines = new string[lines.Length - 1];
+                Array.Copy(lines, 1, extraLines, 0, extraLines.Length);
+                var linesControl = (Control)CreateGhostTextLinesControlCore(_editor, extraLines, originalSuffix);
+                var zone = CreateViewZoneCore();
+                SetViewZoneAfterLineNumberCore(zone, lineNumber);
+                SetViewZoneHeightInLinesCore(zone, extraLines.Length);
+                SetViewZoneControlCore(zone, linesControl);
+                SetViewZoneShowInHiddenAreasCore(zone, true);
+
+                var zoneAccessor = CreateZoneAccessorCore(_editor);
+                _zoneId = AddZoneCore(zoneAccessor, zone);
+                ApplyViewZonesCore(_editor);
+                LayoutWidgetsCore(_editor);
+            }
+        }
+
+        public void Clear()
+        {
+            var model = GetModelCore(_editor);
+            if (model is not null)
+            {
+                RemoveAllDecorationsWithOwnerIdCore(model, InlineCompletionDecorationOwnerId);
+            }
+            if (_zoneId is { } zoneId)
+            {
+                _zoneId = null;
+                var zoneAccessor = CreateZoneAccessorCore(_editor);
+                RemoveZoneCore(zoneAccessor, zoneId);
+                ApplyViewZonesCore(_editor);
+                LayoutWidgetsCore(_editor);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            try { Clear(); } catch (Exception) { }
+            _styleRegistration.Dispose();
+        }
     }
 
     internal sealed class GutterColumnHandle(object column, IDisposable registration) : IDisposable

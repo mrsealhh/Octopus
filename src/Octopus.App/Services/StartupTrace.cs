@@ -445,9 +445,32 @@ public static class StartupTrace
         {
             sb.Append(name).Append(": ").AppendLine(Environment.GetEnvironmentVariable(name) ?? "<unset>");
         }
+        if (OperatingSystem.IsLinux())
+        {
+            foreach (var name in LinuxDiagnosticEnvVars)
+            {
+                sb.Append(name).Append(": ").AppendLine(Environment.GetEnvironmentVariable(name) ?? "<unset>");
+            }
+        }
         sb.AppendLine("---");
         return sb.ToString();
     }
+
+    private static readonly string[] LinuxDiagnosticEnvVars =
+    [
+        "XDG_SESSION_TYPE",
+        "XDG_CURRENT_DESKTOP",
+        "WAYLAND_DISPLAY",
+        "DISPLAY",
+        "QT_IM_MODULE",
+        "GTK_IM_MODULE",
+        "XMODIFIERS",
+        "AVALONIA_IM_MODULE",
+        "LIBGL_ALWAYS_SOFTWARE",
+        LinuxRenderingOptions.RendererEnvVar,
+        LinuxRenderingOptions.PartialPresentationEnvVar,
+        LinuxRenderingOptions.XShmEnvVar,
+    ];
 
     private static string AppVersion { get; } =
         typeof(StartupTrace).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion

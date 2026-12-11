@@ -174,7 +174,7 @@
             </Border>
 
             <!-- Main Content + Optional Lazy Right Drawer -->
-            <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto">
+            <Grid x:Name="BodyGrid" Grid.Row="1" ColumnDefinitions="*,Auto,0">
                 <Border Grid.Column="0"
                         Background="{DynamicResource OctopusThemeWorkspaceBackground}"
                         ClipToBounds="True">
@@ -186,14 +186,12 @@
                 <GridSplitter x:Name="RightSplitter"
                               Grid.Column="1"
                               Width="{DynamicResource OctopusSplitterWidth}"
+                              ResizeDirection="Columns" Cursor="SizeWestEast" ZIndex="20"
                               Background="{DynamicResource OctopusThemeSplitterBackground}"
                               IsVisible="{Binding IsRightPanelOpen}" />
 
                 <Border x:Name="RightDrawerBorder"
                         Grid.Column="2"
-                        Width="320"
-                        MinWidth="240"
-                        MaxWidth="520"
                         IsVisible="{Binding IsRightPanelOpen}"
                         Background="{DynamicResource OctopusThemePanelBackground}"
                         BorderBrush="{DynamicResource OctopusThemePanelBorder}"

@@ -6,7 +6,7 @@
 
 **Open-Source Agentic Development Environment (ADE) & Native AI Coding Workbench**
 
-Organize terminals, 61 AI coding agents (Claude Code, Codex CLI, Gemini CLI, OpenCode & more), files, Git worktrees, sandboxes, SSH tunnels, and remote devices by project — compiled natively with NativeAOT and protected with end-to-end encryption.
+Organize terminals, 62 AI coding agents (Claude Code, Codex CLI, Gemini CLI, OpenCode & more), files, Git worktrees, sandboxes, SSH tunnels, and remote devices by project — compiled natively with NativeAOT and protected with end-to-end encryption.
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -17,7 +17,7 @@ Organize terminals, 61 AI coding agents (Claude Code, Codex CLI, Gemini CLI, Ope
 [![Avalonia 12.2](https://img.shields.io/badge/Avalonia-12.2.0-8B44AC?style=flat-square)](https://avaloniaui.net/)
 [![TKCode.Arc 1.3](https://img.shields.io/badge/TKCode.Arc-1.3.1-0EA5E9?style=flat-square)](https://docs.tkcode.si)
 
-[Website](https://octoterm.si/en) · [What is an ADE?](https://octoterm.si/en/docs/concepts/ade) · [Docs](https://octoterm.si/en/docs) · [61 Agents](https://octoterm.si/en/agents) · [Downloads](https://octoterm.si/en/download) · [X (@octoterm)](https://x.com/octoterm) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/AIDotNet/Octopus/issues) · [WeChat Group](#community)
+[Website](https://octoterm.si/en) · [What is an ADE?](https://octoterm.si/en/docs/concepts/ade) · [Docs](https://octoterm.si/en/docs) · [62 Agents](https://octoterm.si/en/agents) · [Downloads](https://octoterm.si/en/download) · [X (@octoterm)](https://x.com/octoterm) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/AIDotNet/Octopus/issues) · [WeChat Group](#community)
 
 </div>
 
@@ -25,14 +25,14 @@ Organize terminals, 61 AI coding agents (Claude Code, Codex CLI, Gemini CLI, Ope
 
 ## Why an ADE (Agentic Development Environment)?
 
-Traditional IDEs were designed for one developer editing one file at a time. **Octopus** is an open-source, cross-platform **ADE (Agentic Development Environment)** built for orchestrating multiple AI coding agents in parallel — with **61 built-in agents**, seamless **PTY Terminal ⇄ ACP Visual GUI** switching (49 agents), first-class **Git Worktree & sandbox isolation**, and **end-to-end encrypted iOS/Android remote control**. Read the full [ADE vs IDE architectural guide](https://octoterm.si/en/docs/concepts/ade) or explore [all 61 supported agents](https://octoterm.si/en/agents).
+Traditional IDEs were designed for one developer editing one file at a time. **Octopus** is an open-source, cross-platform **ADE (Agentic Development Environment)** built for orchestrating multiple AI coding agents in parallel — with **62 built-in agents**, seamless **PTY Terminal ⇄ ACP Visual GUI** switching (50 agents), first-class **Git Worktree & sandbox isolation**, and **end-to-end encrypted iOS/Android remote control**. Read the full [ADE vs IDE architectural guide](https://octoterm.si/en/docs/concepts/ade) or explore [all 62 supported agents](https://octoterm.si/en/agents).
 
 ## At a Glance
 
 | Pillar | What Octopus Gives You |
 | --- | --- |
 | **Native Performance** | Built on .NET 11, Avalonia 12, and NativeAOT across macOS, Windows, and Linux — fast startup, low memory usage, no browser runtime. |
-| **61 Agents · Dual Mode** | Auto-detects 61 coding agent CLIs; switch seamlessly between real PTY terminals and an **ACP visual GUI** (49 agents supported) with multi-account isolation. |
+| **62 Agents · Dual Mode** | Auto-detects 62 coding agent CLIs; switch seamlessly between real PTY terminals and an **ACP visual GUI** (50 agents supported) with multi-account isolation. |
 | **Zero-Knowledge Remote** | Pick up work from another computer or the Android companion app over LAN, official encrypted relay, or self-hosted server — keys never leave your device. |
 | **Extensible & Transparent** | Sandboxed JavaScript plugin engine (`Jaunt`) with explicit permission grants, built-in 92-day usage & cost billing, and ECDSA-signed updates. |
 
@@ -47,9 +47,9 @@ Traditional IDEs were designed for one developer editing one file at a time. **O
 - **Collab Delegation** uses verified source snapshots for isolated local worktrees. Independent judges require known, distinct model vendors. Set the actual vendor for a single-vendor route under **Settings → Providers → Advanced**. Verified artifact reads with `read_delegated_artifact` are available on macOS arm64/x64 and Linux x64. Windows and other Linux architectures return `artifact_unavailable`.
 - **Refined Desktop Experience**: Switch between **Compact** and **Comfortable** UI density, light/dark themes, and English / Simplified Chinese UI. Supports system tray / menu bar residency, automatic session & open-tab restore on startup, and crash resilience with logs stored under `~/.octopus/logs/`.
 
-### 61 Built-in AI Coding Agents & ACP Visual GUI
+### 62 Built-in AI Coding Agents & ACP Visual GUI
 - **Dual-Mode Workflow (Terminal ⇄ ACP GUI)**:
-  - Run any agent in a native terminal, or switch to the **ACP (Agent Client Protocol)** visual interface (supported by **49 of 61** built-in agents via native ACP or official adapters, plus custom agent definitions and optional ACP Registry integration).
+  - Run any agent in a native terminal, or switch to the **ACP (Agent Client Protocol)** visual interface (supported by **50 of 62** built-in agents via native ACP or official adapters, plus custom agent definitions and optional ACP Registry integration).
   - Features a unified work timeline and docked activity tray, interactive permission approval cards and form prompts, collapsible tool calls and inline code diffs, queued prompts with **Immediate Send**, bundled model/provider brand icons, third-party API model discovery, and one-click **Continue in Terminal** handoff.
 - **Multi-Account & Session Lifecycle**:
   - Manage multiple subscription accounts per agent with isolated config directories (concurrent across projects/tabs) or keychain credential snapshots. Bind default accounts per project or pick one at launch.
@@ -59,19 +59,20 @@ Traditional IDEs were designed for one developer editing one file at a time. **O
   - Automatic system proxy injection (`HTTP_PROXY` / `HTTPS_PROXY`) for CLI and ACP child processes without overriding explicit user proxy variables.
 
 <details>
-<summary><strong>View all 61 built-in coding agents (28 Native ACP · 21 ACP Adapter · 12 Terminal CLI)</strong></summary>
+<summary><strong>View all 62 built-in coding agents (29 Native ACP · 21 ACP Adapter · 12 Terminal CLI)</strong></summary>
 
-#### Native ACP + Terminal (28)
+#### Native ACP + Terminal (29)
 
 | | | | |
 | --- | --- | --- | --- |
 | Antigravity CLI (`agy`) | Augment Code (Auggie) | Autohand Code | Cline |
-| CodeBuddy Code | Cursor Agent | Devin CLI | Factory Droid |
-| Gemini CLI | GitHub Copilot CLI | Goose | Grok CLI |
-| Hermes Agent | IBM Bob | Junie | Kilo Code |
-| Kimi Code CLI | Kiro | MiMo Code | Muse Code |
-| omp | OpenCode | OpenHands CLI | Qoder CLI |
-| Qoder CLI CN | Qwen Code | Stakpak | VT Code |
+| CodeBuddy Code | Cursor Agent | Devin CLI | Doubao CLI |
+| Factory Droid | Gemini CLI | GitHub Copilot CLI | Goose |
+| Grok CLI | Hermes Agent | IBM Bob | Junie |
+| Kilo Code | Kimi Code CLI | Kiro | MiMo Code |
+| Muse Code | omp | OpenCode | OpenHands CLI |
+| Qoder CLI | Qoder CLI CN | Qwen Code | Stakpak |
+| VT Code | | | |
 
 #### ACP Adapter + Terminal (21)
 
@@ -157,7 +158,7 @@ Desktop app data is stored uniformly under `.octopus` in your home directory (ex
 ## Terminal Tips & Platform Notes
 
 <details>
-<summary><strong>Shortcuts, Scrollback, File Links & Windows ConPTY Details</strong></summary>
+<summary><strong>Shortcuts, Scrollback, File Links, Windows &amp; Linux Platform Details</strong></summary>
 
 ### Terminal Shortcuts & Interactions
 - **Scrollback Navigation**: A scrollbar appears automatically when scrollback history exists. Use mouse wheel, `Shift+PageUp` / `Shift+PageDown`, or `Shift+Home` / `Shift+End`. When an app/agent enables mouse reporting, normal wheel events go to the app — hold `Shift` while scrolling to inspect terminal history. Alternate-screen apps (`vim`, `less`) manage their own scrolling.
@@ -173,6 +174,25 @@ Desktop app data is stored uniformly under `.octopus` in your home directory (ex
 - Merges the latest user and system registry `PATH` on terminal launch so newly installed CLIs work immediately without restarting Octopus.
 - Probes npm/package-manager `.cmd` / `.bat` agent shims via `cmd.exe` with output capture and timeout protection, and resolves Windows batch shims for native ACP adapters.
 - Follows ConPTY console session lifetime (without forcing children into a Job Object) for Microsoft Store PowerShell compatibility — closing a terminal ends the console session without killing detached GUI apps.
+
+### Linux Platform Notes
+- Runs on Avalonia's X11 backend (via XWayland on Wayland desktops such as KDE Plasma 6 / Kubuntu 26). By default Octopus prioritizes **EGL → GLX → Software**, enables EGL partial presentation (`UsePartialPresentation`), and enables MIT-SHM (`UseXShmFramebuffer`) and retained framebuffers (`UseRetainedFramebuffer`) so CPU fallback stays responsive. When `LIBGL_ALWAYS_SOFTWARE=1` is set, Octopus skips EGL/GLX and uses `Software` + MIT-SHM directly.
+- If you experience lag, stuttering, or frame-pacing issues on specific GPU drivers, hybrid graphics, fractional scaling, or Wayland/XWayland compositors, you can override the rendering behavior via environment variables:
+  ```bash
+  # Switch rendering backend priority (supports comma-separated lists; software fallback is always kept)
+  OCTOPUS_LINUX_RENDERER=egl octopus       # default (egl -> glx -> software)
+  OCTOPUS_LINUX_RENDERER=vulkan octopus    # try Vulkan
+  OCTOPUS_LINUX_RENDERER=glx octopus       # try GLX
+  OCTOPUS_LINUX_RENDERER=software octopus  # force CPU rendering with MIT-SHM
+
+  # Disable EGL partial presentation or MIT-SHM if a driver/compositor misbehaves
+  OCTOPUS_LINUX_PARTIAL_PRESENTATION=0 octopus
+  OCTOPUS_LINUX_XSHM=0 octopus
+
+  # Isolate IME (e.g. fcitx5 / IBus) when diagnosing typing lag
+  AVALONIA_IM_MODULE=none octopus
+  ```
+- Startup logs in `~/.octopus/logs/startup-*.log` automatically record Linux display/IME environment variables, effective X11 rendering options, compositor GPU interop availability, and window scaling/transparency to aid troubleshooting.
 
 </details>
 
@@ -206,7 +226,7 @@ src/
 ├── Octopus.Storage                           Local persistence (projects.json, settings.json, etc.)
 ├── Octopus.Platform(.MacOS/.Linux/.Windows)  Shell discovery, env, paths, OS keychain & migration
 ├── Octopus.Terminal(.MiniPty/.Avalonia)      PTY abstractions, MiniPty backend & Avalonia control
-├── Octopus.Agents                            61 built-in agent definitions, scanner, accounts, sessions & signals
+├── Octopus.Agents                            62 built-in agent definitions, scanner, accounts, sessions & signals
 ├── Octopus.Acp                               ACP JSON-RPC runtime, 19 agent dialects & adapter installer
 ├── Octopus.SignalForwarder                   Bundled NativeAOT IPC signal forwarder (octopus-signal)
 ├── Octopus.FileSystem                        File tree, watcher, search & directory browser

@@ -10,6 +10,7 @@
              xmlns:tunnels="using:Octopus.App.Explorer.Tunnels"
              xmlns:sessions="using:Octopus.App.Explorer.Sessions"
              xmlns:collab="using:Octopus.App.Explorer.Collab"
+             xmlns:schedules="using:Octopus.App.Explorer.Schedules"
              xmlns:dbg="using:Octopus.App.Debug"
              xmlns:sub="using:Octopus.App.Explorer.Subagent"
              x:Class="Octopus.App.Explorer.ExplorerPanelView"
@@ -177,6 +178,13 @@
                 <common:DeferredContent IsRealized="{Binding IsCollabTabRealized}">
                     <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
                         <collab:CollabDiagnosticsView DataContext="{Binding Collab}" />
+                    </DataTemplate>
+                </common:DeferredContent>
+            </Panel>
+            <Panel IsVisible="{Binding IsSchedulesTab}">
+                <common:DeferredContent IsRealized="{Binding IsSchedulesTabRealized}">
+                    <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
+                        <schedules:SchedulesTabView DataContext="{Binding Schedules}" />
                     </DataTemplate>
                 </common:DeferredContent>
             </Panel>

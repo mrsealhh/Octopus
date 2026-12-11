@@ -31,6 +31,7 @@ internal static class SharedBotSnapshot
         Image = message.Image,
         AgentId = message.AgentId,
         Model = ModelOf(message),
+        BackendRef = message.BackendRef,
         Soul = message.SoulSummary,
         IsPaused = message.IsPaused,
         LookAroundEnabled = message.LookAroundEnabled,

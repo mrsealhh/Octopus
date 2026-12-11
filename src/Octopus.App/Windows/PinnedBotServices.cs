@@ -182,6 +182,8 @@ internal sealed class PinnedBotService : IBotService, IDisposable
     public void DeleteBot(string botId) => _inner.DeleteBot(botId);
     public BotChat? CreateChat(string botId, string? agentId = null, string? title = null, bool activate = true) => _inner.CreateChat(botId, agentId, title, activate);
     public BotChat? CreateChat(string botId, string? agentId, string? title, bool activate, AgentLaunchOptions? launch) => _inner.CreateChat(botId, agentId, title, activate, launch);
+    public BotChat? CreateDelegatedChat(string botId, string title, string parentChatId, string? projectId, string? workingDirectory) =>
+        _inner.CreateDelegatedChat(botId, title, parentChatId, projectId, workingDirectory);
     public BotChat? CreateGroupMemberChat(string botId, string groupId, string? threadId, string title) => _inner.CreateGroupMemberChat(botId, groupId, threadId, title);
     public BotChat? CreateChannelChat(string botId, string bindingId, string conversationKey, string title, bool activate = false) => _inner.CreateChannelChat(botId, bindingId, conversationKey, title, activate);
     public bool MutateChannels(string botId, Func<List<BotChannelBinding>, bool> mutate) => _inner.MutateChannels(botId, mutate);
@@ -215,6 +217,7 @@ internal sealed class PinnedBotService : IBotService, IDisposable
     public void ResolveWorkItem(string botId, string itemId, string? chosenOption = null) => _inner.ResolveWorkItem(botId, itemId, chosenOption);
     public ProjectItem? OpenFile(string botId, string filePath) => _inner.OpenFile(botId, filePath);
     public ProjectItem? OpenFile(string botId, string filePath, int? line, int? column = null) => _inner.OpenFile(botId, filePath, line, column);
+    public ProjectItem? OpenFile(string botId, string filePath, int? line, int? column, int? length) => _inner.OpenFile(botId, filePath, line, column, length);
     public ProjectItem? OpenWebPreview(string botId, string urlOrHtmlPath) => _inner.OpenWebPreview(botId, urlOrHtmlPath);
     public Project GetBackingProject(BotDefinition bot) => _inner.GetBackingProject(bot);
     public BotDefinition? FindBotByBackingProjectId(string projectId) => _inner.FindBotByBackingProjectId(projectId);

@@ -44,7 +44,8 @@ public sealed class UpdaterTests : IDisposable
         phone.Shell.ShowAccount();
         Phone.Settle();
         var page = phone.Top<AccountPage>();
-        Assert.True(page.FindControl<Control>("MeUpdateRow")!.IsVisible);
+        var accountTab = page.GetVisualDescendants().OfType<AccountTabView>().Single();
+        Assert.True(accountTab.FindControl<Control>("MeUpdateRow")!.IsVisible);
         Assert.Equal("当前版本 1.3.1120", updater.StatusText);
 
         // The quiet check at start: a release install asks the stable channel, for the android package.
@@ -52,7 +53,7 @@ public sealed class UpdaterTests : IDisposable
         Assert.Equal((UpdateChannel.Stable, "android"), (feed.Channel, feed.Target));
         Assert.Equal("发现新版本 1.4.1124", updater.StatusText);
         Assert.Equal("更新", updater.ActionText);
-        Assert.True(page.FindControl<Control>("MeUpdateNotesRow")!.IsVisible);
+        Assert.True(accountTab.FindControl<Control>("MeUpdateNotesRow")!.IsVisible);
 
         updater.ActCommand.Execute(null);
         Assert.True(Phone.Until(() => updater.State == MobileUpdateState.Ready));
@@ -141,7 +142,7 @@ public sealed class UpdaterTests : IDisposable
         phone.Shell.ShowAccount();
         Phone.Settle();
         var page = phone.Top<AccountPage>();
-        Assert.False(page.FindControl<Control>("MeUpdateRow")!.IsVisible);
+        Assert.False(page.GetVisualDescendants().OfType<AccountTabView>().Single().FindControl<Control>("MeUpdateRow")!.IsVisible);
     }
 
     [AvaloniaFact]
@@ -343,7 +344,7 @@ public sealed class UpdaterTests : IDisposable
         Assert.StartsWith(project.Name, rowVm.ContextLine);
         Assert.Contains(host.Name, rowVm.ContextLine);
 
-        var attentionGroup = page.FindControl<Control>("AttentionGroup")!;
+        var attentionGroup = page.GetVisualDescendants().OfType<ActivityTabView>().Single().FindControl<Control>("AttentionGroup")!;
         var titleBlock = attentionGroup.GetVisualDescendants()
             .OfType<TextBlock>()
             .First(tb => tb.Text == longTitle);

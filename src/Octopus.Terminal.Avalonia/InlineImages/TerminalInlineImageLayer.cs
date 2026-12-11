@@ -22,6 +22,7 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
     private readonly Dictionary<uint, CachedBitmap> _bitmaps = [];
     private readonly HashSet<uint> _decodingIds = [];
     private readonly HashSet<uint> _activeIds = [];
+    private readonly List<uint> _pruneScratch = [];
     private TerminalInlineImageStore? _cachedStore;
     private long _cachedVersion = -1;
     private IReadOnlyList<(TerminalInlineImagePlacement Placement, TerminalInlineImageData Image)> _cachedItems = [];
@@ -89,8 +90,6 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
         {
             foreach (var (placement, img) in items)
             {
-                _activeIds.Add(img.ImageId);
-
                 // Cull off-screen scrollback images BEFORE decoding a Skia Bitmap when dimensions are known.
                 if (img.PixelWidth > 0 && img.PixelHeight > 0)
                 {
@@ -112,7 +111,12 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
                 }
 
                 var bitmap = GetOrCreateBitmap(store, img);
-                if (bitmap is null) continue;
+                if (bitmap is null)
+                {
+                    // Keep async-decoding image IDs active until decoding completes.
+                    _activeIds.Add(img.ImageId);
+                    continue;
+                }
 
                 var (drawW, drawH) = ResolveDisplaySize(placement, bitmap.PixelSize, cellW, cellH, viewportRect.Width, viewportRect.Height);
                 if (drawW <= 0 || drawH <= 0) continue;
@@ -129,6 +133,7 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
                     continue;
                 }
 
+                _activeIds.Add(img.ImageId);
                 drawingContext.DrawImage(bitmap, dest);
             }
         }
@@ -325,14 +330,23 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
 
     private void PruneUnusedBitmaps(HashSet<uint> activeIds)
     {
-        if (_bitmaps.Count <= activeIds.Count) return;
-        foreach (var id in _bitmaps.Keys.Where(k => !activeIds.Contains(k)).ToList())
+        if (_bitmaps.Count == 0) return;
+        _pruneScratch.Clear();
+        foreach (var id in _bitmaps.Keys)
+        {
+            if (!activeIds.Contains(id))
+            {
+                _pruneScratch.Add(id);
+            }
+        }
+        foreach (var id in _pruneScratch)
         {
             if (_bitmaps.Remove(id, out var stale))
             {
                 stale.Bitmap.Dispose();
             }
         }
+        _pruneScratch.Clear();
     }
 
     public void ClearBitmaps()

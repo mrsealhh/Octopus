@@ -179,6 +179,65 @@ public class SettingsPagesTests
     }
 
     [AvaloniaFact]
+    public void Opening_a_non_default_section_does_not_eagerly_create_the_agents_page()
+    {
+        var view = new SettingsView { InitialSection = "general" };
+        var window = new Window { Width = 1280, Height = 800, Content = view };
+        window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            var viewModel = Assert.IsType<SettingsViewModel>(view.DataContext);
+            Assert.Equal("general", viewModel.Selected.Key);
+            Assert.False(viewModel.All.Single(s => s.Key == "agents").IsPageCreated);
+            Assert.True(viewModel.All.Single(s => s.Key == "general").IsPageCreated);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Collapsed_not_installed_list_and_agent_rows_defer_visual_tree_until_expanded()
+    {
+        var agents = NewAgentsPage(new SettingsTestSupport.FakeScanner("claude", "opencode", "codex"));
+        var view = new AgentsPageView { DataContext = agents };
+        var window = new Window { Width = 1280, Height = 800, Content = view };
+        window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+
+            // Not-installed rows stay unrealized until the section is expanded.
+            var listBorder = view.FindControl<Border>("NotInstalledListBorder")!;
+            Assert.False(agents.IsNotInstalledExpanded);
+            Assert.Empty(listBorder.GetVisualDescendants().OfType<Octopus.App.Common.AgentIcon>());
+
+            // Collapsed installed rows (opencode, codex) stay unrealized until expanded.
+            var rows = view.GetVisualDescendants().OfType<AgentRowView>().ToList();
+            Assert.Equal(3, rows.Count);
+            var expandedRow = rows.Single(r => ((AgentRowViewModel)r.DataContext!).Id == "claude");
+            var collapsedRow = rows.Single(r => ((AgentRowViewModel)r.DataContext!).Id == "opencode");
+            Assert.NotEmpty(expandedRow.GetVisualDescendants().OfType<FieldRow>());
+            Assert.Empty(collapsedRow.GetVisualDescendants().OfType<FieldRow>());
+
+            // Expanding realizes the deferred content on demand.
+            ((AgentRowViewModel)collapsedRow.DataContext!).ToggleExpandedCommand.Execute(null);
+            agents.ToggleNotInstalledCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.NotEmpty(collapsedRow.GetVisualDescendants().OfType<FieldRow>());
+            Assert.NotEmpty(listBorder.GetVisualDescendants().OfType<Octopus.App.Common.AgentIcon>());
+        }
+        finally
+        {
+            window.Close();
+            agents.Dispose();
+        }
+    }
+
+    [AvaloniaFact]
     public void The_agents_page_splits_the_catalog_into_installed_and_not_installed()
     {
         var agents = NewAgentsPage(new SettingsTestSupport.FakeScanner("claude", "opencode"));

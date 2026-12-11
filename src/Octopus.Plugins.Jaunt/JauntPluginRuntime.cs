@@ -10,12 +10,14 @@ namespace Octopus.Plugins.Jaunt;
 /// execution with its own budget that hands the message to the SDK's dispatcher. Promises left pending stay in the
 /// realm and settle in later turns. Turns run one at a time on the thread pool, never on the UI thread.
 /// </summary>
-public sealed class JauntPluginRuntime : IPluginRuntime
+public sealed class JauntPluginRuntime : IPluginCoalescingRuntime, IPluginRuntimeDiagnostics
 {
     /// <summary>A mailbox this long means the plugin does not keep up; it is treated as hung.</summary>
     public const int MailboxLimit = 10_000;
 
     private readonly Channel<PluginInbound> _mailbox = Channel.CreateUnbounded<PluginInbound>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly object _coalesceGate = new();
+    private readonly Dictionary<string, PluginInbound> _coalesced = [with(StringComparer.Ordinal)];
     private JsEngine? _engine;
     private JsFunction? _dispatch;
     private JsValue _activate;
@@ -25,6 +27,8 @@ public sealed class JauntPluginRuntime : IPluginRuntime
     private Task? _loop;
     private long _queued;
     private long _turns;
+    private long _totalTurnTicks;
+    private long _coalescedDropped;
     private double _longestTurnMs;
     private volatile bool _faulted;
     private volatile bool _disposing;
@@ -33,8 +37,15 @@ public sealed class JauntPluginRuntime : IPluginRuntime
 
     public bool IsFaulted => _faulted;
 
-    public PluginRuntimeStats Stats => new(Interlocked.Read(ref _turns), Interlocked.Read(ref _queued), _longestTurnMs,
-        _engine is { IsFaulted: false } engine && !engine.IsExecuting ? SafeTracked(engine) : 0);
+    public PluginRuntimeStats Stats => new(
+        Interlocked.Read(ref _turns),
+        Interlocked.Read(ref _queued),
+        Volatile.Read(ref _longestTurnMs),
+        _engine is { IsFaulted: false } engine && !engine.IsExecuting ? SafeTracked(engine) : 0,
+        TimeSpan.FromTicks(Interlocked.Read(ref _totalTurnTicks)).TotalMilliseconds,
+        Interlocked.Read(ref _coalescedDropped));
+
+    public void ResetPeakStats() => Volatile.Write(ref _longestTurnMs, 0);
 
     public Task StartAsync(PluginRuntimeOptions options, IPluginRuntimeSink sink, CancellationToken cancellationToken = default)
     {
@@ -119,6 +130,28 @@ public sealed class JauntPluginRuntime : IPluginRuntime
         _mailbox.Writer.TryWrite(message);
     }
 
+    public void PostCoalesced(string coalesceKey, in PluginInbound message)
+    {
+        if (_faulted)
+        {
+            return;
+        }
+        bool shouldEnqueue;
+        lock (_coalesceGate)
+        {
+            shouldEnqueue = !_coalesced.ContainsKey(coalesceKey);
+            _coalesced[coalesceKey] = message;
+        }
+        if (shouldEnqueue)
+        {
+            Post(new PluginInbound(InboundKind.Event, -1, coalesceKey, ""));
+        }
+        else
+        {
+            Interlocked.Increment(ref _coalescedDropped);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         _disposing = true;
@@ -145,7 +178,15 @@ public sealed class JauntPluginRuntime : IPluginRuntime
             {
                 continue;
             }
-            RunTurn(message);
+            var actual = message;
+            if (message.Kind == InboundKind.Event && message.Id == -1)
+            {
+                lock (_coalesceGate)
+                {
+                    if (!_coalesced.Remove(message.Name, out actual)) continue;
+                }
+            }
+            RunTurn(actual);
         }
     }
 
@@ -196,8 +237,10 @@ public sealed class JauntPluginRuntime : IPluginRuntime
         finally
         {
             Interlocked.Increment(ref _turns);
-            var ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            if (ms > _longestTurnMs) _longestTurnMs = ms;
+            var elapsed = Stopwatch.GetElapsedTime(started);
+            Interlocked.Add(ref _totalTurnTicks, elapsed.Ticks);
+            var ms = elapsed.TotalMilliseconds;
+            if (ms > Volatile.Read(ref _longestTurnMs)) Volatile.Write(ref _longestTurnMs, ms);
         }
     }
 
@@ -242,10 +285,23 @@ public sealed class JauntPluginRuntime : IPluginRuntime
                 "error" => OutboundKind.Error,
                 var other => throw c.TypeError($"unknown message kind {other}"),
             };
-            sink.OnOutbound(new PluginOutbound(kind, (long)c.GetNumber(1), c.GetString(2) ?? "", c.GetString(3) ?? "", c.GetString(4) ?? ""));
+            var outbound = new PluginOutbound(kind, (long)c.GetNumber(1), c.GetString(2) ?? "", c.GetString(3) ?? "", c.GetString(4) ?? "");
+            SafeSink(sink, "post", () => sink.OnOutbound(outbound));
             return JsValue.Undefined;
         }, 5);
-        engine.SetFunction("__oct_sync", (ref JsCallContext c) => JsValue.From(sink.OnSync(c.GetString(0) ?? "", c.GetString(1) ?? "")), 2);
+        engine.SetFunction("__oct_sync", (ref JsCallContext c) =>
+        {
+            try
+            {
+                return JsValue.From(sink.OnSync(c.GetString(0) ?? "", c.GetString(1) ?? ""));
+            }
+            catch (Exception e)
+            {
+                // A host handler failing must not fault the JS engine: answer an empty value and keep the plugin alive.
+                SafeLog(sink, $"sync \"{c.GetString(0) ?? ""}\" failed in the host: {e.GetType().Name}: {e.Message}");
+                return JsValue.From("");
+            }
+        }, 2);
         engine.SetFunction("__oct_log", (ref JsCallContext c) =>
         {
             if (AllowLog())
@@ -258,7 +314,7 @@ public sealed class JauntPluginRuntime : IPluginRuntime
                     _ => PluginLogLevel.Info,
                 };
                 var text = c.GetString(1) ?? "";
-                sink.OnLog(level, text.Length > 16_384 ? text[..16_384] + "…" : text);
+                SafeLog(sink, text.Length > 16_384 ? text[..16_384] + "…" : text, level);
             }
             return JsValue.Undefined;
         }, 2);
@@ -277,6 +333,25 @@ public sealed class JauntPluginRuntime : IPluginRuntime
             _dispatch = JsFunction.FromValue(engine, c[0]);
             return JsValue.Undefined;
         }, 1);
+    }
+
+    /// <summary>Logs without ever letting a failing sink fault the engine.</summary>
+    private static void SafeLog(IPluginRuntimeSink sink, string text, PluginLogLevel level = PluginLogLevel.Warn)
+    {
+        try { sink.OnLog(level, text); } catch (Exception) { /* the log sink must not fault the engine either */ }
+    }
+
+    /// <summary>Runs a host sink callback; an exception there is logged and ignored instead of faulting the engine.</summary>
+    private static void SafeSink(IPluginRuntimeSink sink, string what, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception e)
+        {
+            SafeLog(sink, $"{what} failed in the host: {e.GetType().Name}: {e.Message}");
+        }
     }
 
     /// <summary>At most 200 log lines per second per plugin; the rest is dropped (a log loop must not flood the host).</summary>

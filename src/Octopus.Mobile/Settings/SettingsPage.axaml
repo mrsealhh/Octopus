@@ -118,7 +118,26 @@
                            TextWrapping="Wrap"
                            TextTrimming="None" />
             </arcm:ListCell>
-            <arcm:ListCell Name="NotifyApprovalsRow" IsVisible="{Binding BackgroundNotificationsEnabled}">
+            <arcm:ListCell Name="NotificationTierRow" IsVisible="{Binding BackgroundNotificationsEnabled}">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="{l:MobileLangResource SettingsNotificationTier}"
+                               FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                               FontWeight="SemiBold" />
+                    <arcm:Segmented Name="NotificationTierSegmented"
+                                    ItemsSource="{Binding NotificationTierLabels}"
+                                    SelectedIndex="{Binding SelectedNotificationTierIndex, Mode=TwoWay}" />
+                </StackPanel>
+            </arcm:ListCell>
+            <arcm:ListCell Name="QuietHoursRow" IsVisible="{Binding BackgroundNotificationsEnabled}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="{l:MobileLangResource SettingsQuietHours}" TextWrapping="Wrap" />
+                        <TextBlock Classes="secondary" Text="{Binding QuietHoursHintText}" TextWrapping="Wrap" TextTrimming="None" />
+                    </StackPanel>
+                    <arcm:Switch Name="QuietHoursSwitch" Grid.Column="1" IsChecked="{Binding QuietHoursEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+            <arcm:ListCell Name="NotifyApprovalsRow" IsVisible="{Binding ShowApprovalFailedToggles}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
                         <TextBlock Text="{l:MobileLangResource SettingsNotifyApprovals}" TextWrapping="Wrap" />
@@ -127,7 +146,7 @@
                     <arcm:Switch Name="NotifyApprovalsSwitch" Grid.Column="1" IsChecked="{Binding NotifyApprovals, Mode=TwoWay}" VerticalAlignment="Center" />
                 </Grid>
             </arcm:ListCell>
-            <arcm:ListCell Name="NotifyCompletedRow" IsVisible="{Binding BackgroundNotificationsEnabled}">
+            <arcm:ListCell Name="NotifyCompletedRow" IsVisible="{Binding ShowCompletedToggle}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
                         <TextBlock Text="{l:MobileLangResource SettingsNotifyCompleted}" TextWrapping="Wrap" />
@@ -136,7 +155,7 @@
                     <arcm:Switch Name="NotifyCompletedSwitch" Grid.Column="1" IsChecked="{Binding NotifyCompleted, Mode=TwoWay}" VerticalAlignment="Center" />
                 </Grid>
             </arcm:ListCell>
-            <arcm:ListCell Name="NotifyFailedRow" IsVisible="{Binding BackgroundNotificationsEnabled}">
+            <arcm:ListCell Name="NotifyFailedRow" IsVisible="{Binding ShowApprovalFailedToggles}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
                         <TextBlock Text="{l:MobileLangResource SettingsNotifyFailed}" TextWrapping="Wrap" />

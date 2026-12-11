@@ -117,7 +117,8 @@
       "account": "antigravity",
       "windowsTarget": "gemini:antigravity",
       "linuxUserAttribute": "username"
-    }
+    },
+    "credentialFiles": ["~/.gemini/antigravity-cli/antigravity-oauth-token"]
   },
   "providerSupport": {
     "protocols": ["geminiOfficialKey"],

@@ -231,8 +231,10 @@
                 </StackPanel>
             </Grid>
 
-            <common:SmoothCollapse IsExpanded="{Binding IsExpanded}">
-                <StackPanel Margin="{DynamicResource OctopusSettingsAgentDetailMargin}" Spacing="{DynamicResource OctopusSettingsAgentDetailSpacing}">
+            <common:SmoothCollapse IsExpanded="{Binding IsExpanded}" LazyData="{Binding}">
+                <common:SmoothCollapse.ContentTemplate>
+                    <DataTemplate x:DataType="agents:AgentRowViewModel">
+                        <StackPanel Margin="{DynamicResource OctopusSettingsAgentDetailMargin}" Spacing="{DynamicResource OctopusSettingsAgentDetailSpacing}">
                     <arc:Alert Tone="Info"
                                Title="{l:AppLangResource SettingsUnverified}"
                                IsVisible="{Binding IsUnverified}" />
@@ -427,14 +429,16 @@
                         </StackPanel>
                     </agents:FieldRow>
 
-                    <ItemsControl ItemsSource="{Binding Fields}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Spacing="{DynamicResource OctopusSettingsFieldSpacing}" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                    </ItemsControl>
-                </StackPanel>
+                            <ItemsControl ItemsSource="{Binding Fields}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Spacing="{DynamicResource OctopusSettingsFieldSpacing}" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                            </ItemsControl>
+                        </StackPanel>
+                    </DataTemplate>
+                </common:SmoothCollapse.ContentTemplate>
             </common:SmoothCollapse>
         </StackPanel>
     </Border>

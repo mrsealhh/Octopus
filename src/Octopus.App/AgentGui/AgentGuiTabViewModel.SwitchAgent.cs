@@ -5,6 +5,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
+using Octopus.Agents.Engine;
 using Octopus.App.Localization;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -19,10 +20,58 @@ public sealed partial class AgentGuiTabViewModel
     private AgentSwitchDividerItem? _activeSwitchDivider;
     private AgentDefinition? _lastSwitchSourceDefinition;
     private string? _lastSwitchSourceSessionId;
+    private string? _lastSwitchSourceBackendRaw;
     private string? _lastConnectedSessionKind;
     private bool _hydratedFromMultiAgentStore;
     private bool _hasSwitchedAgents;
     private int _switchInFlight;
+
+    /// <summary>The unified agent / provider / model / effort picker of the composer; null when no catalog is wired.</summary>
+    public EnginePickerViewModel? EnginePicker { get; }
+
+    internal IEngineCatalog? EngineCatalog { get; }
+    internal IAgentCatalog? AgentCatalog => _agentCatalog;
+
+    public bool HasConversation => HasConversationTurns();
+
+    public EngineContext CreateEngineContext() => new(
+        EngineMode.Session,
+        _project,
+        IsRemoteHost: false,
+        CurrentAgentId: AgentId,
+        SessionAgentIds: _sessionAgentIds,
+        Language: _settings.Current.Appearance.Language);
+
+    /// <summary>
+    /// Applies a choice made in the engine picker. The same agent on the same backend only changes model or effort, which
+    /// the composer sends to the live session; anything else restarts the agent through <see cref="SwitchAgentAsync"/>.
+    /// </summary>
+    public Task<bool> CommitEngineAsync(string agentId, SessionEngineTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        var backendChange = target.ApplyBackend && !SessionBackend.Same(target.BackendRef, CurrentBackendRef);
+        if (string.Equals(agentId, AgentId, StringComparison.OrdinalIgnoreCase) && !backendChange)
+        {
+            if (!string.IsNullOrWhiteSpace(target.ModelId))
+            {
+                Composer.SelectedModelId = target.ModelId;
+            }
+            if (!string.IsNullOrWhiteSpace(target.EffortId))
+            {
+                Composer.SelectedEffortId = target.EffortId;
+            }
+            return Task.FromResult(true);
+        }
+        return SwitchAgentByIdAsync(agentId, SwitchCarryContext, target);
+    }
+
+    public void StopTurn()
+    {
+        if (CancelTurnCommand.CanExecute(null))
+        {
+            CancelTurnCommand.Execute(null);
+        }
+    }
 
     /// <summary>Installed &amp; enabled ACP-capable agents shown in the composer's upward Agent Switcher popover.</summary>
     public ObservableCollection<AgentSwitchChoiceViewModel> FilteredSwitchableAgents { get; } = [];
@@ -80,6 +129,13 @@ public sealed partial class AgentGuiTabViewModel
     /// <summary>True when either Agent switcher or Model selector should render inside the unified engine capsule.</summary>
     public bool ShowEngineCapsule => CanSwitchAgent || Composer.ShowModelSelector;
 
+    /// <summary>Fallback standalone toolbar pickers shown only when the unified engine capsule is unavailable.</summary>
+    public bool ShowStandaloneModeSelector => !ShowEngineCapsule && Composer.ShowModeSelector;
+    public bool ShowStandalonePermissionSelector => !ShowEngineCapsule && Composer.ShowPermissionSelector;
+    public bool ShowStandaloneFastToggle => !ShowEngineCapsule && Composer.ShowFastToggle;
+    public bool ShowStandaloneThinkingToggle => !ShowEngineCapsule && Composer.ShowThinkingToggle;
+    public bool ShowStandaloneCustomOptions => !ShowEngineCapsule && Composer.ShowCustomOptionsButton;
+
     /// <summary>True when both the Agent logo segment and Model segment are visible inside the unified engine capsule.</summary>
     public bool ShowAgentCapsuleDivider => CanSwitchAgent && Composer.ShowModelSelector;
 
@@ -116,12 +172,13 @@ public sealed partial class AgentGuiTabViewModel
     {
         if (value)
         {
-            if (Composer.IsModelPickerOpen)
-            {
-                Composer.IsModelPickerOpen = false;
-            }
+            // The unified engine picker opens in agent-browse mode: same popover as the model picker, rail focused.
             AgentSearchQuery = "";
             RefreshSwitchableAgents();
+            if (!Composer.IsModelPickerOpen)
+            {
+                Composer.IsModelPickerOpen = true;
+            }
         }
     }
 
@@ -133,9 +190,29 @@ public sealed partial class AgentGuiTabViewModel
                 OnPropertyChanged(nameof(ShowEngineCapsule));
                 OnPropertyChanged(nameof(ShowAgentCapsuleDivider));
                 OnPropertyChanged(nameof(ShowAgentNameInCapsule));
+                OnPropertyChanged(nameof(ShowStandaloneModeSelector));
+                OnPropertyChanged(nameof(ShowStandalonePermissionSelector));
+                OnPropertyChanged(nameof(ShowStandaloneFastToggle));
+                OnPropertyChanged(nameof(ShowStandaloneThinkingToggle));
+                OnPropertyChanged(nameof(ShowStandaloneCustomOptions));
+                break;
+            case nameof(AgentComposerCapabilities.ShowModeSelector):
+                OnPropertyChanged(nameof(ShowStandaloneModeSelector));
+                break;
+            case nameof(AgentComposerCapabilities.ShowPermissionSelector):
+                OnPropertyChanged(nameof(ShowStandalonePermissionSelector));
+                break;
+            case nameof(AgentComposerCapabilities.ShowFastToggle):
+                OnPropertyChanged(nameof(ShowStandaloneFastToggle));
+                break;
+            case nameof(AgentComposerCapabilities.ShowThinkingToggle):
+                OnPropertyChanged(nameof(ShowStandaloneThinkingToggle));
+                break;
+            case nameof(AgentComposerCapabilities.ShowCustomOptionsButton):
+                OnPropertyChanged(nameof(ShowStandaloneCustomOptions));
                 break;
             case nameof(AgentComposerCapabilities.IsModelPickerOpen):
-                if (Composer.IsModelPickerOpen && IsAgentPickerOpen)
+                if (!Composer.IsModelPickerOpen && IsAgentPickerOpen)
                 {
                     IsAgentPickerOpen = false;
                 }
@@ -210,6 +287,7 @@ public sealed partial class AgentGuiTabViewModel
                         exportRaw: tool => _ = ExportToolRawAsync(tool))
                     {
                         ShowAgentBadge = true,
+                        BackendRef = entry.BackendRef,
                     };
                     if (!string.IsNullOrWhiteSpace(entry.Thought))
                     {
@@ -487,7 +565,8 @@ public sealed partial class AgentGuiTabViewModel
             sourceDef,
             carryContext: false,
             resumeSessionId: _lastSwitchSourceSessionId,
-            isRollback: true);
+            isRollback: true,
+            target: new SessionEngineTarget(_lastSwitchSourceBackendRaw, ApplyBackend: true));
     }
 
     private void OpenHandoffPreview(string fromName, string toName, string content, string? notePath)
@@ -507,7 +586,7 @@ public sealed partial class AgentGuiTabViewModel
     }
 
     /// <summary>Switches the active agent in this session by catalog id (uses <see cref="SwitchCarryContext"/>).</summary>
-    public Task<bool> SwitchAgentByIdAsync(string targetAgentId, bool? carryContext = null)
+    public Task<bool> SwitchAgentByIdAsync(string targetAgentId, bool? carryContext = null, SessionEngineTarget? target = null)
     {
         if (string.IsNullOrWhiteSpace(targetAgentId)) return Task.FromResult(false);
         var def = _agentCatalog?.Find(targetAgentId.Trim());
@@ -520,18 +599,21 @@ public sealed partial class AgentGuiTabViewModel
             });
             return Task.FromResult(false);
         }
-        return SwitchAgentAsync(def, carryContext ?? SwitchCarryContext);
+        return SwitchAgentAsync(def, carryContext ?? SwitchCarryContext, target: target);
     }
 
     /// <summary>
-    /// Hot-swaps the underlying ACP agent inside this live conversation tab while preserving the timeline,
-    /// workspace/worktree, <see cref="ProjectItem.Id"/>, and collaboration identity.
+    /// Hot-swaps the underlying ACP agent and/or its backend (subscription account or managed provider) inside this live
+    /// conversation tab while preserving the timeline, workspace/worktree, <see cref="ProjectItem.Id"/>, and collaboration
+    /// identity. A backend change on the same agent restarts the process the same way an agent change does, because
+    /// providers are materialized into the child's environment and config home when it starts.
     /// </summary>
     public async Task<bool> SwitchAgentAsync(
         AgentDefinition targetDefinition,
         bool carryContext = true,
         string? resumeSessionId = null,
-        bool isRollback = false)
+        bool isRollback = false,
+        SessionEngineTarget? target = null)
     {
         ArgumentNullException.ThrowIfNull(targetDefinition);
         if (_disposed) return false;
@@ -543,7 +625,8 @@ public sealed partial class AgentGuiTabViewModel
             return false;
         }
 
-        if (string.Equals(targetDefinition.Id, _definition.Id, StringComparison.OrdinalIgnoreCase))
+        var backendChange = target is { ApplyBackend: true } && !SessionBackend.Same(target.BackendRef, CurrentBackendRef);
+        if (string.Equals(targetDefinition.Id, _definition.Id, StringComparison.OrdinalIgnoreCase) && !backendChange)
         {
             return true;
         }
@@ -572,7 +655,8 @@ public sealed partial class AgentGuiTabViewModel
             var previousSessionId = _session?.SessionId ?? _item.AcpSessionId;
             var previousModel = Composer.SelectedModelId ?? _confirmedModelId ?? _desiredModelId;
             var previousAccountId = _item.Launch?.AccountId;
-            var previousBackendRef = _item.Launch?.BackendRef;
+            var previousBackendRef = CurrentBackendRef;
+            var previousBackendRaw = _item.Launch?.BackendRef;
             var effectivePermission = Composer.SelectedPermissionId ?? PermissionModes.Default;
 
             // Detect chain switching (e.g. Claude → Gemini → Codex before sending any turn on Gemini):
@@ -584,11 +668,22 @@ public sealed partial class AgentGuiTabViewModel
 
             var effectiveFromDef = previousDef;
             var effectiveFromSessionId = previousSessionId;
+            var effectiveFromBackend = previousBackendRef;
+            var effectiveFromBackendRaw = previousBackendRaw;
             if (hasSupersededPendingSwitch && _lastSwitchSourceDefinition is not null && !isRollback)
             {
                 effectiveFromDef = _lastSwitchSourceDefinition;
                 effectiveFromSessionId = _lastSwitchSourceSessionId;
+                effectiveFromBackend = SessionBackend.Normalize(_lastSwitchSourceBackendRaw);
+                effectiveFromBackendRaw = _lastSwitchSourceBackendRaw;
             }
+
+            // The backend the target will run on. Without an explicit choice it is whatever the agent's settings resolve to,
+            // which for matching earlier segments is treated as the default login.
+            var targetBackendRaw = target is { ApplyBackend: true } ? target.BackendRef : null;
+            var targetBackend = SessionBackend.Normalize(targetBackendRaw);
+            var fromDisplayName = EngineDisplayName(effectiveFromDef, effectiveFromBackend);
+            var toDisplayName = EngineDisplayName(targetDefinition, targetBackend);
 
             // A → B → A Warm Delta Resume:
             // When returning to an agent that already participated in an earlier segment with a live AcpSessionId,
@@ -603,6 +698,7 @@ public sealed partial class AgentGuiTabViewModel
             {
                 var priorSegment = existingSegments.LastOrDefault(seg =>
                     string.Equals(seg.AgentId, targetDefinition.Id, StringComparison.OrdinalIgnoreCase)
+                    && SessionBackend.Same(seg.BackendRef, targetBackend)
                     && !string.IsNullOrWhiteSpace(seg.AcpSessionId));
                 if (priorSegment is not null)
                 {
@@ -610,7 +706,8 @@ public sealed partial class AgentGuiTabViewModel
                     for (var i = snapshotItems.Count - 1; i >= 0; i--)
                     {
                         if (snapshotItems[i] is AssistantTurnItem turn
-                            && string.Equals(turn.AgentId, targetDefinition.Id, StringComparison.OrdinalIgnoreCase))
+                            && string.Equals(turn.AgentId, targetDefinition.Id, StringComparison.OrdinalIgnoreCase)
+                            && SessionBackend.Same(turn.BackendRef, targetBackend))
                         {
                             lastTargetTurnIdx = i;
                             break;
@@ -644,9 +741,9 @@ public sealed partial class AgentGuiTabViewModel
                     handoffSourceItems,
                     new TimelineHandoffRequest(
                         FromAgentId: effectiveFromDef.Id,
-                        FromAgentName: effectiveFromDef.Name,
+                        FromAgentName: fromDisplayName,
                         ToAgentId: targetDefinition.Id,
-                        ToAgentName: targetDefinition.Name,
+                        ToAgentName: toDisplayName,
                         SessionTitle: _item.DisplayTitle,
                         OriginalSessionId: effectiveFromSessionId,
                         WorkingDirectory: WorkingDirectory,
@@ -674,11 +771,13 @@ public sealed partial class AgentGuiTabViewModel
                 {
                     _lastSwitchSourceDefinition = null;
                     _lastSwitchSourceSessionId = null;
+                    _lastSwitchSourceBackendRaw = null;
                 }
                 else
                 {
                     _lastSwitchSourceDefinition = effectiveFromDef;
                     _lastSwitchSourceSessionId = effectiveFromSessionId;
+                    _lastSwitchSourceBackendRaw = effectiveFromBackendRaw;
                 }
 
                 // Once a session spans multiple agents, surface per-turn agent attribution on every assistant turn.
@@ -700,10 +799,15 @@ public sealed partial class AgentGuiTabViewModel
                 var targetProfile = agentSettings.ProfileOf(targetDefinition.Id);
                 var targetDialect = _dialects.Resolve(targetDefinition.Acp?.Dialect);
                 var targetPermission = effectivePermission;
-                var targetModel = NormalizeLaunchOption(targetProfile.Model)
+                var targetModel = NormalizeLaunchOption(target?.ModelId)
+                    ?? NormalizeLaunchOption(targetProfile.Model)
                     ?? NormalizeLaunchOption(agentSettings.DefaultModel);
-                var targetEffort = NormalizeLaunchOption(targetProfile.Effort);
+                var targetEffort = NormalizeLaunchOption(target?.EffortId) ?? NormalizeLaunchOption(targetProfile.Effort);
                 var targetFast = targetProfile.Fast;
+                var applyBackend = target is { ApplyBackend: true };
+                var targetAccountId = applyBackend && AgentBackendRefs.TryParseAccount(targetBackendRaw, out var parsedAccount)
+                    ? parsedAccount
+                    : null;
 
                 var previousSegment = new AgentSessionSegment
                 {
@@ -721,6 +825,8 @@ public sealed partial class AgentGuiTabViewModel
                     AgentName = targetDefinition.Name,
                     AcpSessionId = effectiveResumeId,
                     Model = targetModel,
+                    AccountId = targetAccountId,
+                    BackendRef = applyBackend ? targetBackend : null,
                     StartedAt = DateTimeOffset.UtcNow,
                     HandoffNotePath = handoff?.NotePath,
                     HandoffMode = handoff is not null
@@ -735,6 +841,9 @@ public sealed partial class AgentGuiTabViewModel
                     Effort = targetEffort,
                     Fast = targetFast,
                     SessionId = effectiveResumeId,
+                    BackendRef = applyBackend ? targetBackendRaw : null,
+                    AccountId = targetAccountId,
+                    BackendPinned = applyBackend && !string.IsNullOrEmpty(targetBackendRaw),
                 };
 
                 _definition = targetDefinition;
@@ -745,6 +854,7 @@ public sealed partial class AgentGuiTabViewModel
                 _desiredEffortId = targetEffort;
                 _desiredFast = targetFast;
                 _confirmedModelId = null;
+                ClearActiveEnvBackedModel();
                 _hasSyncedInitialPreferences = false;
 
                 // Reset context window metrics since the target agent starts a separate context window.
@@ -790,8 +900,8 @@ public sealed partial class AgentGuiTabViewModel
                     chat.Effort = targetEffort;
                     chat.Fast = targetFast;
                     chat.Permission = targetPermission;
-                    chat.AccountId = null;
-                    chat.BackendRef = null;
+                    chat.AccountId = targetAccountId;
+                    chat.BackendRef = applyBackend ? targetBackendRaw : null;
                     chat.AcpSessionId = effectiveResumeId;
                 });
 
@@ -805,9 +915,9 @@ public sealed partial class AgentGuiTabViewModel
                 {
                     newDivider = new AgentSwitchDividerItem(
                         fromAgentId: effectiveFromDef.Id,
-                        fromAgentName: effectiveFromDef.Name,
+                        fromAgentName: fromDisplayName,
                         toAgentId: targetDefinition.Id,
-                        toAgentName: targetDefinition.Name,
+                        toAgentName: toDisplayName,
                         status: AgentSwitchDividerStatus.Connecting,
                         turnCount: handoff?.TurnCount ?? 0,
                         changedFileCount: handoff?.ChangedFileCount ?? 0,
@@ -845,9 +955,9 @@ public sealed partial class AgentGuiTabViewModel
                     snapshotItems,
                     new TimelineHandoffRequest(
                         FromAgentId: effectiveFromDef.Id,
-                        FromAgentName: effectiveFromDef.Name,
+                        FromAgentName: fromDisplayName,
                         ToAgentId: targetDefinition.Id,
-                        ToAgentName: targetDefinition.Name,
+                        ToAgentName: toDisplayName,
                         SessionTitle: _item.DisplayTitle,
                         OriginalSessionId: effectiveFromSessionId,
                         WorkingDirectory: WorkingDirectory,
@@ -913,8 +1023,24 @@ public sealed partial class AgentGuiTabViewModel
         }
     }
 
+    /// <summary>
+    /// The backend the live session actually runs on (normalized, empty for the agent's own default login): the launch
+    /// evidence when connected, else what the tab's launch options say.
+    /// </summary>
+    public string CurrentBackendRef => SessionBackend.Normalize(ReadLaunchedEvidence()?.BackendRef ?? _item.Launch?.BackendRef);
+
+    /// <summary>Display name of the current backend (provider or non-default account); null for the agent's own default.</summary>
+    public string? CurrentBackendLabel => _backends?.DescribeBackend(_definition, CurrentBackendRef);
+
+    private string EngineDisplayName(AgentDefinition definition, string? backendRef)
+    {
+        var label = _backends?.DescribeBackend(definition, backendRef);
+        return string.IsNullOrWhiteSpace(label) ? definition.Name : $"{definition.Name} · {label}";
+    }
+
     private void NotifyAgentIdentityChanged()
     {
+        OnPropertyChanged(nameof(CurrentBackendLabel));
         OnPropertyChanged(nameof(Definition));
         OnPropertyChanged(nameof(AgentId));
         OnPropertyChanged(nameof(AgentName));

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Avalonia.Input.Platform;
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -1041,8 +1042,11 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                     removeWorkspace: itemWs is not null && IsDelegatedWorkspace(itemWs) && _workspaces is not null
                         ? () => _workspaces.RemoveWithConfirmAsync(project, itemWs)
                         : null,
-                    openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenProjectItem(r.Id) : null);
+                    openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenProjectItem(r.Id) : null,
+                    revealDirectory: _fileOpener is not null ? path => _fileOpener.Reveal(path) : null,
+                    copyText: CopyTextToClipboard);
                 row.IsDetachedWindow = _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForItem(item.Id)) == true;
+                ApplyWorkingDirectory(project, item, itemWs, row);
                 row.IsChildrenExpanded = !_childrenCollapsed.GetValueOrDefault(item.Id, false);
                 row.Show(_activity.Of(item.Id));
                 row.Subagents = _subagentLists.GetValueOrDefault(item.Id);
@@ -1067,18 +1071,22 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                         r => _workspace.RestartItemAsync(r.Id),
                         r => _workspace.MoveToNewGroup(r.Id),
                         r => _workspace.CloseItemAsync(r.Id),
-                        openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenProjectItem(r.Id) : null);
+                        openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenProjectItem(r.Id) : null,
+                        revealDirectory: _fileOpener is not null ? path => _fileOpener.Reveal(path) : null,
+                        copyText: CopyTextToClipboard);
                     ghost.IsDetachedWindow = _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForItem(child.Id)) == true;
                     var host = _collab?.HostNameOf(child.Id) ?? other.Name;
                     var isCloud = other.RemoteHost is { Length: > 0 } rh && IsCloudHost(rh);
                     ghost.HostBadge = host;
                     ghost.IsCloudHost = isCloud;
                     ghost.HostBadgeTip = AppLangResources.Format(AppLangResourceKind.SidebarCollabRunsOnHostTip, host);
-                    if (child.WorkspaceId is { } cwid && _projects.FindWorkspace(other, cwid) is { } cws)
+                    var ghostWs = child.WorkspaceId is { } cwid ? _projects.FindWorkspace(other, cwid) : null;
+                    if (ghostWs is not null)
                     {
-                        ghost.ShortBranchLabel = cws.ShortBranchName;
-                        ghost.FullBranchTip = cws.DisplayName;
+                        ghost.ShortBranchLabel = ghostWs.ShortBranchName;
+                        ghost.FullBranchTip = ghostWs.DisplayName;
                     }
+                    ApplyWorkingDirectory(other, child, ghostWs, ghost);
                     ghost.Show(_activity.Of(child.Id));
                     rowsById[parentId].AddSpawnedChild(ghost);
                 }
@@ -2067,6 +2075,26 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             row.IsSyncSuccess = workspace.SyncState is WorkspaceSyncState.Fetched or WorkspaceSyncState.Merged;
             row.IsSyncWarning = workspace.SyncState is WorkspaceSyncState.Unfetched or WorkspaceSyncState.RemoteMissing || workspace.Device?.Missing == true;
             row.IsSyncDanger = workspace.SyncState == WorkspaceSyncState.Conflict;
+        }
+    }
+
+    /// <summary>
+    /// Resolves which directory a row's session runs in and whether that directory is on this computer
+    /// (remote hosts, delegated workspaces and sandboxes are not), for the reveal/copy menu entries and the hover tip.
+    /// </summary>
+    private void ApplyWorkingDirectory(Project project, ProjectItem item, ProjectWorkspace? workspace, ItemRowViewModel row)
+    {
+        row.WorkingDirectoryPath = ProjectItemWorkingDirectory.Resolve(project, item, workspace);
+        var sandboxed = ProjectLocation.IsOnThisComputer(project)
+            && (_sandboxes?.IsSandboxed(project, workspace) == true || workspace?.Sandbox is not null);
+        row.IsWorkingDirectoryLocal = ProjectItemWorkingDirectory.IsOnThisComputer(project, workspace, sandboxed);
+    }
+
+    private static void CopyTextToClipboard(string text)
+    {
+        if (Composition.AppHost.TryGetExisting<IWindowAccessor>()?.Window?.Clipboard is { } clipboard)
+        {
+            _ = clipboard.SetTextAsync(text);
         }
     }
 

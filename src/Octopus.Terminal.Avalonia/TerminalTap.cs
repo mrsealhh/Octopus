@@ -63,10 +63,24 @@ public readonly record struct TerminalHistoryEvent(TerminalHistoryKind Kind, ulo
 public sealed class TerminalHistoryRing(int maxBytes = TerminalHistoryRing.DefaultMaxBytes)
 {
     public const int DefaultMaxBytes = 1024 * 1024;
+    private const int InitialRingCapacity = 16 * 1024;
     private const int RecordWeight = 16;
 
-    private readonly Queue<TerminalHistoryEvent> _events = new();
+    private struct HistoryRecord
+    {
+        public TerminalHistoryKind Kind;
+        public ulong Position;
+        public int Length;
+        public TerminalSize Size;
+    }
+
     private readonly int _maxBytes = Math.Max(1024, maxBytes);
+    private readonly List<HistoryRecord> _records = [];
+    private int _recordHead;
+    private byte[] _ring = [];
+    private int _ringTail;
+    private int _ringHead;
+    private int _ringUsed;
     private int _usedBytes;
     private bool _initialized;
 
@@ -78,7 +92,11 @@ public sealed class TerminalHistoryRing(int maxBytes = TerminalHistoryRing.Defau
 
     public void ResetTo(ulong position)
     {
-        _events.Clear();
+        _records.Clear();
+        _recordHead = 0;
+        _ringTail = 0;
+        _ringHead = 0;
+        _ringUsed = 0;
         _usedBytes = 0;
         TailPosition = position;
         HeadPosition = position;
@@ -91,41 +109,81 @@ public sealed class TerminalHistoryRing(int maxBytes = TerminalHistoryRing.Defau
         EnsureContiguous(position);
         if (bytes.Length >= _maxBytes)
         {
-            _events.Clear();
-            _usedBytes = 0;
+            _records.Clear();
+            _recordHead = 0;
             var offset = bytes.Length - _maxBytes;
-            var slice = bytes[offset..].ToArray();
+            EnsureRingCapacity(_maxBytes);
+            bytes[offset..].CopyTo(_ring);
+            _ringTail = 0;
+            _ringHead = _maxBytes % _ring.Length;
+            _ringUsed = _maxBytes;
             var startPos = position + (ulong)offset;
-            _events.Enqueue(new TerminalHistoryEvent(TerminalHistoryKind.Output, startPos, slice));
-            _usedBytes = slice.Length;
+            _records.Add(new HistoryRecord
+            {
+                Kind = TerminalHistoryKind.Output,
+                Position = startPos,
+                Length = _maxBytes,
+            });
+            _usedBytes = _maxBytes;
             TailPosition = startPos;
             HeadPosition = position + (ulong)bytes.Length;
             return;
         }
 
-        var copy = bytes.ToArray();
-        _events.Enqueue(new TerminalHistoryEvent(TerminalHistoryKind.Output, position, copy));
-        _usedBytes += copy.Length;
-        HeadPosition = position + (ulong)copy.Length;
-        Trim();
+        var requiredUsed = _usedBytes + bytes.Length;
+        if (requiredUsed > _maxBytes)
+        {
+            TrimTo(_maxBytes - bytes.Length);
+        }
+
+        EnsureRingCapacity(Math.Min(_maxBytes, _ringUsed + bytes.Length));
+        WriteRing(bytes);
+        _usedBytes += bytes.Length;
+
+        if (_records.Count > _recordHead && _records[^1].Kind == TerminalHistoryKind.Output)
+        {
+            var last = _records[^1];
+            last.Length += bytes.Length;
+            _records[^1] = last;
+        }
+        else
+        {
+            _records.Add(new HistoryRecord
+            {
+                Kind = TerminalHistoryKind.Output,
+                Position = position,
+                Length = bytes.Length,
+            });
+        }
+
+        HeadPosition = position + (ulong)bytes.Length;
     }
 
     public void AppendResize(ulong position, TerminalSize size)
     {
         EnsureContiguous(position);
-        _events.Enqueue(new TerminalHistoryEvent(TerminalHistoryKind.Resize, position, [], size));
+        _records.Add(new HistoryRecord
+        {
+            Kind = TerminalHistoryKind.Resize,
+            Position = position,
+            Size = size,
+        });
         _usedBytes += RecordWeight;
         HeadPosition = position + 1;
-        Trim();
+        TrimTo(_maxBytes);
     }
 
     public void AppendReset(ulong position)
     {
         EnsureContiguous(position);
-        _events.Enqueue(new TerminalHistoryEvent(TerminalHistoryKind.Reset, position, []));
+        _records.Add(new HistoryRecord
+        {
+            Kind = TerminalHistoryKind.Reset,
+            Position = position,
+        });
         _usedBytes += RecordWeight;
         HeadPosition = position + 1;
-        Trim();
+        TrimTo(_maxBytes);
     }
 
     /// <summary>
@@ -146,17 +204,26 @@ public sealed class TerminalHistoryRing(int maxBytes = TerminalHistoryRing.Defau
         }
 
         var list = new List<TerminalHistoryEvent>();
-        foreach (var item in _events)
+        var ringOffset = _ringTail;
+        var ringLength = _ring.Length;
+        for (var i = _recordHead; i < _records.Count; i++)
         {
-            if (item.NextPosition <= resumeFrom) continue;
-            if (item.Kind == TerminalHistoryKind.Output && item.Position < resumeFrom)
+            var item = _records[i];
+            if (item.Kind == TerminalHistoryKind.Output)
             {
-                var skip = (int)(resumeFrom - item.Position);
-                list.Add(new TerminalHistoryEvent(TerminalHistoryKind.Output, resumeFrom, item.Bytes[skip..]));
+                var nextPos = item.Position + (ulong)item.Length;
+                if (nextPos > resumeFrom)
+                {
+                    var skip = item.Position < resumeFrom ? (int)(resumeFrom - item.Position) : 0;
+                    var take = item.Length - skip;
+                    var slice = ReadRingSlice((ringOffset + skip) % ringLength, take);
+                    list.Add(new TerminalHistoryEvent(TerminalHistoryKind.Output, item.Position + (ulong)skip, slice));
+                }
+                ringOffset = (ringOffset + item.Length) % ringLength;
             }
-            else
+            else if (item.Position + 1 > resumeFrom)
             {
-                list.Add(item);
+                list.Add(new TerminalHistoryEvent(item.Kind, item.Position, [], item.Size));
             }
         }
         delta = list;
@@ -171,13 +238,112 @@ public sealed class TerminalHistoryRing(int maxBytes = TerminalHistoryRing.Defau
         }
     }
 
-    private void Trim()
+    private void EnsureRingCapacity(int needed)
     {
-        while (_usedBytes > _maxBytes && _events.Count > 0)
+        if (_ring.Length >= needed) return;
+        var nextCap = _ring.Length == 0 ? Math.Min(_maxBytes, InitialRingCapacity) : _ring.Length;
+        while (nextCap < needed)
         {
-            var removed = _events.Dequeue();
-            _usedBytes -= removed.Kind == TerminalHistoryKind.Output ? removed.Bytes.Length : RecordWeight;
-            TailPosition = _events.TryPeek(out var next) ? next.Position : HeadPosition;
+            nextCap = Math.Min(_maxBytes, nextCap * 2);
+        }
+
+        var grown = new byte[nextCap];
+        if (_ringUsed > 0)
+        {
+            CopyRingTo(grown);
+        }
+        _ring = grown;
+        _ringTail = 0;
+        _ringHead = _ringUsed % nextCap;
+    }
+
+    private void WriteRing(ReadOnlySpan<byte> bytes)
+    {
+        var first = Math.Min(bytes.Length, _ring.Length - _ringHead);
+        bytes[..first].CopyTo(_ring.AsSpan(_ringHead, first));
+        var remaining = bytes.Length - first;
+        if (remaining > 0)
+        {
+            bytes[first..].CopyTo(_ring.AsSpan(0, remaining));
+        }
+        _ringHead = (_ringHead + bytes.Length) % _ring.Length;
+        _ringUsed += bytes.Length;
+    }
+
+    private void CopyRingTo(Span<byte> destination)
+    {
+        var first = Math.Min(_ringUsed, _ring.Length - _ringTail);
+        _ring.AsSpan(_ringTail, first).CopyTo(destination);
+        var remaining = _ringUsed - first;
+        if (remaining > 0)
+        {
+            _ring.AsSpan(0, remaining).CopyTo(destination[first..]);
+        }
+    }
+
+    private byte[] ReadRingSlice(int startOffset, int count)
+    {
+        var result = new byte[count];
+        var first = Math.Min(count, _ring.Length - startOffset);
+        _ring.AsSpan(startOffset, first).CopyTo(result);
+        var remaining = count - first;
+        if (remaining > 0)
+        {
+            _ring.AsSpan(0, remaining).CopyTo(result.AsSpan(first));
+        }
+        return result;
+    }
+
+    private void TrimTo(int targetMaxBytes)
+    {
+        while (_usedBytes > targetMaxBytes && _recordHead < _records.Count)
+        {
+            var front = _records[_recordHead];
+            if (front.Kind == TerminalHistoryKind.Output)
+            {
+                var excess = _usedBytes - targetMaxBytes;
+                if (front.Length > excess)
+                {
+                    front.Position += (ulong)excess;
+                    front.Length -= excess;
+                    _records[_recordHead] = front;
+                    _ringTail = (_ringTail + excess) % _ring.Length;
+                    _ringUsed -= excess;
+                    _usedBytes -= excess;
+                    TailPosition = front.Position;
+                    return;
+                }
+
+                _recordHead++;
+                _ringTail = (_ringTail + front.Length) % _ring.Length;
+                _ringUsed -= front.Length;
+                _usedBytes -= front.Length;
+            }
+            else
+            {
+                _recordHead++;
+                _usedBytes -= RecordWeight;
+            }
+
+            TailPosition = _recordHead < _records.Count ? _records[_recordHead].Position : HeadPosition;
+        }
+
+        CompactRecordsIfNeeded();
+    }
+
+    private void CompactRecordsIfNeeded()
+    {
+        if (_recordHead == 0) return;
+        if (_recordHead == _records.Count)
+        {
+            _records.Clear();
+            _recordHead = 0;
+            return;
+        }
+        if (_recordHead >= 64 && _recordHead * 2 >= _records.Count)
+        {
+            _records.RemoveRange(0, _recordHead);
+            _recordHead = 0;
         }
     }
 }

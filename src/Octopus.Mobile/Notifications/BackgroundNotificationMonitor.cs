@@ -406,10 +406,19 @@ public sealed partial class BackgroundNotificationMonitor : IDisposable
         }
     }
 
-    private static bool IsCategoryEnabled(MobileNotificationCategory category)
+    private bool IsCategoryEnabled(MobileNotificationCategory category)
     {
         var prefs = MobilePreferences.Current;
         if (!prefs.BackgroundNotificationsEnabled) return false;
+        if (prefs.IsInQuietHours(_timeProvider.GetLocalNow())) return false;
+        switch (prefs.NotificationTier)
+        {
+            case MobileNotificationTier.Silent:
+                return false;
+            case MobileNotificationTier.ActionRequiredOnly:
+                if (category == MobileNotificationCategory.Completed) return false;
+                break;
+        }
         return category switch
         {
             MobileNotificationCategory.Approval => prefs.NotifyApprovals,

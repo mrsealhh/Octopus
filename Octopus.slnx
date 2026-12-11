@@ -19,6 +19,7 @@
     <Project Path="src/Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
     <Project Path="src/Octopus.Remote.Host/Octopus.Remote.Host.csproj" />
     <Project Path="src/Octopus.Remote/Octopus.Remote.csproj" />
+    <Project Path="src/Octopus.Runtime/Octopus.Runtime.csproj" />
     <Project Path="src/Octopus.Sandbox/Octopus.Sandbox.csproj" />
     <Project Path="src/Octopus.SignalForwarder/Octopus.SignalForwarder.csproj" />
     <Project Path="src/Octopus.Ssh/Octopus.Ssh.csproj" />

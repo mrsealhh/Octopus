@@ -1048,7 +1048,8 @@
                                     <ItemsControl ItemsSource="{Binding FilteredMentions}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="grp:BotGroupMentionChoiceViewModel">
-                                                <Button Classes="row" Classes.selected="{Binding IsSelected}" Padding="7,4"
+                                                <Button Classes="row" Classes.selected="{Binding IsSelected}"
+                                                        common:ScrollIntoView.When="{Binding IsSelected}" Padding="7,4"
                                                         Command="{Binding InsertCommand}">
                                                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                                                         <Panel Width="18" Height="18" VerticalAlignment="Center">
@@ -1217,6 +1218,8 @@
                                                       IsTargetFocused="{Binding #GroupComposerCard.IsKeyboardFocusWithin}" />
                     <appearance:ThemeSnowOverlay CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                  IsAgentWorking="{Binding IsWorking}" />
+                    <appearance:PluginOverlayLayer CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
+                                                   IsAgentWorking="{Binding IsWorking}" />
                 </Panel>
             </StackPanel>
         </Border>

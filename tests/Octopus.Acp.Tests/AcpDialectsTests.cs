@@ -15,7 +15,7 @@ public class AcpDialectsTests
         [
             "opencode", "antigravity", "cursor", "grok", "gemini", "copilot",
             "qwen-code", "codebuddy", "kimi", "kiro", "goose", "droid",
-            "cline", "auggie", "omp", "devin", "hermes", "claude-acp", "codex-acp"
+            "cline", "auggie", "omp", "devin", "hermes", "doubao", "claude-acp", "codex-acp"
         ];
         foreach (var id in expected)
         {

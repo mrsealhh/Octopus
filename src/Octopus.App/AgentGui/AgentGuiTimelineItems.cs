@@ -32,7 +32,7 @@ public closed class AgentTimelineItem : ObservableObject
 }
 
 /// <summary>A user-authored prompt rendered as a compact right-aligned capsule.</summary>
-public sealed partial class UserTurnItem : AgentTimelineItem
+public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
 {
     private readonly Action<string>? _onReuse;
     private readonly Action<UserTurnItem>? _onEdit;
@@ -320,6 +320,10 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         }
         if (!sameAttachments)
         {
+            foreach (var oldChip in Attachments)
+            {
+                oldChip.Dispose();
+            }
             Attachments.Clear();
             foreach (var name in nextNames)
             {
@@ -336,6 +340,15 @@ public sealed partial class UserTurnItem : AgentTimelineItem
             }
             OnPropertyChanged(nameof(HasAttachments));
         }
+    }
+
+    public void Dispose()
+    {
+        foreach (var chip in Attachments)
+        {
+            chip.Dispose();
+        }
+        Attachments.Clear();
     }
 
 }
@@ -931,6 +944,46 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Reads a bounded output preview without loading multi-MB spilled files into memory on the UI thread.
+    /// </summary>
+    public string? ReadBoundedOutputPreview(int maxChars)
+    {
+        if (maxChars <= 0) return null;
+        var sb = new StringBuilder(Math.Min(maxChars, 1024));
+        void AppendPart(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text) || sb.Length >= maxChars) return;
+            if (sb.Length > 0) sb.Append('\n');
+            var remaining = maxChars - sb.Length;
+            if (text.Length <= remaining) sb.Append(text);
+            else sb.Append(text.AsSpan(0, remaining)).Append('…');
+        }
+        AppendPart(Stdout);
+        AppendPart(Stderr);
+        AppendPart(OutputText);
+        return sb.Length > 0 ? sb.ToString() : null;
+    }
+
+    /// <summary>
+    /// Reads a bounded diff preview from in-memory diff data without synchronously reading spilled diff files on the UI thread.
+    /// </summary>
+    public string? ReadBoundedDiffPreview(int maxChars)
+    {
+        if (maxChars <= 0) return null;
+        string? text = null;
+        if (_rawDiffs is { Count: > 0 } diffs)
+        {
+            text = FormatFullDiffText(diffs);
+        }
+        else if (_remoteDiffLines is { Count: > 0 } remote)
+        {
+            text = string.Join("\n", remote);
+        }
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        return text.Length <= maxChars ? text : string.Concat(text.AsSpan(0, maxChars), "…");
     }
 
     /// <summary>
@@ -3100,6 +3153,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
 
     private readonly Action<string>? _openFile;
     private readonly string? _workingDirectory;
+    private readonly string? _remoteHostId;
     private readonly MarkdownImageCacheService? _imageCache;
     private Bitmap? _currentBitmap;
     private ImageLease? _remoteLease;
@@ -3116,11 +3170,13 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         Action<string>? openFile = null,
         string? workingDirectory = null,
         bool isReplay = false,
-        MarkdownImageCacheService? imageCache = null)
+        MarkdownImageCacheService? imageCache = null,
+        string? remoteHostId = null)
     {
         Id = id;
         _openFile = openFile;
         _workingDirectory = workingDirectory;
+        _remoteHostId = string.IsNullOrWhiteSpace(remoteHostId) ? null : remoteHostId.Trim();
         _imageCache = imageCache;
         IsReplay = isReplay;
         Seed = Math.Abs(StringComparer.Ordinal.GetHashCode(id)) % 997 + 1;
@@ -3187,6 +3243,12 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
     private void OpenImage()
     {
         if (!CanOpenImage || _openFile is null) return;
+        if (!string.IsNullOrWhiteSpace(_remoteHostId) && !string.IsNullOrWhiteSpace(FilePath))
+        {
+            var remotePath = Octopus.Core.Common.RemoteMarkdownImageUri.ResolveRemotePath(FilePath, _workingDirectory) ?? FilePath;
+            _openFile(remotePath);
+            return;
+        }
         if (ResolveExistingFilePath(FilePath, _workingDirectory) is { } existing)
         {
             _openFile(existing);
@@ -3355,7 +3417,8 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
             OnPropertyChanged(nameof(FileDisplayName));
         }
 
-        var existingFile = ResolveExistingFilePath(FilePath ?? image.FilePath, _workingDirectory);
+        var isRemoteHost = !string.IsNullOrWhiteSpace(_remoteHostId);
+        var existingFile = isRemoteHost ? null : ResolveExistingFilePath(FilePath ?? image.FilePath, _workingDirectory);
         if (!string.IsNullOrWhiteSpace(image.Base64Data))
         {
             _cachedMimeType = image.MimeType ?? _cachedMimeType;
@@ -3363,9 +3426,21 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
             _cachedBase64 = existingFile is not null ? null : image.Base64Data;
         }
 
-        var remoteUri = IsRemoteImageUri(image.Uri)
-            ? ImagePipeline.NormalizeUrl(image.Uri!) ?? image.Uri!.Trim()
-            : null;
+        string? remoteUri = null;
+        if (IsRemoteImageUri(image.Uri))
+        {
+            remoteUri = ImagePipeline.NormalizeUrl(image.Uri!) ?? image.Uri!.Trim();
+        }
+        else if (isRemoteHost && !string.IsNullOrWhiteSpace(FilePath ?? image.FilePath))
+        {
+            (_imageCache ?? MarkdownImageCacheService.TryCurrent)?.RegisterRemoteHost(_remoteHostId);
+            var resolvedRemote = Octopus.Core.Common.RemoteMarkdownImageUri.ResolveRemotePath(FilePath ?? image.FilePath, _workingDirectory);
+            var hostUri = resolvedRemote is null ? null : Octopus.Core.Common.RemoteMarkdownImageUri.BuildHostUri(_remoteHostId!, resolvedRemote);
+            if (!string.IsNullOrWhiteSpace(hostUri))
+            {
+                remoteUri = ImagePipeline.NormalizeUrl(hostUri) ?? hostUri;
+            }
+        }
         if (remoteUri is not null) SourceUri = remoteUri;
         // Compute a lightweight fingerprint so identical updates don't re-decode bitmaps unnecessarily.
         var key = !string.IsNullOrEmpty(image.Base64Data)
@@ -3563,7 +3638,9 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
     private static bool IsRemoteImageUri(string? uri) =>
         !string.IsNullOrWhiteSpace(uri)
         && Uri.TryCreate(uri, UriKind.Absolute, out var parsed)
-        && (parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps);
+        && (parsed.Scheme == Uri.UriSchemeHttp
+            || parsed.Scheme == Uri.UriSchemeHttps
+            || string.Equals(parsed.Scheme, Octopus.Core.Common.RemoteMarkdownImageUri.Scheme, StringComparison.OrdinalIgnoreCase));
 
     private void ReplaceCurrentBitmap(Bitmap decoded)
     {
@@ -3611,8 +3688,10 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
     {
         if (!CanViewOriginal) return null;
 
-        var path = ResolveExistingFilePath(FilePath, _workingDirectory)
-            ?? (!string.IsNullOrEmpty(_materializedTempPath) && File.Exists(_materializedTempPath) ? _materializedTempPath : null);
+        var path = string.IsNullOrWhiteSpace(_remoteHostId)
+            ? ResolveExistingFilePath(FilePath, _workingDirectory)
+              ?? (!string.IsNullOrEmpty(_materializedTempPath) && File.Exists(_materializedTempPath) ? _materializedTempPath : null)
+            : (!string.IsNullOrEmpty(_materializedTempPath) && File.Exists(_materializedTempPath) ? _materializedTempPath : null);
         var base64 = path is null ? _cachedBase64 : null;
         if (path is not null || !string.IsNullOrEmpty(base64))
         {
@@ -4068,6 +4147,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     private readonly ToolOutputSpillStore? _spillStore;
     private ToolOutputSpillStore? _ownedSpillStore;
     private readonly string? _workingDirectory;
+    private readonly string? _remoteHostId;
     private readonly Stopwatch? _elapsed;
     private readonly bool _isReplay;
 
@@ -4105,7 +4185,8 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         ToolOutputSpillStore? spillStore = null,
         Action<ToolCallItemViewModel>? openFullOutput = null,
         Action<ToolCallItemViewModel>? openFullDiff = null,
-        Action<ToolCallItemViewModel>? exportRaw = null)
+        Action<ToolCallItemViewModel>? exportRaw = null,
+        string? remoteHostId = null)
     {
         AgentId = agentId;
         AgentName = agentName;
@@ -4118,6 +4199,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         _openFullDiff = openFullDiff;
         _exportRaw = exportRaw;
         _workingDirectory = workingDirectory;
+        _remoteHostId = string.IsNullOrWhiteSpace(remoteHostId) ? null : remoteHostId.Trim();
         _isReplay = isReplay;
         if (isReplay)
         {
@@ -4135,6 +4217,12 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 
     public string AgentId { get; }
     public string AgentName { get; }
+
+    /// <summary>
+    /// The backend (account / provider) this turn ran on, as the session's launch recorded it; null for the agent's own
+    /// default. Lets a conversation that moved between providers of one agent tell its segments apart.
+    /// </summary>
+    public string? BackendRef { get; init; }
 
     /// <summary>
     /// Shown above assistant turns once a session spans multiple agents, making per-turn authorship obvious at a glance.
@@ -5436,7 +5524,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                     seenImageIds.Add(imgId);
                     if (!_imagesById.TryGetValue(imgId, out var imgVm))
                     {
-                        imgVm = new ImageGenerationItemViewModel(imgId, _openFile, _workingDirectory, isReplay: !message.IsStreaming);
+                        imgVm = new ImageGenerationItemViewModel(imgId, _openFile, _workingDirectory, isReplay: !message.IsStreaming, remoteHostId: _remoteHostId);
                         _imagesById[imgId] = imgVm;
                         GeneratedImages.Add(imgVm);
                         OnPropertyChanged(nameof(HasGeneratedImages));
@@ -5456,11 +5544,14 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                         ImageProgress = imgMsg.Progress,
                         ImageAspectRatio = imgMsg.AspectRatio,
                         Stderr = imgMsg.ErrorMessage,
-                    }, string.IsNullOrWhiteSpace(imgMsg.FilePath) ? null : new AcpImageContent
-                    {
-                        FilePath = imgMsg.FilePath,
-                        AltText = imgMsg.AltText,
-                    });
+                    }, string.IsNullOrWhiteSpace(imgMsg.FilePath) && string.IsNullOrWhiteSpace(imgMsg.Uri)
+                        ? null
+                        : new AcpImageContent
+                        {
+                            FilePath = imgMsg.FilePath,
+                            Uri = imgMsg.Uri,
+                            AltText = imgMsg.AltText,
+                        });
                     pendingImageSegment ??= new ImageSegment();
                     pendingImageSegment.Images.Add(imgVm);
                     break;
@@ -5628,6 +5719,10 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                 if (!_remoteMarkdownByBlockId.TryGetValue(delta.BlockId, out var seg))
                 {
                     var text = delta.AppendText ?? "";
+                    if (!string.IsNullOrWhiteSpace(_remoteHostId) && !string.IsNullOrEmpty(text))
+                    {
+                        text = Octopus.Core.Common.RemoteMarkdownImageUri.RewriteHostImageTargets(text, _remoteHostId, _workingDirectory);
+                    }
                     var streaming = delta.IsStreaming ?? IsStreaming;
                     seg = new MarkdownSegment(new MarkdownBlockViewModel(text, messageId: delta.BlockId, sealedInitial: !streaming));
                     _remoteMarkdownByBlockId[delta.BlockId] = seg;
@@ -5642,6 +5737,31 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                     if (!string.IsNullOrEmpty(delta.AppendText))
                     {
                         seg.Block.Append(delta.AppendText);
+                        // Only check for newly completed Markdown/HTML image destinations when the chunk closes ')' or '>'.
+                        if (!string.IsNullOrWhiteSpace(_remoteHostId)
+                            && delta.AppendText.IndexOfAny([')', '>']) >= 0)
+                        {
+                            var currentText = seg.Block.Text;
+                            if (currentText.Contains("![", StringComparison.Ordinal)
+                                || currentText.Contains("<img", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var rewritten = Octopus.Core.Common.RemoteMarkdownImageUri.RewriteHostImageTargets(currentText, _remoteHostId, _workingDirectory);
+                                if (!string.Equals(rewritten, currentText, StringComparison.Ordinal))
+                                {
+                                    var streaming = delta.IsStreaming ?? IsStreaming;
+                                    var replacement = new MarkdownSegment(new MarkdownBlockViewModel(rewritten, messageId: delta.BlockId, sealedInitial: !streaming));
+                                    var segIndex = Segments.IndexOf(seg);
+                                    seg.Dispose();
+                                    seg = replacement;
+                                    _remoteMarkdownByBlockId[delta.BlockId] = seg;
+                                    if (segIndex >= 0) Segments[segIndex] = seg;
+                                    else Segments.Add(seg);
+                                    _activeMarkdownSegment = seg;
+                                    _markdown = seg.Block;
+                                    OnPropertyChanged(nameof(ResponseMarkdown));
+                                }
+                            }
+                        }
                     }
                     if (delta.IsStreaming == false)
                     {

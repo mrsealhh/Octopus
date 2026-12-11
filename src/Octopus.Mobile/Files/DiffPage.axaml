@@ -29,7 +29,7 @@
         </arcm:Navbar>
     </arcm:Page.Header>
 
-    <Grid RowDefinitions="Auto,*,Auto">
+    <Grid RowDefinitions="Auto,*,Auto,Auto">
         <!-- Folder (or old path for a rename) on the left, added and removed counts on the right. -->
         <Border Classes="strip" Grid.Row="0" Padding="14,5">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -54,6 +54,7 @@
             <ListBox Name="DiffLines"
                      Classes="codeList"
                      ItemsSource="{Binding Lines}"
+                     SelectedItem="{Binding SelectedLine, Mode=TwoWay}"
                      IsVisible="{Binding !HasMessage}"
                      ScrollViewer.HorizontalScrollBarVisibility="{Binding HorizontalScroll}"
                      ScrollViewer.VerticalScrollBarVisibility="Auto">
@@ -111,5 +112,55 @@
             <TextBlock Name="CappedText" Classes="muted" Text="{Binding CappedText}"
                        TextWrapping="Wrap" HorizontalAlignment="Center" />
         </Border>
+
+        <!-- Contextual line-level review feedback bar (Phase 2 §4.4) -->
+        <Border Name="DiffLineFeedbackBar"
+                Grid.Row="3"
+                Classes="strip"
+                Padding="14,10"
+                IsVisible="{Binding HasSelectedCommentableLine}">
+            <arcm:Button Name="DiffCommentOnLineButton"
+                         Variant="Filled"
+                         HorizontalAlignment="Stretch"
+                         HorizontalContentAlignment="Center"
+                         Content="{Binding CommentOnLineLabel}"
+                         Command="{Binding OpenLineFeedbackCommand}" />
+        </Border>
     </Grid>
+
+    <arcm:Page.Overlay>
+        <arcm:Sheet Name="DiffLineFeedbackSheet"
+                    IsOpen="{Binding IsLineFeedbackOpen, Mode=TwoWay}"
+                    Title="{l:MobileLangResource ChangesFeedbackSheetTitle}">
+            <StackPanel Margin="16,4,16,24" Spacing="12">
+                <TextBlock Classes="secondary"
+                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                           FontSize="12"
+                           Text="{Binding SelectedLineContext}"
+                           TextTrimming="CharacterEllipsis" />
+                <arcm:TextArea Name="DiffLineFeedbackInput"
+                               Text="{Binding LineFeedbackText, Mode=TwoWay}"
+                               AcceptsReturn="True"
+                               TextWrapping="Wrap"
+                               MinLines="3"
+                               MinHeight="88"
+                               ShowClearButton="False"
+                               VerticalContentAlignment="Top"
+                               PlaceholderText="{l:MobileLangResource ChangesFeedbackPlaceholder}"
+                               AutomationProperties.Name="{l:MobileLangResource ChangesFeedbackSheetTitle}" />
+                <TextBlock Text="{Binding FeedbackErrorText}"
+                           Foreground="{arc:ArcDesignTokenResource Danger}"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding HasFeedbackError}" />
+                <arcm:Button Name="DiffLineFeedbackSendButton"
+                             Variant="Filled"
+                             HorizontalAlignment="Stretch"
+                             HorizontalContentAlignment="Center"
+                             IsEnabled="{Binding CanSendLineFeedback}"
+                             Content="{l:MobileLangResource ChangesFeedbackSend}"
+                             Command="{Binding SendLineFeedbackCommand}" />
+            </StackPanel>
+        </arcm:Sheet>
+    </arcm:Page.Overlay>
 </arcm:Page>

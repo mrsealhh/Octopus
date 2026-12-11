@@ -412,6 +412,15 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
         _cowork?.Changed -= OnCoWorkChanged;
         _settings.Changed -= OnSettingsChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
+        ReplaceAvatar(null);
+    }
+
+    private void ReplaceAvatar(Bitmap? next)
+    {
+        var previous = Avatar;
+        if (ReferenceEquals(previous, next)) return;
+        Avatar = next;
+        previous?.Dispose();
     }
 
     private void OnCoWorkChanged(object? sender, EventArgs e) => OnExternalChanged();
@@ -432,7 +441,7 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
         _avatarLoad = null;
         if (url is null)
         {
-            Avatar = null;
+            ReplaceAvatar(null);
             return;
         }
 
@@ -506,7 +515,14 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
             var bitmap = new Bitmap(stream);
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (!cancellationToken.IsCancellationRequested && !_disposed) Avatar = bitmap;
+                if (!cancellationToken.IsCancellationRequested && !_disposed)
+                {
+                    ReplaceAvatar(bitmap);
+                }
+                else
+                {
+                    bitmap.Dispose();
+                }
             });
         }
         catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException or ArgumentException or InvalidOperationException or NotSupportedException)

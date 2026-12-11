@@ -1482,7 +1482,7 @@ public class ConversationTests
 
         // Scheme A Devices hub displays cross-device collapsible attention card & online computers with 1-tap project chips.
         Assert.True(hostsVm.HasAnyAttention);
-        Assert.NotNull(hostsPage.FindControl<Control>("DevicesAttentionCard"));
+        Assert.NotNull(hostsPage.GetVisualDescendants().OfType<ActivityTabView>().Single().FindControl<Control>("DevicesAttentionCard"));
         Assert.True(hostsVm.Online.First().HasProjectChips);
 
         // Opening AccountPage from Shell exposes Usage tile cleanly.

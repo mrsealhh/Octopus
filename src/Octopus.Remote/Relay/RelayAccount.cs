@@ -290,6 +290,8 @@ internal sealed class RelayTokenRequest
     public string? DeviceCode { get; set; }
     public string? Signature { get; set; }
     public string? RefreshToken { get; set; }
+    public string? Platform { get; set; }
+    public string? AppVersion { get; set; }
 }
 
 internal sealed class RelayCloudEnrollRequest
@@ -904,7 +906,13 @@ public static class RelayAccountClient
     /// </summary>
     public static async Task<RelayTokens?> RefreshAsync(Uri relay, string refreshToken, CancellationToken cancellationToken = default)
     {
-        var (status, answer) = await TokenAsync(relay, new RelayTokenRequest { GrantType = "refresh_token", RefreshToken = refreshToken }, cancellationToken).ConfigureAwait(false);
+        var (status, answer) = await TokenAsync(relay, new RelayTokenRequest
+        {
+            GrantType = "refresh_token",
+            RefreshToken = refreshToken,
+            Platform = RelayClientInfo.Platform,
+            AppVersion = RelayClientInfo.AppVersion,
+        }, cancellationToken).ConfigureAwait(false);
         if (status == HttpStatusCode.OK && Tokens(answer) is { } tokens) return tokens;
         if (status == HttpStatusCode.BadRequest && answer?.Error is "invalid_grant") return null;
         throw status == HttpStatusCode.TooManyRequests

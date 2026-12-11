@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows.Input;
+using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Octopus.App.Bots.Groups;
@@ -48,6 +49,8 @@ public interface IBotSidebarChatRow : INotifyPropertyChanged
     bool IsWorking { get; }
     bool ShowTime { get; }
     string TimeText { get; }
+    /// <summary>Left spacing that nests a chat delegated by another chat under it.</summary>
+    Thickness IndentMargin => default;
     ICommand OpenCommand { get; }
     bool IsDetachedWindow => false;
     bool CanOpenInNewWindow => false;

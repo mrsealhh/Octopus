@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Hosts;
 using Octopus.Remote.Security;
@@ -123,11 +124,12 @@ public class AccessPasswordTests
         Assert.Equal("iOS · 正在使用的这台手机", hosts.OtherDevices[0].Summary);
         Assert.Equal("Android · 2 天前在线", hosts.OtherDevices[1].Summary);
         // Folded: only its header row is there; a tap unfolds it.
+        var devicesView = page.GetVisualDescendants().OfType<DevicesTabView>().Single();
         Assert.False(hosts.IsOtherDevicesOpen);
-        Assert.False(page.FindControl<ListGroup>("OtherDevicesList")!.IsVisible);
+        Assert.False(devicesView.FindControl<ListGroup>("OtherDevicesList")!.IsVisible);
         hosts.ToggleOtherDevicesCommand.Execute(null);
         Phone.Pump();
-        Assert.True(page.FindControl<ListGroup>("OtherDevicesList")!.IsEffectivelyVisible);
+        Assert.True(devicesView.FindControl<ListGroup>("OtherDevicesList")!.IsEffectivelyVisible);
         // Phones are never computers to open.
         Assert.DoesNotContain(phone.Workspace.Hosts, host => host.Name is "Demo 的 iPhone" or "Pixel 9");
 

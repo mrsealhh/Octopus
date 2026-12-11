@@ -2,6 +2,7 @@
         x:Class="Octopus.App.Common.AppStyles"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+        xmlns:common="using:Octopus.App.Common"
         xmlns:files="using:Octopus.App.Files"
         xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide">
     <Styles.Resources>
@@ -1127,5 +1128,56 @@
     <Style Selector="TextBlock.status-filter-count">
         <Setter Property="FontSize" Value="10" />
         <Setter Property="Opacity" Value="0.72" />
+    </Style>
+
+    <!-- Arc ships no GridSplitter template, and a splitter without one draws nothing and takes no pointer input: no
+         resize cursor, no drag. This template keeps the splitter's layout width but widens its hit area by 3 px on every
+         side (PART_HitArea); the visible line stays exactly as configured in PART_Line.
+         VS Code-style hover feedback: SashHover adds the sash-hover class only after the pointer has rested for 300 ms,
+         so sweeping across a splitter shows nothing; PART_Hover then fades in. Leaving fades it straight back out.
+         Pressing never waits for that timer: PART_Pressed is an identical layer shown immediately by :pressed, and the
+         hover layer is hidden while pressed so the two accents never stack. Both layers use 0.55 so dragging does not
+         darken the line. -->
+    <Style Selector="GridSplitter">
+        <Setter Property="common:SashHover.IsEnabled" Value="True" />
+        <Setter Property="Template">
+            <ControlTemplate TargetType="GridSplitter">
+                <Panel>
+                    <Border Name="PART_HitArea" Background="Transparent" Margin="-3" />
+                    <Border Name="PART_Line" Background="{TemplateBinding Background}" />
+                    <Border Name="PART_Hover"
+                            Background="{arc:ArcDesignTokenResource AccentStrong}"
+                            Opacity="0">
+                        <Border.Transitions>
+                            <Transitions>
+                                <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                            </Transitions>
+                        </Border.Transitions>
+                    </Border>
+                    <Border Name="PART_Pressed"
+                            Background="{arc:ArcDesignTokenResource AccentStrong}"
+                            Opacity="0.55"
+                            IsVisible="False" />
+                    <Border Name="PART_FocusVisual"
+                            BorderBrush="{arc:ArcDesignTokenResource Accent}"
+                            BorderThickness="2"
+                            CornerRadius="1"
+                            IsVisible="False"
+                            IsHitTestVisible="False" />
+                </Panel>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="GridSplitter.sash-hover /template/ Border#PART_Hover">
+        <Setter Property="Opacity" Value="0.55" />
+    </Style>
+    <Style Selector="GridSplitter:pressed /template/ Border#PART_Hover">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="GridSplitter:pressed /template/ Border#PART_Pressed">
+        <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="GridSplitter:focus-visible /template/ Border#PART_FocusVisual">
+        <Setter Property="IsVisible" Value="True" />
     </Style>
 </Styles>

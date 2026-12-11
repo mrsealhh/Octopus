@@ -39,7 +39,8 @@ internal sealed partial class FileIconStore
     private readonly Dictionary<string, string> _fileExtensions = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _folderNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _lightVariants = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, RawIcon> _rawIcons = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _knownIconIds = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, RawIcon> _rawIcons = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, FileIconGraphic?> _graphics = new(StringComparer.Ordinal);
 
     private FileIconStore()
@@ -74,7 +75,11 @@ internal sealed partial class FileIconStore
             }
             if (bundle.Icons is not null)
             {
-                foreach (var (k, v) in bundle.Icons) _rawIcons[k] = v;
+                foreach (var (k, v) in bundle.Icons)
+                {
+                    _knownIconIds.Add(k);
+                    _rawIcons[k] = v;
+                }
             }
         }
         catch (Exception)
@@ -83,7 +88,7 @@ internal sealed partial class FileIconStore
         }
     }
 
-    internal IEnumerable<string> AllIconIds => _rawIcons.Keys;
+    internal IEnumerable<string> AllIconIds => _knownIconIds;
 
     /// <summary>
     /// Resolves the icon key for a file or folder name using VS Code's 3-tier order:
@@ -104,7 +109,7 @@ internal sealed partial class FileIconStore
                 if (isExpanded)
                 {
                     var openKey = folderIcon + "-open";
-                    if (_rawIcons.ContainsKey(openKey)) return openKey;
+                    if (_knownIconIds.Contains(openKey)) return openKey;
                 }
                 return folderIcon;
             }
@@ -140,7 +145,7 @@ internal sealed partial class FileIconStore
 
     private FileIconGraphic? ParseGraphic(string id)
     {
-        if (!_rawIcons.TryGetValue(id, out var raw)
+        if (!_rawIcons.TryRemove(id, out var raw)
             || raw.ViewBox is not { Length: 4 } vb
             || vb[2] <= 0 || vb[3] <= 0
             || raw.Paths is not { Count: > 0 })

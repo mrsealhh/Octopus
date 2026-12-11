@@ -91,7 +91,22 @@ public sealed record TurnBudgets(
 /// <param name="MainModule">Path of the entry module relative to the package directory.</param>
 public sealed record PluginRuntimeOptions(string PluginId, string PackageDirectory, string MainModule, bool UnsafeEval, TurnBudgets Budgets);
 
-public sealed record PluginRuntimeStats(long Turns, long Mailbox, double LongestTurnMs, long TrackedBytes);
+public sealed record PluginRuntimeStats(
+    long Turns,
+    long Mailbox,
+    double LongestTurnMs,
+    long TrackedBytes,
+    double TotalTurnMs = 0,
+    long CoalescedDropped = 0)
+{
+    public double AverageTurnMs => Turns > 0 ? TotalTurnMs / Turns : 0;
+}
+
+/// <summary>Optional runtime capability exposing mutable diagnostic controls (such as resetting peak turn metrics).</summary>
+public interface IPluginRuntimeDiagnostics
+{
+    void ResetPeakStats();
+}
 
 /// <summary>
 /// One plugin's script engine and its turn loop. Nothing of the engine library appears here, so the runtime can be
@@ -108,6 +123,13 @@ public interface IPluginRuntime : IAsyncDisposable
 
     PluginRuntimeStats Stats { get; }
     bool IsFaulted { get; }
+}
+
+/// <summary>Optional runtime capability allowing high-frequency state-snapshot events to coalesce by subscription key.</summary>
+public interface IPluginCoalescingRuntime : IPluginRuntime
+{
+    /// <summary>Queues <paramref name="message"/>, replacing any unconsumed queued snapshot with the same <paramref name="coalesceKey"/>.</summary>
+    void PostCoalesced(string coalesceKey, in PluginInbound message);
 }
 
 public interface IPluginRuntimeFactory

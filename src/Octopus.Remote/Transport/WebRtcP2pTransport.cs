@@ -394,6 +394,7 @@ public sealed class WebRtcP2pTransport : IMessageTransport
     private readonly SemaphoreSlim _inflightWake = new(0, 1);
     private readonly Lock _stateLock = new();
     private readonly SortedDictionary<uint, SentPacket> _inflight = new();
+    private readonly List<uint> _ackKeysScratch = [];
     private readonly SortedDictionary<uint, ReceivedFragment> _outOfOrder = new();
     private readonly Dictionary<ushort, MessageReassembler> _reassemblers = new();
     private readonly CancellationTokenSource _stop = new();
@@ -743,9 +744,10 @@ public sealed class WebRtcP2pTransport : IMessageTransport
                 var now = Environment.TickCount64;
                 lock (_stateLock)
                 {
-                    var keys = _inflight.Keys.ToList();
+                    _ackKeysScratch.Clear();
+                    foreach (var k in _inflight.Keys) _ackKeysScratch.Add(k);
                     var highestSacked = cumulative;
-                    foreach (var seq in keys)
+                    foreach (var seq in _ackKeysScratch)
                     {
                         var sacked = seq >= sackBase && seq - sackBase < 64 && (bitmap & (1UL << (int)(seq - sackBase))) != 0;
                         if (seq <= cumulative || sacked)

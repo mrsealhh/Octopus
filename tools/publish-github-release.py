@@ -361,6 +361,7 @@ def main() -> int:
     parser.add_argument("--repo", required=True, help="owner/name on GitHub")
     parser.add_argument("--notes-file", default=None)
     parser.add_argument("--key", default=os.environ.get("UPDATE_SIGNING_KEY_FILE"), help="PEM private key to sign update.json with")
+    parser.add_argument("--no-manifest", action="store_true", help="upload release assets only without modifying update.json")
     args = parser.parse_args()
 
     if not re.match(r"^v\d+\.\d+\.\d+(-preview\.\d+)?$", args.tag):
@@ -374,7 +375,9 @@ def main() -> int:
 
     ensure_release(args.tag, args.repo, args.notes_file)
     upload(args.tag, args.repo, files)
-    if args.key:
+    if args.no_manifest:
+        print("manifest merge skipped (--no-manifest)")
+    elif args.key:
         merge_manifest(args.tag, args.repo, args.dist, args.key)
     else:
         print("::warning::UPDATE_SIGNING_KEY is not set: no update manifest, so installed copies will not update to this release.")

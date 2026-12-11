@@ -39,8 +39,9 @@ public partial class BotGroupRightPanelView : UserControl
             }
         };
         Tabs.LabelsSettled += ScheduleTrailingInset;
-        ArcLanguage.Changed += (_, _) => BuildTabs();
     }
+
+    private void OnLanguageChanged(object? sender, EventArgs e) => BuildTabs();
 
     public double TrailingInset
     {
@@ -60,10 +61,13 @@ public partial class BotGroupRightPanelView : UserControl
     {
         base.OnAttachedToVisualTree(e);
         _window = this.FindAncestorOfType<Window>();
+        ArcLanguage.Changed -= OnLanguageChanged;
+        ArcLanguage.Changed += OnLanguageChanged;
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        ArcLanguage.Changed -= OnLanguageChanged;
         _window = null;
         base.OnDetachedFromVisualTree(e);
     }

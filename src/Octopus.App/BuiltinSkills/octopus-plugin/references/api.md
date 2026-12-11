@@ -1,6 +1,8 @@
 # Octopus Plugin Host API Reference (API v0)
 
-All host APIs are imported as ES modules from `'octopus'`.
+All host APIs are imported as ES modules from `'octopus'` (full TypeScript definitions in `references/octopus.d.ts`).
+
+- **Capability detection**: inspect `env.capabilities` or `env.hasCapability(name)` (e.g. `env.hasCapability('effects.composerSnow')`, `env.hasCapability('ui.serverRack')`) before using newer additive features so plugins stay backward-compatible across host versions.
 
 ```js
 import {
@@ -343,6 +345,46 @@ A theme file or a standalone plugin using `theme.setOverrides({ effects: { compo
 | `snowColor` | Theme-adaptive | Optional `#RRGGBB` / `#RRGGBBAA` tint for snowdrift and flakes. |
 | `frostColor` | Theme-adaptive | Optional `#RRGGBB` / `#RRGGBBAA` tint for corner frost crystals. |
 
+### Generic Visual Overlays (`overlays`, capability `overlays.v1`)
+
+Requires `"permissions": { "theme": true }`. Lets any plugin compose non-interactive GPU Skia visual effects (sakura petals, rain, fireflies, aurora borders, SVG snowdrifts, radial corner glows) over `composer.above`, `composer.inside`, `composer.border`, or `workspace.background` without modifying the host:
+
+```js
+import { overlays } from 'octopus';
+
+const handle = overlays.register('sakura', {
+  anchor: 'composer.above',
+  layers: [
+    { kind: 'particles', shape: 'petal', count: 36, colors: ['#FBCFE8', '#F9A8D4', '#FFFFFF'], speed: 0.9, wind: 0.35, bandHeight: 92 },
+  ],
+});
+// handle.update(nextSpec); handle.dispose();
+```
+
+Supported layer kinds:
+- `particles`: `shape` (`circle` | `snowflake` | `petal` | `rain` | `spark` | `star`), `count` (1–96), `colors` (up to 6 hex), `minSize`, `maxSize`, `speed`, `wind`, `sway`, `bandHeight` (24–180), `opacity`, `accelerateOnAgentWorking`.
+- `gradientBorder`: `colors`, `thickness`, `glow`, `animated`, `speed`, `opacity`.
+- `canvas`: `coords` (`pixels` | `relative`), `ops` (up to 256 draw ops: `circle`, `rect`, `line`, `path` (SVG `d`), `linearGradientRect`, `radialGlow`).
+
+### Composer Toolbar Actions & Custom Slash Commands (`composer`, capabilities `composer.actions`, `composer.slashCommands`)
+
+Declare actions under `contributes.composerActions` (`[{ id, title, icon, tooltip, order }]`) and slash commands under `contributes.slashCommands` (`[{ id, name, title, description, icon }]`):
+
+```js
+import { composer, ui } from 'octopus';
+
+const btn = composer.createAction('acme.demo.polish');
+btn.update({ icon: 'lucide:sparkles', tooltip: 'Polish prompt' });
+btn.popover = { render: () => ui.column({ gap: 1, width: 240 }, [ui.text('Quick Polish')]) };
+ctx.subscriptions.push(btn);
+
+ctx.subscriptions.push(
+  composer.registerSlashCommand('acme.demo.template', ctx => ({
+    insertText: 'Please review the diff focusing on edge cases and performance.',
+  })),
+);
+```
+
 ---
 
 ## 6. Messaging Channels (`contributes.channels`, `channels`, `socket`, `media`, `crypto`)
@@ -366,10 +408,13 @@ Native Skottie renders vectors without loading external images or fonts. Image-b
 
 - **`projects`**: `projects.current`, `projects.onDidChangeCurrent(cb)`, `projects.onDidChangeProjects(cb)`, `await projects.all()`, `await projects.groups()`, `await projects.items(projectId?)`, `await projects.select(projectId)`, `await projects.setHidden(projectId, hidden)`, `await projects.activateItem(itemId)` (list/mutations require `projects`).
 - **`workspace`**: `workspace.activeItem`, `workspace.items(projectId?)`, `openFile`, `openView`, `activate`, `close`.
+- **Reading `projects.current` / `workspace.activeItem`**: they are synchronous reads of the host's current state. Read them in `activate()` and keep them up to date from `projects.onDidChangeCurrent`; do not call them from `render`, `ui.showDialog` bodies or from the same turn that just launched an agent tab, where the host is still changing its layout. Launch agents one at a time (await each `agents.launch*` before the next) and defer UI work such as toasts or status-bar updates for a moment after a launch returns.
+- **Faults**: the host logs an unhandled promise rejection and keeps the plugin running. An internal engine error restarts the plugin and has its own, larger budget than script crashes (several script crashes in five minutes still stop it, see `PluginManagerOptions.MaxEngineFaults` vs `MaxCrashes`).
 - **`fs`**: scoped file access through `stat`, `exists`, `list`, `readText`, `readBytes`, `isBinary`, `writeText`, `writeBytes`, `appendText`, `createDirectory`, `rename`, `copy`, `delete`, `watch`, `findFiles`, `searchNames`, `searchText`, `readLines`, `tail`, `scanJsonLines`, `scanUsageDb`, `statMany`, `scopes`, and `requestAccess`. There are no `fs.data`, `fs.tmp`, `fs.project`, `fs.external`, `fs.agentData`, or `fs.picked` namespace objects in the ES module; use `ctx.dataPath` / `ctx.tmpPath` plus the declared permission scopes.
 - **`net.fetch(url, init)`**, **`process.run(program, args, options)`**, **`git`**, **`secrets`**, **`config`**, **`devices`**, **`system`**, **`clipboard`**, **`notifications`**, **`shell.open`**, **`l10n`**, **`scheduler`**, and **`permissions`** are handled by the current desktop host.
-- **`notifications.show(title, body, options?)` takes positional strings**, not an object: `await notifications.show('Title', 'Body')`.
-- **`env`**: `env.appVersion` (Octopus desktop version), `env.apiVersion` (`0`), `env.engineVersion` (independent Plugin Engine semver, currently `"2.1.0"`), `env.platform`, `env.language`, `env.isDev`, `env.onDidChangeLanguage(cb)`.
+- **`notifications.show(title, body, options?)` takes positional strings**, not an object. Options: `kind` (`info` default, `success`, `warning`, `danger`/`error`), `id` (reusing it replaces the prior notification), `duration` in milliseconds (`0` keeps it visible; positive values clamp to 500 ms–24 h), and `actions` (`{ label, onClick }`; the in-app toast host currently displays the first action button). The legacy top-level `onClick` is shown as a fallback action when `actions` is empty. Example: `await notifications.show('Title', 'Body', { kind: 'warning', id: 'acme.todo.daily', duration: 0, actions: [{ label: 'Open', onClick: () => openTodo() }] })`.
+- **`notifications.dismiss(id)`** closes a notification by the same plugin-scoped `id`: `await notifications.dismiss('acme.todo.daily')`. These notification options and `dismiss` require `"engines": { "engine": ">=2.3.0" }` when the plugin depends on them.
+- **`env`**: `env.appVersion` (Octopus desktop version), `env.apiVersion` (`0`), `env.engineVersion` (independent Plugin Engine semver, currently `"2.3.0"`), `env.platform`, `env.language`, `env.isDev`, `env.onDidChangeLanguage(cb)`.
 
 ### 6.1 Current handled vs export-only API boundary
 
@@ -385,7 +430,7 @@ This boundary is the current desktop host implementation, not a promise of futur
 | `agents.registerStatusProvider()` | **Export-only / unimplemented.** `status.register` and `status.unregister` have no host handlers. Other documented `agents` hooks/providers listed in §3 are separate and are handled. |
 | `editors.register()` / `document.*` | **Manifest/export surface without a host consumer.** The current host never opens contributed editors; `document.readText`, `readBytes`, `writeText`, and `writeBytes` have no router handlers. |
 | `sidebar.registerLayout()` / `registerSection()` | **Handled** for declared layouts/sections. The imperative `sidebar.refresh()` notification is currently unhandled, so model refreshes through host re-rendering or state invalidation rather than depending on that call. |
-| `views`, `panels`, `statusBar`, `indicators`, `layout`, `sessions`, `mcp`, agent launch/context/approval providers | **Handled** subject to their manifest contributions, permissions, and the desktop-only constraints documented above. |
+| `views`, `panels`, `statusBar`, `indicators`, `layout`, `sessions`, `mcp`, `overlays`, `composer`, `timeline`, agent launch/context/approval providers | **Handled** subject to their manifest contributions, permissions, and the desktop-only constraints documented above. |
 
 Event caveat: `settings.onDidChange`, `git.onDidChange`, `view` focus events, editor `document.*` events, and all `terminals.*` events currently have no host emitter even where related snapshot/request APIs exist. Project, workspace, app state/wake, theme appearance, language, configuration, permission, device, usage, layout, session, file-watch/search, resize, and progress-cancellation events do have host emitters.
 
@@ -415,7 +460,7 @@ Declare `"engine": ">=2.1.0"` if the plugin requires group or icon metadata.
 
 ### Plugin Engine Version Gating (`engines.engine`)
 
-Octopus versions its plugin runtime independently from the desktop app release via `PluginApi.CurrentEngineVersion` (currently `2.1.0`):
+Octopus versions its plugin runtime independently from the desktop app release via `PluginApi.CurrentEngineVersion` (currently `2.3.0`):
 
 ```json
 "engines": {
@@ -426,6 +471,6 @@ Octopus versions its plugin runtime independently from the desktop app release v
 ```
 
 - `engines.api` (required, currently `0`): coarse manifest/protocol major.
-- `engines.engine` (recommended): semver range (`>=2.0.0`, `>=2.0.0 <3.0.0`, `^2.0.0`, etc.) checked against the host's dedicated Plugin Engine version (`1.0.0` = initial Jaunt runtime; `2.0.0` = MCP tools/servers, agent hooks, session control/telemetry, workbench layouts/status bar, bundled skills, terminal selection/independent themes; `2.1.0` = project groups and project icon metadata).
+- `engines.engine` (recommended): semver range (`>=2.0.0`, `>=2.0.0 <3.0.0`, `^2.0.0`, etc.) checked against the host's dedicated Plugin Engine version (`1.0.0` = initial Jaunt runtime; `2.0.0` = MCP tools/servers, agent hooks, session control/telemetry, workbench layouts/status bar, bundled skills, terminal selection/independent themes; `2.1.0` = project groups and project icon metadata; `2.2.0` = managed binaries, supervised spawned processes, QR/image components; `2.3.0` = persistent/replaceable notifications and `notifications.dismiss`).
 - `engines.octopus` (optional): semver range checked against the desktop app version when a plugin depends on a specific app build.
 - Malformed `engines.engine` ranges are manifest errors. Packages whose `engines.engine` range does not include the host's engine version are rejected at **install time** (`.octoplugin` / marketplace / deep link) before files are copied, and marked `Incompatible` if present on disk or in dev directories.

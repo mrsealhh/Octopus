@@ -39,6 +39,13 @@ public sealed class AgentAccountsCapability
 
     /// <summary>For <c>globalKeyring</c>: the shared OS keyring slot the CLI reads and writes.</summary>
     public KeyringSlotSpec? Keyring { get; set; }
+
+    /// <summary>
+    /// For <c>globalKeyring</c>: additional local credential files that belong to the same machine-wide login state
+    /// (for example Antigravity's file-based token fallback). Paths may start with <c>~</c>. Their contents are
+    /// snapshotted into <c>ISecretStore</c> together with the keyring entry; they are never written to accounts.json.
+    /// </summary>
+    public List<string> CredentialFiles { get; set; } = [];
 }
 
 public static class AccountModes

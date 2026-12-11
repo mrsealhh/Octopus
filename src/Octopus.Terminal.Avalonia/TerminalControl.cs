@@ -809,6 +809,7 @@ public sealed class TerminalControl : Decorator
         _topLevel = null;
         _dropOverlay.IsVisible = false;
         _session?.SetVisible(false);
+        TrimVisualCaches();
         // The process is deliberately left alone: a tab that is switched away comes back.
     }
 

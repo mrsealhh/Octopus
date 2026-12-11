@@ -188,7 +188,7 @@ internal sealed partial class AgentLogoStore
             StartPoint = new RelativePoint(pts[0], pts[1], unit),
             EndPoint = new RelativePoint(pts[2], pts[3], unit),
             GradientStops = stops,
-        };
+        }.ToImmutable();
     }
 
     private static PenLineCap ParseLineCap(string? raw) => raw?.ToLowerInvariant() switch

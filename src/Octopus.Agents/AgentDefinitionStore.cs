@@ -43,16 +43,41 @@ public interface IAgentDefinitionStore
 
 public sealed partial class AgentDefinitionStore(IAppPaths paths, IAgentCatalog catalog) : IAgentDefinitionStore
 {
+    private const string CatalogResourceMarker = ".Catalog.";
+    private const string JsonExtension = ".json";
+
+    private static readonly HashSet<string> BuiltInIds = BuildBuiltInIds();
+
+    private readonly Lock _cacheLock = new();
+    private readonly Dictionary<string, CachedFileId> _fileIdCache = new(StringComparer.OrdinalIgnoreCase);
+
     private string Directory => Path.Combine(paths.DataDirectory, "agents");
 
     public bool HasUserFile(string agentId) => FileOf(agentId) is not null;
 
-    public bool IsBuiltIn(string agentId)
+    public bool IsBuiltIn(string agentId) => BuiltInIds.Contains(agentId);
+
+    private static HashSet<string> BuildBuiltInIds()
     {
-        var assembly = typeof(AgentCatalog).Assembly;
-        return assembly.GetManifestResourceNames().Any(name =>
-            name.EndsWith(".Catalog." + agentId + ".json", StringComparison.OrdinalIgnoreCase));
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in typeof(AgentCatalog).Assembly.GetManifestResourceNames())
+        {
+            var markerIndex = name.IndexOf(CatalogResourceMarker, StringComparison.OrdinalIgnoreCase);
+            if (markerIndex < 0 || !name.EndsWith(JsonExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            var start = markerIndex + CatalogResourceMarker.Length;
+            var length = name.Length - start - JsonExtension.Length;
+            if (length > 0)
+            {
+                ids.Add(name.Substring(start, length));
+            }
+        }
+        return ids;
     }
+
+    private sealed record CachedFileId(DateTime LastWriteTimeUtc, long Length, string? AgentId);
 
     public void Save(AgentDefinition definition)
     {
@@ -76,6 +101,7 @@ public sealed partial class AgentDefinitionStore(IAppPaths paths, IAgentCatalog 
         var temporary = path + ".tmp";
         File.WriteAllText(temporary, json, new UTF8Encoding(false));
         File.Move(temporary, path, overwrite: true);
+        InvalidateFileCache();
         catalog.Reload();
     }
 
@@ -84,6 +110,7 @@ public sealed partial class AgentDefinitionStore(IAppPaths paths, IAgentCatalog 
         var path = FileOf(agentId);
         if (path is null) return false;
         File.Delete(path);
+        InvalidateFileCache();
         catalog.Reload();
         return true;
     }
@@ -129,29 +156,86 @@ public sealed partial class AgentDefinitionStore(IAppPaths paths, IAgentCatalog 
 
     public bool IsValidId(string id) => id.Length is > 0 and <= 64 && ValidId().IsMatch(id);
 
+    private void InvalidateFileCache()
+    {
+        lock (_cacheLock)
+        {
+            _fileIdCache.Clear();
+        }
+    }
+
     /// <summary>The user's file that defines this id (by the id inside, whatever the file is called).</summary>
     private string? FileOf(string agentId)
     {
-        if (!System.IO.Directory.Exists(Directory)) return null;
-        foreach (var file in System.IO.Directory.GetFiles(Directory, "*.json"))
+        if (!System.IO.Directory.Exists(Directory))
         {
-            try
+            InvalidateFileCache();
+            return null;
+        }
+        var files = System.IO.Directory.GetFiles(Directory, "*.json");
+        if (files.Length == 0)
+        {
+            InvalidateFileCache();
+            return null;
+        }
+        lock (_cacheLock)
+        {
+            foreach (var file in files)
             {
-                using var stream = File.OpenRead(file);
-                using var document = JsonDocument.Parse(stream, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
-                if (document.RootElement.ValueKind == JsonValueKind.Object
-                    && document.RootElement.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "id", StringComparison.OrdinalIgnoreCase)) is { Value.ValueKind: JsonValueKind.String } property
-                    && string.Equals(property.Value.GetString(), agentId, StringComparison.OrdinalIgnoreCase))
+                var id = ReadCachedAgentId(file);
+                if (id is not null && string.Equals(id, agentId, StringComparison.OrdinalIgnoreCase))
                 {
                     return file;
                 }
             }
-            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+            // Drop stale cache entries for deleted files.
+            if (_fileIdCache.Count > files.Length)
             {
-                // A broken file defines nothing.
+                var current = new HashSet<string>(files, StringComparer.OrdinalIgnoreCase);
+                foreach (var key in _fileIdCache.Keys.Where(k => !current.Contains(k)).ToArray())
+                {
+                    _fileIdCache.Remove(key);
+                }
             }
         }
         return null;
+    }
+
+    private string? ReadCachedAgentId(string file)
+    {
+        try
+        {
+            var info = new FileInfo(file);
+            if (!info.Exists)
+            {
+                _fileIdCache.Remove(file);
+                return null;
+            }
+            if (_fileIdCache.TryGetValue(file, out var cached)
+                && cached.LastWriteTimeUtc == info.LastWriteTimeUtc
+                && cached.Length == info.Length)
+            {
+                return cached.AgentId;
+            }
+
+            string? parsedId = null;
+            using (var stream = File.OpenRead(file))
+            using (var document = JsonDocument.Parse(stream, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip }))
+            {
+                if (document.RootElement.ValueKind == JsonValueKind.Object
+                    && document.RootElement.EnumerateObject().FirstOrDefault(p => string.Equals(p.Name, "id", StringComparison.OrdinalIgnoreCase)) is { Value.ValueKind: JsonValueKind.String } property)
+                {
+                    parsedId = property.Value.GetString();
+                }
+            }
+            _fileIdCache[file] = new CachedFileId(info.LastWriteTimeUtc, info.Length, parsedId);
+            return parsedId;
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            // A broken file defines nothing.
+            return null;
+        }
     }
 
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]*$")]

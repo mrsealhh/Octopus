@@ -47,7 +47,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     private bool _fileIsUtf8;
     private byte[]? _rawNonUtf8Bytes;
     private bool _convertedToUtf8PendingSave;
-    private (int Line, int? Column)? _pendingNavigation;
+    private (int Line, int? Column, int? Length)? _pendingNavigation;
 
     public CodeViewerModel(FileViewerContext context) : base(context)
     {
@@ -69,6 +69,9 @@ public sealed partial class CodeViewerModel : FileViewerModel
 
     /// <summary>Owning project root folder, used as the LSP workspace root when local.</summary>
     public string? ProjectRoot => Context.ProjectRoot;
+
+    /// <summary>Remote host metadata when this file was opened from a paired host, Cloud host, or SSH machine.</summary>
+    public IRemoteFileCopy? RemoteCopy => Context.Remote;
 
     /// <summary>The terminal's font; null is the theme's monospace stack.</summary>
     public string? MonoFontFamily { get; }
@@ -129,7 +132,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     public event Action? FindRequested;
     public event Action? ReplaceRequested;
     public event Action? GoToLineOpened;
-    public event Action<int, int?>? GoToLineRequested;
+    public event Action<int, int?, int?>? GoToLineRequested;
     public event Action? PreviewHtmlRequested;
 
     public bool ShowCodeEditor => HasContent && UseCodeEditor;
@@ -183,33 +186,36 @@ public sealed partial class CodeViewerModel : FileViewerModel
         if (!TryParseGoToLine(GoToLineInput, out var line, out var column)) return;
         IsGoToLineOpen = false;
         GoToLineInput = "";
-        GoToLineRequested?.Invoke(line, column);
+        GoToLineRequested?.Invoke(line, column, null);
     }
 
-    public override void NavigateToLine(int line, int? column = null)
+    public override void NavigateToLine(int line, int? column = null, int? length = null)
     {
         if (Disposed || line < 1) return;
         var col = column is >= 1 ? column : null;
+        var len = length is >= 1 ? length : null;
         if (ShowCodeEditor && LoadId > 0 && GoToLineRequested is not null)
         {
             _pendingNavigation = null;
-            GoToLineRequested.Invoke(line, col);
+            GoToLineRequested.Invoke(line, col, len);
             return;
         }
-        _pendingNavigation = (line, col);
+        _pendingNavigation = (line, col, len);
     }
 
-    internal bool TryConsumePendingNavigation(out int line, out int? column)
+    internal bool TryConsumePendingNavigation(out int line, out int? column, out int? length)
     {
         if (_pendingNavigation is { } target)
         {
             _pendingNavigation = null;
             line = target.Line;
             column = target.Column;
+            length = target.Length;
             return true;
         }
         line = 0;
         column = null;
+        length = null;
         return false;
     }
 
@@ -292,6 +298,9 @@ public sealed partial class CodeViewerModel : FileViewerModel
         OnPropertyChanged(nameof(ShowCodeEditor));
         OnPropertyChanged(nameof(ShowEditorTools));
         OnPropertyChanged(nameof(ShowInlineAiButton));
+        OnPropertyChanged(nameof(ShowEditorChatButton));
+        OnPropertyChanged(nameof(CanApplyEditorChatCode));
+        OnPropertyChanged(nameof(IsInlineCompletionAllowed));
         OnPropertyChanged(nameof(HasCursorStatus));
         OnPropertyChanged(nameof(ShowReadOnlyFallback));
         OnPropertyChanged(nameof(ShowSave));
@@ -304,6 +313,9 @@ public sealed partial class CodeViewerModel : FileViewerModel
         OnPropertyChanged(nameof(ShowCodeEditor));
         OnPropertyChanged(nameof(ShowEditorTools));
         OnPropertyChanged(nameof(ShowInlineAiButton));
+        OnPropertyChanged(nameof(ShowEditorChatButton));
+        OnPropertyChanged(nameof(CanApplyEditorChatCode));
+        OnPropertyChanged(nameof(IsInlineCompletionAllowed));
         OnPropertyChanged(nameof(HasCursorStatus));
         OnPropertyChanged(nameof(ShowReadOnlyFallback));
     }
@@ -350,6 +362,8 @@ public sealed partial class CodeViewerModel : FileViewerModel
             }
             UseLanguageServer = ComputeUseLanguageServer(UseCodeEditor);
             UseDebugger = ComputeUseDebugger(UseCodeEditor);
+            OnSettingsChangedForInlineCompletion();
+            OnSettingsChangedForEditorChat();
         });
     }
 

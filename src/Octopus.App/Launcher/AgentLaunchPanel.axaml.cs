@@ -85,10 +85,13 @@ public partial class AgentLaunchPanel : UserControl
         }
     }
 
-    /// <summary>Enter starts the agent, Shift+Enter adds a line.</summary>
+    /// <summary>Submits the prompt using the configured composer send shortcut; newline keys fall through.</summary>
     private void OnPromptKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift) && _model is not null)
+        if (e.Key != Key.Enter || _model is null) return;
+        var mode = Octopus.App.AgentGui.ComposerSendShortcut.ResolveMode();
+        if (Octopus.App.AgentGui.ComposerSendShortcut.ClassifyEnter(e.Key, e.KeyModifiers, mode, supportsSendNow: false)
+            == Octopus.App.AgentGui.ComposerEnterAction.Send)
         {
             e.Handled = true;
             _model.LaunchCommand.Execute(null);

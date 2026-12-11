@@ -9,6 +9,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
 using Octopus.Agents;
+using Octopus.Agents.Accounts;
+using Octopus.Agents.Signals;
 using Octopus.App.Appearance;
 using Octopus.App.Composition;
 using Octopus.App.Services;
@@ -123,9 +125,18 @@ public static class TestApp
             services.Replace(ServiceDescriptor.Singleton<ISettingsStore, InMemorySettingsStore>());
             services.Replace(ServiceDescriptor.Singleton<IAccountStore, InMemoryAccountStore>());
             services.Replace(ServiceDescriptor.Singleton<IBotStore, InMemoryBotStore>());
+            services.Replace(ServiceDescriptor.Singleton<IProjectScheduleStore, InMemoryProjectScheduleStore>());
             services.Replace(ServiceDescriptor.Singleton<IAppPaths>(_ => new TempAppPaths()));
             // Tests never touch the real keychain.
             services.Replace(ServiceDescriptor.Singleton<ISecretStore, MemorySecretStore>());
+            // Global-credential agents can also have token files under home; keep those inside the temporary home too.
+            services.Replace(ServiceDescriptor.Singleton<IAgentAccountService>(p => new AgentAccountService(
+                p.GetRequiredService<IAccountStore>(),
+                p.GetRequiredService<IAppPaths>(),
+                p.GetRequiredService<ISecretStore>(),
+                p.GetRequiredService<IShellCommandBuilder>(),
+                p.GetService<ISignalHub>(),
+                ((TempAppPaths)p.GetRequiredService<IAppPaths>()).Home)));
             // Plugins' agent data scopes (~/.claude, ~/.codex…) resolve under the temporary folder, never the real home.
             services.Replace(ServiceDescriptor.Singleton(p => new Octopus.Plugins.Security.UserHome(((TempAppPaths)p.GetRequiredService<IAppPaths>()).Home)));
             // Managed git worktrees (~/.octopus/workspaces) and Bot homes (~/.octopus/bots) resolve under the temporary folder in tests, never the real home.

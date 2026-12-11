@@ -1,0 +1,363 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:common="using:Octopus.App.Common"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:sch="using:Octopus.App.Explorer.Schedules"
+             x:Class="Octopus.App.Explorer.Schedules.SchedulesTabView"
+             x:DataType="sch:SchedulesPanelViewModel">
+    <UserControl.Styles>
+        <Style Selector="Border.sch-card">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
+            <Setter Property="Padding" Value="10,8" />
+        </Style>
+        <Style Selector="Border.sch-card.paused">
+            <Setter Property="Opacity" Value="0.72" />
+        </Style>
+        <Style Selector="Border.sch-chip">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
+            <Setter Property="Padding" Value="6,1" />
+        </Style>
+        <Style Selector="Border.sch-textarea-shell">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
+            <Setter Property="Padding" Value="8,6" />
+        </Style>
+        <Style Selector="Border.sch-textarea-shell:focus-within">
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+        </Style>
+        <Style Selector="TextBox.sch-textarea">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinHeight" Value="72" />
+            <Setter Property="MaxHeight" Value="160" />
+            <Setter Property="AcceptsReturn" Value="True" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeSM}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="CaretBrush" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="SelectionBrush" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="PlaceholderForeground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+        </Style>
+        <Style Selector="arc|Button.sch-act">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="IsPressScaleEnabled" Value="False" />
+        </Style>
+        <Style Selector="Border.sch-run-row">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
+            <Setter Property="Padding" Value="7,5" />
+        </Style>
+    </UserControl.Styles>
+
+    <Panel>
+        <!-- ============ Page 1: Schedule list ============ -->
+        <Grid RowDefinitions="Auto,*" Margin="8,4,8,8" RowSpacing="8" IsVisible="{Binding IsListPage}">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                <TextBlock Classes="ex-caption" VerticalAlignment="Center"
+                           Text="{l:AppLangResource SchedulesHeader}"
+                           TextTrimming="CharacterEllipsis" />
+                <arc:Button Grid.Column="1" Variant="Primary" Size="Small" Padding="8,2" MinHeight="24"
+                            Command="{Binding BeginCreateCommand}"
+                            arc:Tooltip.Tip="{l:AppLangResource SchedulesNewTip}">
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="Plus" Size="12" VerticalAlignment="Center" />
+                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                   Text="{l:AppLangResource SchedulesNewButton}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+                <arc:Button Grid.Column="2" Classes="ex-icon" Variant="Ghost" Size="Small"
+                            Command="{Binding RefreshCommand}"
+                            AutomationProperties.Name="{l:AppLangResource SessionsRefresh}"
+                            arc:Tooltip.Tip="{l:AppLangResource SessionsRefresh}">
+                    <lucide:LucideIcon Kind="RefreshCw" Size="13" />
+                </arc:Button>
+            </Grid>
+
+            <Panel Grid.Row="1">
+                <arc:EmptyState IsVisible="{Binding IsEmpty}"
+                                VerticalAlignment="Top"
+                                Margin="6,18"
+                                Title="{l:AppLangResource SchedulesEmptyTitle}"
+                                Description="{l:AppLangResource SchedulesEmptyDesc}"
+                                Icon="{x:Static arc:ArcIcons.Calendar}" />
+
+                <arc:ScrollArea FadeLength="0" HorizontalScrollBarVisibility="Disabled"
+                                IsVisible="{Binding !IsEmpty}">
+                    <ItemsControl ItemsSource="{Binding Schedules}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="8" Margin="0,0,0,12" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="sch:ScheduleRowViewModel">
+                                <Border Classes="sch-card" Classes.paused="{Binding !IsEnabled}">
+                                    <StackPanel Spacing="6">
+                                        <!-- Title + switch -->
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBlock Classes="ex-body" FontWeight="SemiBold"
+                                                       Text="{Binding Title}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" />
+                                            <arc:Switch Grid.Column="1"
+                                                        IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                        VerticalAlignment="Center"
+                                                        arc:Tooltip.Tip="{Binding ToggleTip}" />
+                                        </Grid>
+
+                                        <!-- Agent / model / status chips -->
+                                        <WrapPanel Orientation="Horizontal" ItemSpacing="5" LineSpacing="4">
+                                            <Border Classes="sch-chip">
+                                                <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                           Text="{Binding AgentLabel}" />
+                                            </Border>
+                                            <Border Classes="sch-chip" IsVisible="{Binding HasModelLabel}">
+                                                <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                           Text="{Binding ModelLabel}" />
+                                            </Border>
+                                            <arc:Badge Size="Small"
+                                                       IsVisible="{Binding HasLastStatus}"
+                                                       Tone="{Binding LastStatusTone}"
+                                                       Content="{Binding LastStatusLabel}" />
+                                        </WrapPanel>
+
+                                        <!-- Trigger + timezone + next run -->
+                                        <StackPanel Spacing="2">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <lucide:LucideIcon Kind="CalendarClock" Size="12"
+                                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                   VerticalAlignment="Center" />
+                                                <TextBlock Classes="ex-hint"
+                                                           Text="{Binding TriggerSummary}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                <TextBlock Classes="ex-hint"
+                                                           Text="{Binding NextRunSummary}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Column="1" Classes="ex-hint"
+                                                           Text="{Binding TimeZoneLabel}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </Grid>
+                                        </StackPanel>
+
+                                        <!-- Prompt preview -->
+                                        <TextBlock Classes="ex-hint"
+                                                   Text="{Binding PromptPreview}"
+                                                   TextWrapping="Wrap"
+                                                   MaxLines="2"
+                                                   TextTrimming="CharacterEllipsis" />
+
+                                        <!-- Action bar -->
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                            <arc:Button Variant="Ghost" Size="Small" Padding="4,2" MinHeight="22"
+                                                        HorizontalAlignment="Left"
+                                                        Command="{Binding ToggleRunsCommand}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                    <lucide:LucideIcon Kind="ChevronDown" Size="12"
+                                                                       IsVisible="{Binding IsRunsExpanded}"
+                                                                       VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon Kind="ChevronRight" Size="12"
+                                                                       IsVisible="{Binding !IsRunsExpanded}"
+                                                                       VerticalAlignment="Center" />
+                                                    <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                               Text="{Binding RunsHeaderText}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </arc:Button>
+
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                                                <arc:Button Classes="sch-act" Variant="Ghost"
+                                                            Command="{Binding RunNowCommand}"
+                                                            AutomationProperties.Name="{l:AppLangResource SchedulesRunNowTip}"
+                                                            arc:Tooltip.Tip="{l:AppLangResource SchedulesRunNowTip}">
+                                                    <lucide:LucideIcon Kind="Play" Size="12" />
+                                                </arc:Button>
+                                                <arc:Button Classes="sch-act" Variant="Ghost"
+                                                            Command="{Binding EditCommand}"
+                                                            AutomationProperties.Name="{l:AppLangResource SchedulesEditTip}"
+                                                            arc:Tooltip.Tip="{l:AppLangResource SchedulesEditTip}">
+                                                    <lucide:LucideIcon Kind="Pencil" Size="12" />
+                                                </arc:Button>
+                                                <arc:Button Classes="sch-act" Variant="Ghost"
+                                                            Command="{Binding DeleteCommand}"
+                                                            AutomationProperties.Name="{l:AppLangResource SchedulesDeleteTip}"
+                                                            arc:Tooltip.Tip="{l:AppLangResource SchedulesDeleteTip}">
+                                                    <lucide:LucideIcon Kind="Trash2" Size="12" />
+                                                </arc:Button>
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <!-- Run history -->
+                                        <StackPanel Spacing="4" IsVisible="{Binding IsRunsExpanded}">
+                                            <TextBlock Classes="ex-hint"
+                                                       IsVisible="{Binding !HasRuns}"
+                                                       Text="{l:AppLangResource SchedulesRunsEmpty}" />
+                                            <ItemsControl ItemsSource="{Binding RecentRuns}" IsVisible="{Binding HasRuns}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <StackPanel Spacing="4" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate DataType="sch:ScheduleRunRowViewModel">
+                                                        <Border Classes="sch-run-row">
+                                                            <StackPanel Spacing="3">
+                                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                                                    <arc:Badge Size="Small" Tone="{Binding StatusTone}"
+                                                                               Content="{Binding StatusLabel}" />
+                                                                    <TextBlock Grid.Column="1" Classes="ex-hint"
+                                                                               VerticalAlignment="Center"
+                                                                               Text="{Binding TimeText}" />
+                                                                    <arc:Button Grid.Column="2" Variant="Ghost" Size="Small"
+                                                                                Padding="5,1" MinHeight="20"
+                                                                                IsVisible="{Binding CanOpenSession}"
+                                                                                Command="{Binding OpenSessionCommand}">
+                                                                        <StackPanel Orientation="Horizontal" Spacing="3">
+                                                                            <lucide:LucideIcon Kind="ExternalLink" Size="10.5" VerticalAlignment="Center" />
+                                                                            <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                                                       Text="{l:AppLangResource SchedulesOpenSession}" />
+                                                                        </StackPanel>
+                                                                    </arc:Button>
+                                                                </Grid>
+                                                                <TextBlock Classes="ex-hint"
+                                                                           IsVisible="{Binding HasDetail}"
+                                                                           Text="{Binding DetailText}"
+                                                                           TextWrapping="Wrap"
+                                                                           MaxLines="2"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </arc:ScrollArea>
+            </Panel>
+        </Grid>
+
+        <!-- ============ Page 2: Create / Edit schedule ============ -->
+        <Grid RowDefinitions="Auto,*,Auto" Margin="8,4,8,8" RowSpacing="8" IsVisible="{Binding IsEditing}">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                <arc:Button Classes="ex-icon" Variant="Ghost" Size="Small"
+                            Command="{Binding CancelEditorCommand}"
+                            AutomationProperties.Name="{l:AppLangResource SchedulesCancel}"
+                            arc:Tooltip.Tip="{l:AppLangResource SchedulesCancel}">
+                    <lucide:LucideIcon Kind="ArrowLeft" Size="14" />
+                </arc:Button>
+                <TextBlock Grid.Column="1" Classes="ex-body" FontWeight="SemiBold"
+                           VerticalAlignment="Center"
+                           Text="{Binding EditorHeader}"
+                           TextTrimming="CharacterEllipsis" />
+            </Grid>
+
+            <arc:ScrollArea Grid.Row="1" FadeLength="0" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="10" Margin="0,0,0,8">
+                    <arc:Input Size="Small"
+                               Label="{l:AppLangResource SchedulesFieldTitle}"
+                               Placeholder="{l:AppLangResource SchedulesFieldTitlePlaceholder}"
+                               Text="{Binding FormTitle, Mode=TwoWay}"
+                               MaxLength="160" />
+
+                    <common:SearchableSelect Label="{l:AppLangResource SchedulesFieldAgent}"
+                                             ItemsSource="{Binding AgentOptions}"
+                                             SelectedValue="{Binding FormAgentId, Mode=TwoWay}" />
+
+                    <arc:Input Size="Small"
+                               Label="{l:AppLangResource SchedulesFieldModel}"
+                               Placeholder="{l:AppLangResource SchedulesFieldModelPlaceholder}"
+                               Text="{Binding FormModel, Mode=TwoWay}" />
+
+                    <common:SearchableSelect Label="{l:AppLangResource SchedulesFieldEffort}"
+                                             ItemsSource="{Binding EffortOptions}"
+                                             SelectedValue="{Binding FormEffort, Mode=TwoWay}" />
+
+                    <common:SearchableSelect Label="{l:AppLangResource SchedulesFieldKind}"
+                                             ItemsSource="{Binding KindOptions}"
+                                             SelectedValue="{Binding FormKind, Mode=TwoWay}" />
+
+                    <arc:Input Size="Small"
+                               IsVisible="{Binding ShowRunAtField}"
+                               Label="{l:AppLangResource SchedulesFieldRunAt}"
+                               Placeholder="{l:AppLangResource SchedulesFieldRunAtPlaceholder}"
+                               Text="{Binding FormRunAt, Mode=TwoWay}" />
+
+                    <arc:Input Size="Small"
+                               IsVisible="{Binding ShowTimeField}"
+                               Label="{l:AppLangResource SchedulesFieldTime}"
+                               Placeholder="09:00"
+                               Text="{Binding FormTimeOfDay, Mode=TwoWay}" />
+
+                    <arc:Input Size="Small"
+                               IsVisible="{Binding ShowDaysField}"
+                               Label="{l:AppLangResource SchedulesFieldDays}"
+                               Placeholder="{l:AppLangResource SchedulesFieldDaysPlaceholder}"
+                               Text="{Binding FormDaysOfWeek, Mode=TwoWay}" />
+
+                    <arc:Input Size="Small"
+                               IsVisible="{Binding ShowCronField}"
+                               Label="{l:AppLangResource SchedulesFieldCron}"
+                               Placeholder="{l:AppLangResource SchedulesFieldCronPlaceholder}"
+                               Text="{Binding FormCron, Mode=TwoWay}" />
+
+                    <arc:Input Size="Small"
+                               Label="{l:AppLangResource SchedulesFieldTimeZone}"
+                               Placeholder="{l:AppLangResource SchedulesFieldTimeZonePlaceholder}"
+                               Text="{Binding FormTimeZoneId, Mode=TwoWay}" />
+
+                    <common:SearchableSelect Label="{l:AppLangResource SchedulesFieldMisfire}"
+                                             ItemsSource="{Binding MisfireOptions}"
+                                             SelectedValue="{Binding FormMisfirePolicy, Mode=TwoWay}" />
+
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="ex-caption" Text="{l:AppLangResource SchedulesFieldPrompt}" />
+                        <Border Classes="sch-textarea-shell">
+                            <TextBox Classes="sch-textarea"
+                                     Text="{Binding FormPrompt, Mode=TwoWay}"
+                                     PlaceholderText="{l:AppLangResource SchedulesFieldPromptPlaceholder}" />
+                        </Border>
+                    </StackPanel>
+
+                    <TextBlock Classes="ex-hint"
+                               IsVisible="{Binding HasFormError}"
+                               Foreground="{arc:ArcDesignTokenResource Danger}"
+                               TextWrapping="Wrap"
+                               Text="{Binding FormError}" />
+                </StackPanel>
+            </arc:ScrollArea>
+
+            <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="8">
+                <arc:Button Variant="Secondary" Size="Small" HorizontalAlignment="Stretch"
+                            Command="{Binding CancelEditorCommand}"
+                            Content="{l:AppLangResource SchedulesCancel}" />
+                <arc:Button Grid.Column="1" Variant="Primary" Size="Small" HorizontalAlignment="Stretch"
+                            Command="{Binding SaveEditorCommand}"
+                            Content="{l:AppLangResource SchedulesSave}" />
+            </Grid>
+        </Grid>
+    </Panel>
+</UserControl>

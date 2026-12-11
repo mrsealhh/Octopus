@@ -167,7 +167,7 @@ public sealed class BlockCopyButton : TKCode.Arc.Button
 
         if (!string.IsNullOrEmpty(result.HtmlFragment))
         {
-            await RichClipboardWriter.WriteAsync(clipboard, result.PlainText, result.HtmlFragment);
+            await RichClipboardWriter.WriteAsync(clipboard, result.ToRichTextPayload());
         }
         else
         {

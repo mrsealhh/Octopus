@@ -1,3 +1,4 @@
+using Octopus.Core.Common;
 using StreamMark.Avalonia.Extensions;
 using StreamMark.Avalonia.Plugins;
 using StreamMark.Mermaid;
@@ -36,11 +37,15 @@ public static class AgentMarkdownLinks
         CodeBlocks = TKCode.Arc.Markdown.DefaultServices.CodeBlocks,
         Links = LinkPolicy.Default with
         {
-            // A link to a local file opens in Octopus; its text ("plan.html", "README.md") never needs to match a host.
+            // A link to a local or remote host file opens in Octopus; its text ("plan.html", "README.md") never needs to match a host.
             Override = static (url, decision) =>
             {
                 var trimmed = url.Trim();
-                return IsLocalFileUrl(trimmed) || IsDrivePath(trimmed) || IsLeadingSlashDrivePath(trimmed)
+                return IsLocalFileUrl(trimmed)
+                    || IsRemoteHostFileUrl(trimmed)
+                    || IsDrivePath(trimmed)
+                    || IsLeadingSlashDrivePath(trimmed)
+                    || IsBareFileWithLineSuffix(trimmed)
                     ? LinkDecision.Allow
                     : decision;
             },
@@ -120,6 +125,70 @@ public static class AgentMarkdownLinks
         }
 
         return resolvedPath is null ? null : new ResolvedFileTarget(resolvedPath, targetLine, targetCol);
+    }
+
+    /// <summary>
+    /// Resolves a clicked file link for a remote host (paired Octopus host, Cloud host, or SSH machine) without
+    /// mangling POSIX/Windows paths through the local machine's <see cref="Path.GetFullPath(string)"/>.
+    /// Supports <c>file://</c>, <c>octopus-file://</c>, <c>~/...</c>, POSIX/Windows absolute paths, relative paths
+    /// against <paramref name="workingDirectory"/>, and optional line/column suffixes (<c>#L42</c>, <c>:42:10</c>).
+    /// </summary>
+    public static ResolvedFileTarget? ResolveRemoteTarget(string url, string? workingDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        url = url.Trim();
+        if (url.Length == 0 || url[0] == '#') return null;
+
+        int? targetLine = null;
+        int? targetCol = null;
+        string rawForPath;
+
+        if (IsRemoteHostFileUrl(url) && Uri.TryCreate(url, UriKind.Absolute, out var hostUri)
+            && RemoteMarkdownImageUri.TryParseHostPath(hostUri, out _, out var parsedHostPath))
+        {
+            (targetLine, targetCol) = ParseLocationFragment(hostUri.Fragment);
+            rawForPath = parsedHostPath;
+            if (targetLine is null && TryExtractLineColumnSuffix(rawForPath, out var strippedHost, out var sufLine, out var sufCol))
+            {
+                rawForPath = strippedHost;
+                targetLine = sufLine;
+                targetCol = sufCol;
+            }
+            var normalizedHost = RemoteMarkdownImageUri.ResolveDecodedRemotePath(rawForPath, workingDirectory);
+            return normalizedHost is null ? null : new ResolvedFileTarget(normalizedHost, targetLine, targetCol);
+        }
+
+        if (IsLocalFileUrl(url))
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !uri.IsFile) return null;
+            (targetLine, targetCol) = ParseLocationFragment(uri.Fragment);
+            rawForPath = uri.LocalPath;
+            if (targetLine is null && TryExtractLineColumnSuffix(rawForPath, out var strippedFile, out var sufLine, out var sufCol))
+            {
+                rawForPath = strippedFile;
+                targetLine = sufLine;
+                targetCol = sufCol;
+            }
+            var normalizedFile = RemoteMarkdownImageUri.ResolveDecodedRemotePath(rawForPath, workingDirectory);
+            return normalizedFile is null ? null : new ResolvedFileTarget(normalizedFile, targetLine, targetCol);
+        }
+
+        if (!IsDrivePath(url) && !IsLeadingSlashDrivePath(url) && HasScheme(url)) return null;
+
+        var fragment = ExtractFragment(url);
+        (targetLine, targetCol) = ParseLocationFragment(fragment);
+        var rawPath = Unescape(StripQueryAndFragment(url));
+        if (rawPath.Length == 0) return null;
+
+        if (targetLine is null && TryExtractLineColumnSuffix(rawPath, out var strippedPath, out var sufLine2, out var sufCol2))
+        {
+            rawPath = strippedPath;
+            targetLine = sufLine2;
+            targetCol = sufCol2;
+        }
+
+        var resolvedRemote = RemoteMarkdownImageUri.ResolveDecodedRemotePath(rawPath, workingDirectory);
+        return resolvedRemote is null ? null : new ResolvedFileTarget(resolvedRemote, targetLine, targetCol);
     }
 
     /// <summary>
@@ -294,12 +363,28 @@ public static class AgentMarkdownLinks
         && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.IsFile
         && (uri.Host.Length == 0 || string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase));
 
-    // Same rule as Arc's LinkPolicy: a colon before any '/', '?' or '#' starts a scheme.
+    private static bool IsRemoteHostFileUrl(string url) =>
+        url.StartsWith(RemoteMarkdownImageUri.Scheme + "://", StringComparison.OrdinalIgnoreCase)
+        && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && RemoteMarkdownImageUri.TryParseHostPath(uri, out _, out _);
+
+    private static bool IsBareFileWithLineSuffix(string url)
+    {
+        var colon = url.IndexOf(':');
+        if (colon <= 0) return false;
+        var slash = url.IndexOfAny(['/', '\\', '?', '#']);
+        if (slash >= 0 && colon > slash) return false;
+        var before = url[..colon];
+        return before.Contains('.') && colon + 1 < url.Length && char.IsAsciiDigit(url[colon + 1]);
+    }
+
+    // Same rule as Arc's LinkPolicy: a colon before any '/', '?' or '#' starts a scheme (except bare file.ext:42).
     private static bool HasScheme(string url)
     {
         var colon = url.IndexOf(':');
         var slash = url.IndexOfAny(['/', '?', '#']);
-        return colon >= 0 && (slash < 0 || colon < slash);
+        if (colon < 0 || (slash >= 0 && colon > slash)) return false;
+        return !IsBareFileWithLineSuffix(url);
     }
 
     private static string StripQueryAndFragment(string url)

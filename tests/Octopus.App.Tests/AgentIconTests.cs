@@ -25,6 +25,7 @@ public class AgentIconTests
     [InlineData("comate")]
     [InlineData("crush")]
     [InlineData("dirac")]
+    [InlineData("doubao")]
     [InlineData("omp")]
     public void An_agent_with_a_logo_file_shows_the_logo_not_the_letter_tile(string id)
     {

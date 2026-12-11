@@ -14,6 +14,8 @@ public sealed class BotDefinition
     public string AgentId { get; set; } = "claude";
     /// <summary>Optional default model id used for new chats of this bot; null follows the agent's global default model.</summary>
     public string? Model { get; set; }
+    /// <summary>Optional default backend ref (e.g. <c>provider:&lt;id&gt;</c>) used for new chats of this bot; null follows the agent's default backend.</summary>
+    public string? BackendRef { get; set; }
     /// <summary>Device/host key where this bot runs (e.g. <c>local</c>, <c>remote:&lt;id&gt;</c>, <c>ssh:&lt;alias&gt;</c>). Independent of projects.</summary>
     public string HostDeviceKey { get; set; } = "local";
     /// <summary>Optional working directory for this bot's agent sessions. Null uses the bot home directory, or a group's directory when the chat belongs to a group.</summary>
@@ -133,6 +135,12 @@ public sealed class BotChat
     public string? ChannelBindingId { get; set; }
     /// <summary>When <see cref="Kind"/> is <see cref="BotChatKind.Channel"/>, the platform conversation key.</summary>
     public string? ChannelConversationKey { get; set; }
+    /// <summary>Id of the chat that delegated this task (kept on <see cref="BotChatKind.Chat"/> rows so the Bot panel can nest them).</summary>
+    public string? ParentChatId { get; set; }
+    /// <summary>Optional local project this chat runs in; null follows the bot's working directory or home folder.</summary>
+    public string? ProjectId { get; set; }
+    /// <summary>Directory captured when this chat was bound to a project (or set explicitly); null follows the bot's own directory.</summary>
+    public string? WorkingDirectory { get; set; }
 
     public string DisplayTitle => string.IsNullOrWhiteSpace(CustomTitle) ? Title : CustomTitle!;
 }

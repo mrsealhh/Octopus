@@ -50,11 +50,11 @@ public class NavigationTests
         Assert.Equal(2, hosts.AttentionSessions.Count);
         Assert.True(hosts.HasAnyAttention);
         Assert.Null(phone.Top<HostsPage>().FindControl<Control>("MainTabbar"));
-        var feed = phone.Top<HostsPage>().FindControl<Control>("HomeFeed")!;
-        Assert.NotNull(feed.FindControl<Control>("OnlineLocalSection"));
-        Assert.NotNull(feed.FindControl<Control>("UnpairedGroup"));
-        Assert.NotNull(feed.FindControl<Control>("OfflineGroup"));
-        Assert.NotNull(feed.FindControl<Control>("OtherDevicesSection"));
+        var devicesView = phone.Top<HostsPage>().GetVisualDescendants().OfType<DevicesTabView>().Single();
+        Assert.NotNull(devicesView.FindControl<Control>("OnlineLocalSection"));
+        Assert.NotNull(devicesView.FindControl<Control>("UnpairedGroup"));
+        Assert.NotNull(devicesView.FindControl<Control>("OfflineGroup"));
+        Assert.NotNull(devicesView.FindControl<Control>("OtherDevicesSection"));
         Assert.False(hosts.IsEmpty);
         Assert.Equal("Demo", hosts.AccountName);
         hosts.OpenAccountCommand.Execute(null);
@@ -283,7 +283,7 @@ public class NavigationTests
         var account = (HostsViewModel)signedIn.Top<HostsPage>().DataContext!;
         Assert.True(account.IsEmpty);
         Assert.Equal("这个账号下还没有开启远程访问的电脑。", account.EmptyText);
-        Assert.True(signedIn.Top<HostsPage>().FindControl<Control>("AddHostButton")!.IsEffectivelyVisible);
+        Assert.True(signedIn.Top<HostsPage>().GetVisualDescendants().OfType<DevicesTabView>().Single().FindControl<Control>("AddHostButton")!.IsEffectivelyVisible);
         Assert.True(signedIn.Top<HostsPage>().FindControl<Control>("NavAddHostButton")!.IsEffectivelyVisible);
     }
 

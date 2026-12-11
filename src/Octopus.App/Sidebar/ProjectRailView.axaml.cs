@@ -81,7 +81,6 @@ public partial class ProjectRailView : UserControl
         OverflowDockHost.PointerEntered += OnOverflowPointerEntered;
         OverflowDockHost.PointerExited += OnOverflowPointerExited;
         OverflowDockHost.AddHandler(PointerPressedEvent, OnOverflowPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
-        ArcLanguage.Changed += OnLanguageChanged;
         RailEntriesHost.SizeChanged += OnRailHostSizeChanged;
         // Squares and folders are buttons that take the press themselves: listen on the way down.
         AddHandler(PointerPressedEvent, OnPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -99,6 +98,8 @@ public partial class ProjectRailView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        ArcLanguage.Changed -= OnLanguageChanged;
+        ArcLanguage.Changed += OnLanguageChanged;
         var open = _boundModel?.IsOverflowOpen == true;
         _overflowOpenness = new MotionValue<double>(this, open ? 1 : 0, MotionVectors.Double);
         _overflowOpenness.Changed += ApplyOverflowFrame;
@@ -112,6 +113,7 @@ public partial class ProjectRailView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        ArcLanguage.Changed -= OnLanguageChanged;
         _overflowGeneration++;
         _overflowCloseTimer.Stop();
         _overflowOpenness?.Dispose();

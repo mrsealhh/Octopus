@@ -221,8 +221,14 @@ public partial class SearchableSelect : UserControl
 
     private readonly SearchableSelectState _state = new();
     private INotifyCollectionChanged? _subscribedCollection;
+    private IEnumerable? _loadedItemsSource;
     private List<SearchableSelectOption> _options = [];
+    private Grid? _popupRoot;
+    private SearchField? _searchBox;
     private bool _hasExplicitTags;
+    private bool _optionsLoaded;
+    private bool _tagChipsDirty = true;
+    private bool _filteredRowsDirty = true;
     private bool _syncingState;
     private bool _attached;
 
@@ -237,7 +243,7 @@ public partial class SearchableSelect : UserControl
         ShowModelIconsProperty.Changed.AddClassHandler<SearchableSelect>((s, _) =>
         {
             s.SyncTriggerDisplay();
-            s.RebuildFilteredRows();
+            s.MarkFilteredRowsDirty();
         });
         SearchPlaceholderProperty.Changed.AddClassHandler<SearchableSelect>((s, _) => s.SyncLocalizedTexts());
         PopupMinWidthProperty.Changed.AddClassHandler<SearchableSelect>((s, _) => s.UpdateAdaptivePopupWidth());
@@ -257,15 +263,26 @@ public partial class SearchableSelect : UserControl
         ControlRoot.DataContext = _state;
         _state.PropertyChanged += OnStatePropertyChanged;
 
+        PopupContentSlot.Realized += OnPopupContentRealized;
         TriggerButton.SizeChanged += (_, _) => UpdateAdaptivePopupWidth();
         SizeChanged += (_, _) => UpdateAdaptivePopupWidth();
-        SearchBox.AddHandler(KeyDownEvent, OnSearchBoxKeyDown, RoutingStrategies.Tunnel);
-        PopupRoot.AddHandler(KeyDownEvent, OnPopupKeyDown, RoutingStrategies.Tunnel);
         TriggerButton.AddHandler(KeyDownEvent, OnTriggerKeyDown, RoutingStrategies.Tunnel);
 
         SyncStaticState();
         SyncLocalizedTexts();
         UpdateAdaptivePopupWidth();
+    }
+
+    private void OnPopupContentRealized(object? sender, EventArgs e)
+    {
+        if (PopupContentSlot.Content is not Grid popupRoot)
+        {
+            return;
+        }
+        _popupRoot = popupRoot;
+        _popupRoot.AddHandler(KeyDownEvent, OnPopupKeyDown, RoutingStrategies.Tunnel);
+        _searchBox = popupRoot.Children.OfType<SearchField>().FirstOrDefault();
+        _searchBox?.AddHandler(KeyDownEvent, OnSearchBoxKeyDown, RoutingStrategies.Tunnel);
     }
 
     public IEnumerable? ItemsSource
@@ -365,10 +382,24 @@ public partial class SearchableSelect : UserControl
     }
 
     /// <summary>Currently visible rows (group headers and matching options) in the popup.</summary>
-    public ObservableCollection<SearchableSelectRow> FilteredRows => _state.FilteredRows;
+    public ObservableCollection<SearchableSelectRow> FilteredRows
+    {
+        get
+        {
+            EnsureFilteredRows();
+            return _state.FilteredRows;
+        }
+    }
 
     /// <summary>Clickable provider tag filter chips shown above the list when multiple tags exist.</summary>
-    public ObservableCollection<SearchableSelectTagChip> TagChips => _state.TagChips;
+    public ObservableCollection<SearchableSelectTagChip> TagChips
+    {
+        get
+        {
+            EnsureTagChips();
+            return _state.TagChips;
+        }
+    }
 
     /// <summary>Text displayed on the trigger button.</summary>
     public string SelectedLabel => _state.DisplayLabel;
@@ -377,11 +408,19 @@ public partial class SearchableSelect : UserControl
     public double ComputedPopupMinWidth => _state.PopupMinWidth;
 
     /// <summary>Whether the provider tag filter chip bar is visible.</summary>
-    public bool ShowTagChips => _state.ShowTagChips;
+    public bool ShowTagChips
+    {
+        get
+        {
+            EnsureTagChips();
+            return _state.ShowTagChips;
+        }
+    }
 
     /// <summary>Selects the currently highlighted (or first selectable) matching row and closes the popup.</summary>
     public bool CommitFirstMatch()
     {
+        EnsureFilteredRows();
         var target = _state.FilteredRows.FirstOrDefault(r => r.IsSelectable && r.IsHighlighted)
             ?? _state.FilteredRows.FirstOrDefault(r => r.IsSelectable);
         if (target is null)
@@ -587,7 +626,10 @@ public partial class SearchableSelect : UserControl
         _attached = true;
         ArcLanguage.Changed += OnLanguageChanged;
         SubscribeCollection(ItemsSource);
-        ReloadOptions();
+        if (!_optionsLoaded || !ReferenceEquals(_loadedItemsSource, ItemsSource))
+        {
+            ReloadOptions();
+        }
         UpdateAdaptivePopupWidth();
     }
 
@@ -602,8 +644,7 @@ public partial class SearchableSelect : UserControl
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
     {
         SyncLocalizedTexts();
-        RebuildTagChips();
-        RebuildFilteredRows();
+        MarkPopupDataDirty();
     });
 
     private void OnItemsSourceChanged(IEnumerable? oldSource, IEnumerable? newSource)
@@ -637,6 +678,10 @@ public partial class SearchableSelect : UserControl
     private void OnSelectionUpdated()
     {
         SyncTriggerDisplay();
+        if (_filteredRowsDirty)
+        {
+            return;
+        }
         var current = SelectedValue ?? "";
         foreach (var row in _state.FilteredRows)
         {
@@ -666,17 +711,20 @@ public partial class SearchableSelect : UserControl
             _state.SearchQuery = query;
             _syncingState = false;
         }
-        RebuildFilteredRows();
+        MarkFilteredRowsDirty();
     }
 
     private void OnActiveTagFilterChanged()
     {
-        var active = ActiveTagFilter;
-        foreach (var chip in _state.TagChips)
+        if (!_tagChipsDirty)
         {
-            chip.IsSelected = string.Equals(chip.Tag, active, StringComparison.OrdinalIgnoreCase);
+            var active = ActiveTagFilter;
+            foreach (var chip in _state.TagChips)
+            {
+                chip.IsSelected = string.Equals(chip.Tag, active, StringComparison.OrdinalIgnoreCase);
+            }
         }
-        RebuildFilteredRows();
+        MarkFilteredRowsDirty();
     }
 
     private void OnStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -700,7 +748,7 @@ public partial class SearchableSelect : UserControl
             _syncingState = true;
             SetCurrentValue(SearchQueryProperty, query);
             _syncingState = false;
-            RebuildFilteredRows();
+            MarkFilteredRowsDirty();
         }
     }
 
@@ -709,10 +757,12 @@ public partial class SearchableSelect : UserControl
         if (isOpen)
         {
             UpdateAdaptivePopupWidth();
-            RebuildFilteredRows();
+            EnsureTagChips();
+            EnsureFilteredRows();
+            PopupContentSlot.Realize();
             if (EnableSearch)
             {
-                Dispatcher.UIThread.Post(() => SearchBox.Focus(), DispatcherPriority.Input);
+                Dispatcher.UIThread.Post(() => _searchBox?.Focus(), DispatcherPriority.Input);
             }
         }
         else
@@ -739,9 +789,48 @@ public partial class SearchableSelect : UserControl
         }
         if (changed)
         {
-            RebuildTagChips();
-            RebuildFilteredRows();
+            MarkPopupDataDirty();
         }
+    }
+
+    private void MarkPopupDataDirty()
+    {
+        _tagChipsDirty = true;
+        _filteredRowsDirty = true;
+        if (IsOpen)
+        {
+            EnsureTagChips();
+            EnsureFilteredRows();
+        }
+    }
+
+    private void MarkFilteredRowsDirty()
+    {
+        _filteredRowsDirty = true;
+        if (IsOpen)
+        {
+            EnsureFilteredRows();
+        }
+    }
+
+    private void EnsureTagChips()
+    {
+        if (!_tagChipsDirty)
+        {
+            return;
+        }
+        _tagChipsDirty = false;
+        RebuildTagChips();
+    }
+
+    private void EnsureFilteredRows()
+    {
+        if (!_filteredRowsDirty)
+        {
+            return;
+        }
+        _filteredRowsDirty = false;
+        RebuildFilteredRows();
     }
 
     private void SyncStaticState()
@@ -772,6 +861,8 @@ public partial class SearchableSelect : UserControl
 
     private void ReloadOptions()
     {
+        _loadedItemsSource = ItemsSource;
+        _optionsLoaded = true;
         _hasExplicitTags = false;
         if (ItemsSource is not null)
         {
@@ -788,8 +879,7 @@ public partial class SearchableSelect : UserControl
 
         _options = [.. NormalizeAndSortOptions(ItemsSource, GroupByTag)];
         SyncTriggerDisplay();
-        RebuildTagChips();
-        RebuildFilteredRows();
+        MarkPopupDataDirty();
     }
 
     private void SyncTriggerDisplay()

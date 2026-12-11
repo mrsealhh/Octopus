@@ -571,7 +571,8 @@ public sealed class AgentGuiIssuesTests
 
         // Verify adaptive popover container sizing in AgentGuiTabView (#49).
         var view = new AgentGuiTabView();
-        var modelPopover = view.FindControl<TKCode.Arc.Popover>("ModelPickerPopover")!;
+        var enginePicker = Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(view).OfType<EnginePickerView>().Single();
+        var modelPopover = enginePicker.FindControl<TKCode.Arc.Popover>("EnginePopover")!;
         var modePopover = view.FindControl<TKCode.Arc.Popover>("ModePickerPopover")!;
         var permPopover = view.FindControl<TKCode.Arc.Popover>("PermissionPickerPopover")!;
         var effortPopover = view.FindControl<TKCode.Arc.Popover>("EffortPickerPopover")!;

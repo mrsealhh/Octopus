@@ -360,6 +360,134 @@ public sealed class InlineAiClientTests
     }
 
     [Fact]
+    public void NormalizeCompletion_strips_fences_and_prefix_suffix_overlap()
+    {
+        var fenced = "```csharp\nvar x = 42;\n```";
+        Assert.Equal("= 42", InlineAiResponseParser.NormalizeCompletion(fenced, "var x ", ";\nConsole.WriteLine(x);"));
+
+        Assert.Equal("return a + b;", InlineAiResponseParser.NormalizeCompletion("<cursor />return a + b;", "    ", ""));
+        Assert.Equal("", InlineAiResponseParser.NormalizeCompletion("   \n  ", "foo", "bar"));
+    }
+
+    [Fact]
+    public void ExtractFirstCodeBlock_parses_fenced_blocks_and_returns_null_when_absent()
+    {
+        var md = "Here is a fix:\n```csharp\nint Add(int a, int b) => a + b;\n```\nHope that helps!";
+        Assert.Equal("int Add(int a, int b) => a + b;", InlineAiResponseParser.ExtractFirstCodeBlock(md));
+        Assert.Null(InlineAiResponseParser.ExtractFirstCodeBlock("Just prose with no code block."));
+    }
+
+    [Fact]
+    public async Task CompleteAsync_uses_background_budget_check_and_respects_pause_background_policy()
+    {
+        var store = new InMemoryProviderStore();
+        var secrets = new MemorySecretStore();
+        var providers = new ModelProviderService(store, secrets);
+        await providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = "openai-fim",
+            Name = "OpenAI",
+            Protocol = ProviderProtocol.OpenAIChat,
+            BaseUrl = "https://api.example.test/v1",
+            Enabled = true,
+            Models = [new ManagedModelSpec { Id = "gpt-4o-mini", Enabled = true }],
+        }, newApiKey: "sk-fim");
+
+        var httpCalls = 0;
+        using var http = new HttpClient(new StubHttpHandler((_, _) =>
+        {
+            Interlocked.Increment(ref httpCalls);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"return x * 2;\"}}],\"usage\":{\"total_tokens\":21}}\ndata: [DONE]\n",
+                    Encoding.UTF8,
+                    "text/event-stream"),
+            });
+        }));
+
+        // PauseBackgroundOnly blocks background Tab completions while still allowing explicit interactive Cmd+K!
+        var guard = new UsageBudgetGuard(new UsageBudgetSettings
+        {
+            Enabled = true,
+            DailyLimitUsd = 5.0,
+            Action = UsageBudgetActions.PauseBackgroundOnly,
+        });
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 6.0, WeekUsd: 6.0, MonthUsd: 6.0));
+
+        var client = new InlineAiClient(providers, budgetGuard: guard, httpClient: http);
+        var req = new InlineAiCompletionRequest("Calc.cs", "csharp", "int Double(int x) {\n    ", "\n}", 2, 5);
+        await Assert.ThrowsAsync<InlineAiBudgetBlockedException>(() => client.CompleteAsync(req));
+        Assert.Equal(0, httpCalls);
+
+        // When under budget, CompleteAsync succeeds and returns normalized completion.
+        guard.UpdateSettings(new UsageBudgetSettings { Enabled = false });
+        var result = await client.CompleteAsync(req);
+        Assert.Equal(1, httpCalls);
+        Assert.Equal("return x * 2;", result);
+    }
+
+    [Fact]
+    public async Task StreamChatAsync_sends_multi_turn_history_and_active_file_context()
+    {
+        var store = new InMemoryProviderStore();
+        var secrets = new MemorySecretStore();
+        var providers = new ModelProviderService(store, secrets);
+        await providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = "openai-chat",
+            Name = "OpenAI",
+            Protocol = ProviderProtocol.OpenAIChat,
+            BaseUrl = "https://api.example.test/v1",
+            Enabled = true,
+            Models = [new ManagedModelSpec { Id = "gpt-4o-mini", Enabled = true }],
+        }, newApiKey: "sk-chat");
+
+        string? capturedBody = null;
+        using var http = new HttpClient(new StubHttpHandler((req, ct) =>
+        {
+            capturedBody = req.Content!.ReadAsStringAsync(ct).GetAwaiter().GetResult();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Use `TryParse`.\"}}]}\ndata: [DONE]\n",
+                    Encoding.UTF8,
+                    "text/event-stream"),
+            });
+        }));
+
+        var client = new InlineAiClient(providers, httpClient: http);
+        var chatReq = new InlineAiChatRequest(
+            History: [new("user", "What does Parse do?"), new("assistant", "It calls int.Parse.")],
+            UserMessage: "How to make it safe?",
+            FilePath: "Parser.cs",
+            LanguageId: "csharp",
+            DocumentText: "int Parse(string s) => int.Parse(s);",
+            SelectedText: "int.Parse(s)",
+            CursorLine: 1,
+            SelectionStartLine: 1,
+            SelectionEndLine: 1,
+            IncludeFileContext: true);
+
+        var sb = new StringBuilder();
+        await foreach (var chunk in client.StreamChatAsync(chatReq))
+        {
+            sb.Append(chunk.TextDelta);
+        }
+
+        Assert.Equal("Use `TryParse`.", sb.ToString());
+        Assert.NotNull(capturedBody);
+        using var doc = JsonDocument.Parse(capturedBody!);
+        var messages = doc.RootElement.GetProperty("messages");
+        Assert.Equal(4, messages.GetArrayLength()); // system + 2 history + 1 user
+        Assert.Contains("Parser.cs", messages[0].GetProperty("content").GetString()!);
+        Assert.Contains("int.Parse(s)", messages[0].GetProperty("content").GetString()!);
+        Assert.Equal("user", messages[1].GetProperty("role").GetString());
+        Assert.Equal("assistant", messages[2].GetProperty("role").GetString());
+        Assert.Equal("How to make it safe?", messages[3].GetProperty("content").GetString());
+    }
+
+    [Fact]
     public async Task Unavailable_when_no_providers_or_cowork_configured()
     {
         var providers = new ModelProviderService(new InMemoryProviderStore(), new MemorySecretStore());

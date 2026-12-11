@@ -601,20 +601,35 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
     {
         if (_installer is null || rows.Count == 0) return;
         var generation = ++_planGeneration;
-        foreach (var row in rows)
+        var results = await Task.Run(async () =>
         {
-            AgentInstallPlan? plan;
-            try
+            var resolved = new (UninstalledAgentViewModel Row, AgentInstallPlan? Plan)[rows.Count];
+            for (var i = 0; i < rows.Count; i++)
             {
-                plan = await Task.Run(() => _installer.PlanAsync(row.Definition));
+                if (_disposed || generation != _planGeneration) return null;
+                var row = rows[i];
+                AgentInstallPlan? plan;
+                try
+                {
+                    plan = await _installer.PlanAsync(row.Definition).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    plan = null;
+                }
+                resolved[i] = (row, plan);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                plan = null;
-            }
+            return resolved;
+        }).ConfigureAwait(false);
+        if (results is null || _disposed || generation != _planGeneration) return;
+        UiContext.PostToUi(() =>
+        {
             if (_disposed || generation != _planGeneration) return;
-            UiContext.Run(() => row.InstallPlan = plan);
-        }
+            foreach (var (row, plan) in results)
+            {
+                row.InstallPlan = plan;
+            }
+        }, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     /// <summary>

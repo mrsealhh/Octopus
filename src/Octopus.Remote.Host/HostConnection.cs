@@ -2019,15 +2019,22 @@ internal sealed class HostConnection : IAsyncDisposable
                 if (!resumed)
                 {
                     var pieceSize = Math.Clamp(connection.MaxChunkBytes, 16 * 1024, SnapshotPiece);
-                    for (var offset = 0; ; offset += pieceSize)
+                    var piece = System.Buffers.ArrayPool<byte>.Shared.Rent(1 + pieceSize);
+                    try
                     {
-                        var length = Math.Min(pieceSize, snapshot.Length - offset);
-                        var last = offset + length >= snapshot.Length;
-                        var piece = new byte[1 + length];
-                        piece[0] = last ? (byte)1 : (byte)0;
-                        snapshot.AsSpan(offset, length).CopyTo(piece.AsSpan(1));
-                        await connection.SendDataAsync(FrameType.Snapshot, channel, piece).ConfigureAwait(false);
-                        if (last) break;
+                        for (var offset = 0; ; offset += pieceSize)
+                        {
+                            var length = Math.Min(pieceSize, snapshot.Length - offset);
+                            var last = offset + length >= snapshot.Length;
+                            piece[0] = last ? (byte)1 : (byte)0;
+                            snapshot.AsSpan(offset, length).CopyTo(piece.AsSpan(1));
+                            await connection.SendDataAsync(FrameType.Snapshot, channel, piece.AsMemory(0, 1 + length)).ConfigureAwait(false);
+                            if (last) break;
+                        }
+                    }
+                    finally
+                    {
+                        System.Buffers.ArrayPool<byte>.Shared.Return(piece);
                     }
                 }
 

@@ -176,6 +176,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     [NotifyPropertyChangedFor(nameof(HasComposerInput))]
     [NotifyPropertyChangedFor(nameof(CanSend))]
     [NotifyPropertyChangedFor(nameof(ShowComposerStop))]
+    [NotifyPropertyChangedFor(nameof(ShowComposerReconnect))]
     [NotifyPropertyChangedFor(nameof(ShowComposerSend))]
     [NotifyPropertyChangedFor(nameof(CanSendNow))]
     [NotifyPropertyChangedFor(nameof(ShowActiveTurnDraftActions))]
@@ -299,6 +300,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public bool IsWorking => State == ConversationState.Working;
     public bool IsWaiting => State == ConversationState.Waiting;
     public bool IsError => State == ConversationState.Error;
+    /// <summary>The composer offers a refresh/reconnect entry while the conversation is broken, so a long thread never
+    /// hides the way to reconnect (#316).</summary>
+    public bool ShowComposerReconnect => (IsError || HasError) && !ShowComposerStop;
     public bool ShowSpinner => IsConnecting || IsWorking;
     public string? StatusDetail => _conversation?.StatusDetail;
     public bool HasStatusPill => State != ConversationState.Ready || !string.IsNullOrEmpty(StatusDetail);
@@ -368,11 +372,11 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public bool CanOpenPlusMenu => CanAttach || Voice.IsSupported;
     public bool IsPlusButtonEnabled => (CanAttach && !IsUploading) || Voice.IsSupported;
     public bool CanStop => IsLoaded && (IsWorking || IsWaiting);
-    public bool CanSend => IsLoaded && !IsSending && !IsUploading && HasComposerInput;
+    public bool CanSend => IsLoaded && !IsSending && !IsUploading && !IsError && HasComposerInput;
     /// <summary>Merged right-side primary action: shows Stop when active and either in voice mode or with no draft input.</summary>
     public bool ShowComposerStop => CanStop && (Voice.IsVoiceMode || !HasComposerInput);
-    /// <summary>Merged right-side primary action: shows Send whenever Stop is not shown.</summary>
-    public bool ShowComposerSend => !ShowComposerStop;
+    /// <summary>Merged right-side primary action: shows Send whenever neither Stop nor Reconnect is shown.</summary>
+    public bool ShowComposerSend => !ShowComposerStop && !ShowComposerReconnect;
     /// <summary>Shown alongside Send while a turn is active and the composer has input, to interrupt and send immediately.</summary>
     public bool CanSendNow => CanStop && CanSend;
     /// <summary>Shown above the text composer while a turn is active and a draft exists, so Stop and Send Now remain reachable.</summary>
@@ -726,6 +730,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(HasComposerInput));
         OnPropertyChanged(nameof(CanSend));
         OnPropertyChanged(nameof(ShowComposerStop));
+        OnPropertyChanged(nameof(ShowComposerReconnect));
         OnPropertyChanged(nameof(ShowComposerSend));
         OnPropertyChanged(nameof(CanSendNow));
         OnPropertyChanged(nameof(ShowActiveTurnDraftActions));
@@ -737,6 +742,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(HasComposerInput));
         OnPropertyChanged(nameof(CanSend));
         OnPropertyChanged(nameof(ShowComposerStop));
+        OnPropertyChanged(nameof(ShowComposerReconnect));
         OnPropertyChanged(nameof(ShowComposerSend));
         OnPropertyChanged(nameof(CanSendNow));
         OnPropertyChanged(nameof(ShowActiveTurnDraftActions));
@@ -1704,6 +1710,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(CanStop));
         OnPropertyChanged(nameof(CanSend));
         OnPropertyChanged(nameof(ShowComposerStop));
+        OnPropertyChanged(nameof(ShowComposerReconnect));
         OnPropertyChanged(nameof(ShowComposerSend));
         OnPropertyChanged(nameof(CanSendNow));
         OnPropertyChanged(nameof(ShowActiveTurnDraftActions));

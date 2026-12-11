@@ -237,7 +237,8 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:IBotSidebarChatRow">
-                                    <Grid>
+                                    <!-- Delegated chats are nested under the chat that started them. -->
+                                    <Grid Margin="{Binding IndentMargin}">
                                         <Button Classes="row" Classes.selected="{Binding IsSelected}"
                                             IsVisible="{Binding !IsRenaming}"
                                             Padding="6,5"

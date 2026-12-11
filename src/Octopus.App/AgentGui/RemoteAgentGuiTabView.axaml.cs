@@ -27,15 +27,16 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         InitializeComponent();
         DataTemplates.AddRange(TimelineView.DataTemplates);
         _richPaste = new ComposerRichPaste(ComposerInput);
+        TextInputContextMenu.Attach(ComposerInput, TryPasteClipboardImageAsync);
         ComposerLayoutHelper.Attach(ComposerCard, ComposerFooterCaption);
+        ComposerResizeGrip.Attach(ComposerHeightGrip, ComposerInput);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
-        ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
-        ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
-        TimelineView.LinkOpenRequested += OnTimelineLinkOpenRequested;
+        TimelineView.LinkTargetOpenRequested += OnTimelineLinkTargetOpenRequested;
         TimelineView.PlanPreviewRequested += OnTimelinePlanPreviewRequested;
         MarkdownServices.SetServices(PlanPreviewModal, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
         PlanPreviewModal.AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnPlanModalMarkdownLinkClicked);
+        PlanPreviewModal.AddHandler(TextSegmentView.ImageClickedEvent, OnPlanModalImageClicked);
 
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragEnterEvent, OnDragOver);
@@ -44,17 +45,21 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         AddHandler(DragDrop.DropEvent, OnDropAsync);
     }
 
-    private void OnTimelineLinkOpenRequested(object? sender, string path) => _model?.OpenRemoteFile(path);
+    private void OnTimelineLinkTargetOpenRequested(object? sender, ResolvedFileTarget target) =>
+        _model?.OpenRemoteMarkdownLink(target.Path, target.Line, target.Column);
 
     private void OnTimelinePlanPreviewRequested(object? sender, PlanPreviewRequest request) =>
         _model?.OpenPlanPreview(request.Title, request.Markdown);
 
+    private void OnPlanModalImageClicked(object? sender, ImageClickedEventArgs e) =>
+        ConversationImageViewer.EnsureOverlayLayer(this);
+
     private void OnPlanModalMarkdownLinkClicked(object? sender, LinkClickedEventArgs e)
     {
         if (_model is null) return;
-        if (AgentMarkdownLinks.ResolvePath(e.Url, _model.WorkingDirectory) is not { } path) return;
+        if (AgentMarkdownLinks.ResolveRemoteTarget(e.Url, _model.WorkingDirectory) is not { } target) return;
         e.Handled = true;
-        _model.OpenRemoteFile(path);
+        _model.OpenRemoteMarkdownLink(target.Path, target.Line, target.Column);
     }
 
     private void OnPlanPreviewBackdropPressed(object? sender, PointerPressedEventArgs e)
@@ -77,6 +82,13 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
             return;
         }
         if (e.Key != Key.Escape) return;
+        if (_model.EnginePicker is { IsOpen: true, HasOpenSubOverlay: true } picker)
+        {
+            // First Esc folds any open sub-overlay (permissions, mode, or provider); the next one closes the picker.
+            e.Handled = true;
+            picker.CloseSubOverlays();
+            return;
+        }
         if (_model.Composer.IsModelPickerOpen)
         {
             e.Handled = true;
@@ -94,43 +106,6 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         {
             e.Handled = true;
             _model.ScriptPreview.Close();
-        }
-    }
-
-    private void OnModelSearchKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (_model is null) return;
-        if (e.Key == Key.Up && _model.Composer.MoveModelHighlight(-1))
-        {
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Down && _model.Composer.MoveModelHighlight(1))
-        {
-            e.Handled = true;
-        }
-        else if ((e.Key == Key.Left || e.Key == Key.Right)
-            && (string.IsNullOrEmpty(_model.Composer.ModelSearchQuery) || e.KeyModifiers.HasFlag(KeyModifiers.Alt))
-            && _model.Composer.StepEffort(e.Key == Key.Right ? 1 : -1))
-        {
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Enter && _model.Composer.CommitHighlightedOrSearchModel())
-        {
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape && _model.Composer.IsModelPickerOpen)
-        {
-            _model.Composer.IsModelPickerOpen = false;
-            ComposerInput.Focus();
-            e.Handled = true;
-        }
-    }
-
-    private void OnModelPopoverPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>() && ModelSearchBox.IsVisible)
-        {
-            Dispatcher.UIThread.Post(() => ModelSearchBox.Focus(), DispatcherPriority.Input);
         }
     }
 
@@ -305,21 +280,28 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
             }
         }
 
-        if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        if (e.Key == Key.Enter)
         {
-            var sendNowModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-            if (e.KeyModifiers.HasFlag(sendNowModifier))
+            var action = ComposerSendShortcut.ClassifyEnter(e.Key, e.KeyModifiers, _model.ComposerSendShortcutMode);
+            if (action == ComposerEnterAction.SendNow)
+            {
+                e.Handled = true;
+                if (_model.CanSend)
+                {
+                    _ = _model.SendPromptNowAsync();
+                }
+            }
+            else if (action == ComposerEnterAction.Send)
             {
                 if (_model.CanSend)
                 {
                     e.Handled = true;
-                    _ = _model.SendPromptNowAsync();
+                    _ = _model.SendPromptAsync();
                 }
-            }
-            else if (e.KeyModifiers == KeyModifiers.None && _model.CanSend)
-            {
-                e.Handled = true;
-                _ = _model.SendPromptAsync();
+                else if (_model.ComposerSendShortcutMode == Octopus.Core.Settings.ComposerSendShortcuts.ModEnter)
+                {
+                    e.Handled = true;
+                }
             }
         }
     }

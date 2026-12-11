@@ -7,11 +7,13 @@ using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Common;
 using Octopus.App.Common.Mentions;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
 using Octopus.Core.Agents;
+using Octopus.Storage;
 using TKCode.Arc.Localization;
 
 namespace Octopus.App.Bots.Remote;
@@ -21,6 +23,7 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
 {
     private readonly RemoteClientRuntime _runtime;
     private readonly Func<string, RemoteHostClient, LlmTunnelProviderMessage?>? _tunnelProviderFactory;
+    private readonly ISettingsStore? _settings;
     private readonly RemoteBotTimeline _timeline = new();
     private readonly RemoteBotPromptHistory _promptHistory = new();
     private readonly Dictionary<(string Host, string Chat), string> _drafts = [];
@@ -42,11 +45,15 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
 
     public RemoteBotConversationViewModel(
         RemoteClientRuntime runtime,
-        Func<string, RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null)
+        Func<string, RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null,
+        ISettingsStore? settings = null)
     {
         _runtime = runtime;
         _tunnelProviderFactory = tunnelProviderFactory;
+        _settings = settings ?? AppHost.TryGetExisting<ISettingsStore>();
         runtime.StateChanged += OnHostStateChanged;
+        _settings?.Changed += OnSettingsChanged;
+        ArcLanguage.Changed += OnLanguageChanged;
         Composer = new AgentComposerCapabilities(new AgentDefinition { Id = "remote", Name = "Bot" }, GenericAcpDialect.Instance,
             PermissionModes.Default, null, null, null,
             onModeChanged: value => SetOptionAsync("mode", value),
@@ -72,7 +79,9 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
     public ScriptPreviewViewModel ScriptPreview { get; } = new();
     public AgentComposerCapabilities Composer { get; }
     [ObservableProperty] public partial int ComposerCaretIndex { get; set; }
+    internal string ComposerSendShortcutMode => ComposerSendShortcut.ResolveMode(_settings);
     public string ComposerPlaceholder => InputPlaceholder;
+    public string ComposerHint => ComposerSendShortcut.FormatComposerHint(ComposerSendShortcutMode);
     public bool IsInputEnabled => IsConnected;
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
     public bool HasAttachments => false;
@@ -233,9 +242,33 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         if (_disposed) return;
         _disposed = true;
         _runtime.StateChanged -= OnHostStateChanged;
+        _settings?.Changed -= OnSettingsChanged;
+        ArcLanguage.Changed -= OnLanguageChanged;
         Clear();
         _drafts.Clear();
         _lifetime.Dispose();
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        UiContext.Run(() =>
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(ComposerHint));
+        });
+    }
+
+    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)
+    {
+        if (_disposed) return;
+        UiContext.Run(() =>
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(ComposerHint));
+            OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(InputPlaceholder));
+        });
     }
 
     private async Task AttachAsync(int generation, CancellationToken ct = default, bool reconnect = false)

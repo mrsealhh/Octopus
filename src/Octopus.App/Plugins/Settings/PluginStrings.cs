@@ -68,7 +68,19 @@ public static class PluginStrings
     // Marketplace & Multi-Agent Skills Installer
     public static string TabInstalled => PluginText.Get("已安装", "Installed");
     public static string TabMarketplace => PluginText.Get("发现市场", "Marketplace");
+    public static string TabPerformance => PluginText.Get("性能监控", "Performance");
     public static string TabSkills => PluginText.Get("开发 Skill", "Authoring Skill");
+    public static string PerfLiveHint => PluginText.Get("每 1.5 秒实时采样（离开此页自动停止，无后台开销）", "Live 1.5s sampling while open (stops automatically when you leave)");
+    public static string PerfRefresh => PluginText.Get("刷新", "Refresh");
+    public static string PerfResetPeaks => PluginText.Get("重置峰值", "Reset peaks");
+    public static string PerfRunningLabel => PluginText.Get("运行中插件", "Running");
+    public static string PerfTurnsLabel => PluginText.Get("JS 轮次 / 合并省下", "JS turns / coalesced");
+    public static string PerfTimersLabel => PluginText.Get("共享定时器 / 内存", "Shared timers / mem");
+    public static string PerfOverlayLabel => PluginText.Get("覆盖层渲染帧耗", "Overlay frame");
+    public static string PerfOverlayBudgetTip => PluginText.Get("目标帧预算 ≤ 8 ms；连续 12 帧超标将自动暂停对应插件覆盖层。", "Target render budget ≤ 8 ms; 12 consecutive overruns auto-pause offending overlays.");
+    public static string PerfEmpty => PluginText.Get("暂无可监控的插件。", "No plugins available to monitor.");
+    public static string PerfDisable => PluginText.Get("停用", "Disable");
+    public static string PerfThrottledBadge => PluginText.Get("后台降频", "Throttled");
     public static string SkillButtonTip => PluginText.Get(
         "一键向 Claude Code、Cursor、Codex、.agents 等编程智能体安装/覆盖插件开发 Skill",
         "Install or overwrite the plugin authoring Skill into Claude Code, Cursor, Codex, .agents, and more");

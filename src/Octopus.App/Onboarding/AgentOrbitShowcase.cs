@@ -23,6 +23,20 @@ namespace Octopus.App.Onboarding;
 /// </summary>
 public sealed class AgentOrbitShowcase : UserControl
 {
+    private static readonly Lazy<Bitmap?> SharedLogoBitmap = new(() =>
+    {
+        try
+        {
+            using var stream = AssetLoader.Open(new Uri("avares://Octopus/Assets/Icon/logo.png"));
+            return new Bitmap(stream);
+        }
+        catch (Exception)
+        {
+            // Fallback safe in design tools without embedded assets.
+            return null;
+        }
+    });
+
     private sealed record OrbitAgent(
         string Id,
         string Name,
@@ -162,17 +176,9 @@ public sealed class AgentOrbitShowcase : UserControl
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             Stretch = Stretch.Uniform,
+            Source = SharedLogoBitmap.Value,
         };
         RenderOptions.SetBitmapInterpolationMode(logoImage, BitmapInterpolationMode.HighQuality);
-        try
-        {
-            using var stream = AssetLoader.Open(new Uri("avares://Octopus/Assets/Icon/logo.png"));
-            logoImage.Source = new Bitmap(stream);
-        }
-        catch (Exception)
-        {
-            // Fallback safe in design tools without embedded assets.
-        }
 
         _centerDisc = new Border
         {

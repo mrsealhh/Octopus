@@ -15,7 +15,7 @@ public sealed class AgentCatalog : IAgentCatalog
         "cline", "kilo", "auggie", "codebuddy", "qoder", "qoder-cn", "vibe", "pi", "openhands",
         "continue", "junie", "letta", "codebuff", "nanocoder", "jules", "omp",
         "devin", "hermes", "autohand", "mimo", "vtcode", "bob", "stakpak", "minimax",
-        "glm", "comate", "trae", "dimcode", "cortex", "poolside", "deepagents", "fast-agent",
+        "glm", "comate", "trae", "doubao", "dimcode", "cortex", "poolside", "deepagents", "fast-agent",
         "dirac", "sigit", "nova", "kimchi", "harn", "crow", "corust", "minion",
         "agoragentic", "oz", "forge", "openclaw"
     ];
@@ -52,6 +52,10 @@ public sealed class AgentCatalog : IAgentCatalog
 
     public AgentDefinition? FindBuiltIn(string agentId) =>
         _builtIns.TryGetValue(agentId, out var def) ? def : null;
+
+    /// <summary>Looks up a built-in agent definition from the embedded catalog without requiring an <see cref="IAppPaths"/> instance.</summary>
+    public static AgentDefinition? FindBuiltInDefinition(string agentId) =>
+        CachedBuiltIns.Value.Definitions.FirstOrDefault(d => string.Equals(d.Id, agentId, StringComparison.OrdinalIgnoreCase));
 
     public void Reload()
     {

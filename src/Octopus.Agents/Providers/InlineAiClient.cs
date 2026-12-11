@@ -149,6 +149,101 @@ public static class InlineAiResponseParser
 
         return true;
     }
+
+    /// <summary>
+    /// Cleans a fill-in-the-middle completion response: strips accidental markdown code fences, removes any
+    /// duplicated suffix of <paramref name="prefix"/> at the start or duplicated prefix of <paramref name="suffix"/>
+    /// at the end, and normalizes line endings to LF.
+    /// </summary>
+    public static string NormalizeCompletion(string? raw, string? prefix, string? suffix)
+    {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return "";
+        }
+
+        var text = StripCodeFences(raw);
+        if (text.Length == 0)
+        {
+            return "";
+        }
+
+        // Remove common marker leakage if the model echoed <cursor /> tags.
+        text = text.Replace("<cursor />", "", StringComparison.Ordinal)
+            .Replace("<cursor/>", "", StringComparison.Ordinal);
+
+        // Trim duplicated prefix tail (e.g. model repeated the partial line right before the cursor).
+        if (!string.IsNullOrEmpty(prefix))
+        {
+            var lastNl = prefix.LastIndexOf('\n');
+            var currentLinePrefix = lastNl < 0 ? prefix : prefix[(lastNl + 1)..];
+            if (currentLinePrefix.Length > 0 && text.StartsWith(currentLinePrefix, StringComparison.Ordinal))
+            {
+                text = text[currentLinePrefix.Length..];
+            }
+        }
+
+        // Trim duplicated suffix head on the current line (e.g. model repeated a closing brace or semicolon).
+        if (!string.IsNullOrEmpty(suffix) && text.Length > 0)
+        {
+            var nextNl = suffix.IndexOf('\n');
+            var currentLineSuffix = nextNl < 0 ? suffix : suffix[..nextNl];
+            if (currentLineSuffix.Length > 0)
+            {
+                var maxOverlap = Math.Min(text.Length, currentLineSuffix.Length);
+                for (var len = maxOverlap; len >= 1; len--)
+                {
+                    if (text.AsSpan(text.Length - len).SequenceEqual(currentLineSuffix.AsSpan(0, len)))
+                    {
+                        text = text[..^len];
+                        break;
+                    }
+                }
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(text) ? "" : text;
+    }
+
+    /// <summary>
+    /// Extracts the code body of the first fenced markdown block (<c>```</c> or <c>~~~</c>) from a chat reply,
+    /// or returns null if the markdown contains no fenced code block.
+    /// </summary>
+    public static string? ExtractFirstCodeBlock(string? markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown))
+        {
+            return null;
+        }
+
+        var normalized = markdown.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var lines = normalized.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (!TryParseOpeningFence(lines[i].AsSpan(), out var fenceChar, out var fenceLen))
+            {
+                continue;
+            }
+
+            var body = new StringBuilder(256);
+            for (var j = i + 1; j < lines.Length; j++)
+            {
+                if (IsClosingFence(lines[j].AsSpan(), fenceChar, fenceLen))
+                {
+                    return body.ToString();
+                }
+                if (body.Length > 0)
+                {
+                    body.Append('\n');
+                }
+                body.Append(lines[j]);
+            }
+            // Unclosed fence while streaming or truncated response.
+            return body.Length > 0 ? body.ToString() : null;
+        }
+
+        return null;
+    }
 }
 
 /// <summary>
@@ -213,6 +308,107 @@ public sealed class InlineAiClient : IInlineAiClient
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        var systemPrompt = BuildSystemPrompt(request.Mode);
+        var userPrompt = BuildUserPrompt(request);
+        InlineAiChatTurn[] messages = [new("user", userPrompt)];
+
+        await foreach (var chunk in StreamMessagesAsync(
+            systemPrompt,
+            messages,
+            request.ProjectPath,
+            request.PreferredProviderId,
+            request.PreferredModelId,
+            isBackground: false,
+            maxTokens: null,
+            temperature: null,
+            cancellationToken).ConfigureAwait(false))
+        {
+            yield return chunk;
+        }
+    }
+
+    public async Task<string> CompleteAsync(
+        InlineAiCompletionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var systemPrompt = BuildCompletionSystemPrompt(request.CandidateIndex > 0);
+        var userPrompt = BuildCompletionUserPrompt(request);
+        InlineAiChatTurn[] messages = [new("user", userPrompt)];
+        var maxTokens = Math.Clamp(request.MaxTokens, 32, 512);
+        var temperature = request.CandidateIndex > 0 ? 0.45 : 0.15;
+
+        var raw = new StringBuilder(256);
+        await foreach (var chunk in StreamMessagesAsync(
+            systemPrompt,
+            messages,
+            request.ProjectPath,
+            request.PreferredProviderId,
+            request.PreferredModelId,
+            isBackground: true,
+            maxTokens: maxTokens,
+            temperature: temperature,
+            cancellationToken).ConfigureAwait(false))
+        {
+            if (chunk.TextDelta.Length > 0)
+            {
+                raw.Append(chunk.TextDelta);
+            }
+        }
+
+        return InlineAiResponseParser.NormalizeCompletion(raw.ToString(), request.Prefix, request.Suffix);
+    }
+
+    public async IAsyncEnumerable<InlineAiStreamChunk> StreamChatAsync(
+        InlineAiChatRequest request,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var systemPrompt = BuildChatSystemPrompt(request);
+        var messages = new List<InlineAiChatTurn>((request.History?.Count ?? 0) + 1);
+        if (request.History is not null)
+        {
+            foreach (var turn in request.History)
+            {
+                if (string.IsNullOrWhiteSpace(turn.Content)) continue;
+                var role = string.Equals(turn.Role, "assistant", StringComparison.OrdinalIgnoreCase)
+                    ? "assistant"
+                    : "user";
+                messages.Add(new InlineAiChatTurn(role, turn.Content));
+            }
+        }
+        messages.Add(new InlineAiChatTurn("user", request.UserMessage.Trim()));
+
+        await foreach (var chunk in StreamMessagesAsync(
+            systemPrompt,
+            messages,
+            request.ProjectPath,
+            request.PreferredProviderId,
+            request.PreferredModelId,
+            isBackground: false,
+            maxTokens: null,
+            temperature: null,
+            cancellationToken).ConfigureAwait(false))
+        {
+            yield return chunk;
+        }
+    }
+
+    private async IAsyncEnumerable<InlineAiStreamChunk> StreamMessagesAsync(
+        string systemPrompt,
+        IReadOnlyList<InlineAiChatTurn> messages,
+        string? projectPath,
+        string? preferredProviderId,
+        string? preferredModelId,
+        bool isBackground,
+        int? maxTokens,
+        double? temperature,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
         cancellationToken.ThrowIfCancellationRequested();
 
         string? budgetFallbackModel = null;
@@ -220,8 +416,8 @@ public sealed class InlineAiClient : IInlineAiClient
         {
             var decision = _budgetGuard.CheckLaunch(
                 agentId: BudgetAgentId,
-                projectPath: request.ProjectPath,
-                isBackground: false);
+                projectPath: projectPath,
+                isBackground: isBackground);
             if (!decision.Allowed)
             {
                 throw new InlineAiBudgetBlockedException(decision.BlockedReason ?? "Usage budget limit reached.");
@@ -233,8 +429,8 @@ public sealed class InlineAiClient : IInlineAiClient
         }
 
         var target = await ResolveTargetAsync(
-            request.PreferredProviderId,
-            request.PreferredModelId,
+            preferredProviderId,
+            preferredModelId,
             budgetFallbackModel,
             cancellationToken).ConfigureAwait(false)
             ?? throw new InlineAiUnavailableException("No enabled API-key model provider or CoWork backend is configured.");
@@ -246,11 +442,9 @@ public sealed class InlineAiClient : IInlineAiClient
             throw new InlineAiException($"Invalid provider endpoint URL: '{endpointUrl}'.");
         }
 
-        var systemPrompt = BuildSystemPrompt(request.Mode);
-        var userPrompt = BuildUserPrompt(request);
         var payload = target.Record.Protocol == ProviderProtocol.Anthropic
-            ? BuildAnthropicRequestBody(target.Info.ModelId, systemPrompt, userPrompt)
-            : BuildOpenAiChatRequestBody(target.Info.ModelId, systemPrompt, userPrompt);
+            ? BuildAnthropicRequestBody(target.Info.ModelId, systemPrompt, messages, maxTokens, temperature)
+            : BuildOpenAiChatRequestBody(target.Info.ModelId, systemPrompt, messages, maxTokens, temperature);
 
         var client = _httpClient ?? (endpointUri.IsLoopback ? SharedLoopbackHttp.Value : SharedRemoteHttp.Value);
 
@@ -571,13 +765,137 @@ public sealed class InlineAiClient : IInlineAiClient
         return sb.ToString();
     }
 
-    internal static byte[] BuildOpenAiChatRequestBody(string modelId, string systemPrompt, string userPrompt)
+    private static string BuildCompletionSystemPrompt(bool isAlternative) => isAlternative
+        ? "You are a fast fill-in-the-middle code completion engine. Output ONLY the exact code snippet to insert at <cursor />. Do not include explanations, prose, markdown code fences, or repeat text already in <prefix> or <suffix>. Provide a distinct, valid alternative different from the previous suggestions."
+        : "You are a fast fill-in-the-middle code completion engine. Output ONLY the exact code snippet to insert at <cursor />. Do not include explanations, prose, markdown code fences, or repeat text already in <prefix> or <suffix>. Keep the completion concise (typically 1-6 lines) and match surrounding indentation and style.";
+
+    private static string BuildCompletionUserPrompt(InlineAiCompletionRequest request)
+    {
+        var sb = new StringBuilder(1024);
+        sb.Append("File: ").AppendLine(request.FilePath);
+        sb.Append("Language: ").AppendLine(request.LanguageId);
+        sb.Append("Cursor: line ").Append(request.CursorLine).Append(", col ").Append(request.CursorColumn).AppendLine();
+        sb.AppendLine();
+        sb.AppendLine("<prefix>");
+        sb.Append(request.Prefix);
+        sb.AppendLine();
+        sb.AppendLine("</prefix>");
+        sb.AppendLine("<cursor />");
+        sb.AppendLine("<suffix>");
+        sb.Append(request.Suffix);
+        sb.AppendLine();
+        sb.AppendLine("</suffix>");
+        if (request.PreviousCandidates is { Count: > 0 })
+        {
+            sb.AppendLine();
+            sb.AppendLine("Do not repeat these previous suggestions:");
+            for (var i = 0; i < request.PreviousCandidates.Count; i++)
+            {
+                sb.Append("<previous index=\"").Append(i + 1).AppendLine("\">");
+                sb.AppendLine(request.PreviousCandidates[i]);
+                sb.AppendLine("</previous>");
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static string BuildChatSystemPrompt(InlineAiChatRequest request)
+    {
+        var sb = new StringBuilder(2048);
+        sb.AppendLine("You are a concise, accurate code assistant embedded in a source code editor side panel.");
+        sb.AppendLine("Answer questions and suggest edits for the active file using clean Markdown.");
+        sb.AppendLine("When proposing replacement code for the active selection or file, include a single fenced code block so the user can review it in DiffEditor.");
+        sb.AppendLine();
+        sb.Append("Active file: ").AppendLine(request.FilePath);
+        sb.Append("Language: ").AppendLine(request.LanguageId);
+        sb.Append("Cursor line: ").AppendLine(request.CursorLine.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        if (!string.IsNullOrEmpty(request.SelectedText))
+        {
+            sb.Append("Selected lines: ").Append(request.SelectionStartLine).Append('-').Append(request.SelectionEndLine).AppendLine();
+            sb.AppendLine("<selection>");
+            sb.AppendLine(TruncateMiddle(request.SelectedText, 6000));
+            sb.AppendLine("</selection>");
+        }
+
+        if (request.IncludeFileContext && !string.IsNullOrEmpty(request.DocumentText))
+        {
+            sb.AppendLine("<file>");
+            sb.AppendLine(ExtractWindowAroundLine(request.DocumentText, request.CursorLine, maxChars: 20_000));
+            sb.AppendLine("</file>");
+        }
+
+        return sb.ToString();
+    }
+
+    private static string TruncateMiddle(string text, int maxChars)
+    {
+        if (text.Length <= maxChars) return text;
+        var half = maxChars / 2;
+        return string.Concat(text.AsSpan(0, half), "\n// ... truncated ...\n", text.AsSpan(text.Length - half));
+    }
+
+    private static string ExtractWindowAroundLine(string documentText, int cursorLine, int maxChars)
+    {
+        if (documentText.Length <= maxChars) return documentText;
+        var lines = documentText.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n');
+        var center = Math.Clamp(cursorLine - 1, 0, Math.Max(0, lines.Length - 1));
+        var start = center;
+        var end = center;
+        var chars = lines[center].Length + 1;
+
+        while (chars < maxChars && (start > 0 || end < lines.Length - 1))
+        {
+            var expanded = false;
+            if (start > 0 && chars + lines[start - 1].Length + 1 <= maxChars)
+            {
+                start--;
+                chars += lines[start].Length + 1;
+                expanded = true;
+            }
+            if (end < lines.Length - 1 && chars + lines[end + 1].Length + 1 <= maxChars)
+            {
+                end++;
+                chars += lines[end].Length + 1;
+                expanded = true;
+            }
+            if (!expanded) break;
+        }
+
+        var sb = new StringBuilder(chars + 64);
+        if (start > 0) sb.Append("// ... lines 1-").Append(start).AppendLine(" omitted ...");
+        for (var i = start; i <= end; i++)
+        {
+            if (i > start) sb.Append('\n');
+            sb.Append(lines[i]);
+        }
+        if (end < lines.Length - 1) sb.Append("\n// ... lines ").Append(end + 2).Append('-').Append(lines.Length).Append(" omitted ...");
+        return sb.ToString();
+    }
+
+    internal static byte[] BuildOpenAiChatRequestBody(string modelId, string systemPrompt, string userPrompt) =>
+        BuildOpenAiChatRequestBody(modelId, systemPrompt, [new InlineAiChatTurn("user", userPrompt)], maxTokens: null, temperature: null);
+
+    internal static byte[] BuildOpenAiChatRequestBody(
+        string modelId,
+        string systemPrompt,
+        IReadOnlyList<InlineAiChatTurn> messages,
+        int? maxTokens,
+        double? temperature)
     {
         var buffer = new ArrayBufferWriter<byte>(1024);
         using var writer = new Utf8JsonWriter(buffer);
         writer.WriteStartObject();
         writer.WriteString("model", modelId);
         writer.WriteBoolean("stream", true);
+        if (maxTokens is > 0)
+        {
+            writer.WriteNumber("max_tokens", maxTokens.Value);
+        }
+        if (temperature is not null)
+        {
+            writer.WriteNumber("temperature", temperature.Value);
+        }
         writer.WriteStartObject("stream_options");
         writer.WriteBoolean("include_usage", true);
         writer.WriteEndObject();
@@ -586,30 +904,48 @@ public sealed class InlineAiClient : IInlineAiClient
         writer.WriteString("role", "system");
         writer.WriteString("content", systemPrompt);
         writer.WriteEndObject();
-        writer.WriteStartObject();
-        writer.WriteString("role", "user");
-        writer.WriteString("content", userPrompt);
-        writer.WriteEndObject();
+        foreach (var turn in messages)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("role", turn.Role);
+            writer.WriteString("content", turn.Content);
+            writer.WriteEndObject();
+        }
         writer.WriteEndArray();
         writer.WriteEndObject();
         writer.Flush();
         return buffer.WrittenSpan.ToArray();
     }
 
-    internal static byte[] BuildAnthropicRequestBody(string modelId, string systemPrompt, string userPrompt)
+    internal static byte[] BuildAnthropicRequestBody(string modelId, string systemPrompt, string userPrompt) =>
+        BuildAnthropicRequestBody(modelId, systemPrompt, [new InlineAiChatTurn("user", userPrompt)], maxTokens: null, temperature: null);
+
+    internal static byte[] BuildAnthropicRequestBody(
+        string modelId,
+        string systemPrompt,
+        IReadOnlyList<InlineAiChatTurn> messages,
+        int? maxTokens,
+        double? temperature)
     {
         var buffer = new ArrayBufferWriter<byte>(1024);
         using var writer = new Utf8JsonWriter(buffer);
         writer.WriteStartObject();
         writer.WriteString("model", modelId);
-        writer.WriteNumber("max_tokens", DefaultAnthropicMaxTokens);
+        writer.WriteNumber("max_tokens", maxTokens is > 0 ? maxTokens.Value : DefaultAnthropicMaxTokens);
+        if (temperature is not null)
+        {
+            writer.WriteNumber("temperature", temperature.Value);
+        }
         writer.WriteBoolean("stream", true);
         writer.WriteString("system", systemPrompt);
         writer.WriteStartArray("messages");
-        writer.WriteStartObject();
-        writer.WriteString("role", "user");
-        writer.WriteString("content", userPrompt);
-        writer.WriteEndObject();
+        foreach (var turn in messages)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("role", turn.Role);
+            writer.WriteString("content", turn.Content);
+            writer.WriteEndObject();
+        }
         writer.WriteEndArray();
         writer.WriteEndObject();
         writer.Flush();

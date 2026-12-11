@@ -85,6 +85,58 @@ public class MultiAccountTests
     }
 
     [AvaloniaFact]
+    public async Task Login_new_global_first_snapshots_unsaved_current_login()
+    {
+        var dialogs = AppHost.Get<FakeDialogService>();
+        var accounts = AppHost.Get<IAgentAccountService>();
+        var secrets = AppHost.Get<ISecretStore>();
+        var agyDef = AppHost.Get<IAgentCatalog>().Find("agy")!;
+        var slot = new ExternalKeyringSlot("gemini", "antigravity", "gemini:antigravity", "username");
+
+        // The user is logged in but never saved a snapshot; adding another account must not lose this login.
+        await secrets.SetExternalAsync(slot, "cred-current");
+
+        var services = new AgentServices(
+            AppHost.Get<ISettingsStore>(),
+            AppHost.Get<IAgentCommandCompiler>(),
+            AppHost.Get<IModelDiscovery>(),
+            AppHost.Get<IFileOpener>(),
+            new FixedPathPicker(),
+            accounts,
+            dialogs,
+            AppHost.Get<ITerminalLaunchPlanner>(),
+            AppHost.Get<IProjectService>(),
+            AppHost.Get<TerminalSessionRegistry>());
+
+        using var row = new AgentRowViewModel(
+            agyDef,
+            new AgentInstallation { AgentId = "agy", Path = "/usr/local/bin/agy", Version = "1.5.27" },
+            services);
+        var section = row.AccountsSection!;
+        Assert.True(section.IsGlobalKeyring);
+
+        dialogs.NameAnswer = "Work Google";
+        dialogs.OnRunAccountLogin = async _ =>
+        {
+            // The CLI re-authenticates against the cleared machine-wide state.
+            Assert.Null(await secrets.GetExternalAsync(slot));
+            await secrets.SetExternalAsync(slot, "cred-work");
+            return true;
+        };
+
+        section.LoginNewGlobalCommand.Execute(null);
+        Assert.True(Frames.Until(() => section.Items.Count == 2));
+
+        var current = section.Items.Single(i => i.DisplayLabel != "Work Google");
+        var work = section.Items.Single(i => i.DisplayLabel == "Work Google");
+        Assert.Equal(work.Id, accounts.GetActiveGlobalAccountId("agy"));
+        Assert.Equal("cred-work", await secrets.GetExternalAsync(slot));
+
+        var currentSnapshot = await secrets.GetAsync("Octopus/accounts/agy", current.Id);
+        Assert.Contains("cred-current", currentSnapshot);
+    }
+
+    [AvaloniaFact]
     public async Task Global_keyring_agent_switches_snapshot_automatically_when_opening_tab()
     {
         var accounts = AppHost.Get<IAgentAccountService>();

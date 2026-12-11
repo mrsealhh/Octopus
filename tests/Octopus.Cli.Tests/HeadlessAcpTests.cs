@@ -11,6 +11,7 @@ using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
 using Octopus.Cli.Runtime;
+using Octopus.Runtime.Headless;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.FileSystem;
@@ -432,6 +433,43 @@ public sealed class HeadlessAcpTests
         Assert.Equal(["turn 1", "queued C", "queued A"], session.Prompts.Select(static p => p.Text).ToArray());
     }
 
+    [Fact]
+    public async Task CreateItem_and_attach_apply_global_default_model_when_request_model_is_blank()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        fixture.Settings.Update(s => s.Agents.DefaultModel = "model-b");
+
+        var item = await fixture.Workspace.CreateItemAsync(new CreateItemMessage
+        {
+            ProjectId = fixture.Project.Id,
+            Kind = ItemKinds.Agent,
+            AgentId = "fake-acp",
+            Surface = ItemSurfaces.Gui,
+            Title = "Delegated Global Default",
+            Model = "   ",
+        });
+
+        Assert.Null(item.Model);
+
+        using var signal = new SemaphoreSlim(0);
+        var updates = new List<AcpUpdateMessage>();
+        using var attachment = await fixture.Workspace.AttachConversationAsync(item.Id, update =>
+        {
+            lock (updates) updates.Add(update);
+            signal.Release();
+        });
+
+        await WaitUntilAsync(() =>
+        {
+            lock (updates)
+            {
+                return updates.Any(u => u.State == AcpStates.Ready);
+            }
+        }, signal);
+
+        Assert.Equal("model-b", fixture.SessionFactory.LastSession?.SelectedModelId);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, SemaphoreSlim signal)
     {
         using var cts = new CancellationTokenSource(TestTimeout);
@@ -457,6 +495,7 @@ public sealed class HeadlessAcpTests
         public Project Project { get; }
         public FakeAcpSessionFactory SessionFactory { get; }
         public HeadlessHostWorkspace Workspace { get; }
+        public ISettingsStore Settings => _services.GetRequiredService<ISettingsStore>();
 
         private TestFixture(ServiceProvider services, string tempDir, Project project, FakeAcpSessionFactory sessionFactory, HeadlessHostWorkspace workspace)
         {

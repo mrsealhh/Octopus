@@ -13,7 +13,7 @@ namespace Octopus.App.AgentGui;
 /// card as soon as its thumbnail is decoded (off the UI thread); until then, and for every other kind, it is the
 /// icon + name pill.
 /// </summary>
-public sealed class AttachmentChipViewModel : ObservableObject
+public sealed class AttachmentChipViewModel : ObservableObject, IDisposable
 {
     /// <summary>Longest side an attachment thumbnail is decoded at: a 56–64 dp card at 2× scale.</summary>
     public const int ThumbnailMaxSidePx = 128;
@@ -24,6 +24,7 @@ public sealed class AttachmentChipViewModel : ObservableObject
     private Bitmap? _thumbnail;
     private Func<byte[]?>? _originalBytes;
     private int _previewing;
+    private int _disposed;
 
     /// <summary>
     /// A chip for <paramref name="attachment"/>. A picture's thumbnail is made from its inline data only: a path or name on the
@@ -235,17 +236,52 @@ public sealed class AttachmentChipViewModel : ObservableObject
 
         // Every outcome — decoded, undecodable, or failed — ends with the same state: no source data is left referenced
         // unless there is a picture to preview.
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            bitmap?.Dispose();
+            Volatile.Write(ref _originalBytes, null);
+            return;
+        }
         var keep = bitmap is null ? null : original;
         Volatile.Write(ref _originalBytes, keep);
         if (bitmap is null) return;
         Dispatcher.UIThread.Post(() =>
         {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                bitmap.Dispose();
+                return;
+            }
+            var previous = _thumbnail;
             _thumbnail = bitmap;
+            previous?.Dispose();
             OnPropertyChanged(nameof(Thumbnail));
             OnPropertyChanged(nameof(HasThumbnail));
             OnPropertyChanged(nameof(ShowPlainChip));
             OnPropertyChanged(nameof(CanPreview));
         }, DispatcherPriority.Background);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        Volatile.Write(ref _originalBytes, null);
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            DisposeThumbnailOnUi();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(DisposeThumbnailOnUi, DispatcherPriority.Background);
+        }
+    }
+
+    private void DisposeThumbnailOnUi()
+    {
+        var existing = _thumbnail;
+        if (existing is null) return;
+        _thumbnail = null;
+        existing.Dispose();
     }
 
     /// <summary>Decodes the full picture for the viewer; the caller disposes it when the viewer closes. Null when it can't be read any more.</summary>

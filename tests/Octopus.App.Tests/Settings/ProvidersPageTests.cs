@@ -135,6 +135,55 @@ public class ProvidersPageTests
     }
 
     [AvaloniaFact]
+    public async Task Managed_model_row_keeps_long_model_id_readable_and_shows_full_id_tooltip()
+    {
+        const string modelId = "gpt-5.2-codex-ultra-long-preview-2026-02";
+        var record = new ModelProviderRecord
+        {
+            Id = "routin-ai",
+            Name = "Routin",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://api.routin.ai/v1",
+            Enabled = true,
+            Models =
+            [
+                new ManagedModelSpec
+                {
+                    Id = modelId,
+                    Enabled = true,
+                    SupportedEfforts = ["low", "medium", "high", "xhigh", "max"],
+                },
+            ],
+        };
+
+        var (vm, _) = CreateViewModel(record);
+        using var _ = vm;
+
+        var view = new ProvidersPageView { DataContext = vm };
+        var window = new Window { Width = 820, Height = 760, Content = view };
+        window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            var card = Assert.Single(vm.Cards);
+            await card.ConfigureCommand.ExecuteAsync(null);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var modelIdText = view.GetVisualDescendants()
+                .OfType<TextBlock>()
+                .FirstOrDefault(t => t.Text == modelId);
+            Assert.NotNull(modelIdText);
+            Assert.True(modelIdText.Bounds.Width >= 180, $"Model id column was squeezed to {modelIdText.Bounds.Width}px.");
+            Assert.Equal(modelId, TKCode.Arc.Tooltip.GetTip(modelIdText));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task SchemeB_two_step_template_gallery_wizard_filters_prefills_and_saves_with_pin()
     {
         var (vm, service) = CreateViewModel();

@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Frozen;
 using System.IO.Enumeration;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -20,11 +21,14 @@ public sealed class FileSearchService : IFileSearchService
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(250);
 
-    private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly FrozenSet<string> SkippedDirectories = new[]
     {
         ".git", "node_modules", "bin", "obj", ".vs", ".idea", "dist", "build", "target", ".next", "__pycache__",
         ".gradle", ".venv", ".svn", ".hg",
-    };
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> SkippedDirectoriesLookup =
+        SkippedDirectories.GetAlternateLookup<ReadOnlySpan<char>>();
 
     private static readonly EnumerationOptions Options = new()
     {
@@ -641,7 +645,7 @@ public sealed class FileSearchService : IFileSearchService
                     return (new FileEntry(name, e.ToFullPath(), isDirectory, name.StartsWith('.') || e.IsHidden), enter);
                 }, Options)
                 {
-                    ShouldIncludePredicate = static (ref FileSystemEntry e) => !(e.IsDirectory && SkippedDirectories.Contains(e.FileName.ToString())),
+                    ShouldIncludePredicate = static (ref FileSystemEntry e) => !(e.IsDirectory && SkippedDirectoriesLookup.Contains(e.FileName)),
                 };
             }
             catch (Exception)

@@ -366,6 +366,7 @@
     <unit id="MoveItemToTop"><segment><source>Move to top</source><target state="translated">移到最上</target></segment></unit>
     <unit id="MoveItemToBottom"><segment><source>Move to bottom</source><target state="translated">移到最下</target></segment></unit>
     <unit id="ResetAutoOrder"><segment><source>Reset to auto sort</source><target state="translated">恢复自动排序</target></segment></unit>
+    <unit id="SortSubmenu"><segment><source>Sort</source><target state="translated">排序</target></segment></unit>
     <unit id="DragToReorder"><segment><source>Drag to reorder</source><target state="translated">拖拽排序</target></segment></unit>
     <unit id="ItemPinnedTip"><segment><source>Pinned</source><target state="translated">已置顶</target></segment></unit>
     <unit id="CloseItem"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
@@ -404,6 +405,10 @@
     <unit id="ExplorerOpen"><segment><source>Open</source><target state="translated">打开</target></segment></unit>
     <unit id="ExplorerCopyPath"><segment><source>Copy path</source><target state="translated">复制路径</target></segment></unit>
     <unit id="ExplorerCopyRelativePath"><segment><source>Copy relative path</source><target state="translated">复制相对路径</target></segment></unit>
+    <unit id="TextMenuCut"><segment><source>Cut</source><target state="translated">剪切</target></segment></unit>
+    <unit id="TextMenuCopy"><segment><source>Copy</source><target state="translated">复制</target></segment></unit>
+    <unit id="TextMenuPaste"><segment><source>Paste</source><target state="translated">粘贴</target></segment></unit>
+    <unit id="TextMenuSelectAll"><segment><source>Select all</source><target state="translated">全选</target></segment></unit>
     <unit id="ExplorerSearchMode"><segment><source>Search mode</source><target state="translated">搜索方式</target></segment></unit>
     <unit id="ExplorerSearchByName"><segment><source>Name</source><target state="translated">名称</target></segment></unit>
     <unit id="ExplorerSearchByContent"><segment><source>Content</source><target state="translated">内容</target></segment></unit>
@@ -913,8 +918,8 @@
     <unit id="DensityComfortable"><segment><source>Comfortable</source><target state="translated">宽松</target></segment></unit>
     <unit id="AccountSectionLabel"><segment><source>Accounts</source><target state="translated">订阅账户</target></segment></unit>
     <unit id="AccountSectionEnvHint"><segment><source>Each account uses its own isolated configuration directory ({0}), so multiple tabs and projects can run different subscriptions side by side.</source><target state="translated">每个账户使用独立的配置目录（{0}），不同项目和标签页可同时使用不同订阅互不干扰。</target></segment></unit>
-    <unit id="AccountSectionGlobalWarningTitle"><segment><source>Shared system keychain login</source><target state="translated">共享系统钥匙串凭证</target></segment></unit>
-    <unit id="AccountSectionGlobalWarningBody"><segment><source>{0} stores one active OAuth login in the system keychain. Switching accounts swaps the saved snapshot for new and existing sessions on this computer.</source><target state="translated">{0} 在系统钥匙串中使用单一全局登录槽位；切换账户会替换本机当前生效的凭证快照，影响后续及正在运行的会话。</target></segment></unit>
+    <unit id="AccountSectionGlobalWarningTitle"><segment><source>Shared machine-wide login</source><target state="translated">共享整机登录凭证</target></segment></unit>
+    <unit id="AccountSectionGlobalWarningBody"><segment><source>{0} stores one active OAuth login in machine-wide credential storage (the system keychain and, for recent versions, a local fallback token file). Switching accounts swaps the saved snapshot for new and existing sessions on this computer.</source><target state="translated">{0} 使用整机共享的凭证存储保存单一活跃登录；切换账户会替换本机当前生效的凭证快照，影响后续及正在运行的会话。</target></segment></unit>
     <unit id="AccountDefaultName"><segment><source>Default</source><target state="translated">默认账户</target></segment></unit>
     <unit id="AccountDefaultBadge"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
     <unit id="AccountActiveBadge"><segment><source>Active</source><target state="translated">当前生效</target></segment></unit>
@@ -928,7 +933,7 @@
     <unit id="AccountLogin"><segment><source>Sign in</source><target state="translated">登录</target></segment></unit>
     <unit id="AccountLoginDialogTitle"><segment><source>Sign in to {0} ({1})</source><target state="translated">登录 {0}（{1}）</target></segment></unit>
     <unit id="AccountLoginDialogDescription"><segment><source>Complete the sign-in flow in the terminal below. This dialog closes automatically when the login command finishes, or click Done once signed in.</source><target state="translated">请在下方终端中完成授权登录。登录命令结束后会自动关闭，或登录完成后点击「完成」。</target></segment></unit>
-    <unit id="AccountLoginAgyDescription"><segment><source>Complete the sign-in flow in the terminal below, then click Done (or exit the CLI) so Octopus can save the new keychain snapshot.</source><target state="translated">请在下方终端完成新账户授权登录，看到已登录后点击「完成」（或退出 CLI），Octopus 将自动保存该凭证快照。</target></segment></unit>
+    <unit id="AccountLoginAgyDescription"><segment><source>Complete the sign-in flow in the terminal below, then click Done (or exit the CLI) so Octopus can save the new credential snapshot.</source><target state="translated">请在下方终端完成新账户授权登录，看到已登录后点击「完成」（或退出 CLI），Octopus 将自动保存该凭证快照。</target></segment></unit>
     <unit id="AccountLoginDone"><segment><source>Done</source><target state="translated">完成</target></segment></unit>
     <unit id="AccountLoginStatusRunning"><segment><source>Waiting for sign-in…</source><target state="translated">等待完成授权登录…</target></segment></unit>
     <unit id="AccountLoginStatusSuccess"><segment><source>Sign-in command finished</source><target state="translated">登录命令已完成</target></segment></unit>
@@ -950,13 +955,14 @@
     <unit id="AccountRemoveExternalTitle"><segment><source>Remove imported account "{0}"?</source><target state="translated">移除外部账户「{0}」？</target></segment></unit>
     <unit id="AccountRemoveExternalBody"><segment><source>The account will be removed from Octopus. Its folder on disk will not be deleted.</source><target state="translated">仅从 Octopus 列表中移除引用，不会删除磁盘上的原目录。</target></segment></unit>
     <unit id="AccountSaveCurrentLogin"><segment><source>Save current login…</source><target state="translated">保存当前登录…</target></segment></unit>
+    <unit id="AccountCurrentLoginLabel"><segment><source>Current login</source><target state="translated">当前登录</target></segment></unit>
     <unit id="AccountLoginNew"><segment><source>Sign in new account…</source><target state="translated">登录新账户…</target></segment></unit>
     <unit id="AccountSwitchTo"><segment><source>Switch</source><target state="translated">切换</target></segment></unit>
     <unit id="AccountUpdateSnapshot"><segment><source>Update snapshot</source><target state="translated">更新快照</target></segment></unit>
     <unit id="AccountNoKeyringCredentialTitle"><segment><source>No active login found</source><target state="translated">未检测到已登录凭证</target></segment></unit>
     <unit id="AccountNoKeyringCredentialBody"><segment><source>Sign in to {0} first, or use "Sign in new account…" to authenticate and save a snapshot.</source><target state="translated">系统中尚未检测到 {0} 的登录凭证，请先点击「登录新账户…」完成授权。</target></segment></unit>
     <unit id="AccountGlobalSwitchConfirmTitle"><segment><source>Switch {0} to "{1}"?</source><target state="translated">将 {0} 切换为「{1}」？</target></segment></unit>
-    <unit id="AccountGlobalSwitchConfirmBody"><segment><source>There are running {0} tabs. Because {0} shares one system keychain credential, switching now may affect active sessions.</source><target state="translated">当前有正在运行的 {0} 会话。由于 {0} 共享系统钥匙串凭证，立即切换可能影响已打开的会话。</target></segment></unit>
+    <unit id="AccountGlobalSwitchConfirmBody"><segment><source>There are running {0} tabs. Because {0} shares one system keychain credential, switching now may affect active sessions.</source><target state="translated">当前有正在运行的 {0} 会话。由于 {0} 共享整机登录凭证，立即切换可能影响已打开的会话。</target></segment></unit>
     <unit id="AccountGlobalSwitchConfirmAction"><segment><source>Switch now</source><target state="translated">立即切换</target></segment></unit>
     <unit id="AccountLauncherLabel"><segment><source>Account</source><target state="translated">订阅账户</target></segment></unit>
     <unit id="ProjectAgentAccountsMenu"><segment><source>Agent accounts</source><target state="translated">智能体账户</target></segment></unit>
@@ -1061,6 +1067,7 @@
     <unit id="AgentGuiStatusError"><segment><source>Error</source><target state="translated">出错</target></segment></unit>
     <unit id="AgentGuiContinueInTerminal"><segment><source>Continue in Terminal</source><target state="translated">在终端继续</target></segment></unit>
     <unit id="AgentGuiReconnect"><segment><source>Reconnect</source><target state="translated">重新连接</target></segment></unit>
+    <unit id="AgentGuiConnectionLost"><segment><source>Connection lost</source><target state="translated">连接已断开</target></segment></unit>
     <unit id="AgentGuiEmptyTitle"><segment><source>Start a conversation with {0}</source><target state="translated">开始与 {0} 对话</target></segment></unit>
     <unit id="AgentGuiEmptyHint"><segment><source>Messages, tool runs, inline diffs and approvals stream directly over ACP.</source><target state="translated">消息、工具执行、代码 Diff 与权限审批将通过 ACP 协议实时呈现。</target></segment></unit>
     <unit id="AgentGuiThinkingLabel"><segment><source>Thinking</source><target state="translated">思考过程</target></segment></unit>
@@ -1333,8 +1340,13 @@
     <unit id="AgentGuiBgBashBadge"><segment><source>Bg Bash</source><target state="translated">后台终端</target></segment></unit>
     <unit id="AgentGuiBgBashEmpty"><segment><source>No background shell processes.</source><target state="translated">当前没有后台 Bash 进程。</target></segment></unit>
     <unit id="AgentGuiBgBashStop"><segment><source>Stop</source><target state="translated">终止</target></segment></unit>
+    <unit id="AgentGuiBgBashDismiss"><segment><source>Remove</source><target state="translated">从列表移除</target></segment></unit>
+    <unit id="AgentGuiBgBashDismissTooltip"><segment><source>Remove from list only; the agent manages the background process until the session closes.</source><target state="translated">仅从列表移除；后台进程由智能体托管，关闭会话时会自动清理。</target></segment></unit>
     <unit id="AgentGuiBgBashOpenTerminal"><segment><source>Open Terminal</source><target state="translated">打开终端</target></segment></unit>
     <unit id="AgentGuiBgBashRunning"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="AgentGuiBgBashStopped"><segment><source>Stopped</source><target state="translated">已停止</target></segment></unit>
+    <unit id="AgentGuiBgBashTurnEnded"><segment><source>Status unknown (turn ended)</source><target state="translated">状态未知（本轮已结束）</target></segment></unit>
+    <unit id="AgentGuiBgBashSessionEnded"><segment><source>Session ended</source><target state="translated">会话已结束</target></segment></unit>
     <unit id="AgentGuiBgBashExited"><segment><source>Exit {0}</source><target state="translated">已退出 ({0})</target></segment></unit>
     <unit id="AgentGuiBgBashFailed"><segment><source>Failed ({0})</source><target state="translated">异常 ({0})</target></segment></unit>
     <unit id="AgentGuiBgBashViewLogs"><segment><source>Logs</source><target state="translated">查看日志</target></segment></unit>
@@ -1586,6 +1598,7 @@
     <unit id="BotNewChatButton"><segment><source>New chat</source><target state="translated">新建聊天</target></segment></unit>
     <unit id="BotHomeChatSubtitle"><segment><source>Say hello to {0}</source><target state="translated">向 {0} 打个招呼</target></segment></unit>
     <unit id="BotClosedAtPrefix"><segment><source>Closed on {0}</source><target state="translated">已于 {0} 关闭</target></segment></unit>
+    <unit id="BotChatRunsIn"><segment><source>Runs in {0}</source><target state="translated">在 {0} 中运行</target></segment></unit>
     <unit id="BotPausedTag"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
     <unit id="BotStatusIdle"><segment><source>Idle</source><target state="translated">空闲</target></segment></unit>
     <unit id="BotStatusWorking"><segment><source>Working</source><target state="translated">正在工作</target></segment></unit>
@@ -1924,6 +1937,7 @@
     <unit id="ProvidersAutoFillEfforts"><segment><source>Auto-fill Efforts</source><target state="translated">智能填充强度</target></segment></unit>
     <unit id="ProvidersAutoFillEffortsTip"><segment><source>Automatically infer recommended thinking intensity levels for all models in this list</source><target state="translated">根据模型名称自动推断并填充列表中所有模型的推荐思考强度</target></segment></unit>
     <unit id="ProvidersAddModel"><segment><source>Add Model</source><target state="translated">添加模型</target></segment></unit>
+    <unit id="ProvidersModelDisplayNamePlaceholder"><segment><source>Display name (optional)</source><target state="translated">显示名称（可选）</target></segment></unit>
     <unit id="ProvidersCompatibleAgents"><segment><source>Compatible:</source><target state="translated">适用于：</target></segment></unit>
     <unit id="ProvidersEmptyHint"><segment><source>No model providers yet. Pick a preset above or click Add Provider to get started.</source><target state="translated">暂无托管的模型提供商。点击上方快速预设或右上角「新增提供商」即可开始。</target></segment></unit>
     <unit id="ProvidersPinPreset"><segment><source>Pin</source><target state="translated">置顶</target></segment></unit>
@@ -1936,6 +1950,8 @@
     <unit id="BackendProvidersGroup"><segment><source>Managed Model Providers</source><target state="translated">托管模型提供商</target></segment></unit>
     <unit id="BackendOtherProvidersGroup"><segment><source>From other providers</source><target state="translated">来自其他兼容提供商</target></segment></unit>
     <unit id="BotSettingsDefaultModel"><segment><source>Default model</source><target state="translated">默认模型</target></segment></unit>
+    <unit id="BotSettingsProvider"><segment><source>Model provider</source><target state="translated">模型供应商</target></segment></unit>
+    <unit id="BotSettingsProviderFollowAgent"><segment><source>Follow agent default</source><target state="translated">跟随智能体默认</target></segment></unit>
     <unit id="BotSettingsModelFollowAgent"><segment><source>Agent default</source><target state="translated">跟随智能体默认</target></segment></unit>
     <unit id="AccountCloudSectionTitle"><segment><source>Octopus Cloud</source><target state="translated">Octopus Cloud 云主机</target></segment></unit>
     <unit id="AccountCloudSectionHint"><segment><source>Your managed remote cloud computer running headless Octopus.</source><target state="translated">由平台托管的无界面远程云主机，默认信任同账号设备。</target></segment></unit>
@@ -2402,6 +2418,18 @@
     <unit id="AgentGuiSwitchAgentTip"><segment><source>Switch active agent in this session ({0})</source><target state="translated">在当前会话中切换智能体（{0}）</target></segment></unit>
     <unit id="AgentGuiSwitchAgentSearch"><segment><source>Search agents...</source><target state="translated">搜索智能体…</target></segment></unit>
     <unit id="AgentGuiSwitchCarryContext"><segment><source>Carry conversation context</source><target state="translated">携带会话上下文交接</target></segment></unit>
+    <unit id="EnginePickerSearch"><segment><source>Search models, agents and providers…</source><target state="translated">搜索模型、智能体与提供商…</target></segment></unit>
+    <unit id="EnginePickerProvider"><segment><source>Provider</source><target state="translated">提供商</target></segment></unit>
+    <unit id="EnginePickerProviderDefault"><segment><source>Official default</source><target state="translated">官方默认</target></segment></unit>
+    <unit id="EnginePickerFollowGlobal"><segment><source>Follow global default</source><target state="translated">跟随全局默认</target></segment></unit>
+    <unit id="EnginePickerProviderLocked"><segment><source>Team gateway · locked by team policy</source><target state="translated">团队网关 · 受团队策略管控</target></segment></unit>
+    <unit id="EnginePickerSwitchTo"><segment><source>Switch to {0}</source><target state="translated">切换到 {0}</target></segment></unit>
+    <unit id="EnginePickerWillSwitch"><segment><source>Will switch</source><target state="translated">将切换</target></segment></unit>
+    <unit id="EnginePickerRefresh"><segment><source>Refresh models</source><target state="translated">刷新模型</target></segment></unit>
+    <unit id="EnginePickerOtherEngines"><segment><source>Other agents &amp; providers</source><target state="translated">其他智能体与提供商</target></segment></unit>
+    <unit id="EnginePickerNoModels"><segment><source>This agent has no model list.</source><target state="translated">该智能体没有可选的模型列表。</target></segment></unit>
+    <unit id="EnginePickerRunningBadge"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="EnginePickerCycleEffortTip"><segment><source>Reasoning effort: {0} (click to cycle)</source><target state="translated">推理强度：{0}（点击切换）</target></segment></unit>
     <unit id="AgentGuiSwitchCarryContextHint"><segment><source>Injected automatically with your next message — zero extra turns</source><target state="translated">将随下条消息自动注入交接摘要，零额外回合</target></segment></unit>
     <unit id="AgentGuiSwitchCleanContextHint"><segment><source>Fresh context while keeping the same workspace &amp; timeline</source><target state="translated">开启全新上下文，仅共享当前工作区与时间线</target></segment></unit>
     <unit id="AgentGuiSwitchActiveTurnBlocked"><segment><source>Stop the active turn before switching agents.</source><target state="translated">当前回合运行中，请先停止后再切换智能体。</target></segment></unit>
@@ -2853,5 +2881,102 @@
     <unit id="BotWorkItemDialogFollowUpWeekdays9"><segment><source>Weekdays at 09:00 (0 9 * * 1-5)</source><target state="translated">工作日 09:00（0 9 * * 1-5）</target></segment></unit>
     <unit id="BotWorkItemDialogFollowUpTwiceDaily"><segment><source>Daily 10:00 &amp; 16:00 (0 10,16 * * *)</source><target state="translated">每天 10:00 与 16:00（0 10,16 * * *）</target></segment></unit>
     <unit id="BotWorkItemDialogFollowUpCustom"><segment><source>Custom cron…</source><target state="translated">自定义 Cron…</target></segment></unit>
+    <unit id="SettingsComposerSendShortcut"><segment><source>Send &amp; newline shortcut</source><target state="translated">发送与换行快捷键</target></segment></unit>
+    <unit id="SettingsComposerSendShortcutHint"><segment><source>Choose which key sends messages and which inserts a newline in chat inputs.</source><target state="translated">选择聊天输入框中用于发送消息和换行的按键组合。</target></segment></unit>
+    <unit id="SettingsComposerSendEnterOption"><segment><source>Enter to send, Shift+Enter for newline</source><target state="translated">Enter 发送，Shift+Enter 换行</target></segment></unit>
+    <unit id="SettingsComposerSendModEnterOption"><segment><source>{0} to send, Enter for newline</source><target state="translated">{0} 发送，Enter 换行</target></segment></unit>
+    <unit id="AgentGuiComposerPlaceholderModEnter"><segment><source>Message {0}… ({1} to send, Enter for newline)</source><target state="translated">向 {0} 发送消息…（{1} 发送，Enter 换行）</target></segment></unit>
+    <unit id="AgentGuiComposerHintModEnter"><segment><source>{0} send · Enter newline · ↑↓ history</source><target state="translated">{0} 发送 · Enter 换行 · ↑↓ 历史</target></segment></unit>
+    <unit id="AgentGuiQueuePromptTipWithKey"><segment><source>Add to send queue ({0})</source><target state="translated">加入待发送队列（{0}）</target></segment></unit>
+    <unit id="SettingsExpInlineCompletion"><segment><source>Inline AI Tab completion</source><target state="translated">编辑器内联 AI Tab 补全</target></segment></unit>
+    <unit id="SettingsExpInlineCompletionHint"><segment><source>Show ghost-text code suggestions after typing pauses (Tab accept, Esc dismiss, Alt+] next). Disabled by default for cost control.</source><target state="translated">打字停顿时在编辑器中显示灰字补全建议（Tab 接受、Esc 拒绝、Alt+] 切换候选）。默认关闭以控制成本。</target></segment></unit>
+    <unit id="SettingsExpInlineCompletionRemote"><segment><source>Allow inline completion on remote / SSH files</source><target state="translated">允许在远程 / SSH 文件上触发内联补全</target></segment></unit>
+    <unit id="SettingsExpInlineCompletionRemoteHint"><segment><source>When enabled, code snippets from remote or SSH files may be sent to your configured model provider for inline suggestions.</source><target state="translated">开启后，远程或 SSH 文件中的代码片段在打字停顿时将发送至已配置的模型提供商。</target></segment></unit>
+    <unit id="InlineCompletionHintBadge"><segment><source>Tab accept · Alt+] next</source><target state="translated">Tab 接受 · Alt+] 下一候选</target></segment></unit>
+    <unit id="EditorChatTooltip"><segment><source>Current-file AI chat</source><target state="translated">当前文件 AI 对话</target></segment></unit>
+    <unit id="EditorChatTitle"><segment><source>File AI Chat</source><target state="translated">当前文件对话</target></segment></unit>
+    <unit id="EditorChatClear"><segment><source>Clear chat</source><target state="translated">清空对话</target></segment></unit>
+    <unit id="EditorChatIncludeFile"><segment><source>Include file context</source><target state="translated">携带当前文件上下文</target></segment></unit>
+    <unit id="EditorChatEmptyTitle"><segment><source>Ask about this file</source><target state="translated">针对当前文件提问</target></segment></unit>
+    <unit id="EditorChatEmptyHint"><segment><source>Automatically includes the active file and selection without starting a full agent session.</source><target state="translated">自动携带当前文件与选区上下文，无需新开智能体会话即可快速提问或局部改写。</target></segment></unit>
+    <unit id="EditorChatInputPlaceholder"><segment><source>Ask about this file… ({0} to send)</source><target state="translated">针对当前文件提问…（{0} 发送）</target></segment></unit>
+    <unit id="EditorChatSend"><segment><source>Send</source><target state="translated">发送</target></segment></unit>
+    <unit id="EditorChatStarterExplain"><segment><source>Explain what this file does</source><target state="translated">解释当前文件的主要逻辑</target></segment></unit>
+    <unit id="EditorChatStarterBugs"><segment><source>Find potential bugs or edge cases</source><target state="translated">排查潜在 Bug 或边界问题</target></segment></unit>
+    <unit id="EditorChatStarterRefactor"><segment><source>Suggest cleanups or refactoring</source><target state="translated">给出重构或简化建议</target></segment></unit>
+    <unit id="EditorChatApplyDiff"><segment><source>Review Diff</source><target state="translated">Diff 审阅</target></segment></unit>
+    <unit id="EditorChatInsertCursor"><segment><source>Insert</source><target state="translated">插入</target></segment></unit>
+    <unit id="InlineAiContinueInChat"><segment><source>Continue in Chat</source><target state="translated">在对话中继续</target></segment></unit>
+    <unit id="ExplorerTabSchedules"><segment><source>Schedules</source><target state="translated">定时任务</target></segment></unit>
+    <unit id="ExplorerTabSchedulesTip"><segment><source>Project scheduled agent tasks</source><target state="translated">项目智能体定时任务</target></segment></unit>
+    <unit id="SchedulesHeader"><segment><source>Scheduled Tasks</source><target state="translated">定时任务</target></segment></unit>
+    <unit id="SchedulesNewButton"><segment><source>New</source><target state="translated">新建</target></segment></unit>
+    <unit id="SchedulesNewTip"><segment><source>Create a scheduled agent task</source><target state="translated">新建项目定时任务</target></segment></unit>
+    <unit id="SchedulesEmptyTitle"><segment><source>No scheduled tasks</source><target state="translated">暂无定时任务</target></segment></unit>
+    <unit id="SchedulesEmptyDesc"><segment><source>Schedule an agent to run once, daily, weekly, or on a cron schedule in this project. You can also manage tasks via `octopus schedule`.</source><target state="translated">为当前项目配置一次性、每天、每周或 Cron 定时智能体任务；也可通过 `octopus schedule` CLI 创建与管理。</target></segment></unit>
+    <unit id="SchedulesFormNewTitle"><segment><source>New Schedule</source><target state="translated">新建定时任务</target></segment></unit>
+    <unit id="SchedulesFormEditTitle"><segment><source>Edit Schedule</source><target state="translated">编辑定时任务</target></segment></unit>
+    <unit id="SchedulesFieldTitle"><segment><source>Title</source><target state="translated">任务名称</target></segment></unit>
+    <unit id="SchedulesFieldTitlePlaceholder"><segment><source>e.g. Daily repo health check</source><target state="translated">例如：每日仓库健康检查</target></segment></unit>
+    <unit id="SchedulesFieldAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="SchedulesFieldModel"><segment><source>Model (optional)</source><target state="translated">模型（可选）</target></segment></unit>
+    <unit id="SchedulesFieldModelPlaceholder"><segment><source>Leave blank to use agent default</source><target state="translated">留空则使用智能体默认模型</target></segment></unit>
+    <unit id="SchedulesFieldEffort"><segment><source>Reasoning effort (optional)</source><target state="translated">推理强度（可选）</target></segment></unit>
+    <unit id="SchedulesFieldEffortDefault"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
+    <unit id="SchedulesFieldKind"><segment><source>Frequency</source><target state="translated">执行频率</target></segment></unit>
+    <unit id="SchedulesKindOnce"><segment><source>One-time</source><target state="translated">一次性</target></segment></unit>
+    <unit id="SchedulesKindDaily"><segment><source>Daily</source><target state="translated">每天</target></segment></unit>
+    <unit id="SchedulesKindWeekly"><segment><source>Weekly</source><target state="translated">每周</target></segment></unit>
+    <unit id="SchedulesKindCron"><segment><source>Cron (5-field)</source><target state="translated">Cron（5 段表达式）</target></segment></unit>
+    <unit id="SchedulesFieldRunAt"><segment><source>Run at</source><target state="translated">执行时间</target></segment></unit>
+    <unit id="SchedulesFieldRunAtPlaceholder"><segment><source>YYYY-MM-DD HH:mm</source><target state="translated">YYYY-MM-DD HH:mm</target></segment></unit>
+    <unit id="SchedulesFieldTime"><segment><source>Time (HH:mm)</source><target state="translated">时间（HH:mm）</target></segment></unit>
+    <unit id="SchedulesFieldDays"><segment><source>Days of week</source><target state="translated">星期</target></segment></unit>
+    <unit id="SchedulesFieldDaysPlaceholder"><segment><source>e.g. mon,wed,fri or weekdays</source><target state="translated">例如：mon,wed,fri 或 weekdays</target></segment></unit>
+    <unit id="SchedulesFieldCron"><segment><source>Cron expression</source><target state="translated">Cron 表达式</target></segment></unit>
+    <unit id="SchedulesFieldCronPlaceholder"><segment><source>0 9 * * 1-5</source><target state="translated">0 9 * * 1-5</target></segment></unit>
+    <unit id="SchedulesFieldTimeZone"><segment><source>Time zone</source><target state="translated">时区</target></segment></unit>
+    <unit id="SchedulesFieldTimeZonePlaceholder"><segment><source>e.g. Asia/Shanghai or UTC</source><target state="translated">例如：Asia/Shanghai 或 UTC</target></segment></unit>
+    <unit id="SchedulesFieldMisfire"><segment><source>When missed while offline/asleep</source><target state="translated">离线或休眠错过时</target></segment></unit>
+    <unit id="SchedulesMisfireSkip"><segment><source>Skip missed runs</source><target state="translated">跳过错过的执行</target></segment></unit>
+    <unit id="SchedulesMisfireRunOnce"><segment><source>Run once when back online</source><target state="translated">恢复后补执行一次</target></segment></unit>
+    <unit id="SchedulesFieldPrompt"><segment><source>Prompt</source><target state="translated">提示词</target></segment></unit>
+    <unit id="SchedulesFieldPromptPlaceholder"><segment><source>What should the agent do when triggered?</source><target state="translated">触发时让智能体执行什么任务？</target></segment></unit>
+    <unit id="SchedulesSave"><segment><source>Save</source><target state="translated">保存</target></segment></unit>
+    <unit id="SchedulesCancel"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
+    <unit id="SchedulesRunNowTip"><segment><source>Run now</source><target state="translated">立即执行</target></segment></unit>
+    <unit id="SchedulesEditTip"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
+    <unit id="SchedulesDeleteTip"><segment><source>Delete</source><target state="translated">删除</target></segment></unit>
+    <unit id="SchedulesPauseTip"><segment><source>Pause schedule</source><target state="translated">暂停任务</target></segment></unit>
+    <unit id="SchedulesResumeTip"><segment><source>Resume schedule</source><target state="translated">恢复任务</target></segment></unit>
+    <unit id="SchedulesRunsSection"><segment><source>Run history ({0})</source><target state="translated">执行历史（{0}）</target></segment></unit>
+    <unit id="SchedulesRunsEmpty"><segment><source>No runs yet</source><target state="translated">尚无执行记录</target></segment></unit>
+    <unit id="SchedulesOpenSession"><segment><source>Open session</source><target state="translated">打开会话</target></segment></unit>
+    <unit id="SchedulesNextRun"><segment><source>Next: {0}</source><target state="translated">下次：{0}</target></segment></unit>
+    <unit id="SchedulesPaused"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="SchedulesCompleted"><segment><source>Completed</source><target state="translated">已完成</target></segment></unit>
+    <unit id="SchedulesStatusStarted"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="SchedulesStatusCompleted"><segment><source>Completed</source><target state="translated">已完成</target></segment></unit>
+    <unit id="SchedulesStatusFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
+    <unit id="SchedulesStatusMissed"><segment><source>Missed</source><target state="translated">已错过</target></segment></unit>
+    <unit id="SchedulesErrPromptRequired"><segment><source>Prompt is required.</source><target state="translated">请输入提示词。</target></segment></unit>
+    <unit id="SchedulesErrAgentRequired"><segment><source>Select an agent.</source><target state="translated">请选择智能体。</target></segment></unit>
+    <unit id="SchedulesErrTimeZoneInvalid"><segment><source>Unknown time zone: {0}</source><target state="translated">未知时区：{0}</target></segment></unit>
+    <unit id="SchedulesErrRunAtInvalid"><segment><source>Enter a valid date/time (YYYY-MM-DD HH:mm).</source><target state="translated">请输入有效的日期时间（YYYY-MM-DD HH:mm）。</target></segment></unit>
+    <unit id="SchedulesErrTimeInvalid"><segment><source>Enter a valid time in HH:mm format.</source><target state="translated">请输入有效时间（HH:mm）。</target></segment></unit>
+    <unit id="SchedulesErrDaysInvalid"><segment><source>Enter days of week (e.g. mon,wed,fri or weekdays).</source><target state="translated">请输入有效的星期（如 mon,wed,fri 或 weekdays）。</target></segment></unit>
+    <unit id="SchedulesErrCronInvalid"><segment><source>Enter a valid 5-field cron expression.</source><target state="translated">请输入有效的 5 段 Cron 表达式。</target></segment></unit>
+    <unit id="SchedulesErrNoProject"><segment><source>Open a local project first.</source><target state="translated">请先打开一个本地项目。</target></segment></unit>
+    <unit id="EnginePickerFavorites"><segment><source>Favorites</source><target state="translated">收藏的模型</target></segment></unit>
+    <unit id="EnginePickerNoFavorites"><segment><source>No favorite models yet. Hover a model and click ☆ to pin it.</source><target state="translated">暂无收藏模型，悬停模型并点击 ☆ 即可收藏。</target></segment></unit>
+    <unit id="EnginePickerAddProvider"><segment><source>Configure providers &amp; models</source><target state="translated">配置提供商与模型</target></segment></unit>
+    <unit id="EnginePickerAccount"><segment><source>Account</source><target state="translated">账号</target></segment></unit>
+    <unit id="EnginePickerAccountsAndProviders"><segment><source>Accounts &amp; Providers</source><target state="translated">账号与提供商</target></segment></unit>
+    <unit id="PermissionDefaultDesc"><segment><source>Ask before commands and file changes.</source><target state="translated">执行命令和修改文件前先询问。</target></segment></unit>
+    <unit id="PermissionAcceptEditsDesc"><segment><source>Auto-approve file edits; ask before running commands.</source><target state="translated">自动批准文件修改，执行命令前询问。</target></segment></unit>
+    <unit id="PermissionPlanDesc"><segment><source>Read-only analysis and planning without making changes.</source><target state="translated">只读分析与规划，不修改文件或执行命令。</target></segment></unit>
+    <unit id="PermissionAutoDesc"><segment><source>Automatically approve safe edits and commands.</source><target state="translated">自动批准安全的文件修改与命令。</target></segment></unit>
+    <unit id="PermissionDontAskDesc"><segment><source>Proceed without interactive approval prompts.</source><target state="translated">不再弹出交互式审批确认。</target></segment></unit>
+    <unit id="PermissionFullDesc"><segment><source>Unrestricted access to files and shell commands.</source><target state="translated">完全访问权限，无限制执行命令与文件修改。</target></segment></unit>
   </file>
 </xliff>

@@ -49,6 +49,7 @@
                                       SelectedValue="{Binding ActiveTab, Mode=TwoWay}">
                     <arc:SegmentedOption Value="installed" Label="{x:Static s:PluginStrings.TabInstalled}" />
                     <arc:SegmentedOption Value="marketplace" Label="{x:Static s:PluginStrings.TabMarketplace}" />
+                    <arc:SegmentedOption Value="performance" Label="{x:Static s:PluginStrings.TabPerformance}" />
                 </arc:SegmentedControl>
                 <Border Width="1"
                         Height="18"
@@ -496,6 +497,179 @@
                             Content="{x:Static s:PluginStrings.MarketLoadMore}"
                             Command="{Binding LoadMoreMarketplaceCommand}" />
             </StackPanel>
+        </StackPanel>
+
+        <!-- ==================== TAB 3: PERFORMANCE WATCHDOG ==================== -->
+        <StackPanel Spacing="12" IsVisible="{Binding IsPerformanceTab}">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <lucide:LucideIcon Kind="Activity" Size="14" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
+                    <TextBlock Classes="hint" Text="{x:Static s:PluginStrings.PerfLiveHint}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                </StackPanel>
+                <arc:Button Grid.Column="1"
+                            Variant="Secondary"
+                            Size="Small"
+                            Content="{x:Static s:PluginStrings.PerfResetPeaks}"
+                            Command="{Binding ResetPerformancePeaksCommand}" />
+                <arc:Button Grid.Column="2"
+                            Variant="Secondary"
+                            Size="Small"
+                            Command="{Binding RefreshPerformanceCommand}"
+                            AutomationProperties.Name="{x:Static s:PluginStrings.PerfRefresh}"
+                            arc:Tooltip.Tip="{x:Static s:PluginStrings.PerfRefresh}">
+                    <lucide:LucideIcon Kind="RefreshCw" Size="14" />
+                </arc:Button>
+            </Grid>
+
+            <arc:Alert Tone="{Binding PerfAlertTone}" Title="{Binding PerfAlertText}" IsVisible="{Binding HasPerfAlert}" />
+
+            <!-- Summary metric strip -->
+            <UniformGrid Columns="4" Margin="-4,0">
+                <Border Margin="4"
+                        Padding="12,10"
+                        CornerRadius="8"
+                        Background="{arc:ArcDesignTokenResource Surface}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        BorderThickness="1">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="hint" Text="{x:Static s:PluginStrings.PerfRunningLabel}" />
+                        <TextBlock FontSize="18" FontWeight="SemiBold" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Text="{Binding PerfRunningText}" />
+                    </StackPanel>
+                </Border>
+                <Border Margin="4"
+                        Padding="12,10"
+                        CornerRadius="8"
+                        Background="{arc:ArcDesignTokenResource Surface}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        BorderThickness="1">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="hint" Text="{x:Static s:PluginStrings.PerfTurnsLabel}" />
+                        <TextBlock FontSize="18" FontWeight="SemiBold" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Text="{Binding PerfTurnsText}" />
+                        <TextBlock Classes="hint" FontSize="11" Text="{Binding PerfCoalescedSubText}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+                <Border Margin="4"
+                        Padding="12,10"
+                        CornerRadius="8"
+                        Background="{arc:ArcDesignTokenResource Surface}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        BorderThickness="1">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="hint" Text="{x:Static s:PluginStrings.PerfTimersLabel}" />
+                        <TextBlock FontSize="18" FontWeight="SemiBold" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Text="{Binding PerfTimersText}" />
+                        <TextBlock Classes="hint" FontSize="11" Text="{Binding PerfMemorySubText}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+                <Border Margin="4"
+                        Padding="12,10"
+                        CornerRadius="8"
+                        Background="{arc:ArcDesignTokenResource Surface}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        BorderThickness="1"
+                        arc:Tooltip.Tip="{x:Static s:PluginStrings.PerfOverlayBudgetTip}">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="hint" Text="{x:Static s:PluginStrings.PerfOverlayLabel}" />
+                        <TextBlock FontSize="18" FontWeight="SemiBold" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Text="{Binding PerfOverlayFrameText}" />
+                        <TextBlock Classes="hint" FontSize="11" Text="{Binding PerfOverlaySubText}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+
+            <!-- Empty state -->
+            <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Padding="20,24"
+                    IsVisible="{Binding !HasPerformanceItems}">
+                <TextBlock Classes="hint" HorizontalAlignment="Center" Text="{x:Static s:PluginStrings.PerfEmpty}" />
+            </Border>
+
+            <!-- Per-plugin diagnostic rows -->
+            <ItemsControl ItemsSource="{Binding PerformanceItems}" IsVisible="{Binding HasPerformanceItems}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Spacing="8" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="s:PluginPerformanceRowViewModel">
+                        <Border Padding="12,10"
+                                CornerRadius="8"
+                                Background="{arc:ArcDesignTokenResource Surface}"
+                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                BorderThickness="1">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                    <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4" VerticalAlignment="Center">
+                                        <TextBlock Classes="name" FontWeight="SemiBold" Text="{Binding Name}" VerticalAlignment="Center" />
+                                        <TextBlock Classes="mono" Text="{Binding Version}" Opacity="0.7" VerticalAlignment="Center" />
+                                        <arc:Badge Size="Small" Tone="{Binding HealthTone}" Content="{Binding HealthLabel}" VerticalAlignment="Center" />
+                                        <TextBlock Classes="hint" Text="{Binding StateLabel}" VerticalAlignment="Center" />
+                                        <arc:Badge Size="Small" Tone="Info" Content="{x:Static s:PluginStrings.PerfThrottledBadge}" IsVisible="{Binding IsBackgroundThrottled}" VerticalAlignment="Center" />
+                                    </WrapPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <arc:Button Variant="Secondary"
+                                                    Size="Small"
+                                                    IsVisible="{Binding HasOverlays}"
+                                                    Content="{Binding OverlayActionLabel}"
+                                                    Command="{Binding ToggleOverlayPauseCommand}" />
+                                        <arc:Button Variant="Secondary"
+                                                    Size="Small"
+                                                    IsVisible="{Binding IsEnabled}"
+                                                    IsLoading="{Binding IsBusy}"
+                                                    Content="{x:Static s:PluginStrings.Reload}"
+                                                    Command="{Binding ReloadCommand}" />
+                                        <arc:Button Variant="Ghost"
+                                                    Size="Small"
+                                                    IsVisible="{Binding IsEnabled}"
+                                                    IsEnabled="{Binding !IsBusy}"
+                                                    Content="{x:Static s:PluginStrings.PerfDisable}"
+                                                    Command="{Binding DisableCommand}" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock IsVisible="{Binding HasHealthReason}"
+                                           Text="{Binding HealthReason}"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Foreground="{arc:ArcDesignTokenResource Warning}" />
+
+                                <WrapPanel Orientation="Horizontal" ItemSpacing="14" LineSpacing="4">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock Classes="hint" Text="Turns:" />
+                                        <TextBlock Classes="mono" Text="{Binding TurnsText}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock Classes="hint" Text="Avg:" />
+                                        <TextBlock Classes="mono" Text="{Binding AvgTurnText}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock Classes="hint" Text="Peak:" />
+                                        <TextBlock Classes="mono" Text="{Binding LongestTurnText}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock Classes="hint" Text="Mailbox:" />
+                                        <TextBlock Classes="mono" Text="{Binding MailboxText}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock Classes="hint" Text="Timers:" />
+                                        <TextBlock Classes="mono" Text="{Binding TimersText}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock Classes="hint" Text="Coalesced:" />
+                                        <TextBlock Classes="mono" Text="{Binding CoalescedText}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock Classes="hint" Text="Mem:" />
+                                        <TextBlock Classes="mono" Text="{Binding MemoryText}" />
+                                    </StackPanel>
+                                    <TextBlock Classes="hint" IsVisible="{Binding HasSlotsText}" Text="{Binding SlotsText}" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
         </StackPanel>
     </StackPanel>
 </UserControl>

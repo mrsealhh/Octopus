@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.Acp.Protocol;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
@@ -168,16 +169,19 @@ public sealed class ComposerLayoutTests
             var input = view.FindControl<TextBox>("ComposerInput")!;
             var toolbarControls = view.FindControl<WrapPanel>("ComposerToolbarControls")!;
             var attach = view.FindControl<TKCode.Arc.Button>("ImageAttachButton")!;
-            var agent = view.FindControl<Button>("AgentSwitcherButton")!;
-            var model = view.FindControl<Button>("ModelSelector")!;
+            var picker = view.GetVisualDescendants().OfType<EnginePickerView>().Single();
+            // The unified picker keeps agent, model and provider in one trigger part, next to the effort cycler.
+            var agent = picker.FindControl<Button>("EngineTrigger")!;
+            var model = agent;
             var perm = view.FindControl<Button>("PermissionSelector")!;
-            var capsule = view.FindControl<Border>("SplitModelCapsule")!;
-            var effortCycle = view.FindControl<Button>("EffortCycleButton")!;
+            var capsule = picker.FindControl<Border>("EngineCapsule")!;
+            var effortCycle = picker.FindControl<Button>("EffortCycleButton")!;
             var inlineHint = view.FindControl<TextBlock>("ComposerInlineHint")!;
             var send = view.FindControl<TKCode.Arc.Button>("SendButton")!;
             var footer = view.FindControl<Grid>("ComposerFooterCaption")!;
             var footerMetric = view.FindControl<Border>("ComposerFooterTelemetryTrigger")!;
             var footerShortcut = view.FindControl<TextBlock>("ComposerFooterShortcutText")!;
+            var settingsButton = view.FindControl<TKCode.Arc.Button>("ComposerSettingsButton")!;
 
             // 1. Wide 1000px empty state: single-row toolbar, unified 26px control heights, symmetric card padding.
             Assert.Equal(UiDensityMetrics.Compact.AgentGuiComposerPadding, card.Padding);
@@ -189,24 +193,31 @@ public sealed class ComposerLayoutTests
             var expectedInnerHeight = UiDensityMetrics.Compact.AgentGuiComposerCapsuleInnerHeight;
             Assert.InRange(attach.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
             Assert.InRange(agent.Bounds.Height, expectedInnerHeight - 0.5, expectedInnerHeight + 0.5);
-            Assert.InRange(perm.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
             Assert.InRange(capsule.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
+            var permPopover = view.FindControl<TKCode.Arc.Popover>("PermissionPickerPopover")!;
+            Assert.False(permPopover.IsEffectivelyVisible);
 
-            // Agent segment is logo-only inside the unified 3-segment engine capsule (Agent | Model | Effort).
+            // The engine capsule holds the picker trigger (agent + model + provider) and the effort cycler.
             var wideAgentRect = BoundsIn(agent, card);
             var wideModelRect = BoundsIn(model, card);
             var wideEffortRect = BoundsIn(effortCycle, card);
             var wideCapsuleRect = BoundsIn(capsule, card);
-            Assert.InRange(wideAgentRect.Width, expectedInnerHeight - 0.5, 36.0);
-            Assert.True(wideAgentRect.Left >= wideCapsuleRect.Left - 0.5 && wideAgentRect.Right <= wideModelRect.Left + 0.5);
+            Assert.True(wideAgentRect.Left >= wideCapsuleRect.Left - 0.5);
             Assert.True(wideModelRect.Right <= wideEffortRect.Left + 0.5 && wideEffortRect.Right <= wideCapsuleRect.Right + 0.5);
             Assert.True(inlineHint.IsEffectivelyVisible);
             Assert.True(footerShortcut.IsEffectivelyVisible);
 
-            // Footer metric and shortcut never collide.
+            // Footer metric, shortcut, and composer settings button sit below the card and never collide.
+            var wideCardRect = BoundsIn(card, window);
             var wideMetricRect = BoundsIn(footerMetric, footer);
             var wideShortcutRect = BoundsIn(footerShortcut, footer);
+            var wideSettingsRect = BoundsIn(settingsButton, footer);
+            var wideSettingsInWindow = BoundsIn(settingsButton, window);
+            Assert.True(settingsButton.IsEffectivelyVisible);
+            Assert.True(wideSettingsInWindow.Top >= wideCardRect.Bottom - 0.5);
             Assert.True(wideShortcutRect.Left - wideMetricRect.Right >= 8 - 0.5);
+            Assert.True(wideSettingsRect.Left >= wideShortcutRect.Right - 0.5);
+            Assert.True(wideSettingsRect.Right <= footer.Bounds.Width + 0.5);
 
             SaveVisualIfRequested(window, "01-wide-1000-empty-compact.png");
 
@@ -227,11 +238,11 @@ public sealed class ComposerLayoutTests
 
             SaveVisualIfRequested(window, "02-medium-560-empty-compact.png");
 
-            // 3. Narrow 440px + long 6-line CJK content (mirrors screenshot #2):
+            // 3. Narrow 400px + long 6-line CJK content (mirrors screenshot #2):
             //    - wrapped rows have crisp >= 6px vertical gap (never touching)
             //    - SendButton is anchored to the bottom row (not floating mid-air)
             //    - zero horizontal overflow or clipping
-            window.Width = 440;
+            window.Width = 400;
             window.Height = 420;
             vm.InputText = string.Join("\n", Enumerable.Repeat("阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿", 6));
             Flush(window);
@@ -239,21 +250,10 @@ public sealed class ComposerLayoutTests
             Flush(window);
 
             Assert.False(inlineHint.IsEffectivelyVisible);
-            var permRect440 = BoundsIn(perm, card);
             var capsuleRect440 = BoundsIn(capsule, card);
             var sendRect440 = BoundsIn(send, card);
             var effortRect440 = BoundsIn(effortCycle, card);
 
-            // Verify wrapping occurred (PermissionSelector wraps onto row 2 below the unified engine capsule)
-            // and row-to-row vertical spacing matches the LineSpacing token.
-            Assert.True(permRect440.Top > capsuleRect440.Bottom - 0.5,
-                $"Expected PermissionSelector (Top={permRect440.Top:F1}) to wrap onto a second row below SplitModelCapsule (Bottom={capsuleRect440.Bottom:F1}).");
-            var rowGap = permRect440.Top - capsuleRect440.Bottom;
-            Assert.InRange(rowGap, UiDensityMetrics.Compact.AgentGuiComposerToolbarLineSpacing - 0.5,
-                UiDensityMetrics.Compact.AgentGuiComposerToolbarLineSpacing + 2.0);
-
-            // SendButton must align cleanly with the bottom wrapped row instead of floating in the middle.
-            Assert.InRange(Math.Abs(sendRect440.Bottom - permRect440.Bottom), 0, 2.5);
             Assert.True(capsuleRect440.Right <= sendRect440.Left - UiDensityMetrics.Compact.AgentGuiComposerToolbarColumnSpacing + 1);
             Assert.True(effortRect440.Right <= capsuleRect440.Right + 0.5);
 
@@ -272,6 +272,11 @@ public sealed class ComposerLayoutTests
             Assert.False(inlineHint.IsEffectivelyVisible);
             Assert.False(footerShortcut.IsEffectivelyVisible);
             Assert.True(footerMetric.IsEffectivelyVisible);
+            Assert.True(settingsButton.IsEffectivelyVisible);
+            var narrowMetricRect340 = BoundsIn(footerMetric, footer);
+            var narrowSettingsRect340 = BoundsIn(settingsButton, footer);
+            Assert.True(narrowSettingsRect340.Left >= narrowMetricRect340.Right + 4 - 0.5);
+            Assert.True(narrowSettingsRect340.Right <= footer.Bounds.Width + 0.5);
 
             var agentRect340 = BoundsIn(agent, card);
             var capsuleRect340 = BoundsIn(capsule, card);
@@ -360,7 +365,6 @@ public sealed class ComposerLayoutTests
             Assert.Equal(UiDensityMetrics.Comfortable.AgentGuiComposerPadding, card.Padding);
             Assert.Equal(UiDensityMetrics.Comfortable.AgentGuiComposerLineHeight, input.LineHeight);
             Assert.InRange(attach.Bounds.Height, expectedComfortableHeight - 0.5, expectedComfortableHeight + 0.5);
-            Assert.InRange(perm.Bounds.Height, expectedComfortableHeight - 0.5, expectedComfortableHeight + 0.5);
             Assert.InRange(capsule.Bounds.Height, expectedComfortableHeight - 0.5, expectedComfortableHeight + 0.5);
             Assert.InRange(send.Bounds.Height, UiDensityMetrics.Comfortable.AgentGuiComposerSendButtonSize - 0.5,
                 UiDensityMetrics.Comfortable.AgentGuiComposerSendButtonSize + 0.5);

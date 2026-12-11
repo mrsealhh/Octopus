@@ -7,6 +7,12 @@ internal static class BotsModule
 {
     public static void Register(IServiceCollection services)
     {
+        BotServiceStrings.DefaultBotName = static () => Localization.AppLangResources.Get(Localization.AppLangResourceKind.BotDefaultName);
+        BotServiceStrings.HomeChatSubtitle = static name => Localization.AppLangResources.Format(Localization.AppLangResourceKind.BotHomeChatSubtitle, name);
+        BotServiceStrings.ConnectorConnected = static () => Localization.AppLangResources.Get(Localization.AppLangResourceKind.BotConnectorConnected);
+        BotServiceStrings.ConnectorAuthOAuthSignedIn = static () => Localization.AppLangResources.Get(Localization.AppLangResourceKind.BotConnectorAuthOAuthSignedIn);
+        BotServiceStrings.FileLineNavigationHandler = static (itemId, line, col, len) => Files.FileLineNavigation.Request(itemId, line, col, len);
+
         services.AddSingleton<BotHomeManager>();
         services.AddSingleton<BotConnectorRuntime>();
         services.AddSingleton<IBotService>(sp => new BotService(

@@ -24,6 +24,9 @@ public static class AppHost
 
     public static T Get<T>() where T : notnull => Services.GetRequiredService<T>();
 
+    /// <summary>Returns a service from the already-built container without triggering a full host build (safe for isolated tests).</summary>
+    public static T? TryGetExisting<T>() where T : class => s_services?.GetService<T>();
+
     /// <summary>
     /// Disposes the container and drops it, so the next use builds a fresh one (tests, and the end of the app).
     /// Safe to call more than once.
@@ -32,6 +35,7 @@ public static class AppHost
 
     private static IServiceProvider Build()
     {
+        Octopus.Runtime.HostDispatcher.Configure(Octopus.App.Common.AvaloniaHostDispatcher.Instance);
         var services = new ServiceCollection();
         services.AddCurrentPlatform();     // shell, environment, paths: the only OS switch in the app
         services.AddOctopusStorage();      // projects.json, settings.json

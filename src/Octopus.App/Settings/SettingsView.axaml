@@ -3,6 +3,7 @@
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:l="using:Octopus.App.Localization"
+             xmlns:common="using:Octopus.App.Common"
              xmlns:local="using:Octopus.App.Settings"
              xmlns:agents="using:Octopus.App.Settings.Agents"
              xmlns:providers="using:Octopus.App.Settings.Providers"
@@ -248,54 +249,58 @@
                                    VerticalOffset="6"
                                    IsLightDismissEnabled="True"
                                    IsOpen="{Binding IsDevicePickerOpen, Mode=TwoWay}">
-                                <Border Width="286"
-                                        Padding="8"
-                                        CornerRadius="12"
-                                        Background="{arc:ArcDesignTokenResource Surface}"
-                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                                        BorderThickness="1"
-                                        BoxShadow="0 16 40 0 #66000000">
-                                    <StackPanel Spacing="6">
-                                        <TextBlock Classes="group" Margin="6,2,6,0" Text="{Binding DevicePickerTitle}" />
-                                        <ItemsControl x:Name="DevicePickerList" ItemsSource="{Binding Devices}">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate><StackPanel Spacing="2" /></ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="local:SettingsDeviceOption">
-                                                    <Button Classes="settings-device-row"
-                                                            Classes.selected="{Binding IsSelected}"
-                                                            Command="{Binding SelectCommand}"
-                                                            AutomationProperties.Name="{Binding Name}">
-                                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="9">
-                                                            <Border Width="26" Height="26" CornerRadius="8"
-                                                                    Background="{Binding AvatarBrush}" VerticalAlignment="Center">
-                                                                <lucide:LucideIcon Kind="{Binding IconKind}" Size="13" Foreground="White"
-                                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                            </Border>
-                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                                                    <TextBlock Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                                    <arc:Badge Grid.Column="1" Size="Small" Tone="{Binding StatusBadgeTone}" Content="{Binding StatusBadge}" VerticalAlignment="Center" />
+                                <common:DeferredContent IsRealized="{Binding IsDevicePickerOpen}">
+                                    <DataTemplate x:DataType="local:SettingsViewModel">
+                                        <Border Width="286"
+                                                Padding="8"
+                                                CornerRadius="12"
+                                                Background="{arc:ArcDesignTokenResource Surface}"
+                                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                BorderThickness="1"
+                                                BoxShadow="0 16 40 0 #66000000">
+                                            <StackPanel Spacing="6">
+                                                <TextBlock Classes="group" Margin="6,2,6,0" Text="{Binding DevicePickerTitle}" />
+                                                <ItemsControl x:Name="DevicePickerList" ItemsSource="{Binding Devices}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate><StackPanel Spacing="2" /></ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="local:SettingsDeviceOption">
+                                                            <Button Classes="settings-device-row"
+                                                                    Classes.selected="{Binding IsSelected}"
+                                                                    Command="{Binding SelectCommand}"
+                                                                    AutomationProperties.Name="{Binding Name}">
+                                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="9">
+                                                                    <Border Width="26" Height="26" CornerRadius="8"
+                                                                            Background="{Binding AvatarBrush}" VerticalAlignment="Center">
+                                                                        <lucide:LucideIcon Kind="{Binding IconKind}" Size="13" Foreground="White"
+                                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                    </Border>
+                                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                                            <TextBlock Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                                            <arc:Badge Grid.Column="1" Size="Small" Tone="{Binding StatusBadgeTone}" Content="{Binding StatusBadge}" VerticalAlignment="Center" />
+                                                                        </Grid>
+                                                                        <TextBlock Classes="hint" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
+                                                                    </StackPanel>
+                                                                    <lucide:LucideIcon Grid.Column="2" Kind="Check" Size="13"
+                                                                                       IsVisible="{Binding IsSelected}"
+                                                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                                       VerticalAlignment="Center" />
                                                                 </Grid>
-                                                                <TextBlock Classes="hint" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
-                                                            </StackPanel>
-                                                            <lucide:LucideIcon Grid.Column="2" Kind="Check" Size="13"
-                                                                               IsVisible="{Binding IsSelected}"
-                                                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                                                               VerticalAlignment="Center" />
-                                                        </Grid>
-                                                    </Button>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                        <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" Margin="4,2" />
-                                        <TextBlock Classes="hint" Margin="6,0" Text="{Binding DevicePickerFootnote}" />
-                                        <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Left"
-                                                    Content="{Binding ManageRemoteHostsLabel}"
-                                                    Command="{Binding OpenRemoteHostsCommand}" />
-                                    </StackPanel>
-                                </Border>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" Margin="4,2" />
+                                                <TextBlock Classes="hint" Margin="6,0" Text="{Binding DevicePickerFootnote}" />
+                                                <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Left"
+                                                            Content="{Binding ManageRemoteHostsLabel}"
+                                                            Command="{Binding OpenRemoteHostsCommand}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </common:DeferredContent>
                             </Popup>
                         </Panel>
 
@@ -452,7 +457,7 @@
                 <arc:ScrollArea x:Name="ContentScroll" Grid.Row="1">
                     <Border MaxWidth="{DynamicResource OctopusSettingsContentMaxWidth}"
                             Margin="{DynamicResource OctopusSettingsContentMargin}">
-                        <ContentControl Content="{Binding Page}" />
+                        <ContentControl x:Name="PageHost" />
                     </Border>
                 </arc:ScrollArea>
             </Grid>
@@ -462,35 +467,39 @@
         <Border x:Name="SyncFromLocalOverlay"
                 IsVisible="{Binding IsSyncFromLocalOpen}"
                 Background="#88000000">
-            <Border Width="480"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Padding="20"
-                    CornerRadius="14"
-                    Background="{arc:ArcDesignTokenResource Surface}"
-                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                    BorderThickness="1"
-                    BoxShadow="0 20 56 0 #80000000">
-                <StackPanel Spacing="14">
-                    <Grid ColumnDefinitions="*,Auto">
-                        <TextBlock Classes="name" FontSize="15" Text="{Binding SyncModalTitle}" VerticalAlignment="Center" />
-                        <arc:Button Grid.Column="1" Variant="Ghost" Size="Small" Content="✕" Command="{Binding CloseSyncFromLocalCommand}" />
-                    </Grid>
-                    <TextBlock Classes="subtitle" Text="{Binding SyncModalSubtitle}" />
-                    <StackPanel Spacing="8">
-                        <CheckBox IsChecked="{Binding SyncProvidersChecked, Mode=TwoWay}" Content="{Binding SyncProvidersOptionLabel}" />
-                        <CheckBox IsChecked="{Binding SyncMcpChecked, Mode=TwoWay}" Content="{Binding SyncMcpOptionLabel}" />
-                        <CheckBox IsChecked="{Binding SyncAgentDefaultsChecked, Mode=TwoWay}" Content="{Binding SyncAgentsOptionLabel}" />
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                        <arc:Button Variant="Ghost" Size="Small" Content="{Binding CancelLabel}" Command="{Binding CloseSyncFromLocalCommand}" />
-                        <arc:Button Variant="Primary" Size="Small"
-                                    IsEnabled="{Binding !IsExecutingSync}"
-                                    Content="{Binding SyncPushConfirmLabel}"
-                                    Command="{Binding ExecuteSyncFromLocalCommand}" />
-                    </StackPanel>
-                </StackPanel>
-            </Border>
+            <common:DeferredContent IsRealized="{Binding IsSyncFromLocalOpen}">
+                <DataTemplate x:DataType="local:SettingsViewModel">
+                    <Border Width="480"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Padding="20"
+                            CornerRadius="14"
+                            Background="{arc:ArcDesignTokenResource Surface}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="1"
+                            BoxShadow="0 20 56 0 #80000000">
+                        <StackPanel Spacing="14">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Classes="name" FontSize="15" Text="{Binding SyncModalTitle}" VerticalAlignment="Center" />
+                                <arc:Button Grid.Column="1" Variant="Ghost" Size="Small" Content="✕" Command="{Binding CloseSyncFromLocalCommand}" />
+                            </Grid>
+                            <TextBlock Classes="subtitle" Text="{Binding SyncModalSubtitle}" />
+                            <StackPanel Spacing="8">
+                                <CheckBox IsChecked="{Binding SyncProvidersChecked, Mode=TwoWay}" Content="{Binding SyncProvidersOptionLabel}" />
+                                <CheckBox IsChecked="{Binding SyncMcpChecked, Mode=TwoWay}" Content="{Binding SyncMcpOptionLabel}" />
+                                <CheckBox IsChecked="{Binding SyncAgentDefaultsChecked, Mode=TwoWay}" Content="{Binding SyncAgentsOptionLabel}" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                                <arc:Button Variant="Ghost" Size="Small" Content="{Binding CancelLabel}" Command="{Binding CloseSyncFromLocalCommand}" />
+                                <arc:Button Variant="Primary" Size="Small"
+                                            IsEnabled="{Binding !IsExecutingSync}"
+                                            Content="{Binding SyncPushConfirmLabel}"
+                                            Command="{Binding ExecuteSyncFromLocalCommand}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </DataTemplate>
+            </common:DeferredContent>
         </Border>
     </Panel>
 </UserControl>

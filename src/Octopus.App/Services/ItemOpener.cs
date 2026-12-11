@@ -158,13 +158,31 @@ public sealed class ItemOpener(
     public ProjectItem? OpenAgent(string agentId, AgentLaunchOptions? launch = null, string? workspaceId = null, string? workingDirectory = null, string? parentItemId = null)
     {
         var project = projects.Current;
-        if (project is not null && ProjectLocation.IsOnRemoteHost(project))
+        if (project is null)
+        {
+            return null;
+        }
+        return OpenAgentInProject(project, agentId, launch, workspaceId, workingDirectory, parentItemId, customTitle: null, activate: true);
+    }
+
+    public ProjectItem? OpenAgentInProject(
+        Project project,
+        string agentId,
+        AgentLaunchOptions? launch = null,
+        string? workspaceId = null,
+        string? workingDirectory = null,
+        string? parentItemId = null,
+        string? customTitle = null,
+        bool activate = true)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        if (ProjectLocation.IsOnRemoteHost(project))
         {
             // The host's own agent of that id, with the host's settings; only what was chosen here goes along.
             _ = CreateOnHostAsync(project, agentId, launch);
             return null;
         }
-        if (project is not null && DeviceTargetOf(project, workspaceId, workingDirectory) is { } device)
+        if (DeviceTargetOf(project, workspaceId, workingDirectory) is { } device)
         {
             // That computer's own agent of that id, with its settings; only what was chosen here goes along.
             _ = CreateOnHostAsync(project, device, agentId, launch);
@@ -172,7 +190,7 @@ public sealed class ItemOpener(
         }
         var definition = catalog.Find(agentId);
         // Agents need this computer's files, programs and hooks, so they do not start in a project on an SSH host.
-        if (project is null || definition is null || !ProjectLocation.CanRunAgents(project))
+        if (definition is null || !ProjectLocation.CanRunAgents(project))
         {
             return null;
         }
@@ -213,19 +231,22 @@ public sealed class ItemOpener(
             Kind = ProjectItemKind.Agent,
             AgentId = agentId,
             Title = definition.Name,
+            CustomTitle = string.IsNullOrWhiteSpace(customTitle) ? null : customTitle.Trim(),
             Launch = launch,
             Surface = surface,
             WorkspaceId = resolvedWorkspaceId,
             WorkingDirectory = resolvedCwd,
             ParentItemId = parentItemId,
         };
-        projects.AddItem(project, item);
+        projects.AddItem(project, item, activate: activate);
         return item;
     }
 
-    public ProjectItem? OpenFile(string path) => OpenFile(path, null, null);
+    public ProjectItem? OpenFile(string path) => OpenFile(path, null, null, null);
 
-    public ProjectItem? OpenFile(string path, int? line, int? column = null)
+    public ProjectItem? OpenFile(string path, int? line, int? column = null) => OpenFile(path, line, column, null);
+
+    public ProjectItem? OpenFile(string path, int? line, int? column, int? length)
     {
         var project = projects.Current;
         if (project is null)
@@ -238,7 +259,7 @@ public sealed class ItemOpener(
             projects.ActivateItem(existing.Id);
             if (line is >= 1)
             {
-                Files.FileLineNavigation.Request(existing.Id, line.Value, column);
+                Files.FileLineNavigation.Request(existing.Id, line.Value, column, length);
             }
             return existing;
         }
@@ -248,7 +269,7 @@ public sealed class ItemOpener(
         var item = new ProjectItem { Kind = ProjectItemKind.File, FilePath = path, Title = Path.GetFileName(path), WorkspaceId = workspaceId };
         if (line is >= 1)
         {
-            Files.FileLineNavigation.Request(item.Id, line.Value, column);
+            Files.FileLineNavigation.Request(item.Id, line.Value, column, length);
         }
         projects.AddItem(project, item);
         return item;
@@ -423,30 +444,93 @@ public sealed class ItemOpener(
     }
 
     /// <summary>
-    /// A file of the project's SSH host: it is copied to this computer (read-only) and opened as a tab that shows the path
+    /// A file of the project's remote or SSH host: it is copied to this computer and opened as a tab that shows the path
     /// on the host. An open tab of the same file is activated. Null when the project is not on a host or the copy failed.
     /// </summary>
-    public async Task<ProjectItem?> OpenRemoteFileAsync(string remotePath)
+    public Task<ProjectItem?> OpenRemoteFileAsync(string remotePath) =>
+        OpenRemoteFileAsync(remotePath, line: null, column: null, length: null, hostId: null, targetProject: null, preferWebPreviewForHtml: false);
+
+    public async Task<ProjectItem?> OpenRemoteFileAsync(
+        string remotePath,
+        int? line,
+        int? column = null,
+        int? length = null,
+        string? hostId = null,
+        Project? targetProject = null,
+        bool preferWebPreviewForHtml = false)
     {
-        var project = projects.Current;
-        // An SSH host's tree, or that of a computer running Octopus: either way the file is copied here and written back.
-        var tree = access?.TreeOf(project, remotePath) ?? (project?.SshHost is { } alias ? remote.TreeFor(alias) : null);
-        if (project is null || tree is null || Octopus.App.Remote.RemoteProjectAccess.MachineOf(project, remotePath) is not { } host)
+        var project = targetProject ?? projects.Current;
+        if (project is null || string.IsNullOrWhiteSpace(remotePath))
         {
             return null;
         }
-        // An open tab of the file is shown as it is: a new copy would replace the edits that are not saved yet.
-        var existing = project.Items.FirstOrDefault(i => i.Kind == ProjectItemKind.File && i.RemotePath == remotePath);
-        if (existing is not null)
+
+        // An SSH host's tree, or that of a computer running Octopus: either way the file is copied here and written back.
+        Octopus.FileSystem.IRemoteFileTree? tree;
+        string? host;
+        if (!string.IsNullOrWhiteSpace(hostId))
         {
-            projects.ActivateItem(existing.Id);
-            return existing;
+            host = hostId.Trim();
+            tree = string.Equals(project.SshHost, host, StringComparison.Ordinal)
+                ? remote.TreeFor(host)
+                : access?.TreeOfHost(host);
         }
+        else
+        {
+            tree = access?.TreeOf(project, remotePath) ?? (project.SshHost is { } alias ? remote.TreeFor(alias) : null);
+            host = Octopus.App.Remote.RemoteProjectAccess.MachineOf(project, remotePath);
+        }
+
+        if (tree is null || string.IsNullOrWhiteSpace(host))
+        {
+            return null;
+        }
+
+        var openHtmlInWebPreview = preferWebPreviewForHtml && line is null && PreviewUrlPolicy.IsHtmlFilePath(remotePath);
+        if (!openHtmlInWebPreview)
+        {
+            // An open tab of the file is shown as it is: a new copy would replace the edits that are not saved yet.
+            var existing = FindExistingRemoteFileItem(project, remotePath, host);
+            if (existing is not null)
+            {
+                projects.ActivateItem(existing.Id);
+                if (line is >= 1)
+                {
+                    Files.FileLineNavigation.Request(existing.Id, line.Value, column, length);
+                }
+                if (Files.FileKinds.FromExtension(remotePath) == Files.FileKind.Image)
+                {
+                    // Images are read-only; refresh the cached copy in the background so regenerated charts auto-reload.
+                    _ = RefreshRemoteCopyBestEffortAsync(tree, host, remotePath);
+                }
+                return existing;
+            }
+        }
+
         try
         {
             var copy = await remote.CopyAsync(tree, host, remotePath);
-            var name = remotePath.Split('/').LastOrDefault(s => s.Length > 0) ?? remotePath;
-            var item = new ProjectItem { Kind = ProjectItemKind.File, FilePath = copy, RemotePath = remotePath, Title = name };
+            if (openHtmlInWebPreview && ReferenceEquals(project, projects.Current) && OpenWebPreview(copy) is { } previewItem)
+            {
+                return previewItem;
+            }
+            // Re-check after the async download so rapid double-clicks never open duplicate tabs for the same file.
+            var raced = FindExistingRemoteFileItem(project, remotePath, host);
+            if (raced is not null)
+            {
+                projects.ActivateItem(raced.Id);
+                if (line is >= 1)
+                {
+                    Files.FileLineNavigation.Request(raced.Id, line.Value, column, length);
+                }
+                return raced;
+            }
+            var name = remotePath.Split(['/', '\\']).LastOrDefault(s => s.Length > 0) ?? remotePath;
+            var item = new ProjectItem { Kind = ProjectItemKind.File, FilePath = copy, RemotePath = remotePath, RemoteHostId = host, Title = name };
+            if (line is >= 1)
+            {
+                Files.FileLineNavigation.Request(item.Id, line.Value, column, length);
+            }
             projects.AddItem(project, item);
             return item;
         }
@@ -461,6 +545,18 @@ public sealed class ItemOpener(
                 AppLangResources.Get(AppLangResourceKind.RemoteOpenFailedClose));
             return null;
         }
+    }
+
+    private static ProjectItem? FindExistingRemoteFileItem(Project project, string remotePath, string host) =>
+        project.Items.FirstOrDefault(i =>
+            i.Kind == ProjectItemKind.File
+            && i.RemotePath == remotePath
+            && (string.IsNullOrEmpty(i.RemoteHostId) || string.Equals(i.RemoteHostId, host, StringComparison.Ordinal)));
+
+    private async Task RefreshRemoteCopyBestEffortAsync(Octopus.FileSystem.IRemoteFileTree tree, string host, string remotePath)
+    {
+        try { await remote.CopyAsync(tree, host, remotePath).ConfigureAwait(false); }
+        catch (Exception e) when (e is SshCommandException or IOException or OperationCanceledException) { }
     }
 
     public async Task<ProjectItem?> PickAndOpenFileAsync(string? workspaceId = null)

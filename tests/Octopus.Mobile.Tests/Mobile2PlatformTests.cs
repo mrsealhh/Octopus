@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Platform;
@@ -92,7 +93,7 @@ public class Mobile2PlatformTests
         var page = phone.Top<AccountPage>();
         var account = (AccountPageViewModel)page.DataContext!;
 
-        Assert.True(page.FindControl<Control>("MeQuickModulesGrid")!.IsEffectivelyVisible);
+        Assert.True(page.GetVisualDescendants().OfType<AccountTabView>().Single().FindControl<Control>("MeQuickModulesGrid")!.IsEffectivelyVisible);
 
         // 1. Usage & Quota Dashboard
         account.OpenUsageCommand.Execute(null);

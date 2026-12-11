@@ -28,7 +28,7 @@ public sealed record StandaloneBlockCopyResult(
     public bool HasContent => !string.IsNullOrEmpty(PlainText);
 
     public RichTextPayload ToRichTextPayload() =>
-        new(PlainText, HtmlFragment ?? "", IsBlockHtml: !string.IsNullOrEmpty(HtmlFragment));
+        new(PlainText, HtmlFragment ?? "", IsBlockHtml: !string.IsNullOrEmpty(HtmlFragment), ReadableText: PlainText);
 }
 
 /// <summary>

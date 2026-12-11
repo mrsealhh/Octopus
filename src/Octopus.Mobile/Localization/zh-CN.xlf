@@ -1155,6 +1155,7 @@
     <unit id="BotHomeSetupStepBot"><segment><source>Create default Octopus Bot</source><target state="translated">创建默认 Octopus Bot</target></segment></unit>
     <unit id="BotHomeSetupRetry"><segment><source>Retry setup</source><target state="translated">重试初始化</target></segment></unit>
     <unit id="BotHomeSetupOpenHosts"><segment><source>Manage computers &amp; cloud</source><target state="translated">管理电脑与云主机</target></segment></unit>
+    <unit id="BotHomeSetupConnectTimeout"><segment><source>Your cloud machine has not come online yet. It may still be starting, or may have failed to reconnect after an update. Tap Retry setup; if that does not help, open Manage computers &amp; cloud, hibernate it, then wake it again.</source><target state="translated">云主机一直没有连上。它可能仍在启动，或更新后未能重新上线。请点“重试初始化”；仍然不行，可到“管理电脑与云主机”里先休眠、再重新唤醒。</target></segment></unit>
     <unit id="BotHomeNoBotTitle"><segment><source>No Bot ready yet</source><target state="translated">暂无可用 Bot</target></segment></unit>
     <unit id="BotHomeNoBotSubtitle"><segment><source>Connect a computer or enable Octopus Cloud to start chatting with your default Octopus Bot.</source><target state="translated">配对一台电脑或启用 Octopus Cloud，即可开始与默认 Octopus Bot 对话。</target></segment></unit>
     <unit id="BotHomeDrawerBots"><segment><source>My Bots</source><target state="translated">我的 Bots</target></segment></unit>
@@ -1411,5 +1412,88 @@
     <unit id="NotificationApprovalExpired"><segment><source>Approval already handled or expired</source><target state="translated">该审批已处理或已过期</target></segment></unit>
     <unit id="NotificationSessionClosed"><segment><source>Session is no longer open</source><target state="translated">该会话已关闭</target></segment></unit>
     <unit id="NotificationHostOffline"><segment><source>{0} is currently offline</source><target state="translated">{0} 当前不在线</target></segment></unit>
+    <unit id="InboxRiskHigh"><segment><source>High risk</source><target state="translated">高风险</target></segment></unit>
+    <unit id="InboxRiskMedium"><segment><source>Medium risk</source><target state="translated">中风险</target></segment></unit>
+    <unit id="InboxRiskLow"><segment><source>Low risk</source><target state="translated">低风险</target></segment></unit>
+    <unit id="InboxRiskReasonHostWarning"><segment><source>The host attached a warning to this request.</source><target state="translated">主机对该操作附带了风险警告。</target></segment></unit>
+    <unit id="InboxRiskReasonDestructiveRm"><segment><source>Matches destructive delete pattern (rm -rf).</source><target state="translated">命中高危删除命令（rm -rf）。</target></segment></unit>
+    <unit id="InboxRiskReasonGitForcePush"><segment><source>Matches force push pattern (git push --force).</source><target state="translated">命中强制推送命令（git push --force）。</target></segment></unit>
+    <unit id="InboxRiskReasonDestructiveSql"><segment><source>Matches destructive SQL pattern (DROP / TRUNCATE).</source><target state="translated">命中破坏性数据库语句（DROP / TRUNCATE）。</target></segment></unit>
+    <unit id="InboxRiskReasonPrivilegedSudo"><segment><source>Matches privileged execution (sudo).</source><target state="translated">命中提权执行命令（sudo）。</target></segment></unit>
+    <unit id="InboxRiskReasonRecursiveChmod"><segment><source>Matches recursive permission change (chmod/chown -R).</source><target state="translated">命中递归权限修改命令（chmod/chown -R）。</target></segment></unit>
+    <unit id="InboxRiskReasonRemotePipeShell"><segment><source>Matches remote script execution piped to shell.</source><target state="translated">命中远端脚本管道执行（curl/wget | sh）。</target></segment></unit>
+    <unit id="InboxRiskReasonSecretPath"><segment><source>Targets sensitive .env or credential/key paths.</source><target state="translated">可能访问或修改 .env、密钥或凭据路径。</target></segment></unit>
+    <unit id="InboxRiskReasonLocalDefaultBranchWrite"><segment><source>Modifies state on a local computer's default branch.</source><target state="translated">在本机默认分支上执行写或变更操作。</target></segment></unit>
+    <unit id="InboxRiskReasonStandardWrite"><segment><source>Standard write, install, network, or migration operation.</source><target state="translated">常规写文件、安装依赖或网络/迁移操作。</target></segment></unit>
+    <unit id="InboxRiskReasonReadonly"><segment><source>Read-only command that does not modify files or state.</source><target state="translated">只读查询命令，不会修改文件或状态。</target></segment></unit>
+    <unit id="InboxRiskReasonCloudIsolated"><segment><source>Runs inside an isolated Cloud branch with bounded blast radius.</source><target state="translated">在 Cloud 隔离分支中执行，影响范围受控。</target></segment></unit>
+    <unit id="InboxRiskHighNoAlwaysHint"><segment><source>Always-allow is hidden for high-risk actions.</source><target state="translated">高风险操作已隐藏「始终允许」，仅支持单次确认或拒绝。</target></segment></unit>
+    <unit id="InboxDetailExpand"><segment><source>Expand</source><target state="translated">展开</target></segment></unit>
+    <unit id="InboxDetailCollapse"><segment><source>Collapse</source><target state="translated">收起</target></segment></unit>
+    <unit id="InboxWaitingJustNow"><segment><source>Just now</source><target state="translated">刚刚</target></segment></unit>
+    <unit id="InboxWaitingAtLeastMinutes"><segment><source>Waiting ≥{0}m</source><target state="translated">等待 ≥{0} 分钟</target></segment></unit>
+    <unit id="InboxShowMoreCount"><segment><source>{0} more items</source><target state="translated">还有 {0} 项</target></segment></unit>
+    <unit id="InboxShowLess"><segment><source>Show fewer</source><target state="translated">收起更多</target></segment></unit>
+    <unit id="InboxHostOfflineCannotAct"><segment><source>This computer is offline and cannot process approvals.</source><target state="translated">该电脑离线，无法处理</target></segment></unit>
+    <unit id="InboxApprovalAlreadyHandled"><segment><source>Already handled elsewhere</source><target state="translated">已在别处处理</target></segment></unit>
+    <unit id="InboxApprovalResolvedAllowed"><segment><source>Allowed · {0}</source><target state="translated">已允许 · {0}</target></segment></unit>
+    <unit id="InboxApprovalResolvedRejected"><segment><source>Rejected · {0}</source><target state="translated">已拒绝 · {0}</target></segment></unit>
+    <unit id="InboxDisconnectAlertTitle"><segment><source>{0} is offline, {1} running tasks unknown</source><target state="translated">{0} 已离线，{1} 个任务状态未知</target></segment></unit>
+    <unit id="InboxReconnectAction"><segment><source>Reconnect</source><target state="translated">重新连接</target></segment></unit>
+    <unit id="InboxOfflineHostsSummary"><segment><source>{0} offline</source><target state="translated">{0} 台离线</target></segment></unit>
+    <unit id="InboxAllClearTitle"><segment><source>All clear</source><target state="translated">一切平稳</target></segment></unit>
+    <unit id="InboxAllClearHint"><segment><source>No approvals or alerts need your attention right now.</source><target state="translated">没有等待你处理的审批或异常，随时可以派发新任务。</target></segment></unit>
+    <unit id="InboxDispatchTaskAction"><segment><source>Dispatch task</source><target state="translated">派发任务</target></segment></unit>
+    <unit id="InboxViewDevicesAction"><segment><source>View devices</source><target state="translated">看看设备</target></segment></unit>
+    <unit id="InboxNoDevicesTitle"><segment><source>No computers connected yet</source><target state="translated">还没有连接任何电脑</target></segment></unit>
+    <unit id="InboxNoDevicesHint"><segment><source>Enable Octopus Cloud or pair a local computer to monitor tasks and approvals here.</source><target state="translated">启用云主机或连接局域网电脑后，所有异步任务与审批都会汇集到这里。</target></segment></unit>
+    <unit id="InboxBotDecisionBadge"><segment><source>Bot decision</source><target state="translated">Bot 决策</target></segment></unit>
+    <unit id="InboxAiSummaryBadge"><segment><source>AI Summary</source><target state="translated">AI 摘要</target></segment></unit>
+    <unit id="InboxWaitingExactMinutes"><segment><source>Waiting {0}m</source><target state="translated">等待 {0} 分钟</target></segment></unit>
+    <unit id="InboxRiskReasonProtocol"><segment><source>Risk tier reported by the executing host.</source><target state="translated">由执行主机上报的风险等级。</target></segment></unit>
+    <unit id="QuickDispatchFabLabel"><segment><source>Dispatch</source><target state="translated">派活</target></segment></unit>
+    <unit id="QuickDispatchSheetTitle"><segment><source>Quick Dispatch</source><target state="translated">快速派发任务</target></segment></unit>
+    <unit id="QuickDispatchTargetLabel"><segment><source>Send to</source><target state="translated">派发目标</target></segment></unit>
+    <unit id="QuickDispatchNoTargets"><segment><source>Connect an online computer or Bot first to dispatch tasks.</source><target state="translated">请先连接一台在线电脑或创建 Bot，即可随时派发任务。</target></segment></unit>
+    <unit id="QuickDispatchPromptPlaceholder"><segment><source>Describe what you want done…</source><target state="translated">说一句要交给智能体完成的任务…</target></segment></unit>
+    <unit id="QuickDispatchSendAction"><segment><source>Dispatch now</source><target state="translated">立即派发</target></segment></unit>
+    <unit id="QuickDispatchSendingAction"><segment><source>Dispatching…</source><target state="translated">正在派发…</target></segment></unit>
+    <unit id="QuickDispatchChipCi"><segment><source>Check why CI failed</source><target state="translated">查 CI 失败原因</target></segment></unit>
+    <unit id="QuickDispatchChipSummary"><segment><source>Summarize today's commits</source><target state="translated">总结今日提交</target></segment></unit>
+    <unit id="QuickDispatchChipTests"><segment><source>Run tests and report status</source><target state="translated">运行测试并汇报结果</target></segment></unit>
+    <unit id="QuickDispatchVoiceHint"><segment><source>Voice input</source><target state="translated">语音输入</target></segment></unit>
+    <unit id="ChangesIntentTitle"><segment><source>Change overview</source><target state="translated">变更概览</target></segment></unit>
+    <unit id="ChangesCategoryAll"><segment><source>All {0}</source><target state="translated">全部 {0}</target></segment></unit>
+    <unit id="ChangesCategoryCore"><segment><source>Core {0}</source><target state="translated">核心源码 {0}</target></segment></unit>
+    <unit id="ChangesCategoryTests"><segment><source>Tests {0}</source><target state="translated">测试 {0}</target></segment></unit>
+    <unit id="ChangesCategorySensitive"><segment><source>Config {0}</source><target state="translated">配置/敏感 {0}</target></segment></unit>
+    <unit id="ChangesCategoryDocs"><segment><source>Docs {0}</source><target state="translated">文档 {0}</target></segment></unit>
+    <unit id="ChangesSensitiveWarning"><segment><source>Touches {0} sensitive or config files: {1}</source><target state="translated">涉及 {0} 个配置或敏感文件：{1}</target></segment></unit>
+    <unit id="ChangesFeedbackAction"><segment><source>Request changes</source><target state="translated">提修改意见</target></segment></unit>
+    <unit id="ChangesFeedbackSheetTitle"><segment><source>Send review feedback</source><target state="translated">发送修改意见</target></segment></unit>
+    <unit id="ChangesFeedbackPlaceholder"><segment><source>Describe what the agent should adjust…</source><target state="translated">说明希望智能体调整的地方…</target></segment></unit>
+    <unit id="ChangesFeedbackSend"><segment><source>Send to agent</source><target state="translated">发给智能体</target></segment></unit>
+    <unit id="ChangesFetchBackSuccess"><segment><source>Fetched branch commits back to host</source><target state="translated">已将分支提交取回主控机</target></segment></unit>
+    <unit id="DiffCommentOnLineAction"><segment><source>Comment on line {0}</source><target state="translated">针对第 {0} 行提意见</target></segment></unit>
+    <unit id="DiffCommentOnSelectedLineAction"><segment><source>Comment on selected line</source><target state="translated">针对选中行提意见</target></segment></unit>
+    <unit id="BotCalendarTitle"><segment><source>Bot Schedule</source><target state="translated">Bot 日程</target></segment></unit>
+    <unit id="BotCalendarToday"><segment><source>Today</source><target state="translated">今天</target></segment></unit>
+    <unit id="BotCalendarAllBots"><segment><source>All Bots</source><target state="translated">全部 Bot</target></segment></unit>
+    <unit id="BotCalendarOverdue"><segment><source>Overdue</source><target state="translated">已逾期</target></segment></unit>
+    <unit id="BotCalendarEmptyDay"><segment><source>No Bot follow-ups scheduled for this day.</source><target state="translated">当天没有安排 Bot 跟进任务。</target></segment></unit>
+    <unit id="BotCalendarUnscheduledHeader"><segment><source>Unscheduled active items</source><target state="translated">未排期进行中任务</target></segment></unit>
+    <unit id="BotCalendarMarkDone"><segment><source>Mark done</source><target state="translated">标已完成</target></segment></unit>
+    <unit id="BotCalendarOpenBot"><segment><source>Open chat</source><target state="translated">进对话</target></segment></unit>
+    <unit id="BotCalendarTodayAgendaTitle"><segment><source>Today's Bot follow-ups</source><target state="translated">今日 Bot 跟进</target></segment></unit>
+    <unit id="BotCalendarViewAll"><segment><source>Full schedule</source><target state="translated">全部日程</target></segment></unit>
+    <unit id="BotCalendarProgressFormat"><segment><source>Progress {0}%</source><target state="translated">进度 {0}%</target></segment></unit>
+    <unit id="BotCalendarPrevWeek"><segment><source>Previous week</source><target state="translated">上一周</target></segment></unit>
+    <unit id="BotCalendarNextWeek"><segment><source>Next week</source><target state="translated">下一周</target></segment></unit>
+    <unit id="SettingsNotificationTier"><segment><source>Notification mode</source><target state="translated">通知强度</target></segment></unit>
+    <unit id="SettingsNotificationTierAll"><segment><source>All</source><target state="translated">全部提醒</target></segment></unit>
+    <unit id="SettingsNotificationTierActionOnly"><segment><source>Action only</source><target state="translated">仅待处理</target></segment></unit>
+    <unit id="SettingsNotificationTierSilent"><segment><source>Silent</source><target state="translated">仅静默角标</target></segment></unit>
+    <unit id="SettingsQuietHours"><segment><source>Quiet hours</source><target state="translated">夜间免打扰</target></segment></unit>
+    <unit id="SettingsQuietHoursHint"><segment><source>Mute OS banners during {0:00}:00–{1:00}:00 (badges still update)</source><target state="translated">每日 {0:00}:00–{1:00}:00 暂停系统弹窗，动态角标照常更新</target></segment></unit>
   </file>
 </xliff>

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Octopus.App.Common;
 
 namespace Octopus.App.AgentGui;
 
@@ -18,6 +19,8 @@ public partial class AgentComposerView : UserControl
     {
         InitializeComponent();
         ComposerLayoutHelper.Attach(ComposerCard);
+        TextInputContextMenu.Attach(ComposerInput);
+        ComposerResizeGrip.Attach(ComposerHeightGrip, ComposerInput);
         ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
     }

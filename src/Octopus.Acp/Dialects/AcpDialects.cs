@@ -13,6 +13,13 @@ public sealed class GenericAcpDialect : IAcpDialect
     public string Id => "generic";
 }
 
+/// <summary>Doubao reports per-server stdio MCP startup failures and benefits from a degraded-session retry.</summary>
+public sealed class DoubaoAcpDialect : IAcpDialect
+{
+    public string Id => "doubao";
+    public bool DropFailedMcpServersOnStartup => true;
+}
+
 /// <summary>Registry mapping <c>AgentAcpDefinition.Dialect</c> names to their Orca-referenced compatibility adapters.</summary>
 public sealed class AcpDialectRegistry
 {
@@ -42,6 +49,7 @@ public sealed class AcpDialectRegistry
             new DevinAcpDialect(),
             new HermesAcpDialect(),
             new MiniMaxAcpDialect(),
+            new DoubaoAcpDialect(),
             new ClaudeAdapterDialect(),
             new CodexAdapterDialect(),
         ];
@@ -500,7 +508,11 @@ public sealed partial class CursorAcpDialect : IAcpDialect
 /// <summary>Grok CLI (<c>grok agent stdio</c>, Orca <c>grok-dialect.ts</c>).</summary>
 public sealed class GrokAcpDialect : IAcpDialect
 {
+    private const string SuggestPromptMethod = "_x.ai/suggestPrompt";
+    private static readonly TimeSpan SuggestPromptTimeout = TimeSpan.FromSeconds(15);
+
     public string Id => "grok";
+    public bool SupportsPromptSuggestions => true;
 
     public string? SelectAuthMethod(IReadOnlyList<AcpAuthMethod> advertised, IReadOnlyDictionary<string, string> env)
     {
@@ -510,6 +522,45 @@ public sealed class GrokAcpDialect : IAcpDialect
             return "xai.api_key";
         }
         return advertised.Any(m => m.Id == "cached_token") ? "cached_token" : null;
+    }
+
+    public AcpPromptSuggestionPullRequest BuildPromptSuggestionPullRequest(string sessionId, long generation) =>
+        new(
+            SuggestPromptMethod,
+            new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["generation"] = generation,
+            },
+            SuggestPromptTimeout);
+
+    public bool TryParsePromptSuggestionPullResponse(
+        JsonElement response,
+        long expectedGeneration,
+        out IReadOnlyList<string> suggestions)
+    {
+        suggestions = [];
+        if (response.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+        if (response.TryGetProperty("generation", out var genEl)
+            && genEl.ValueKind == JsonValueKind.Number
+            && genEl.TryGetInt64(out var actualGeneration)
+            && actualGeneration != expectedGeneration)
+        {
+            return false;
+        }
+        if (!response.TryGetProperty("suggestion", out var suggestionEl))
+        {
+            return false;
+        }
+        if (suggestionEl.ValueKind == JsonValueKind.String
+            && AcpProtocolParser.NormalizePromptSuggestionText(suggestionEl.GetString()) is { } normalized)
+        {
+            suggestions = [normalized];
+        }
+        return true;
     }
 }
 
@@ -540,7 +591,11 @@ public sealed class CopilotAcpDialect : IAcpDialect
 /// <summary>Qwen Code (<c>qwen --acp</c>, Orca <c>qwen-code-dialect.ts</c>).</summary>
 public sealed class QwenCodeAcpDialect : IAcpDialect
 {
+    private const string PromptSuggestionWireMethod = "_qwen/notify/session/prompt-suggestion";
+    private const string PromptSuggestionLegacyMethod = "qwen/notify/session/prompt-suggestion";
+
     public string Id => "qwen-code";
+    public bool SupportsPromptSuggestions => true;
     public bool ReactiveWakeups => true;
     public string CompactCommand => "/compress";
     public IReadOnlyCollection<string> WithheldCommands { get; } = ["compress", "clear", "reset", "new"];
@@ -577,6 +632,52 @@ public sealed class QwenCodeAcpDialect : IAcpDialect
         },
         _ => null,
     };
+
+    public AcpRuntimeEvent? TryTranslateNotification(string method, JsonElement? parameters)
+    {
+        if (!string.Equals(method, PromptSuggestionWireMethod, StringComparison.Ordinal)
+            && !string.Equals(method, PromptSuggestionLegacyMethod, StringComparison.Ordinal))
+        {
+            return null;
+        }
+        if (parameters is not { ValueKind: JsonValueKind.Object } obj)
+        {
+            return null;
+        }
+
+        var hasSuggestion = obj.TryGetProperty("suggestion", out var singleEl);
+        var hasSuggestions = obj.TryGetProperty("suggestions", out var listEl);
+        if (!hasSuggestion && !hasSuggestions)
+        {
+            return null;
+        }
+
+        var suggestions = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (hasSuggestion && singleEl.ValueKind == JsonValueKind.String
+            && AcpProtocolParser.NormalizePromptSuggestionText(singleEl.GetString()) is { } primary
+            && seen.Add(primary))
+        {
+            suggestions.Add(primary);
+        }
+        if (hasSuggestions && listEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in listEl.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String
+                    && AcpProtocolParser.NormalizePromptSuggestionText(item.GetString()) is { } candidate
+                    && seen.Add(candidate))
+                {
+                    suggestions.Add(candidate);
+                }
+            }
+        }
+
+        return new AcpPromptSuggestionsUpdatedEvent(suggestions)
+        {
+            SessionId = DialectJsonHelpers.Str(obj, "sessionId"),
+        };
+    }
 }
 
 /// <summary>CodeBuddy Code (<c>codebuddy --acp</c>, Orca <c>codebuddy-dialect.ts</c>).</summary>

@@ -50,6 +50,7 @@ The view box is trimmed to the artwork plus about 6% margin. Custom agents witho
 | devin.json | Devin CLI | `@lobehub/icons-static-svg` 1.106.0, `icons/devin-color.svg` | MIT (package) |
 | dimcode.json | DimCode | ACP Registry `dimcode.svg` (mono) | Apache-2.0 (ACP Registry) |
 | dirac.json | Dirac | `dirac.run/static/images/dirac.svg` (δ glyph converted to path + amber impulse mark) | Product mark |
+| doubao.json | Doubao CLI | `@lobehub/icons-static-svg`, `icons/doubao-color.svg` | MIT (package) |
 | droid.json | Droid (Factory) | Orca `src/renderer/src/components/status-bar/icons.tsx` (`DroidIcon`, mono) | MIT (Orca, github.com/stablyai/orca) |
 | fast-agent.json | fast-agent | ACP Registry `fast-agent.svg` (mono, merged path) | Apache-2.0 (ACP Registry) |
 | forge.json | ForgeCode | `forgecode.dev/shared/brand/favicon-dark.svg` (mono) | Product mark |

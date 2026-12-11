@@ -44,6 +44,10 @@ public sealed partial class AgentMcpAssignmentRow : ObservableObject
 public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
 {
     private readonly AgentServices _services;
+    private IReadOnlyList<AgentFieldViewModel>? _fields;
+    private AgentAccountsSectionViewModel? _accountsSection;
+    private ObservableCollection<SelectOption>? _backendOptions;
+    private ObservableCollection<AgentMcpAssignmentRow>? _mcpAssignments;
     private CancellationTokenSource? _discoveryCts;
     private bool _discoveryStarted;
     private bool _disposed;
@@ -66,12 +70,6 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
         Definition = definition;
         Installation = installation;
         _services = services;
-        AccountsSection = definition.Accounts is not null && services.Accounts is not null
-            ? new AgentAccountsSectionViewModel(this, services, services.Accounts)
-            : null;
-        Fields = AgentFieldFactory.Create(this);
-        RebuildBackendOptions();
-        RebuildMcpAssignments();
         Refresh();
         services.Settings.Changed += OnSettingsChanged;
         services.Providers?.Changed += OnProvidersChanged;
@@ -80,15 +78,29 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
 
     public AgentDefinition Definition { get; }
 
-    public AgentAccountsSectionViewModel? AccountsSection { get; }
+    public AgentAccountsSectionViewModel? AccountsSection =>
+        HasAccountsSection
+            ? _accountsSection ??= new AgentAccountsSectionViewModel(this, _services, _services.Accounts!)
+            : null;
 
-    public bool HasAccountsSection => AccountsSection is not null;
+    public bool HasAccountsSection => Definition.Accounts is not null && _services.Accounts is not null;
 
     public bool HasProviderSupport => Definition.SupportsManagedProviders && _services.Providers is not null;
 
     public bool CanOpenProviders => _services.Navigator is not null;
 
-    public ObservableCollection<SelectOption> BackendOptions { get; } = [];
+    public ObservableCollection<SelectOption> BackendOptions
+    {
+        get
+        {
+            if (_backendOptions is null)
+            {
+                _backendOptions = [];
+                RebuildBackendOptions();
+            }
+            return _backendOptions;
+        }
+    }
 
     /// <summary>Selected default backend reference for this agent (empty = native default, account:&lt;id&gt;, or provider:&lt;id&gt;).</summary>
     public string SelectedBackendRef
@@ -132,7 +144,19 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenProvidersSettings() => _services.Navigator?.OpenSettings("providers");
 
-    public ObservableCollection<AgentMcpAssignmentRow> McpAssignments { get; } = [];
+    public ObservableCollection<AgentMcpAssignmentRow> McpAssignments
+    {
+        get
+        {
+            if (_mcpAssignments is null)
+            {
+                _mcpAssignments = [];
+                RebuildMcpAssignments();
+            }
+            return _mcpAssignments;
+        }
+    }
+
     public bool HasMcpServers => McpAssignments.Count > 0;
     public string McpSectionLabel => PluginText.Get("MCP 服务", "MCP Servers");
     public string ManageMcpLabel => PluginText.Get("管理 MCP", "Manage MCP");
@@ -143,11 +167,15 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
 
     private void RebuildMcpAssignments()
     {
-        McpAssignments.Clear();
+        if (_mcpAssignments is null)
+        {
+            return;
+        }
+        _mcpAssignments.Clear();
         foreach (var server in _services.Settings.Current.Agents.McpServers)
         {
             if (!server.Enabled || string.IsNullOrWhiteSpace(server.Name)) continue;
-            McpAssignments.Add(new AgentMcpAssignmentRow(
+            _mcpAssignments.Add(new AgentMcpAssignmentRow(
                 server.Id,
                 server.Name,
                 server.IsAssignedToAgent(Definition.Id),
@@ -190,7 +218,11 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
 
     private void RebuildBackendOptions()
     {
-        BackendOptions.Clear();
+        if (_backendOptions is null)
+        {
+            return;
+        }
+        _backendOptions.Clear();
         if (!HasProviderSupport)
         {
             return;
@@ -198,15 +230,18 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
         var accountsGroup = AppLangResources.Get(AppLangResourceKind.BackendAccountsGroup);
         var providersGroup = AppLangResources.Get(AppLangResourceKind.BackendProvidersGroup);
 
-        BackendOptions.Add(new SelectOption("", AppLangResources.Get(AppLangResourceKind.BackendFollowGlobal)));
+        _backendOptions.Add(new SelectOption("", AppLangResources.Get(AppLangResourceKind.BackendFollowGlobal)));
         if (Definition.Accounts is not null && _services.Accounts is { } accounts)
         {
-            foreach (var acc in accounts.GetAccounts(Definition))
+            var accountRecords = _accountsSection is not null
+                ? _accountsSection.Items.Select(i => i.Record)
+                : accounts.GetAccounts(Definition);
+            foreach (var acc in accountRecords)
             {
                 var label = acc.IsDefaultOrigin && acc.Label == "Default"
                     ? AppLangResources.Get(AppLangResourceKind.AccountDefaultName)
                     : acc.Label;
-                BackendOptions.Add(new SelectOption(AgentBackendRefs.Account(acc.Id), label)
+                _backendOptions.Add(new SelectOption(AgentBackendRefs.Account(acc.Id), label)
                 {
                     Group = accountsGroup,
                     Meta = string.IsNullOrWhiteSpace(acc.Identity) ? null : acc.Identity,
@@ -217,7 +252,7 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
         {
             foreach (var provider in providers.ListCompatibleProviders(Definition))
             {
-                BackendOptions.Add(new SelectOption(AgentBackendRefs.Provider(provider.Id), provider.Name)
+                _backendOptions.Add(new SelectOption(AgentBackendRefs.Provider(provider.Id), provider.Name)
                 {
                     Group = providersGroup,
                     Meta = ProviderProtocolNames.DisplayLabel(provider.Protocol),
@@ -231,7 +266,10 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
     {
         if (!_disposed)
         {
-            RebuildBackendOptions();
+            if (_backendOptions is not null)
+            {
+                RebuildBackendOptions();
+            }
             Refresh();
         }
     });
@@ -251,7 +289,7 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
     /// <summary>Where the agent was found; null when it was not (or the row is built without a scan).</summary>
     public AgentInstallation? Installation { get; }
 
-    public IReadOnlyList<AgentFieldViewModel> Fields { get; }
+    public IReadOnlyList<AgentFieldViewModel> Fields => _fields ??= AgentFieldFactory.Create(this);
 
     public string Id => Definition.Id;
 
@@ -265,9 +303,9 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
 
     public bool SupportsAcp => Definition.SupportsAcp;
 
-    /// <summary>Whether this agent's ACP dialect supports native follow-up prompt suggestions (e.g. Claude Code, Codex).</summary>
+    /// <summary>Whether this agent's ACP dialect supports native follow-up prompt suggestions (e.g. Claude Code, Codex, Qwen Code, Grok).</summary>
     public bool SupportsPromptSuggestions =>
-        SupportsAcp && Octopus.Acp.Dialects.AcpDialectRegistry.Shared.Resolve(Definition.Acp?.Dialect).AdvertisePromptSuggestions;
+        SupportsAcp && Octopus.Acp.Dialects.AcpDialectRegistry.Shared.Resolve(Definition.Acp?.Dialect).SupportsPromptSuggestions;
 
     /// <summary><c>follow</c>, <c>on</c>, or <c>off</c>; per-agent prompt suggestions override for supported ACP agents.</summary>
     public string PromptSuggestionsKey
@@ -455,7 +493,11 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
     /// <summary>Writes every edit that is still waiting for typing to pause.</summary>
     public void FlushPending()
     {
-        foreach (var field in Fields)
+        if (_fields is null)
+        {
+            return;
+        }
+        foreach (var field in _fields)
         {
             field.Flush();
         }
@@ -495,7 +537,12 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
     private async Task DiscoverModelsAsync()
     {
         var discover = Definition.Capabilities.Model?.Discover;
-        if (_discoveryStarted || ModelField is null || discover is null)
+        if (_discoveryStarted || discover is null)
+        {
+            return;
+        }
+        _ = Fields;
+        if (ModelField is null)
         {
             return;
         }
@@ -568,10 +615,17 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
     private void OnSettingsChangedOnUi()
     {
         Refresh();
-        AccountsSection?.Rebuild();
-        foreach (var field in Fields)
+        _accountsSection?.Rebuild();
+        if (_mcpAssignments is not null)
         {
-            field.OnSettingsChanged();
+            RebuildMcpAssignments();
+        }
+        if (_fields is not null)
+        {
+            foreach (var field in _fields)
+            {
+                field.OnSettingsChanged();
+            }
         }
     }
 
@@ -585,7 +639,7 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
         _services.Settings.Changed -= OnSettingsChanged;
         _services.Providers?.Changed -= OnProvidersChanged;
         _services.Accounts?.Changed -= OnProvidersChanged;
-        AccountsSection?.Dispose();
+        _accountsSection?.Dispose();
         _discoveryCts?.Cancel();
         _discoveryCts?.Dispose();
     }

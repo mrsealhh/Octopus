@@ -9,14 +9,15 @@ public sealed record ResolvedAgentAccount(
     IReadOnlyDictionary<string, string>? Environment,
     IReadOnlyList<string>? UnsetEnvironment);
 
-/// <summary>Prepares and finishes a new keyring-based account sign-in (e.g. Antigravity CLI).</summary>
+/// <summary>Prepares and finishes a new machine-wide account sign-in (e.g. Antigravity CLI).</summary>
 public sealed record KeyringLoginPreparation(
-    string? PreviousCredential,
-    string? PreviousActiveAccountId);
+    string? PreviousKeyringCredential,
+    string? PreviousActiveAccountId,
+    IReadOnlyDictionary<string, string> PreviousCredentialFiles);
 
 /// <summary>
 /// Manages subscription accounts across <c>envDir</c> agents (Claude, Codex, Copilot) and <c>globalKeyring</c> agents
-/// (Antigravity CLI). Metadata lives in <c>accounts.json</c>; keyring snapshots live exclusively in <c>ISecretStore</c>.
+/// (Antigravity CLI). Metadata lives in <c>accounts.json</c>; machine-wide credential snapshots live exclusively in <c>ISecretStore</c>.
 /// </summary>
 public interface IAgentAccountService
 {
@@ -92,26 +93,34 @@ public interface IAgentAccountService
     /// <summary>Refreshes identity metadata for all accounts of <paramref name="definition"/>.</summary>
     Task RefreshAllIdentitiesAsync(AgentDefinition definition, CancellationToken cancellationToken = default);
 
-    /// <summary>Checks whether the live OS keyring slot for a <c>globalKeyring</c> agent currently holds a credential.</summary>
+    /// <summary>Checks whether the live machine-wide credential state for a <c>globalKeyring</c> agent currently exists.</summary>
     Task<bool> HasLiveKeyringCredentialAsync(AgentDefinition definition, CancellationToken cancellationToken = default);
 
-    /// <summary>Captures the live OS keyring credential into a new (or existing <paramref name="overwriteAccountId"/>) snapshot in <c>ISecretStore</c>.</summary>
+    /// <summary>Captures the live machine-wide credential (keyring plus declared credential files) into a snapshot in <c>ISecretStore</c>.</summary>
     Task<AgentAccountRecord> CaptureLiveKeyringAsync(
         AgentDefinition definition,
         string label,
         string? overwriteAccountId = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Clears the live OS keyring slot so <c>agy</c> prompts for a fresh OAuth login, returning previous state to restore if cancelled.</summary>
+    /// <summary>
+    /// Clears the live machine-wide credential state so the CLI prompts for a fresh OAuth login,
+    /// returning previous state to restore if cancelled.
+    /// </summary>
     Task<KeyringLoginPreparation> PrepareNewKeyringLoginAsync(AgentDefinition definition, CancellationToken cancellationToken = default);
 
-    /// <summary>Completes a new keyring login: saves the newly written credential as <paramref name="label"/>, or restores <paramref name="preparation"/> if none was written.</summary>
+    /// <summary>
+    /// Completes a new keyring login: saves the newly written credential as <paramref name="label"/>,
+    /// or restores <paramref name="preparation"/> if none was written.
+    /// </summary>
     Task<AgentAccountRecord?> CompleteNewKeyringLoginAsync(
         AgentDefinition definition,
         string label,
         KeyringLoginPreparation preparation,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Writes the saved snapshot of <paramref name="accountId"/> from <c>ISecretStore</c> into the live OS keyring slot.</summary>
+    /// <summary>
+    /// Writes the saved snapshot of <paramref name="accountId"/> from <c>ISecretStore</c> into the live machine-wide credential state.
+    /// </summary>
     Task SwitchGlobalKeyringAsync(AgentDefinition definition, string accountId, CancellationToken cancellationToken = default);
 }

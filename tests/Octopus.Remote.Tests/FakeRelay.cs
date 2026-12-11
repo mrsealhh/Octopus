@@ -88,6 +88,8 @@ internal sealed class FakeRelay : IAsyncDisposable
     public ConcurrentQueue<string> LoginNames { get; } = new();
     /// <summary>What each device said it runs on when it started signing in: its platform and the app's version, as sent (null when left out).</summary>
     public ConcurrentQueue<(string? Platform, string? AppVersion)> LoginClients { get; } = new();
+    public ConcurrentQueue<(string? Platform, string? AppVersion)> RefreshClients { get; } = new();
+    public ConcurrentQueue<(string? Platform, string? AppVersion)> RegisterClients { get; } = new();
     /// <summary>Accounts permanently deleted via <c>DELETE /v1/me</c>.</summary>
     public ConcurrentQueue<string> DeletedAccounts { get; } = new();
     /// <summary>How many requests arrived, of any kind: zero means nothing ever asked this relay for anything.</summary>
@@ -290,6 +292,7 @@ internal sealed class FakeRelay : IAsyncDisposable
                 return;
             }
             Interlocked.Increment(ref Registrations);
+            RegisterClients.Enqueue((register.TryGetProperty("platform", out var platform) ? platform.GetString() : null, register.TryGetProperty("appVersion", out var version) ? version.GetString() : null));
             _features[key.DeviceId] = Features(register);
             _hosts[key.DeviceId] = (socket, caller.Account);
             await SendTextAsync(socket, JsonSerializer.Serialize(new Dictionary<string, string> { ["type"] = "registered", ["deviceId"] = key.DeviceId }));
@@ -583,6 +586,7 @@ internal sealed class FakeRelay : IAsyncDisposable
                 if (Text("refreshToken") is { } refresh && _refresh.TryRemove(refresh, out var session))
                 {
                     Interlocked.Increment(ref Refreshes);
+                    RefreshClients.Enqueue((Text("platform"), Text("appVersion")));
                     Respond(context, 200, Issue(session.Account, session.DeviceId));
                 }
                 else

@@ -149,12 +149,15 @@ public sealed class CapturingModule : IPluginApiModule
         }
         if (_captureNotifications)
         {
-            router.Request("notifications.show", (call, _) =>
+            foreach (var method in new[] { "notifications.show", "notifications.dismiss" })
             {
-                call.Plugin.Grants.Require("notifications");
-                Notifications.Enqueue((call.Plugin.Id, call.Method, call.Args?.DeepClone()));
-                return Task.FromResult(PluginReply.Empty);
-            });
+                router.Request(method, (call, _) =>
+                {
+                    call.Plugin.Grants.Require("notifications");
+                    Notifications.Enqueue((call.Plugin.Id, call.Method, call.Args?.DeepClone()));
+                    return Task.FromResult(PluginReply.Empty);
+                });
+            }
         }
         router.Request("test.echo", (call, _) => Task.FromResult(new PluginReply(call.Json, call.Text)));
         router.Request("test.secret", (call, _) =>

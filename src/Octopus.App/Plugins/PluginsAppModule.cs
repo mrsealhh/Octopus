@@ -136,9 +136,13 @@ internal static class PluginsAppModule
         services.AddSingleton<PluginMenus>();
         services.AddSingleton<PluginSidebarService>();
         services.AddSingleton<PluginMcpServer>();
+        services.AddSingleton<IPluginMcpAttachmentPlanner>(sp => sp.GetRequiredService<PluginMcpServer>());
         services.AddSingleton<PluginAgentBridge>();
         services.AddSingleton<PluginPanels>();
         services.AddSingleton<PluginThemes>();
+        services.AddSingleton<PluginOverlays>();
+        services.AddSingleton<PluginComposerService>();
+        services.AddSingleton<PluginTimelineService>();
         services.AddSingleton<PluginMarketplaceClient>();
         services.AddSingleton<PluginDeepLinkInstaller>();
         services.AddSingleton(_ => new PluginSkillInstaller(BuiltinSkillDirectory()));

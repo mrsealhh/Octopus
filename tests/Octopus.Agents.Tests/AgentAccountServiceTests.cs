@@ -60,6 +60,7 @@ public sealed class AgentAccountServiceTests : IDisposable
         Assert.Equal("gemini", agy.Accounts.Keyring!.Service);
         Assert.Equal("antigravity", agy.Accounts.Keyring.Account);
         Assert.Equal("gemini:antigravity", agy.Accounts.Keyring.WindowsTarget);
+        Assert.Equal(["~/.gemini/antigravity-cli/antigravity-oauth-token"], agy.Accounts.CredentialFiles);
 
         var qoder = Builtins.Get("qoder");
         var qoderCn = Builtins.Get("qoder-cn");
@@ -85,6 +86,7 @@ public sealed class AgentAccountServiceTests : IDisposable
             var json = JsonSerializer.Serialize(def, AgentJsonContext.Default.AgentDefinition);
             var roundTripped = JsonSerializer.Deserialize(json, AgentJsonContext.Default.AgentDefinition)!;
             Assert.Equal(def.Accounts!.Mode, roundTripped.Accounts!.Mode);
+            Assert.Equal(def.Accounts.CredentialFiles, roundTripped.Accounts.CredentialFiles);
         }
     }
 
@@ -276,41 +278,174 @@ public sealed class AgentAccountServiceTests : IDisposable
     {
         var agy = Builtins.Get("agy");
         var slot = new ExternalKeyringSlot("gemini", "antigravity", "gemini:antigravity", "username");
+        var tokenFile = Path.Combine(_home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+        Directory.CreateDirectory(Path.GetDirectoryName(tokenFile)!);
         var ct = TestContext.Current.CancellationToken;
 
         Assert.False(await _service.HasLiveKeyringCredentialAsync(agy, ct));
 
-        // Simulate existing Antigravity login in OS keychain
-        await _secrets.SetExternalAsync(slot, "{\"refresh_token\":\"token-acct-1\"}", ct);
+        // Simulate an existing Antigravity login split across the OS keychain and the file-based fallback.
+        await _secrets.SetExternalAsync(slot, "keyring-acct-1", ct);
+        File.WriteAllText(tokenFile, "file-acct-1");
         Assert.True(await _service.HasLiveKeyringCredentialAsync(agy, ct));
 
         var acc1 = await _service.CaptureLiveKeyringAsync(agy, "Personal Google", cancellationToken: ct);
         Assert.Equal(acc1.Id, _service.GetActiveGlobalAccountId("agy"));
-        Assert.Equal("{\"refresh_token\":\"token-acct-1\"}", await _secrets.GetAsync("Octopus/accounts/agy", acc1.Id, ct));
+        var snapshot1 = await _secrets.GetAsync("Octopus/accounts/agy", acc1.Id, ct);
+        Assert.Contains("octopus-global-credential-v1", snapshot1);
+        Assert.Contains("keyring-acct-1", snapshot1);
+        Assert.Contains("file-acct-1", snapshot1);
 
-        // Prepare new login, user cancels (slot stays empty) -> previous credential & active id are restored!
+        // Prepare new login, user cancels (live state stays empty) -> both previous credential pieces are restored.
         var cancelledPrep = await _service.PrepareNewKeyringLoginAsync(agy, ct);
         Assert.Null(await _secrets.GetExternalAsync(slot, ct));
+        Assert.False(File.Exists(tokenFile));
         var cancelledResult = await _service.CompleteNewKeyringLoginAsync(agy, "Work Google", cancelledPrep, ct);
         Assert.Null(cancelledResult);
-        Assert.Equal("{\"refresh_token\":\"token-acct-1\"}", await _secrets.GetExternalAsync(slot, ct));
+        Assert.Equal("keyring-acct-1", await _secrets.GetExternalAsync(slot, ct));
+        Assert.Equal("file-acct-1", File.ReadAllText(tokenFile));
         Assert.Equal(acc1.Id, _service.GetActiveGlobalAccountId("agy"));
 
-        // Prepare new login, user completes OAuth -> new snapshot captured and marked active!
+        // If a still-running old session recreates exactly the previous credential, it is not saved as a new account.
+        var repeatedPrep = await _service.PrepareNewKeyringLoginAsync(agy, ct);
+        await _secrets.SetExternalAsync(slot, "keyring-acct-1", ct);
+        File.WriteAllText(tokenFile, "file-acct-1");
+        var repeatedResult = await _service.CompleteNewKeyringLoginAsync(agy, "Wrong Label", repeatedPrep, ct);
+        Assert.Null(repeatedResult);
+        Assert.Single(_service.GetAccounts(agy));
+
+        // Prepare new login, user completes OAuth -> the hybrid snapshot is captured and marked active.
         var okPrep = await _service.PrepareNewKeyringLoginAsync(agy, ct);
-        await _secrets.SetExternalAsync(slot, "{\"refresh_token\":\"token-acct-2\"}", ct);
+        await _secrets.SetExternalAsync(slot, "keyring-acct-2", ct);
+        File.WriteAllText(tokenFile, "file-acct-2");
         var acc2 = await _service.CompleteNewKeyringLoginAsync(agy, "Work Google", okPrep, ct);
         Assert.NotNull(acc2);
         Assert.Equal(acc2!.Id, _service.GetActiveGlobalAccountId("agy"));
 
-        // Switch back to acc1 -> live keyring receives token-acct-1!
+        // Switching accounts swaps both halves and never leaves the other account's fallback file behind.
+        await _secrets.SetExternalAsync(slot, "stale-keyring", ct);
+        File.WriteAllText(tokenFile, "stale-file");
         await _service.SwitchGlobalKeyringAsync(agy, acc1.Id, ct);
-        Assert.Equal("{\"refresh_token\":\"token-acct-1\"}", await _secrets.GetExternalAsync(slot, ct));
+        Assert.Equal("keyring-acct-1", await _secrets.GetExternalAsync(slot, ct));
+        Assert.Equal("file-acct-1", File.ReadAllText(tokenFile));
         Assert.Equal(acc1.Id, _service.GetActiveGlobalAccountId("agy"));
 
-        // Removing acc1 deletes its snapshot from Octopus's secret store
+        await _service.SwitchGlobalKeyringAsync(agy, acc2.Id, ct);
+        Assert.Equal("keyring-acct-2", await _secrets.GetExternalAsync(slot, ct));
+        Assert.Equal("file-acct-2", File.ReadAllText(tokenFile));
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var mode = File.GetUnixFileMode(tokenFile);
+            const UnixFileMode groupOrOther = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
+                | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+            Assert.Equal(0, (int)(mode & groupOrOther));
+        }
+
+        var serializedStore = JsonSerializer.Serialize(_store.Current, OctopusJsonContext.FileOptions);
+        Assert.DoesNotContain("keyring-acct", serializedStore);
+        Assert.DoesNotContain("file-acct", serializedStore);
+
+        // Removing acc1 deletes its snapshot from Octopus's secret store.
         await _service.RemoveAsync(agy, acc1.Id, cancellationToken: ct);
         Assert.Null(await _secrets.GetAsync("Octopus/accounts/agy", acc1.Id, ct));
+    }
+
+    [Fact]
+    public async Task Global_keyring_accepts_file_only_antigravity_fallback_credentials()
+    {
+        var agy = Builtins.Get("agy");
+        var slot = new ExternalKeyringSlot("gemini", "antigravity", "gemini:antigravity", "username");
+        var tokenFile = Path.Combine(_home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+        Directory.CreateDirectory(Path.GetDirectoryName(tokenFile)!);
+        var ct = TestContext.Current.CancellationToken;
+
+        File.WriteAllText(tokenFile, "file-only-token");
+        Assert.True(await _service.HasLiveKeyringCredentialAsync(agy, ct));
+
+        var account = await _service.CaptureLiveKeyringAsync(agy, "File fallback", cancellationToken: ct);
+        var preparation = await _service.PrepareNewKeyringLoginAsync(agy, ct);
+        Assert.False(File.Exists(tokenFile));
+
+        var completed = await _service.CompleteNewKeyringLoginAsync(agy, "Cancelled", preparation, ct);
+        Assert.Null(completed);
+        Assert.Equal("file-only-token", File.ReadAllText(tokenFile));
+        Assert.Null(await _secrets.GetExternalAsync(slot, ct));
+
+        File.WriteAllText(tokenFile, "other-file-token");
+        await _secrets.SetExternalAsync(slot, "other-keyring-token", ct);
+        await _service.SwitchGlobalKeyringAsync(agy, account.Id, ct);
+        Assert.Equal("file-only-token", File.ReadAllText(tokenFile));
+        Assert.Null(await _secrets.GetExternalAsync(slot, ct));
+    }
+
+    [Fact]
+    public async Task File_only_global_credentials_still_work_when_the_os_keyring_is_missing()
+    {
+        var agy = Builtins.Get("agy");
+        var tokenFile = Path.Combine(_home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+        Directory.CreateDirectory(Path.GetDirectoryName(tokenFile)!);
+        var secrets = new FallbackSecretStore(new NoSecretStore(), new MemorySecretStore());
+        var service = new AgentAccountService(_store, _paths, secrets, new TestShellBuilder(), _hub, _home);
+        var ct = TestContext.Current.CancellationToken;
+
+        File.WriteAllText(tokenFile, "file-only-token");
+        var account = await service.CaptureLiveKeyringAsync(agy, "File only", cancellationToken: ct);
+        var preparation = await service.PrepareNewKeyringLoginAsync(agy, ct);
+        Assert.False(File.Exists(tokenFile));
+
+        Assert.Null(await service.CompleteNewKeyringLoginAsync(agy, "Cancelled", preparation, ct));
+        Assert.Equal("file-only-token", File.ReadAllText(tokenFile));
+
+        File.WriteAllText(tokenFile, "other-file-token");
+        await service.SwitchGlobalKeyringAsync(agy, account.Id, ct);
+        Assert.Equal("file-only-token", File.ReadAllText(tokenFile));
+    }
+
+    [Fact]
+    public async Task Switching_legacy_keyring_snapshot_removes_file_fallback_credential()
+    {
+        var agy = Builtins.Get("agy");
+        var slot = new ExternalKeyringSlot("gemini", "antigravity", "gemini:antigravity", "username");
+        var tokenFile = Path.Combine(_home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+        Directory.CreateDirectory(Path.GetDirectoryName(tokenFile)!);
+        var ct = TestContext.Current.CancellationToken;
+
+        await _secrets.SetExternalAsync(slot, "{\"token\":\"legacy-keyring\"}", ct);
+        var legacy = await _service.CaptureLiveKeyringAsync(agy, "Legacy", cancellationToken: ct);
+
+        // Existing users have the raw third-party keyring value as the whole snapshot, without the v1 envelope.
+        await _secrets.SetAsync("Octopus/accounts/agy", legacy.Id, "{\"token\":\"legacy-keyring\"}", ct);
+        File.WriteAllText(tokenFile, "stale-file-token");
+
+        await _service.SwitchGlobalKeyringAsync(agy, legacy.Id, ct);
+
+        Assert.Equal("{\"token\":\"legacy-keyring\"}", await _secrets.GetExternalAsync(slot, ct));
+        Assert.False(File.Exists(tokenFile));
+    }
+
+    [Fact]
+    public async Task A_failed_global_switch_rolls_the_keyring_back_instead_of_mixing_accounts()
+    {
+        var agy = Builtins.Get("agy");
+        var slot = new ExternalKeyringSlot("gemini", "antigravity", "gemini:antigravity", "username");
+        var tokenFile = Path.Combine(_home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+        Directory.CreateDirectory(Path.GetDirectoryName(tokenFile)!);
+        var ct = TestContext.Current.CancellationToken;
+
+        await _secrets.SetExternalAsync(slot, "target-keyring", ct);
+        File.WriteAllText(tokenFile, "target-file");
+        var target = await _service.CaptureLiveKeyringAsync(agy, "Target", cancellationToken: ct);
+
+        // Make the file half fail after the keyring half has already been replaced.
+        await _secrets.SetExternalAsync(slot, "previous-keyring", ct);
+        File.Delete(tokenFile);
+        Directory.CreateDirectory(tokenFile);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => _service.SwitchGlobalKeyringAsync(agy, target.Id, ct));
+
+        Assert.Equal("previous-keyring", await _secrets.GetExternalAsync(slot, ct));
+        Assert.True(Directory.Exists(tokenFile));
     }
 
     [Fact]

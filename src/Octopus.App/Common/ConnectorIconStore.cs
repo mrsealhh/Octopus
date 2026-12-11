@@ -13,7 +13,8 @@ internal sealed class ConnectorIconStore
 {
     public static ConnectorIconStore Instance { get; } = new();
 
-    private readonly Dictionary<string, ModelIconStore.RawIcon> _rawIcons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _knownIconIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, ModelIconStore.RawIcon> _rawIcons = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ModelIconGraphic?> _graphics = new(StringComparer.OrdinalIgnoreCase);
 
     private ConnectorIconStore()
@@ -28,6 +29,7 @@ internal sealed class ConnectorIconStore
             if (bundle?.Icons is null) return;
             foreach (var (k, v) in bundle.Icons)
             {
+                _knownIconIds.Add(k);
                 _rawIcons[k] = v;
             }
         }
@@ -37,14 +39,14 @@ internal sealed class ConnectorIconStore
         }
     }
 
-    internal IEnumerable<string> AllIconIds => _rawIcons.Keys;
+    internal IEnumerable<string> AllIconIds => _knownIconIds;
 
-    public bool Contains(string? appId) => !string.IsNullOrEmpty(appId) && _rawIcons.ContainsKey(appId);
+    public bool Contains(string? appId) => !string.IsNullOrEmpty(appId) && _knownIconIds.Contains(appId);
 
     public ModelIconGraphic? Get(string? appId)
     {
         if (string.IsNullOrWhiteSpace(appId)) return null;
         return _graphics.GetOrAdd(appId.Trim(), id =>
-            _rawIcons.TryGetValue(id, out var raw) ? ModelIconStore.ParseRawGraphic(raw) : null);
+            _rawIcons.TryRemove(id, out var raw) ? ModelIconStore.ParseRawGraphic(raw) : null);
     }
 }

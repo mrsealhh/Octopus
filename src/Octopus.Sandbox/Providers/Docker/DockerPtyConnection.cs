@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using Octopus.Core.Terminals;
 using Octopus.Terminal;
@@ -9,6 +10,7 @@ namespace Octopus.Sandbox.Providers.Docker;
 /// </summary>
 internal sealed class DockerPtyConnection : ITerminalConnection
 {
+    private static readonly byte[] CtrlC = [0x03];
     private readonly DockerEngineClient _client;
     private readonly bool _ownsClient;
     private readonly string _execId;
@@ -37,7 +39,7 @@ internal sealed class DockerPtyConnection : ITerminalConnection
     public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReadOutputAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var buffer = new byte[8192];
+        var buffer = ArrayPool<byte>.Shared.Rent(8192);
         try
         {
             while (!cancellationToken.IsCancellationRequested)
@@ -72,6 +74,7 @@ internal sealed class DockerPtyConnection : ITerminalConnection
         }
         finally
         {
+            ArrayPool<byte>.Shared.Return(buffer);
             await CompleteExitAsync().ConfigureAwait(false);
         }
     }
@@ -116,8 +119,8 @@ internal sealed class DockerPtyConnection : ITerminalConnection
         // In a PTY exec session, Ctrl+C (0x03) interrupts the foreground job; Kill/Hangup closes the stream.
         return signal switch
         {
-            TerminalSignal.Interrupt => WriteAsync(new byte[] { 0x03 }),
-            TerminalSignal.Terminate => WriteAsync(new byte[] { 0x03 }),
+            TerminalSignal.Interrupt => WriteAsync(CtrlC),
+            TerminalSignal.Terminate => WriteAsync(CtrlC),
             _ => DisposeAsync(),
         };
     }

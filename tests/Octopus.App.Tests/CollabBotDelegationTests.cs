@@ -166,9 +166,79 @@ public sealed class CollabBotDelegationTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task BotDelegationBindsAChosenLocalProjectAndListPeersOffersIt()
+    {
+        var home = Directory.CreateTempSubdirectory("octopus-collab-bot-folder-");
+        var projectDir = Directory.CreateTempSubdirectory("octopus-collab-bot-bound-");
+        try
+        {
+            var catalog = AppHost.Get<IAgentCatalog>();
+            var scanner = AppHost.Get<IAgentScanner>();
+            var projects = AppHost.Get<IProjectService>();
+            var settings = new InMemorySettingsStore();
+            settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+            var bots = new BotService(new InMemoryBotStore(), catalog, scanner, settings, new PathComparer(false),
+                new BotHomeManager(new BotRootOptions(home.FullName)));
+            var callerBot = bots.CreateBot(new NewBotRequest("Dispatcher", "codex", "#000000", null, "Dispatch role"));
+            var targetBot = bots.CreateBot(new NewBotRequest("Worker", "codex", "#000000", null, "Worker role"));
+            var source = callerBot.HomeChatId!;
+            using var coordinator = new CollabCoordinator(projects, catalog, scanner, settings, new CollabMcpServer(), botsFactory: () => bots);
+            var bridges = new Dictionary<string, RecordingBridge>();
+            var sourceBridge = new RecordingBridge(source, callerBot.AgentId, home.FullName);
+            coordinator.RegisterGuiSession(sourceBridge);
+            coordinator.RegisterGuiSession(new RecordingBridge(targetBot.HomeChatId!, targetBot.AgentId, home.FullName));
+            bots.Changed += (_, e) =>
+            {
+                if (e is not { Kind: BotChangeKind.Chats, Chat: not null, Item: not null } || bridges.ContainsKey(e.Chat.Id)) return;
+                var bridge = new RecordingBridge(e.Chat.Id, e.Item.AgentId!, e.Item.WorkingDirectory!);
+                bridges.Add(e.Chat.Id, bridge);
+                coordinator.RegisterGuiSession(bridge);
+            };
+            bots.UpdateBotSettings(targetBot.Id, b => b.AllowLocalBotDelegation = true);
+
+            var project = projects.AddProject(projectDir.FullName, "Bound project", activate: false);
+            Assert.Contains(coordinator.ListLocalProjects(source), p => p.ProjectId == project.Id && p.Path == projectDir.FullName);
+            // An ordinary session already has its own project, so it is never offered a list to choose from.
+            Assert.Empty(coordinator.ListLocalProjects("not-a-bot-session"));
+
+            var peers = Payload(await new ListPeersTool().CallAsync(coordinator, source, new CollabToolArgs(null), default));
+            Assert.Contains(peers["projects"]!.AsArray(), p => p!["project_id"]!.GetValue<string>() == project.Id);
+
+            var bound = Payload(await coordinator.DelegateTaskAsync(source,
+                new($"bot:{targetBot.Id}", "bounded task") { ProjectId = project.Id, Isolation = "shared" }, default));
+            var boundChat = bots.Bots.Single(b => b.Id == targetBot.Id).Chats.Single(c => c.Id == bound["session_id"]!.GetValue<string>());
+            Assert.Equal(project.Id, boundChat.ProjectId);
+            Assert.Equal(projectDir.FullName, boundChat.WorkingDirectory);
+            Assert.Equal(source, boundChat.ParentChatId);
+            Assert.Contains("bounded task", Assert.Single(bridges[boundChat.Id].Prompts));
+
+            var missing = await coordinator.DelegateTaskAsync(source, new($"bot:{targetBot.Id}", "missing project")
+            {
+                ProjectId = "not-a-project",
+                Isolation = "shared",
+            }, default);
+            Assert.True(IsError(missing));
+            Assert.Contains("not a local project", missing.ToJsonString(), StringComparison.Ordinal);
+
+            var remote = projects.AddProject(projectDir.FullName, "Remote project", sshHost: "build-box", activate: false);
+            var rejected = await coordinator.DelegateTaskAsync(source, new($"bot:{targetBot.Id}", "ssh project")
+            {
+                ProjectId = remote.Id,
+                Isolation = "shared",
+            }, default);
+            Assert.True(IsError(rejected));
+            Assert.Contains("not a local project", rejected.ToJsonString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            home.Delete(recursive: true);
+            projectDir.Delete(recursive: true);
+        }
+    }
+
     private static bool IsError(System.Text.Json.Nodes.JsonObject result) =>
         result["isError"]?.GetValue<bool>() == true;
-
     private static System.Text.Json.Nodes.JsonObject Payload(System.Text.Json.Nodes.JsonObject result)
     {
         Assert.False(IsError(result), result.ToJsonString());

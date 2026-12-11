@@ -10,7 +10,7 @@ Every capability must be declared in `plugin.json` under `"permissions"` and gra
 | `"projects": "read"` | `projects` | **Low** | Read projects, groups and tabs; drive project selection/hide/activation. |
 | `"devices": "read"` | `devices` | **Low** | List local, remote, and SSH devices. |
 | `"settings": "read"` | `settings` | **Low** | Read appearance & language settings. |
-| `"notifications": true` | `notifications` | **Low** | Show desktop toast notifications. |
+| `"notifications": true` | `notifications` | **Low** | Show, replace, and dismiss desktop toast notifications. |
 | `"theme": true` | `theme` | **Low** | Register runtime themes or theme overrides. |
 | `"clipboard": ["write"]` | `clipboard.write` | **Low** | Write text to system clipboard. |
 | `"mcp": { "tools": true }` | `mcp.tools` | **Medium** | Host JS MCP tools in Octopus's `octopus-plugins` gateway (tools remain bound by the plugin's own permissions). |

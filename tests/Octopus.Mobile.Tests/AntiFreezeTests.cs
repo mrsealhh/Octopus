@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Styling;
+using Avalonia.VisualTree;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Conversations;
@@ -104,8 +105,9 @@ public class AntiFreezeTests
             Phone.Settle();
             var accountPage = phone.Top<AccountPage>();
             var accountVm = (AccountPageViewModel)accountPage.DataContext!;
-            Assert.True(accountPage.FindControl<Control>("MeSettingsRow")!.IsEffectivelyVisible);
-            Assert.True(accountPage.FindControl<Control>("MeDiagnosticsRow")!.IsEffectivelyVisible);
+            var accountTab = accountPage.GetVisualDescendants().OfType<AccountTabView>().Single();
+            Assert.True(accountTab.FindControl<Control>("MeSettingsRow")!.IsEffectivelyVisible);
+            Assert.True(accountTab.FindControl<Control>("MeDiagnosticsRow")!.IsEffectivelyVisible);
 
             // Clicking Settings from AccountPage pushes focused SettingsPage.
             accountVm.OpenSettingsCommand.Execute(null);

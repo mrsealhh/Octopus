@@ -310,7 +310,16 @@ def request_with_retry(
             resp_body = resp.read().decode("utf-8", errors="replace")
             if 200 <= resp.status < 300:
                 return resp_body
-            if 400 <= resp.status < 500 and resp.status != 429:
+            # A concurrent job can transition the release from draft to published while this PUT is streaming;
+            # retrying hits the server's AppendAssetAsync path and succeeds for new assets.
+            is_publish_race = (
+                resp.status == 409
+                and method == "PUT"
+                and "/assets/" in path
+                and "already_published" in resp_body
+                and attempt < 3
+            )
+            if 400 <= resp.status < 500 and resp.status != 429 and not is_publish_race:
                 raise RuntimeError(f"{method} {path} failed with HTTP {resp.status}: {resp_body}")
             last_error = RuntimeError(f"{method} {path} failed with HTTP {resp.status}: {resp_body}")
         except (OSError, http.client.HTTPException) as exc:

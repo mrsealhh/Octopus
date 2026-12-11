@@ -31,6 +31,9 @@ public sealed record AcpNonJsonLineHandling(bool RedactFromDiagnostics, string? 
 /// <summary>How an agent spells inline skill tokens and where its local <c>SKILL.md</c> roots live.</summary>
 public sealed record AcpSkillProfile(char SkillPrefix, IReadOnlyList<string> LocalSkillRoots);
 
+/// <summary>Dialect-specific JSON-RPC request used to pull follow-up prompt suggestions after a completed turn.</summary>
+public sealed record AcpPromptSuggestionPullRequest(string Method, JsonObject Params, TimeSpan? Timeout = null);
+
 /// <summary>
 /// Per-agent ACP compatibility adapter modeled directly on Orca's <c>src/main/acp/acp-dialects/acp-dialect.ts</c>.
 /// Keeps protocol core and GUI completely free of per-agent conditionals.
@@ -47,6 +50,9 @@ public interface IAcpDialect
 
     /// <summary>Whether to advertise prompt suggestions in the client session capabilities.</summary>
     bool AdvertisePromptSuggestions => false;
+
+    /// <summary>Whether this dialect supports native follow-up prompt suggestions (standard ACP, AIR metadata, custom notification, or post-turn RPC).</summary>
+    bool SupportsPromptSuggestions => AdvertisePromptSuggestions;
 
     /// <summary>Whether the agent uses the v2 draft <c>info</c> and <c>capabilities</c> fields.</summary>
     bool UsesV2InitializeSchema => false;
@@ -112,6 +118,9 @@ public interface IAcpDialect
     /// <summary>Classifies agent-specific non-JSON stdout lines for redaction or fatal startup errors.</summary>
     AcpNonJsonLineHandling? ClassifyNonJsonStdoutLine(string line) => null;
 
+    /// <summary>Retry session creation without MCP servers the agent reports as failed instead of failing the whole session.</summary>
+    bool DropFailedMcpServersOnStartup => false;
+
     /// <summary>Detects whether an RPC error means authentication is required.</summary>
     bool IsAuthenticationRequired(AcpRpcException error) => error.Code == -32000;
 
@@ -135,4 +144,17 @@ public interface IAcpDialect
     /// (e.g. disabling adapter-side prompt generation when the user turned suggestions off).
     /// </summary>
     void ApplyPromptSuggestionPreference(IDictionary<string, string> env, bool enabled) { }
+
+    /// <summary>
+    /// Builds an optional dialect-specific JSON-RPC request to pull follow-up prompt suggestions after a completed
+    /// <c>end_turn</c> (e.g. Grok's <c>_x.ai/suggestPrompt</c>). Return null for push-based dialects.
+    /// </summary>
+    AcpPromptSuggestionPullRequest? BuildPromptSuggestionPullRequest(string sessionId, long generation) => null;
+
+    /// <summary>Parses the JSON-RPC response from <see cref="BuildPromptSuggestionPullRequest"/> into suggestion strings.</summary>
+    bool TryParsePromptSuggestionPullResponse(JsonElement response, long expectedGeneration, out IReadOnlyList<string> suggestions)
+    {
+        suggestions = [];
+        return false;
+    }
 }

@@ -141,6 +141,7 @@ public static class MobileHost
         if (!force && SuppressBackgroundTransition?.Invoke() == true) return;
         if (Interlocked.Exchange(ref s_backgrounded, 1) != 0) return;
         MobileDiagnostics.NoteBackgrounded();
+        MobileMarkdownImagePipeline.Resolve(Workspace).ClearMemoryCache();
         Workspace.OnAppBackgrounded();
         Backgrounded?.Invoke();
     }

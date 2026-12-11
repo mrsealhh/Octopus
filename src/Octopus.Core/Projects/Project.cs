@@ -166,8 +166,11 @@ public sealed class ProjectItem
 
     /// <summary>File: absolute path. For a file on an SSH host, the read-only copy kept on this computer.</summary>
     public string? FilePath { get; set; }
-    /// <summary>File on an SSH host: the path of the file there. Null for a file of this computer.</summary>
+    /// <summary>File on an SSH or remote Octopus host: the path of the file there. Null for a file of this computer.</summary>
     public string? RemotePath { get; set; }
+    /// <summary>Optional remote host device id or SSH alias owning <see cref="RemotePath"/> (used when the file lives outside the project's default host or workspace root).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RemoteHostId { get; set; }
 
     /// <summary>Plugin: the view contribution's id. File: the chosen way to open it; null opens it with the default.</summary>
     public string? ViewId { get; set; }

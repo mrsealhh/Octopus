@@ -36,6 +36,7 @@ public sealed class MobileShell : ContentControl, INavigator
     private readonly Action<Uri> _openBrowser;
     private readonly MobileUpdater _updater;
     private readonly bool _useBotHomeRoot;
+    private readonly bool _useMainTabsRoot;
     // The pages above the first one, bottom to top: the stack control only tells that a page left, not which.
     private readonly List<Control> _pages = [];
     private MobileNavigationStack? _stack;
@@ -52,13 +53,14 @@ public sealed class MobileShell : ContentControl, INavigator
 
     protected override Type StyleKeyOverride => typeof(ContentControl);
 
-    public MobileShell(IRemoteWorkspace workspace, IAccountSession account, Action<Uri>? openBrowser = null, MobileUpdater? updater = null, bool useBotHomeRoot = true)
+    public MobileShell(IRemoteWorkspace workspace, IAccountSession account, Action<Uri>? openBrowser = null, MobileUpdater? updater = null, bool useBotHomeRoot = false, bool useMainTabsRoot = true)
     {
         _workspace = workspace;
         _account = account;
         _openBrowser = openBrowser ?? (_ => { });
         _updater = updater ?? MobileUpdater.Unsupported;
         _useBotHomeRoot = useBotHomeRoot;
+        _useMainTabsRoot = useMainTabsRoot;
         // Each Page keeps clear of the status bar, the gesture bar and the keyboard itself (Page.SafeArea). Avalonia
         // would also pad the top level's content by the same safe area, and every page would sit twice as far from the
         // edges: on Android 15+ (edge to edge) about a status bar's height of empty space above every header.
@@ -179,6 +181,12 @@ public sealed class MobileShell : ContentControl, INavigator
             if (_stack?.Root is BotHomePage botHome)
             {
                 botHome.ViewModel.OpenBotImportLink(uri.AbsoluteUri);
+            }
+            else if (_stack?.Root is MainTabsPage mainTabs)
+            {
+                mainTabs.ViewModel.SelectedTab = HostsViewModel.TabBots;
+                mainTabs.ViewModel.Bots.OpenImportBotCommand.Execute(null);
+                mainTabs.ViewModel.Bots.ImportLink = uri.AbsoluteUri;
             }
             else if (_stack?.Root is HostsPage { DataContext: HostsViewModel hosts })
             {
@@ -401,18 +409,36 @@ public sealed class MobileShell : ContentControl, INavigator
 
     public void ShowDevices()
     {
+        if (_stack?.Root is MainTabsPage mainTabs)
+        {
+            ShowFirst();
+            mainTabs.ViewModel.SelectedTab = HostsViewModel.TabHosts;
+            return;
+        }
         if (Top is HostsPage) return;
         Push(new HostsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater, HostsViewModel.TabHosts, canGoBack: true)));
     }
 
     public void ShowAccount()
     {
+        if (_stack?.Root is MainTabsPage mainTabs)
+        {
+            ShowFirst();
+            mainTabs.ViewModel.SelectedTab = HostsViewModel.TabAccount;
+            return;
+        }
         if (Top is AccountPage) return;
         Push(new AccountPage(new AccountPageViewModel(_workspace, _account, this, _openBrowser, _updater)));
     }
 
     public void ShowDashboard(int initialTab = HostsViewModel.TabHosts)
     {
+        if (_stack?.Root is MainTabsPage mainTabs)
+        {
+            ShowFirst();
+            mainTabs.ViewModel.SelectedTab = initialTab;
+            return;
+        }
         if (initialTab == HostsViewModel.TabAccount)
         {
             ShowAccount();
@@ -423,6 +449,19 @@ public sealed class MobileShell : ContentControl, INavigator
 
     public void ShowBot(RemoteBot bot, BotDetailTab initialTab = BotDetailTab.Sessions)
     {
+        if (_stack?.Root is MainTabsPage && initialTab == BotDetailTab.Home)
+        {
+            if (Top is BotHomePage existingHome && ReferenceEquals(existingHome.ViewModel.ActiveBot, bot))
+            {
+                return;
+            }
+            Push(new BotHomePage(
+                new BotHomeViewModel(_workspace, _account, this, _openBrowser, initialBot: bot, isSecondaryWorkspace: true),
+                _workspace,
+                this,
+                _openBrowser));
+            return;
+        }
         if (Top is BotDetailPage { DataContext: BotDetailViewModel existing }
             && ReferenceEquals(existing.Bot, bot)
             && existing.SelectedTab == (int)initialTab)
@@ -441,6 +480,12 @@ public sealed class MobileShell : ContentControl, INavigator
             return;
         }
         Push(new BotGroupDetailPage(new BotGroupDetailViewModel(group, _workspace, this, threadId)));
+    }
+
+    public void ShowBotCalendar(RemoteBot? scopeBot = null)
+    {
+        if (Top is BotCalendarPage) return;
+        Push(new BotCalendarPage(new BotCalendarViewModel(_workspace, this, scopeBot)));
     }
 
     public void ShowSession(RemoteSession session)
@@ -670,6 +715,10 @@ public sealed class MobileShell : ContentControl, INavigator
             case BotHomePage botHome:
                 botHome.ShowNotice(message);
                 break;
+            case MainTabsPage mainTabs:
+                if (isError && mainTabs.ViewModel.IsHostsTab) mainTabs.ViewModel.ShowCloudError(message);
+                else mainTabs.ShowNotice(message);
+                break;
             case HostsPage { DataContext: HostsViewModel hostsVm } when isError:
                 hostsVm.ShowCloudError(message);
                 break;
@@ -728,6 +777,55 @@ public sealed class MobileShell : ContentControl, INavigator
             var (host, project, session) = await ResolveSessionTargetWithWaitAsync(target, cancellationToken).ConfigureAwait(false);
             if (cancellationToken.IsCancellationRequested) return;
 
+            // Phase 1 4-Tab Activity landing (spec §7): for approval push notifications on MainTabsPage,
+            // revalidate live state against the host first, then land on Activity & highlight the live card
+            // (never auto-approve; expired/handled items surface a clear notice without exposing stale buttons).
+            var isMainTabsApprovalPush = string.Equals(target.Kind, SessionDeepLink.CategoryKey(MobileNotificationCategory.Approval), StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(target.EntryId)
+                && await Dispatcher.UIThread.InvokeAsync(() => _stack?.Root is MainTabsPage);
+
+            if (isMainTabsApprovalPush)
+            {
+                var stillPending = await RevalidatePendingApprovalAsync(host, session, target, cancellationToken).ConfigureAwait(false);
+                if (cancellationToken.IsCancellationRequested) return;
+
+                if (stillPending)
+                {
+                    var mainTabs = await Dispatcher.UIThread.InvokeAsync(() => _stack?.Root as MainTabsPage);
+                    if (mainTabs is not null)
+                    {
+                        await Dispatcher.UIThread.InvokeAsync(async () =>
+                        {
+                            if (_stack is null || cancellationToken.IsCancellationRequested) return;
+                            ShowFirst();
+                            mainTabs.ViewModel.SelectedTab = HostsViewModel.TabActivity;
+                            await mainTabs.ViewModel.RefreshPendingApprovalsAsync();
+                            if (_stack is null || cancellationToken.IsCancellationRequested) return;
+                            var highlighted = mainTabs.ViewModel.HighlightApprovalCard(target.HostId, target.ItemId, target.EntryId);
+                            if (!highlighted && session is not null)
+                            {
+                                ShowSession(session);
+                            }
+                        });
+                    }
+                }
+                else
+                {
+                    MobileActivityTelemetry.RecordInboxCardStale("approval_push");
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (_stack is null || cancellationToken.IsCancellationRequested) return;
+                        if (_stack.Root is MainTabsPage mainTabs)
+                        {
+                            ShowFirst();
+                            mainTabs.ViewModel.SelectedTab = HostsViewModel.TabActivity;
+                        }
+                        NotifyCurrentPage(MobileLangResources.Get(MobileLangResourceKind.NotificationApprovalExpired), isError: false);
+                    });
+                }
+                return;
+            }
+
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (_stack is null || cancellationToken.IsCancellationRequested) return;
@@ -757,6 +855,7 @@ public sealed class MobileShell : ContentControl, INavigator
                 var stillPending = await RevalidatePendingApprovalAsync(host, session, target, cancellationToken).ConfigureAwait(false);
                 if (!stillPending && !cancellationToken.IsCancellationRequested)
                 {
+                    MobileActivityTelemetry.RecordInboxCardStale("approval_push");
                     await Dispatcher.UIThread.InvokeAsync(() =>
                     {
                         if (_stack is null || cancellationToken.IsCancellationRequested) return;
@@ -1092,7 +1191,9 @@ public sealed class MobileShell : ContentControl, INavigator
         Control first = ShowsHosts
             ? (_useBotHomeRoot
                 ? new BotHomePage(new BotHomeViewModel(_workspace, _account, this, _openBrowser), _workspace, this, _openBrowser)
-                : new HostsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater)))
+                : _useMainTabsRoot
+                    ? new MainTabsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater))
+                    : new HostsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater)))
             : new WelcomePage(new WelcomeViewModel(_account, _workspace, this, _openBrowser));
         _stack = new MobileNavigationStack
         {
@@ -1132,6 +1233,7 @@ public sealed class MobileShell : ContentControl, INavigator
     private static void OnPageRevealed(Control page)
     {
         if (page is BotHomePage botHome) botHome.OnRevealed();
+        else if (page is MainTabsPage mainTabs) mainTabs.OnRevealed();
         else if (page is HostsPage hosts) hosts.OnRevealed();
         else if (page is HostPage host) host.OnRevealed();
         else if (page is FilesPage files) files.OnRevealed();

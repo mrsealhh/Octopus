@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -59,14 +60,19 @@ public sealed partial class BotChatRowViewModel : ObservableObject
         Action<BotChatRowViewModel> delete,
         Action<BotChatRowViewModel, string?>? commitRename = null,
         Action<BotChatRowViewModel>? openInNewWindow = null,
-        bool isDetachedWindow = false)
+        bool isDetachedWindow = false,
+        int depth = 0,
+        string? runsInBotName = null)
     {
         BotId = bot.Id;
         ChatId = chat.Id;
         Kind = chat.Kind;
         Title = chat.DisplayTitle;
-        Subtitle = BuildSubtitle(chat);
+        Subtitle = ComposeSubtitle(chat, runsInBotName);
         TimeText = FormatRelativeTime(chat.LastActivityAt);
+        Depth = depth;
+        IndentMargin = new Thickness(Depth * 16, 0, 0, 0);
+        RunsInBotName = runsInBotName;
         IsHome = chat.Kind == BotChatKind.Home;
         IsClosed = !chat.IsOpen || chat.Status == BotChatStatus.Closed;
         IsSelected = isSelected;
@@ -96,6 +102,12 @@ public sealed partial class BotChatRowViewModel : ObservableObject
     public BotChatKind Kind { get; }
     public string Title { get; }
     public string? Subtitle { get; }
+    /// <summary>How many delegated chats above this one; drives the left indent that shows the tree.</summary>
+    public int Depth { get; }
+    public bool IsDelegated => Depth > 0;
+    public Thickness IndentMargin { get; }
+    /// <summary>The Bot that executes a chat delegated by another Bot's chat; null when the owning Bot shows it.</summary>
+    public string? RunsInBotName { get; }
     public bool HasSubtitle => !string.IsNullOrWhiteSpace(Subtitle);
     public string TimeText { get; }
     public bool IsHome { get; }
@@ -171,6 +183,15 @@ public sealed partial class BotChatRowViewModel : ObservableObject
             return string.IsNullOrWhiteSpace(chat.Subtitle) ? prefix : $"{prefix} · {chat.Subtitle}";
         }
         return chat.Subtitle;
+    }
+
+    // A chat delegated to another Bot is listed under the chat that delegated it, so the row has to say where it runs.
+    private static string? ComposeSubtitle(BotChat chat, string? runsInBotName)
+    {
+        var subtitle = BuildSubtitle(chat);
+        if (string.IsNullOrWhiteSpace(runsInBotName)) return subtitle;
+        var prefix = AppLangResources.Format(AppLangResourceKind.BotChatRunsIn, runsInBotName);
+        return string.IsNullOrWhiteSpace(subtitle) ? prefix : $"{prefix} · {subtitle}";
     }
 
     public static string FormatRelativeTime(DateTimeOffset timestamp)
@@ -924,11 +945,11 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         var activeChatId = hasActiveGroup ? null : _bots.CurrentChat?.Id;
         foreach (var node in BotNodes)
         {
-            var isCurrent = node.BotId == activeBotId;
-            node.IsCurrent = isCurrent;
+            node.IsCurrent = node.BotId == activeBotId;
             foreach (var chat in node.Chats)
             {
-                chat.IsSelected = isCurrent && chat.ChatId == activeChatId;
+                // A chat delegated to another Bot is listed under the chat that delegated it, so selection follows the row's own Bot.
+                chat.IsSelected = chat.BotId == activeBotId && chat.ChatId == activeChatId;
             }
         }
     }
@@ -953,11 +974,42 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         BotSections.Clear();
         HasAnyChannelError = _channelRuntime?.HasAnyBotChannelError() == true;
         List<BotTreeNodeViewModel> nodes = [with(capacity: all.Count)];
+
+        // A chat delegated by another chat is listed under the chat that delegated it, even when a different Bot runs it:
+        // that is where the user watched the delegation happen. Search stays flat so a match is never buried in a tree.
+        var nesting = query.Length == 0;
+        Dictionary<string, (BotDefinition Bot, BotChat Chat)> chatOwners = new(StringComparer.Ordinal);
+        if (nesting)
+        {
+            foreach (var owner in all)
+            {
+                foreach (var chat in owner.Chats)
+                {
+                    if (chat.Kind != BotChatKind.GroupMember) chatOwners[chat.Id] = (owner, chat);
+                }
+            }
+        }
+        Dictionary<string, List<(BotDefinition Bot, BotChat Chat)>> delegatedChildren = new(StringComparer.Ordinal);
+        if (nesting)
+        {
+            foreach (var (owner, chat) in chatOwners.Values)
+            {
+                if (chat.ParentChatId is not { } parentId || !chatOwners.ContainsKey(parentId)) continue;
+                if (!delegatedChildren.TryGetValue(parentId, out var siblings))
+                {
+                    delegatedChildren[parentId] = siblings = [];
+                }
+                siblings.Add((owner, chat));
+            }
+        }
+
         foreach (var bot in all)
         {
             var botMatches = query.Length == 0 || bot.Name.Contains(query, StringComparison.OrdinalIgnoreCase);
             var orderedChats = bot.Chats
                 .Where(c => c.Kind != BotChatKind.GroupMember)
+                // Delegated chats are rendered under their parent below instead of at their owner's root.
+                .Where(c => !nesting || c.ParentChatId is not { } parentId || !chatOwners.ContainsKey(parentId))
                 .OrderBy(c => c.Kind switch
                 {
                     BotChatKind.Home => 0,
@@ -976,31 +1028,31 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                 continue;
             }
 
-            List<BotChatRowViewModel> chatVms = [with(capacity: orderedChats.Count)];
             var now = DateTimeOffset.UtcNow;
             var needs = bot.Items.Count(i => i.Status == BotWorkItemStatus.NeedsYou)
                 + bot.Channels.Where(c => c.Enabled).Sum(c => c.Access.PendingRequests.Count(r => r.ExpiresAt > now));
             var working = bot.Items.Any(i => i.Status == BotWorkItemStatus.Working);
-
-            foreach (var chat in orderedChats)
+            // Count every chat of this Bot, including delegated ones listed under their caller, so badges stay truthful.
+            foreach (var chat in bot.Chats.Where(c => c.Kind != BotChatKind.GroupMember))
             {
+                if (chat.Status == BotChatStatus.NeedsYou || _activity?.Of(chat.Id) == ItemActivity.Waiting) needs++;
+                if (chat.Status == BotChatStatus.Working || _activity?.Of(chat.Id) == ItemActivity.Working) working = true;
+            }
+
+            List<BotChatRowViewModel> chatVms = [with(capacity: orderedChats.Count)];
+            var added = new HashSet<string>(StringComparer.Ordinal);
+
+            void AddChat(BotDefinition owner, BotChat chat, int depth)
+            {
+                if (!added.Add(chat.Id)) return;
                 var chatWorking = chat.Status == BotChatStatus.Working
                     || (_activity is not null && _activity.Of(chat.Id) == ItemActivity.Working);
                 var chatNeeds = chat.Status == BotChatStatus.NeedsYou
                     || (_activity is not null && _activity.Of(chat.Id) == ItemActivity.Waiting);
-                if (chatNeeds)
-                {
-                    needs++;
-                }
-                if (chatWorking)
-                {
-                    working = true;
-                }
-
                 chatVms.Add(new BotChatRowViewModel(
-                    bot,
+                    owner,
                     chat,
-                    isSelected: bot.Id == activeBotId && chat.Id == activeChatId,
+                    isSelected: owner.Id == activeBotId && chat.Id == activeChatId,
                     isWorking: chatWorking,
                     needsInput: chatNeeds,
                     open: row =>
@@ -1017,7 +1069,21 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                     delete: row => _bots.DeleteChat(row.BotId, row.ChatId),
                     commitRename: (row, title) => _bots.RenameChat(row.BotId, row.ChatId, title),
                     openInNewWindow: _detachedWindows is not null ? row => _detachedWindows.OpenBotItem(row.BotId, row.ChatId) : null,
-                    isDetachedWindow: _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForItem(chat.Id)) == true));
+                    isDetachedWindow: _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForItem(chat.Id)) == true,
+                    depth: depth,
+                    runsInBotName: depth > 0 && !string.Equals(owner.Id, bot.Id, StringComparison.Ordinal) ? owner.Name : null));
+                if (delegatedChildren.TryGetValue(chat.Id, out var children))
+                {
+                    foreach (var (childBot, child) in children.OrderByDescending(k => k.Chat.LastActivityAt))
+                    {
+                        AddChat(childBot, child, depth + 1);
+                    }
+                }
+            }
+
+            foreach (var chat in orderedChats)
+            {
+                AddChat(bot, chat, 0);
             }
 
             var expanded = query.Length > 0 || bot.IsExpanded;

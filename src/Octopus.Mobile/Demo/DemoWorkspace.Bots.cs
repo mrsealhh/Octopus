@@ -68,6 +68,9 @@ public sealed partial class DemoWorkspace
             Question = "CI 全部绿灯（97/97），是否现在合并到 main？",
             Options = ["立即合并", "先暂缓"],
             ChatId = "bchat-xigua-home",
+            StartAt = now.AddDays(-1),
+            DueAt = now.AddDays(1),
+            Progress = 80,
         });
         xigua.Connectors.Add(new RemoteBotConnector(xigua, "bconn-gh", "github", "GitHub")
         {

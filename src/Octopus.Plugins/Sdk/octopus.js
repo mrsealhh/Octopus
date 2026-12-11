@@ -223,6 +223,7 @@ globalThis.structuredClone = value => (value === undefined ? undefined : JSON.pa
 
 const envSnapshot = sync('env') ?? {};
 let currentLanguage = envSnapshot.language;
+const envCapabilities = Object.freeze(Array.isArray(envSnapshot.capabilities) ? [...envSnapshot.capabilities] : []);
 export const env = Object.freeze({
   appVersion: envSnapshot.appVersion,
   apiVersion: envSnapshot.apiVersion,
@@ -230,6 +231,8 @@ export const env = Object.freeze({
   platform: envSnapshot.platform,
   get language() { return currentLanguage; },
   isDev: !!envSnapshot.isDev,
+  capabilities: envCapabilities,
+  hasCapability: name => envCapabilities.includes(name),
   onDidChangeLanguage: onHost('env.language'),
 });
 
@@ -458,7 +461,14 @@ function h(type, props, ...children) {
   return node(type, props, children);
 }
 
-const leaf = t => props => node(t, props);
+const leaf = t => (props, maybeExtra) => {
+  if (typeof props === 'string') {
+    console.warn(`ui.${t[0].toLowerCase()}${t.slice(1)} expects a props object (e.g. { label: "..." }); coercing string argument for compatibility.`);
+    const extra = maybeExtra && typeof maybeExtra === 'object' ? maybeExtra : {};
+    return node(t, t === 'Button' || t === 'IconButton' ? { ...extra, label: props } : { ...extra, title: props });
+  }
+  return node(t, props);
+};
 const container = t => (props, children) => node(t, props, children);
 
 export const ui = Object.freeze({
@@ -495,7 +505,7 @@ export const ui = Object.freeze({
   segmented: leaf('Segmented'), slider: leaf('Slider'), datePicker: leaf('DatePicker'), tagInput: leaf('TagInput'), pathPicker: leaf('PathPicker'),
   form: container('Form'), field: container('Field'),
   // data
-  list: leaf('List'), tree: leaf('Tree'), table: leaf('Table'),
+  list: leaf('List'), tree: leaf('Tree'), table: leaf('Table'), serverRack: leaf('ServerRack'),
   menu: (props, c) => node('Menu', props, [c]),
   popover: (props, trigger, content) => node('Popover', props, [trigger, content]),
   // imperative
@@ -530,7 +540,15 @@ export const ui = Object.freeze({
     let close;
     const closed = new Promise(resolve => { close = resolve; });
     view.instance = { render: () => options.render({ close: r => { close(r); notify('ui.dialog.close', { instanceId: view.instanceId }); }, invalidate: () => view.invalidate() }) };
-    const result = request('ui.dialog.open', { instanceId: view.instanceId, title: options.title, size: options.size ?? 'md', tree: view.renderTree() });
+    const result = request('ui.dialog.open', {
+      instanceId: view.instanceId,
+      title: options.title,
+      size: options.size ?? 'md',
+      width: options.width,
+      height: options.height,
+      maxHeight: options.maxHeight,
+      tree: view.renderTree(),
+    });
     const value = await Promise.race([closed, result]);
     viewInstances.delete(view.instanceId);
     return value;
@@ -1004,6 +1022,112 @@ export const theme = Object.freeze({
   },
 });
 
+export const overlays = Object.freeze({
+  register(id, spec) {
+    const overlayId = String(id ?? `overlay:${nextOneShot++}`);
+    notify('overlays.set', { id: overlayId, spec });
+    return Object.assign(
+      disposable(() => notify('overlays.remove', { id: overlayId })),
+      {
+        update: nextSpec => notify('overlays.set', { id: overlayId, spec: nextSpec }),
+      },
+    );
+  },
+});
+
+export const composer = Object.freeze({
+  createAction(id) {
+    const actionId = String(id);
+    const item = {
+      onClick: undefined,
+      popover: undefined,
+      update: state => notify('composer.action.update', { id: actionId, state }),
+      dispose: () => {
+        handlers.delete(`composer.action.click:${actionId}`);
+        notify('composer.action.remove', { id: actionId });
+      },
+    };
+    handle(`composer.action.click:${actionId}`, () => {
+      if (item.popover) {
+        const view = createView({ instanceId: `composerAction:${actionId}` });
+        view.instance = item.popover;
+        return { tree: view.renderTree(), instanceId: view.instanceId };
+      }
+      item.onClick?.();
+      return null;
+    });
+    notify('composer.action.create', { id: actionId });
+    return item;
+  },
+  registerSlashCommand(id, handler) {
+    const cmdId = String(id);
+    const h = handle(`composer.slash:${cmdId}`, ctx => handler(ctx));
+    notify('composer.slash.register', { id: cmdId });
+    return disposable(() => {
+      h.dispose();
+      notify('composer.slash.unregister', { id: cmdId });
+    });
+  },
+});
+
+export const timeline = Object.freeze({
+  registerAction(id, handlerOrOptions) {
+    const actionId = String(id);
+    const fn = typeof handlerOrOptions === 'function' ? handlerOrOptions : handlerOrOptions?.onClick;
+    const popover = handlerOrOptions && typeof handlerOrOptions === 'object' ? handlerOrOptions.popover : undefined;
+    const h = handle(`timeline.action:${actionId}`, async ctx => {
+      if (popover) {
+        const view = createView({ instanceId: `timelineAction:${actionId}:${nextOneShot++}` });
+        view.instance = typeof popover === 'function' ? await popover(ctx ?? {}) : popover;
+        return { tree: view.renderTree(), instanceId: view.instanceId };
+      }
+      const res = await fn?.(ctx ?? {});
+      if (res && typeof res === 'object' && typeof res.render === 'function') {
+        const view = createView({ instanceId: `timelineAction:${actionId}:${nextOneShot++}` });
+        view.instance = res;
+        return { tree: view.renderTree(), instanceId: view.instanceId };
+      }
+      return null;
+    });
+    notify('timeline.action.register', { id: actionId });
+    return disposable(() => {
+      h.dispose();
+      notify('timeline.action.unregister', { id: actionId });
+    });
+  },
+  registerCard(id, impl) {
+    const cardId = String(id);
+    const renderFn = typeof impl === 'function' ? impl : impl?.render;
+    if (typeof renderFn !== 'function') {
+      throw new OctopusError('InvalidArg', 'timeline.registerCard requires a render(ctx) function or { render(ctx) }.');
+    }
+    const hRender = handle(`timeline.card.render:${cardId}`, async (instanceId, ctx) => {
+      const existing = viewInstances.get(instanceId);
+      if (existing) viewInstances.delete(instanceId);
+      const rendered = await renderFn(ctx ?? {});
+      if (!rendered) return null;
+      const view = createView({ instanceId });
+      view.instance = typeof rendered.render === 'function' ? rendered : { render: () => rendered };
+      return { tree: view.renderTree(), instanceId: view.instanceId };
+    });
+    const hDispose = handle(`timeline.card.dispose:${cardId}`, async instanceId => {
+      const view = viewInstances.get(instanceId);
+      viewInstances.delete(instanceId);
+      try { await view?.instance?.dispose?.(); } catch (e) { reportError(e); }
+      return true;
+    });
+    notify('timeline.card.register', { id: cardId });
+    return Object.assign(
+      disposable(() => {
+        hRender.dispose();
+        hDispose.dispose();
+        notify('timeline.card.unregister', { id: cardId });
+      }),
+      { refresh: () => notify('timeline.card.refresh', { id: cardId }) },
+    );
+  },
+});
+
 export const settings = Object.freeze({
   get: key => sync('settings.get', { key }),
   onDidChange: onHost('settings.changed'),
@@ -1015,7 +1139,21 @@ export const clipboard = Object.freeze({
 });
 
 export const notifications = Object.freeze({
-  show: (title, body, options = {}) => request('notifications.show', { title, body, handler: options.onClick ? oneShot(options.onClick) : undefined }),
+  show: (title, body, options = {}) => {
+    const actions = (options.actions ?? []).map(a => ({ label: a.label, handler: a.onClick ? oneShot(a.onClick) : undefined }));
+    const rawId = options.id !== undefined && options.id !== null ? String(options.id).trim() : '';
+    const duration = typeof options.duration === 'number' && Number.isFinite(options.duration) ? options.duration : undefined;
+    return request('notifications.show', {
+      title,
+      body,
+      kind: options.kind,
+      id: rawId !== '' ? rawId : undefined,
+      duration,
+      actions: actions.length > 0 ? actions : undefined,
+      handler: options.onClick ? oneShot(options.onClick) : undefined,
+    });
+  },
+  dismiss: id => request('notifications.dismiss', { id }),
 });
 
 export const shell = Object.freeze({

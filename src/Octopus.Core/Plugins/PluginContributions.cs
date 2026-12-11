@@ -61,6 +61,14 @@ public sealed class PluginContributions
     public IReadOnlyList<NamedContribution> ApprovalHooks { get; init; } = [];
     /// <summary>External messaging channels (Telegram, Feishu, etc.) that bots can bind to.</summary>
     public IReadOnlyList<ChannelContribution> Channels { get; init; } = [];
+    /// <summary>Toolbar action buttons/popovers contributed inside agent composer cards (<c>contributes.composerActions</c>).</summary>
+    public IReadOnlyList<ComposerActionContribution> ComposerActions { get; init; } = [];
+    /// <summary>Custom <c>/command</c> entries contributed into the composer slash-command picker (<c>contributes.slashCommands</c>).</summary>
+    public IReadOnlyList<SlashCommandContribution> SlashCommands { get; init; } = [];
+    /// <summary>Per-message action buttons/popovers contributed to Agent GUI timeline turns (<c>contributes.timelineActions</c>).</summary>
+    public IReadOnlyList<TimelineActionContribution> TimelineActions { get; init; } = [];
+    /// <summary>Inline declarative cards contributed below Agent GUI timeline turns (<c>contributes.timelineCards</c>).</summary>
+    public IReadOnlyList<TimelineCardContribution> TimelineCards { get; init; } = [];
 
     /// <summary>True when the plugin has nothing that needs its code to run.</summary>
     public bool IsDeclarativeOnly =>
@@ -68,7 +76,8 @@ public sealed class PluginContributions
         && SidebarLayouts.Count == 0 && StatusBar.Count == 0
         && Indicators.Count == 0 && UsageProviders.Count == 0 && TaskProviders.Count == 0 && StatusProviders.Count == 0
         && McpTools.Count == 0 && ContextProviders.Count == 0 && LaunchContributors.Count == 0 && ApprovalHooks.Count == 0
-        && Channels.Count == 0
+        && Channels.Count == 0 && ComposerActions.Count == 0 && SlashCommands.Count == 0
+        && TimelineActions.Count == 0 && TimelineCards.Count == 0
         && !McpServers.Any(s => s.Dynamic);
 }
 
@@ -353,4 +362,49 @@ public sealed record BinaryContribution(
     string Title,
     string? Description,
     BinarySourceSpec Source,
+    PluginLocalized Localized);
+
+/// <summary>A toolbar action button/popover contributed inside agent composer cards (<c>contributes.composerActions</c>).</summary>
+public sealed record ComposerActionContribution(
+    string Id,
+    string Title,
+    string? Icon,
+    string? Tooltip,
+    int Order,
+    PluginLocalized Localized);
+
+/// <summary>A custom slash command contributed to the composer <c>/</c> picker (<c>contributes.slashCommands</c>).</summary>
+public sealed record SlashCommandContribution(
+    string Id,
+    string Name,
+    string Title,
+    string? Description,
+    string? Icon,
+    PluginLocalized Localized);
+
+/// <summary>Which message roles a timeline action or inline card applies to.</summary>
+public enum TimelineActionRole
+{
+    Assistant,
+    User,
+    Any,
+}
+
+/// <summary>A per-turn action button or popover contributed to the Agent GUI timeline (<c>contributes.timelineActions</c>).</summary>
+public sealed record TimelineActionContribution(
+    string Id,
+    string Title,
+    string? Icon,
+    string? Tooltip,
+    TimelineActionRole Role,
+    int Order,
+    PluginLocalized Localized);
+
+/// <summary>An inline declarative card provider contributed below Agent GUI timeline turns (<c>contributes.timelineCards</c>).</summary>
+public sealed record TimelineCardContribution(
+    string Id,
+    string Title,
+    string? Icon,
+    TimelineActionRole Role,
+    int Order,
     PluginLocalized Localized);

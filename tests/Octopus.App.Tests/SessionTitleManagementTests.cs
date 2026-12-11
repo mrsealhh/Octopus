@@ -215,6 +215,54 @@ public sealed class SessionTitleManagementTests
     }
 
     [AvaloniaFact, FreshApp]
+    public void File_tab_context_menu_offers_reveal_and_copy_path()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-file-tab-menu-").FullName;
+        var filePath = Path.Combine(dir, "appsettings.json");
+        File.WriteAllText(filePath, "{}");
+
+        var window = OpenMainWindow();
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var workspaceVm = AppHost.Get<WorkspaceViewModel>();
+            var workspaceView = window.GetVisualDescendants().OfType<WorkspaceView>().Single();
+
+            var project = projects.AddProject(dir);
+            var file = new ProjectItem { Kind = ProjectItemKind.File, Title = "appsettings.json", FilePath = filePath };
+            projects.AddItem(project, file);
+            projects.ActivateItem(file.Id);
+            Frames.Pump();
+
+            var target = workspaceVm.GetPaneFile(file.Id);
+            Assert.NotNull(target);
+            Assert.Equal(filePath, target.Address);
+            Assert.False(target.IsRemoteCopy);
+
+            var layout = Assert.IsType<DockLayout>(workspaceVm.CurrentLayout);
+            var pane = layout.Workspace.FindPane(file.Id)!;
+            var dockTab = layout.GetVisualDescendants()
+                .OfType<Control>()
+                .First(c => c.GetType().Name == "DockTab"
+                    && ReferenceEquals(c.GetType().GetProperty("Pane")?.GetValue(c), pane));
+
+            // A file tab cannot be renamed, so the menu starts with the folder actions and then Close.
+            var menu = workspaceView.BuildTabContextMenu(layout, dockTab, pane);
+            var headers = menu.Items.OfType<MenuEntry>().Select(e => e.Header as string).ToList();
+            Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.Rename), headers);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.RevealInFileManager), headers[0]);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath), headers[1]);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.CloseItem), headers[2]);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
     public void TopTabBar_ContextMenuAndInlineRename_SyncsProjectAndBotSessions()
     {
         var dir = Directory.CreateTempSubdirectory("octopus-tab-rename-").FullName;

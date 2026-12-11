@@ -153,6 +153,36 @@ public sealed class SearchableSelectTests
     }
 
     [AvaloniaFact]
+    public void SearchableSelect_DefersPopupVisualTreeUntilOpened()
+    {
+        var select = new SearchableSelect
+        {
+            EnableSearch = true,
+            ItemsSource = Enumerable.Range(0, 50)
+                .Select(i => new SearchableSelectOption($"opt-{i}", $"Option {i}"))
+                .ToArray(),
+            SelectedValue = "opt-0",
+        };
+        var window = new Window { Width = 600, Height = 400, Content = select };
+        window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            var slot = select.FindControl<DeferredContent>("PopupContentSlot");
+            Assert.NotNull(slot);
+            Assert.Null(slot!.Content);
+
+            select.IsOpen = true;
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotNull(slot.Content);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
     public void SearchableSelect_InfersProviderTagsForModels_AndLeavesNonModelChoicesUntagged()
     {
         Assert.Equal("OpenAI", SearchableSelect.InferProviderTag("openai/gpt-5", "GPT-5"));

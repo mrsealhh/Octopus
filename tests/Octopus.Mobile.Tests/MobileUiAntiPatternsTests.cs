@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.VisualTree;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
 using Octopus.Mobile.Common;
@@ -166,7 +167,7 @@ public class MobileUiAntiPatternsTests
         Phone.Settle();
         var accountPage = phone.Top<AccountPage>();
         var accountVm = (AccountPageViewModel)accountPage.DataContext!;
-        var signOutBtn = accountPage.FindControl<TKCode.Arc.Mobile.Button>("MeSignOutButton")!;
+        var signOutBtn = accountPage.GetVisualDescendants().OfType<AccountTabView>().Single().FindControl<TKCode.Arc.Mobile.Button>("MeSignOutButton")!;
         Assert.Same(accountVm.OpenAccountCommand, signOutBtn.Command);
         signOutBtn.Command!.Execute(null);
         Assert.True(accountVm.IsAccountOpen);

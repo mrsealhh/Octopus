@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
+using Avalonia.Threading;
 
 namespace Octopus.App.Shell;
 
@@ -9,11 +10,14 @@ namespace Octopus.App.Shell;
 internal static class MinimizedTaskbarRestorePolicy
 {
     internal const uint WmSize = 0x0005;
+    internal const uint WmShowWindow = 0x0018;
     internal const uint WmSysCommand = 0x0112;
     internal const uint WmInitMenu = 0x0116;
     internal const uint WmInitMenuPopup = 0x0117;
 
+    internal const int SizeRestored = 0;
     internal const int SizeMinimized = 1;
+    internal const int SizeMaximized = 2;
 
     internal const uint ScSize = 0xF000;
     internal const uint ScMove = 0xF010;
@@ -30,6 +34,8 @@ internal static class MinimizedTaskbarRestorePolicy
         RepairSystemMenuAndHandle,
         /// <summary>Ensure SC_RESTORE is enabled and restore the iconic window directly via ShowWindow(SW_RESTORE).</summary>
         RestoreIconicWindowAndHandle,
+        /// <summary>Let Avalonia handle a completed restore, and reconcile WindowState if it is still <c>Minimized</c>.</summary>
+        SyncMinimizedStatePassThrough,
     }
 
     internal static Action Decide(uint msg, nint wParam, bool isIconic)
@@ -45,6 +51,16 @@ internal static class MinimizedTaskbarRestorePolicy
             case WmSize when (int)wParam == SizeMinimized:
                 return Action.RepairSystemMenuPassThrough;
 
+            // A shell-driven restore (taskbar click) arrives as WM_SIZE(SIZE_RESTORED / SIZE_MAXIMIZED) once the
+            // native window is no longer iconic. Ordinary resizes hit this case too, so the guard checks
+            // window.WindowState == Minimized before posting.
+            case WmSize when !isIconic && (int)wParam is SizeRestored or SizeMaximized:
+                return Action.SyncMinimizedStatePassThrough;
+
+            // Backstop for Windows builds where restoring from the taskbar delivers WM_SHOWWINDOW(TRUE) reliably.
+            case WmShowWindow when !isIconic && wParam != 0:
+                return Action.SyncMinimizedStatePassThrough;
+
             case WmSysCommand when isIconic && ((uint)(wParam & 0xFFF0)) == ScRestore:
                 return Action.RestoreIconicWindowAndHandle;
 
@@ -52,6 +68,19 @@ internal static class MinimizedTaskbarRestorePolicy
                 return Action.None;
         }
     }
+
+    /// <summary>
+    /// Only decisions made while the window is iconic may rewrite the system menu; rewriting it after an ordinary
+    /// resize or completed restore would leave Move/Size/Minimize disabled on a normal window.
+    /// </summary>
+    internal static bool RepairsSystemMenu(Action action) =>
+        action is Action.RepairSystemMenuPassThrough
+            or Action.RepairSystemMenuAndHandle
+            or Action.RestoreIconicWindowAndHandle;
+
+    /// <summary>Maps the native Win32 zoomed state to the matching restored Avalonia <see cref="WindowState"/>.</summary>
+    internal static WindowState ResolveRestoredWindowState(bool isZoomed) =>
+        isZoomed ? WindowState.Maximized : WindowState.Normal;
 }
 
 /// <summary>
@@ -92,8 +121,21 @@ internal static partial class WindowsMinimizeRestoreGuard
                 }
             }
 
-            var canMaximize = window.CanResize && window.CanMaximize;
-            ApplyMinimizedSystemMenu(hWnd, canMaximize);
+            if (action == MinimizedTaskbarRestorePolicy.Action.SyncMinimizedStatePassThrough)
+            {
+                // OnWndProc runs on the UI thread; guard here so ordinary window resizing never allocates or posts.
+                if (window.WindowState == WindowState.Minimized)
+                {
+                    SyncManagedRestore(window, hWnd);
+                }
+                return IntPtr.Zero;
+            }
+
+            if (MinimizedTaskbarRestorePolicy.RepairsSystemMenu(action))
+            {
+                var canMaximize = window.CanResize && window.CanMaximize;
+                ApplyMinimizedSystemMenu(hWnd, canMaximize);
+            }
 
             if (action == MinimizedTaskbarRestorePolicy.Action.RepairSystemMenuAndHandle)
             {
@@ -105,6 +147,7 @@ internal static partial class WindowsMinimizeRestoreGuard
             {
                 _ = ShowWindow(hWnd, SwRestore);
                 _ = SetForegroundWindow(hWnd);
+                SyncManagedRestore(window, hWnd);
                 handled = true;
                 return IntPtr.Zero;
             }
@@ -137,7 +180,28 @@ internal static partial class WindowsMinimizeRestoreGuard
             _ = ShowWindow(hWnd, SwRestore);
         }
         _ = SetForegroundWindow(hWnd);
+        if (window.WindowState == WindowState.Minimized)
+        {
+            SyncManagedRestore(window, hWnd);
+        }
     }
+
+    /// <summary>
+    /// Reconciles Avalonia's managed <see cref="Window.WindowState"/> after a native Win32 restore so the window
+    /// leaves its minimized render/spin state on the first taskbar click (#291), preserving Maximized when zoomed.
+    /// </summary>
+    private static void SyncManagedRestore(Window window, IntPtr hWnd) =>
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (window.WindowState != WindowState.Minimized || IsIconic(hWnd) != 0)
+                {
+                    return;
+                }
+                window.WindowState = MinimizedTaskbarRestorePolicy.ResolveRestoredWindowState(IsZoomed(hWnd) != 0);
+                window.Activate();
+            },
+            DispatcherPriority.Send);
 
     private static void ApplyMinimizedSystemMenu(IntPtr hWnd, bool canMaximize)
     {
@@ -155,6 +219,10 @@ internal static partial class WindowsMinimizeRestoreGuard
     [LibraryImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static partial int IsIconic(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial int IsZoomed(IntPtr hWnd);
 
     [LibraryImport("user32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

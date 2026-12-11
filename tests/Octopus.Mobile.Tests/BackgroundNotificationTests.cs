@@ -336,7 +336,7 @@ public class BackgroundNotificationTests
                 workspace,
                 platform,
                 isBackgrounded: () => true,
-                completedDebounce: TimeSpan.FromMilliseconds(120),
+                completedDebounce: TimeSpan.FromMilliseconds(400),
                 sessionCooldown: TimeSpan.FromSeconds(5),
                 timeProvider: clock,
                 subscribeHostForegrounded: false);
@@ -345,7 +345,7 @@ public class BackgroundNotificationTests
             workspace.EmitTransition(new("h1", "Studio", "p1", "Octopus", "i-flicker", "Watch", SessionActivity.Working, SessionActivity.Idle));
             await Task.Delay(30, TestContext.Current.CancellationToken);
             workspace.EmitTransition(new("h1", "Studio", "p1", "Octopus", "i-flicker", "Watch", SessionActivity.Idle, SessionActivity.Working));
-            await Task.Delay(180, TestContext.Current.CancellationToken);
+            await Task.Delay(500, TestContext.Current.CancellationToken);
             Assert.Empty(platform.Shown);
 
             // First notification on session i-1 fires immediately (Failed).
@@ -753,6 +753,75 @@ public class BackgroundNotificationTests
             {
                 window.Close();
             }
+        }
+        finally
+        {
+            ResetTestGlobals();
+        }
+    }
+
+    private sealed class UtcManualTimeProvider(DateTimeOffset startUtc) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = startUtc;
+
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void SetUtcNow(DateTimeOffset value) => _utcNow = value;
+    }
+
+    [Fact]
+    public void Monitor_respects_three_tier_notification_presets_and_quiet_hours()
+    {
+        ResetTestGlobals();
+        try
+        {
+            var workspace = new ControllableWorkspace();
+            var platform = new RecordingNotificationPlatform();
+            // 14:00 UTC (outside default 23:00–08:00 quiet hours).
+            var clock = new UtcManualTimeProvider(new DateTimeOffset(2026, 6, 1, 14, 0, 0, TimeSpan.Zero));
+            using var monitor = new BackgroundNotificationMonitor(
+                workspace,
+                platform,
+                isBackgrounded: () => true,
+                completedDebounce: TimeSpan.FromMilliseconds(10),
+                sessionCooldown: TimeSpan.Zero,
+                timeProvider: clock,
+                subscribeHostForegrounded: false);
+
+            // 1. ActionRequiredOnly suppresses Completed, still delivers Failed & Approval.
+            MobilePreferences.Current.NotificationTier = MobileNotificationTier.ActionRequiredOnly;
+            workspace.EmitTransition(new BackgroundSessionActivityEvent("h1", "Mac", "p1", "App", "s-done", "DoneTask", SessionActivity.Working, SessionActivity.Idle));
+            Thread.Sleep(50);
+            Assert.Empty(platform.Shown);
+
+            workspace.EmitTransition(new BackgroundSessionActivityEvent("h1", "Mac", "p1", "App", "s-fail", "FailTask", SessionActivity.Working, SessionActivity.Error));
+            Assert.True(WaitUntil(() => platform.Shown.Count == 1));
+            Assert.Equal(MobileNotificationCategory.Failed, platform.Shown.First().Category);
+
+            // 2. Silent tier suppresses even Failed and Approval banners.
+            MobilePreferences.Current.NotificationTier = MobileNotificationTier.Silent;
+            workspace.EmitTransition(new BackgroundSessionActivityEvent("h1", "Mac", "p1", "App", "s-fail-2", "FailTask2", SessionActivity.Working, SessionActivity.Error));
+            Thread.Sleep(50);
+            Assert.Single(platform.Shown);
+
+            // 3. All tier + QuietHours enabled blocks banners at 23:30 and 07:30, allows at 08:05.
+            MobilePreferences.Current.NotificationTier = MobileNotificationTier.All;
+            MobilePreferences.Current.QuietHoursEnabled = true;
+            clock.SetUtcNow(new DateTimeOffset(2026, 6, 1, 23, 30, 0, TimeSpan.Zero));
+            workspace.EmitTransition(new BackgroundSessionActivityEvent("h1", "Mac", "p1", "App", "s-night-1", "NightFail", SessionActivity.Working, SessionActivity.Error));
+            Thread.Sleep(50);
+            Assert.Single(platform.Shown);
+
+            clock.SetUtcNow(new DateTimeOffset(2026, 6, 2, 7, 30, 0, TimeSpan.Zero));
+            workspace.EmitTransition(new BackgroundSessionActivityEvent("h1", "Mac", "p1", "App", "s-night-2", "EarlyFail", SessionActivity.Working, SessionActivity.Error));
+            Thread.Sleep(50);
+            Assert.Single(platform.Shown);
+
+            clock.SetUtcNow(new DateTimeOffset(2026, 6, 2, 8, 5, 0, TimeSpan.Zero));
+            workspace.EmitTransition(new BackgroundSessionActivityEvent("h1", "Mac", "p1", "App", "s-day-1", "DayFail", SessionActivity.Working, SessionActivity.Error));
+            Assert.True(WaitUntil(() => platform.Shown.Count == 2));
         }
         finally
         {

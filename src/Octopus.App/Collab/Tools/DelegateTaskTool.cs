@@ -35,15 +35,29 @@ public sealed class DelegateTaskTool : ICollabTool
                 ["enum"] = new JsonArray("gui", "terminal"),
                 ["description"] = "Optional UI surface override ('gui' ACP or 'terminal' CLI). Defaults to Octopus settings.",
             },
-            ["model"] = new JsonObject { ["type"] = "string", ["description"] = "Optional model id override for the target agent." },
-            ["effort"] = new JsonObject { ["type"] = "string", ["description"] = "Optional reasoning effort override." },
+            ["model"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional model id override for the target agent. Omit unless the user explicitly requested a specific model; omitting uses the target agent's configured default model in Octopus. Never copy your own model or guess.",
+            },
+            ["effort"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional reasoning effort override. Omit unless the user explicitly requested a specific reasoning effort; omitting uses the target agent's configured default.",
+            },
             ["device"] = new JsonObject
             {
                 ["type"] = "string",
                 ["description"] = "Optional device_id from list_peers.devices: runs the agent on that other computer, in a new git worktree "
                     + "of your project there made from your current HEAD (always worktree isolation; nothing is merged back automatically).",
             },
-            ["project_id"] = new JsonObject { ["type"] = "string", ["description"] = "Optional remote project id from list_peers.remote_projects: starts the agent on that other computer (isolation 'shared' only)." },
+            ["project_id"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional project id: a remote project from list_peers.remote_projects starts the agent on that other computer "
+                    + "(isolation 'shared' only); a local project from list_peers.projects (only offered when the target is a Bot) runs the "
+                    + "delegated chat in that folder on this computer. Omit to use your own project, or the target Bot's own directory.",
+            },
             ["account"] = new JsonObject
             {
                 ["type"] = "string",
@@ -156,8 +170,8 @@ public sealed class DelegateTaskTool : ICollabTool
             Isolation = args.Str("isolation"),
             StrictIsolation = strictIsolation ?? false,
             Surface = args.Str("surface"),
-            Model = args.Str("model"),
-            Effort = args.Str("effort"),
+            Model = CollabCoordinator.NormalizeDelegationSelector(args.Str("model")),
+            Effort = CollabCoordinator.NormalizeDelegationSelector(args.Str("effort")),
             ContextFiles = args.StringList("context_files"),
             ProjectId = args.Str("project_id"),
             Device = args.Str("device"),

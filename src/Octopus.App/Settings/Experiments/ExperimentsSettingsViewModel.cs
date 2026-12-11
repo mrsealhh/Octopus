@@ -137,6 +137,8 @@ public sealed partial class ExperimentsSettingsViewModel : ObservableObject, IDi
             _settings.Update(s => s.Experiments.CodeEditor = value);
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanConfigureLanguageServer));
+            OnPropertyChanged(nameof(CanConfigureInlineCompletion));
+            OnPropertyChanged(nameof(CanConfigureInlineCompletionRemote));
         }
     }
 
@@ -173,7 +175,32 @@ public sealed partial class ExperimentsSettingsViewModel : ObservableObject, IDi
         }
     }
 
+    public bool InlineCompletion
+    {
+        get => _settings.Current.InlineAi.AutoCompleteEnabled;
+        set
+        {
+            if (value == InlineCompletion) return;
+            _settings.Update(s => s.InlineAi.AutoCompleteEnabled = value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CanConfigureInlineCompletionRemote));
+        }
+    }
+
+    public bool InlineCompletionAllowRemote
+    {
+        get => _settings.Current.InlineAi.AutoCompleteAllowRemote;
+        set
+        {
+            if (value == InlineCompletionAllowRemote) return;
+            _settings.Update(s => s.InlineAi.AutoCompleteAllowRemote = value);
+            OnPropertyChanged();
+        }
+    }
+
     public bool CanConfigureLanguageServer => CodeEditor;
+    public bool CanConfigureInlineCompletion => CodeEditor;
+    public bool CanConfigureInlineCompletionRemote => CodeEditor && InlineCompletion;
 
     [RelayCommand]
     public async Task RescanServersAsync()

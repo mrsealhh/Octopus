@@ -615,7 +615,7 @@ public partial class AgentTimelineView
 
             if (!string.IsNullOrEmpty(result.HtmlFragment))
             {
-                await RichClipboardWriter.WriteAsync(clipboard, result.PlainText, result.HtmlFragment);
+                await RichClipboardWriter.WriteAsync(clipboard, result.ToRichTextPayload());
             }
             else
             {

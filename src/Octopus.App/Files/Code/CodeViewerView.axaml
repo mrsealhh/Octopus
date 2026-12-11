@@ -29,11 +29,19 @@
                                 arc:Tooltip.Tip="{l:AppLangResource MdSave}">
                         <lucide:LucideIcon Kind="Save" Size="14" />
                     </arc:Button>
+                    <arc:Badge x:Name="InlineCompletionBadge" Tone="Info" Size="Small"
+                               Content="{Binding InlineCompletionHintText}" IsVisible="{Binding HasInlineCompletion}" />
                     <arc:Button x:Name="InlineAiButton" Classes="icon header" Classes.active="{Binding IsInlineAiOpen}"
                                 IsVisible="{Binding ShowInlineAiButton}" Command="{Binding OpenInlineAiCommand}"
                                 AutomationProperties.Name="{l:AppLangResource InlineAiTooltip}"
                                 arc:Tooltip.Tip="{l:AppLangResource InlineAiTooltip}">
                         <lucide:LucideIcon Kind="Sparkles" Size="14" />
+                    </arc:Button>
+                    <arc:Button x:Name="EditorChatButton" Classes="icon header" Classes.active="{Binding IsEditorChatOpen}"
+                                IsVisible="{Binding ShowEditorChatButton}" Command="{Binding ToggleEditorChatCommand}"
+                                AutomationProperties.Name="{l:AppLangResource EditorChatTooltip}"
+                                arc:Tooltip.Tip="{l:AppLangResource EditorChatTooltip}">
+                        <lucide:LucideIcon Kind="MessageSquare" Size="14" />
                     </arc:Button>
                     <arc:Button x:Name="FindButton" Classes="icon header" IsVisible="{Binding ShowEditorTools}" Command="{Binding RequestFindCommand}"
                                 AutomationProperties.Name="{Binding FindTooltip}"
@@ -157,7 +165,8 @@
             </Border>
         </StackPanel>
 
-        <Grid Grid.Row="2">
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto">
+            <Grid Grid.Column="0">
             <arc:CodeEditor x:Name="Editor"
                             IsVisible="{Binding ShowCodeEditor}"
                             LanguageId="{Binding EditorLanguageId}"
@@ -249,6 +258,10 @@
                                            Content="{l:AppLangResource InlineAiStreaming}" />
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <arc:Button x:Name="InlineAiContinueInChatButton" Size="Small" Variant="Secondary"
+                                            IsEnabled="{Binding !IsInlineAiStreaming}"
+                                            Command="{Binding PromoteInlineAiAskToChatCommand}"
+                                            Content="{l:AppLangResource InlineAiContinueInChat}" />
                                 <arc:Button x:Name="InlineAiCopyAnswerButton" Size="Small" Variant="Secondary"
                                             Command="{Binding CopyInlineAiAnswerCommand}"
                                             Content="{Binding InlineAiCopyLabel}" />
@@ -268,6 +281,193 @@
                     <arc:ScrollArea Grid.Row="1" Orientation="Vertical" FadeLength="0" MaxHeight="260">
                         <arc:Markdown x:Name="InlineAiAnswerMarkdown" Margin="12,10" Text="{Binding InlineAiAnswerText}" />
                     </arc:ScrollArea>
+                </Grid>
+            </Border>
+            </Grid>
+
+            <!-- Collapsible in-editor current-file AI chat panel (Issue #73 P2) -->
+            <Border x:Name="EditorChatPanel"
+                    Grid.Column="1"
+                    Width="360"
+                    IsVisible="{Binding IsEditorChatOpen}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1,0,0,0">
+                <Grid RowDefinitions="Auto,Auto,*,Auto">
+                    <!-- Header -->
+                    <Border Grid.Row="0" Padding="10,8"
+                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="0,0,0,1">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <lucide:LucideIcon Kind="MessageSquare" Size="14" VerticalAlignment="Center" />
+                                <TextBlock FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"
+                                           Text="{l:AppLangResource EditorChatTitle}" />
+                                <arc:Badge Size="Small" Tone="Info"
+                                           IsVisible="{Binding HasInlineAiProvider}"
+                                           Content="{Binding InlineAiProviderLabel}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                <arc:Button x:Name="EditorChatClearButton" Classes="icon" Variant="Ghost"
+                                            IsEnabled="{Binding HasEditorChatMessages}"
+                                            Command="{Binding ClearEditorChatCommand}"
+                                            AutomationProperties.Name="{l:AppLangResource EditorChatClear}"
+                                            arc:Tooltip.Tip="{l:AppLangResource EditorChatClear}">
+                                    <lucide:LucideIcon Kind="Trash2" Size="13" />
+                                </arc:Button>
+                                <arc:Button x:Name="EditorChatCloseButton" Classes="icon" Variant="Ghost"
+                                            Command="{Binding CloseEditorChatCommand}"
+                                            AutomationProperties.Name="{l:AppLangResource CloseItem}"
+                                            arc:Tooltip.Tip="{l:AppLangResource CloseItem}">
+                                    <lucide:LucideIcon Kind="X" Size="13" />
+                                </arc:Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Active file context bar -->
+                    <Border Grid.Row="1" Padding="10,6"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="0,0,0,1">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock Classes="mono" FontSize="11" Opacity="0.8"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       Text="{Binding EditorChatContextSummary}" />
+                            <CheckBox x:Name="EditorChatIncludeFileCheckBox"
+                                      Grid.Column="1"
+                                      FontSize="11"
+                                      VerticalAlignment="Center"
+                                      IsChecked="{Binding IncludeEditorChatFileContext, Mode=TwoWay}"
+                                      Content="{l:AppLangResource EditorChatIncludeFile}" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Messages / Empty starters -->
+                    <Panel Grid.Row="2">
+                        <StackPanel IsVisible="{Binding ShowEditorChatEmptyState}"
+                                    Margin="16,24" Spacing="10" VerticalAlignment="Top">
+                            <TextBlock FontWeight="SemiBold" FontSize="13"
+                                       Text="{l:AppLangResource EditorChatEmptyTitle}" />
+                            <TextBlock Classes="hint" TextWrapping="Wrap"
+                                       Text="{l:AppLangResource EditorChatEmptyHint}" />
+                            <StackPanel Spacing="6" Margin="0,4,0,0">
+                                <arc:Button Variant="Secondary" Size="Small" HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Left"
+                                            Command="{Binding UseEditorChatStarterCommand}"
+                                            CommandParameter="{Binding EditorChatStarterExplain}"
+                                            Content="{Binding EditorChatStarterExplain}" />
+                                <arc:Button Variant="Secondary" Size="Small" HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Left"
+                                            Command="{Binding UseEditorChatStarterCommand}"
+                                            CommandParameter="{Binding EditorChatStarterBugs}"
+                                            Content="{Binding EditorChatStarterBugs}" />
+                                <arc:Button Variant="Secondary" Size="Small" HorizontalAlignment="Stretch"
+                                            HorizontalContentAlignment="Left"
+                                            Command="{Binding UseEditorChatStarterCommand}"
+                                            CommandParameter="{Binding EditorChatStarterRefactor}"
+                                            Content="{Binding EditorChatStarterRefactor}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <arc:ScrollArea x:Name="EditorChatScroll"
+                                        IsVisible="{Binding HasEditorChatMessages}"
+                                        Orientation="Vertical" FadeLength="0">
+                            <ItemsControl ItemsSource="{Binding EditorChatMessages}" Margin="10,10">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="code:EditorAiChatMessage">
+                                        <StackPanel Margin="0,0,0,10" Spacing="4">
+                                            <!-- User message -->
+                                            <Border IsVisible="{Binding IsUser}"
+                                                    HorizontalAlignment="Right"
+                                                    MaxWidth="300"
+                                                    Padding="10,7"
+                                                    CornerRadius="8"
+                                                    Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                    BorderThickness="1">
+                                                <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="12" />
+                                            </Border>
+
+                                            <!-- Assistant message -->
+                                            <Border IsVisible="{Binding IsAssistant}"
+                                                    Padding="10,8"
+                                                    CornerRadius="8"
+                                                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                    BorderThickness="1">
+                                                <StackPanel Spacing="6">
+                                                    <arc:Markdown Text="{Binding Text}" />
+                                                    <StackPanel Orientation="Horizontal" Spacing="6"
+                                                                IsVisible="{Binding !IsStreaming}">
+                                                        <arc:Button Size="Small" Variant="Ghost"
+                                                                    Command="{Binding $parent[UserControl].((code:CodeViewerModel)DataContext).CopyEditorChatMessageCommand}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Content="{Binding CopyLabel}" />
+                                                        <arc:Button Size="Small" Variant="Secondary"
+                                                                    IsVisible="{Binding CanApplyCode}"
+                                                                    IsEnabled="{Binding $parent[UserControl].((code:CodeViewerModel)DataContext).CanApplyEditorChatCode}"
+                                                                    Command="{Binding $parent[UserControl].((code:CodeViewerModel)DataContext).ApplyEditorChatCodeAsDiffCommand}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Content="{l:AppLangResource EditorChatApplyDiff}" />
+                                                        <arc:Button Size="Small" Variant="Ghost"
+                                                                    IsVisible="{Binding CanApplyCode}"
+                                                                    IsEnabled="{Binding $parent[UserControl].((code:CodeViewerModel)DataContext).CanApplyEditorChatCode}"
+                                                                    Command="{Binding $parent[UserControl].((code:CodeViewerModel)DataContext).InsertEditorChatCodeAtCursorCommand}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Content="{l:AppLangResource EditorChatInsertCursor}" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </arc:ScrollArea>
+                    </Panel>
+
+                    <!-- Composer footer -->
+                    <Border Grid.Row="3" Padding="10,8"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="0,1,0,0"
+                            Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                        <StackPanel Spacing="6">
+                            <Grid IsVisible="{Binding ShowEditorChatNoProviderHint}"
+                                  ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <TextBlock Classes="hint" VerticalAlignment="Center" TextWrapping="Wrap"
+                                           Text="{l:AppLangResource InlineAiNoProviderHint}" />
+                                <arc:Button Grid.Column="1" Size="Small" Variant="Secondary"
+                                            Command="{Binding OpenInlineAiProvidersSettingsCommand}"
+                                            Content="{l:AppLangResource InlineAiOpenProviders}" />
+                            </Grid>
+                            <arc:Alert Tone="Warning"
+                                       IsVisible="{Binding HasEditorChatError}"
+                                       Content="{Binding EditorChatError}" />
+                            <TextBox x:Name="EditorChatInputBox"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     MinHeight="56"
+                                     MaxHeight="140"
+                                     PlaceholderText="{Binding EditorChatInputPlaceholder}"
+                                     Text="{Binding EditorChatInput, Mode=TwoWay}" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <arc:Badge Tone="Info" Size="Small" VerticalAlignment="Center"
+                                           IsVisible="{Binding IsEditorChatStreaming}"
+                                           Content="{l:AppLangResource InlineAiStreaming}" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                    <arc:Button x:Name="EditorChatStopButton" Size="Small" Variant="Secondary"
+                                                IsVisible="{Binding IsEditorChatStreaming}"
+                                                Command="{Binding CancelEditorChatStreamCommand}"
+                                                Content="{l:AppLangResource InlineAiStop}" />
+                                    <arc:Button x:Name="EditorChatSendButton" Size="Small" Variant="Primary"
+                                                IsVisible="{Binding !IsEditorChatStreaming}"
+                                                IsEnabled="{Binding CanSubmitEditorChat}"
+                                                Command="{Binding SendEditorChatCommand}"
+                                                Content="{l:AppLangResource EditorChatSend}" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Border>
         </Grid>

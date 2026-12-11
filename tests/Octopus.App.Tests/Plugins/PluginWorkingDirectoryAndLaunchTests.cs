@@ -535,4 +535,100 @@ public sealed class PluginWorkingDirectoryAndLaunchTests : IDisposable
             window.Close();
         }
     }
+
+    [AvaloniaFact]
+    public async Task PluginNotification_MapsOptionsAndDismissesOnlyThePluginNamespacedToast()
+    {
+        Assert.Equal(Timeout.InfiniteTimeSpan, WorkbenchModule.ResolveNotificationDuration(0));
+        Assert.Null(WorkbenchModule.ResolveNotificationDuration(null));
+        Assert.Null(WorkbenchModule.ResolveNotificationDuration(-1));
+        Assert.Null(WorkbenchModule.ResolveNotificationDuration(double.NaN));
+        Assert.Equal(TimeSpan.FromMilliseconds(500), WorkbenchModule.ResolveNotificationDuration(50));
+        Assert.Equal(TimeSpan.FromHours(24), WorkbenchModule.ResolveNotificationDuration(1e15));
+
+        var window = new MainWindow();
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            Toast.Show(window, "Host Alert", ToastKind.Warning, "Host source", null!, Timeout.InfiniteTimeSpan, "host-critical");
+            Frames.Pump();
+            var stack = ToastHost.GetStack(window)!;
+            Assert.Equal(1, stack.Count);
+
+            var paths = AppHost.Get<PluginPaths>();
+            var id = "test.notification.api";
+            var directory = paths.PackageDirectoryOf(id);
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, "plugin.json"), $$"""
+                { "schema": 1, "id": "{{id}}", "name": "Notification API", "version": "1.0.0", "engines": { "api": 0 }, "main": "main.js",
+                  "activation": ["onStartup"], "permissions": { "notifications": true },
+                  "contributes": { "commands": [
+                    { "id": "test.notification.api.dismiss", "title": "Dismiss" },
+                    { "id": "test.notification.api.show", "title": "Show" }
+                  ] } }
+                """);
+            File.WriteAllText(Path.Combine(directory, "main.js"), """
+                import { commands, notifications } from 'octopus';
+                export async function activate() {
+                  const show = async () => notifications.show('Review Ready', '2 items need review', {
+                    kind: 'warning',
+                    id: 'host-critical',
+                    duration: 0,
+                    actions: [{ label: 'Open', onClick: () => true }],
+                  });
+                  commands.register('test.notification.api.dismiss', async () => {
+                    await notifications.dismiss('host-critical');
+                    return true;
+                  });
+                  commands.register('test.notification.api.show', async () => {
+                    await show();
+                    return true;
+                  });
+                  await show();
+                }
+                """);
+            AppHost.Get<IPluginStateStore>().Update(d => d.Plugins[id] = new PluginRecord
+            {
+                Enabled = true,
+                Source = PluginSource.File,
+                Version = "1.0.0",
+                Grants = new Dictionary<string, string> { ["notifications"] = "granted" },
+            });
+            var manager = AppHost.Get<PluginManager>();
+            await manager.StartAsync();
+            var host = manager.Find(id) ?? throw new InvalidOperationException("Notification plugin failed to start.");
+            Frames.Pump();
+
+            Assert.Equal(2, stack.Count);
+            Assert.Contains(stack.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Host Alert");
+            Assert.Contains(stack.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Review Ready");
+            Assert.Contains(stack.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Open");
+
+            var dismissed = await manager.ExecuteCommandAsync(
+                "test.notification.api.dismiss",
+                cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(dismissed!.GetValue<bool>());
+            Frames.Pump();
+
+            Assert.Equal(1, stack.Count);
+            Assert.Contains(stack.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Host Alert");
+
+            var shown = await manager.ExecuteCommandAsync(
+                "test.notification.api.show",
+                cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(shown!.GetValue<bool>());
+            Frames.Pump();
+            Assert.Equal(2, stack.Count);
+
+            AppHost.Get<WorkbenchModule>().Reset(host);
+            Frames.Pump();
+            Assert.Equal(1, stack.Count);
+            Assert.Contains(stack.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Host Alert");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
 }

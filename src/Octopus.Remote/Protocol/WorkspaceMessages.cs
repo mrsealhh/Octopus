@@ -206,6 +206,11 @@ public static class RemoteMethods
     public const string CapabilityAcpMentions = "acp.mentions";
     /// <summary>The host supports mid-session agent switching via <see cref="AcpSwitchAgent"/> and <see cref="AcpEntryKinds.AgentSwitch"/>.</summary>
     public const string CapabilityAcpSwitchAgent = "acp.switchAgent";
+    /// <summary>
+    /// The host also lists the accounts / providers each agent can run on and applies a backend, model and effort chosen
+    /// together with an <see cref="AcpSwitchAgent"/> request (<c>acp.switchBackend</c>).
+    /// </summary>
+    public const string CapabilityAcpSwitchBackend = "acp.switchBackend";
     /// <summary>The host honors optional collaboration identity fields on <see cref="AcpCancel"/> and skips cancellation when another turn runs.</summary>
     public const string CapabilityAcpCollabCancel = "acp.collabCancel";
     /// <summary>
@@ -828,6 +833,8 @@ public sealed class CreateItemMessage
     public string? OriginSessionId { get; set; }
     /// <summary>Optional non-secret tunnel provider descriptor when forwarding local controller API keys into this remote session.</summary>
     public LlmTunnelProviderMessage? TunnelProvider { get; set; }
+    /// <summary>Optional explicit host-local backend ref (e.g. <c>provider:&lt;id&gt;</c>) when selecting a model provider configured on the host itself; ignored by older hosts.</summary>
+    public string? BackendRef { get; set; }
     /// <summary>Optional per-delivery collaboration identifier for the initial delegated prompt; ignored by older hosts.</summary>
     public string? CollabDeliveryId { get; set; }
     /// <summary>
@@ -852,6 +859,8 @@ public sealed class RestartItemMessage
     public string ItemId { get; set; } = "";
     /// <summary>Optional non-secret tunnel provider descriptor when forwarding local controller API keys into this remote session.</summary>
     public LlmTunnelProviderMessage? TunnelProvider { get; set; }
+    /// <summary>Optional explicit host-local backend ref (e.g. <c>provider:&lt;id&gt;</c>) when selecting a model provider configured on the host itself; ignored by older hosts.</summary>
+    public string? BackendRef { get; set; }
 }
 
 public sealed class RenameItemMessage
@@ -886,6 +895,25 @@ public sealed class AgentMessage
     public bool SupportsAcp { get; set; }
     /// <summary>Effective default surface configured on the host (<see cref="ItemSurfaces.Gui"/> or <see cref="ItemSurfaces.Terminal"/>).</summary>
     public string? DefaultSurface { get; set; }
+    /// <summary>Configured host-side default backend ref (e.g. <c>provider:&lt;id&gt;</c>); null follows the agent default.</summary>
+    public string? DefaultBackend { get; set; }
+    /// <summary>Enabled managed model providers configured on the host that are compatible with this agent.</summary>
+    public List<AgentProviderChoiceMessage> Providers { get; set; } = [];
+}
+
+public sealed class AgentProviderModelChoiceMessage
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string? Tier { get; set; }
+}
+
+public sealed class AgentProviderChoiceMessage
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Protocol { get; set; } = "";
+    public List<AgentProviderModelChoiceMessage> Models { get; set; } = [];
 }
 
 public sealed class AgentChoiceMessage

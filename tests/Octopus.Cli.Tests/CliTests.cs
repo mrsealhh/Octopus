@@ -3,6 +3,7 @@ using System.Text;
 using System.Threading.Channels;
 using Octopus.Cli.Control;
 using Octopus.Cli.Runtime;
+using Octopus.Runtime.Headless;
 using Octopus.Cli.Service;
 using Octopus.Core.Terminals;
 using Octopus.Remote.Host;

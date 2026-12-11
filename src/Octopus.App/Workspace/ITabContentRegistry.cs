@@ -1,6 +1,8 @@
 using Avalonia.Controls;
+using Octopus.App.Collab;
 using Octopus.App.Files;
 using Octopus.Core.Projects;
+using Octopus.Runtime;
 
 namespace Octopus.App.Workspace;
 
@@ -8,8 +10,33 @@ namespace Octopus.App.Workspace;
 /// One content control per item, created once and kept until the item is closed: switching tabs, groups or projects only
 /// changes what is shown, so a terminal's process is never touched.
 /// </summary>
-public interface ITabContentRegistry
+public interface ITabContentRegistry : IRuntimeSessionHost
 {
+    IAgentConversationTarget? IRuntimeSessionHost.GetOrCreateConversationTarget(Project project, ProjectItem item) =>
+        GetOrCreate(project, item)?.DataContext as IAgentConversationTarget;
+
+    IAgentConversationTarget? IRuntimeSessionHost.FindConversationTarget(string itemId)
+    {
+        if (Find(itemId) is Control ctrl && ctrl.DataContext is IAgentConversationTarget found)
+        {
+            return found;
+        }
+        return GetOpenAgentGuis()
+            .FirstOrDefault(vm => string.Equals(vm.Item.Id, itemId, StringComparison.Ordinal));
+    }
+
+    ICollabSessionBridge? IRuntimeSessionHost.GetOrCreateCollabBridge(Project project, ProjectItem item) =>
+        GetOrCreate(project, item)?.DataContext as ICollabSessionBridge;
+
+    ICollabSessionBridge? IRuntimeSessionHost.FindCollabBridge(string itemId)
+    {
+        if (Find(itemId) is Control ctrl && ctrl.DataContext is ICollabSessionBridge bridge)
+        {
+            return bridge;
+        }
+        return GetOpenAgentGuis()
+            .FirstOrDefault(vm => string.Equals(vm.Item.Id, itemId, StringComparison.Ordinal));
+    }
     /// <summary>Raised after a heavy tab view is detached or fully released so hosts can compact now-dead visual trees.</summary>
     event Action? ViewReleased { add { } remove { } }
 
@@ -44,12 +71,12 @@ public interface ITabContentRegistry
     /// <see cref="GetOrCreate"/> starts a replacement owner while disposal of the captured owner may be deferred
     /// across a dispatcher or async boundary. Returns null when no active owner exists to capture.
     /// </summary>
-    Func<Task>? CaptureForRelease(string itemId);
+    new Func<Task>? CaptureForRelease(string itemId);
     /// <summary>
     /// Waits for any captured or in-flight release of <paramref name="itemId"/> to finish (starting any deferred
     /// captured releases for <paramref name="itemId"/>) without disturbing a currently active owner.
     /// </summary>
-    Task WaitForReleaseAsync(string itemId);
+    new Task WaitForReleaseAsync(string itemId);
     /// <summary>
     /// Closes the content of the item (ends its process) and forgets it. A second call while the first one is still
     /// ending the process waits for the same end.

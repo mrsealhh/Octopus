@@ -98,6 +98,8 @@ internal sealed class RelayControlMessage
     public string? Tunnel { get; set; }
     /// <summary>What a host offers besides being reached by paired devices (<see cref="RelayHostFeatures"/>); in "register" and "features".</summary>
     public List<string>? Features { get; set; }
+    public string? Platform { get; set; }
+    public string? AppVersion { get; set; }
     /// <summary>Whether an agent turn is actively running on this cloud host (<c>type == "activity"</c>).</summary>
     public bool? Busy { get; set; }
     /// <summary>Unix timestamp in seconds of the most recent user input (<c>type == "activity"</c>).</summary>
@@ -1040,6 +1042,8 @@ public sealed class RelayHostLink : IAsyncDisposable
             Name = _name(),
             Signature = Convert.ToBase64String(_identity.Sign(RelaySockets.RegistrationHash(nonce))),
             Features = Features?.Invoke() is { Count: > 0 } features ? [.. features] : null,
+            Platform = RelayClientInfo.Platform,
+            AppVersion = RelayClientInfo.AppVersion,
         };
         await socket.SendAsync((ReadOnlyMemory<byte>)JsonSerializer.SerializeToUtf8Bytes(register, RelayJsonContext.Default.RelayControlMessage), WebSocketMessageType.Text, true, limit.Token).ConfigureAwait(false);
         var answer = await ReceiveAsync(socket, limit.Token).ConfigureAwait(false) ?? throw (int?)socket.CloseStatus switch

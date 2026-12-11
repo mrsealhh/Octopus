@@ -449,68 +449,90 @@ public sealed class ClaudeSessionSource : ISessionSource
         return !(name.SequenceEqual("ai-title"u8) || name.SequenceEqual("custom-title"u8));
     }
 
+    private const int MaxLineBufferBytes = 32 * 1024 * 1024;
+
     /// <summary>Streams a transcript's lines, parsing those not ignorable; unparsable lines are dropped.</summary>
     private static void ReadRecords(string path, CancellationToken cancellationToken, Action<JsonElement> handle)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
-        var buffer = new byte[64 * 1024];
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(64 * 1024);
         int start = 0, end = 0;
         var eof = false;
         var skipping = false;
         var lines = 0;
-        while (true)
+        try
         {
-            if ((++lines & 63) == 0) cancellationToken.ThrowIfCancellationRequested();
-            if (skipping)
+            while (true)
             {
-                // Inside an ignorable line: drop bytes until its newline.
-                var newline = buffer.AsSpan(start, end - start).IndexOf((byte)'\n');
-                if (newline >= 0)
+                if ((++lines & 63) == 0) cancellationToken.ThrowIfCancellationRequested();
+                if (skipping)
                 {
-                    start += newline + 1;
-                    skipping = false;
+                    // Inside an ignorable line: drop bytes until its newline.
+                    var newline = buffer.AsSpan(start, end - start).IndexOf((byte)'\n');
+                    if (newline >= 0)
+                    {
+                        start += newline + 1;
+                        skipping = false;
+                        continue;
+                    }
+                    start = end = 0;
+                    if (!Fill(stream, buffer, ref start, ref end, ref eof)) return;
                     continue;
                 }
-                start = end = 0;
-                if (!Fill(stream, buffer, ref start, ref end, ref eof)) return;
-                continue;
+                var span = buffer.AsSpan(start, end - start);
+                var nl = span.IndexOf((byte)'\n');
+                if (nl < 0)
+                {
+                    if (!eof && span.Length < PrefixProbe)
+                    {
+                        if (!Fill(stream, buffer, ref start, ref end, ref eof)) { }
+                        continue;
+                    }
+                    if (IsIgnorable(span))
+                    {
+                        skipping = true;
+                        if (eof) return;
+                        continue;
+                    }
+                    if (eof)
+                    {
+                        if (span.Length > 0) Handle(span, handle);
+                        return;
+                    }
+                    // A long line that matters: make room for the rest of it (pooled & capped to prevent LOH OOM).
+                    if (start > 0)
+                    {
+                        Buffer.BlockCopy(buffer, start, buffer, 0, end - start);
+                        end -= start;
+                        start = 0;
+                    }
+                    if (end == buffer.Length)
+                    {
+                        if (buffer.Length >= MaxLineBufferBytes)
+                        {
+                            start = end = 0;
+                            skipping = true;
+                            continue;
+                        }
+                        var nextSize = Math.Min(MaxLineBufferBytes, buffer.Length * 2);
+                        var grown = System.Buffers.ArrayPool<byte>.Shared.Rent(nextSize);
+                        Buffer.BlockCopy(buffer, 0, grown, 0, end);
+                        System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+                        buffer = grown;
+                    }
+                    var read = stream.Read(buffer, end, buffer.Length - end);
+                    if (read == 0) eof = true;
+                    end += read;
+                    continue;
+                }
+                var line = span[..nl];
+                if (!IsIgnorable(line)) Handle(line, handle);
+                start += nl + 1;
             }
-            var span = buffer.AsSpan(start, end - start);
-            var nl = span.IndexOf((byte)'\n');
-            if (nl < 0)
-            {
-                if (!eof && span.Length < PrefixProbe)
-                {
-                    if (!Fill(stream, buffer, ref start, ref end, ref eof)) { }
-                    continue;
-                }
-                if (IsIgnorable(span))
-                {
-                    skipping = true;
-                    if (eof) return;
-                    continue;
-                }
-                if (eof)
-                {
-                    if (span.Length > 0) Handle(span, handle);
-                    return;
-                }
-                // A long line that matters: make room for the rest of it.
-                if (start > 0)
-                {
-                    Buffer.BlockCopy(buffer, start, buffer, 0, end - start);
-                    end -= start;
-                    start = 0;
-                }
-                if (end == buffer.Length) Array.Resize(ref buffer, buffer.Length * 2);
-                var read = stream.Read(buffer, end, buffer.Length - end);
-                if (read == 0) eof = true;
-                end += read;
-                continue;
-            }
-            var line = span[..nl];
-            if (!IsIgnorable(line)) Handle(line, handle);
-            start += nl + 1;
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 

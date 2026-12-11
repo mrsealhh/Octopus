@@ -78,6 +78,12 @@ public sealed class FileSecretStore(IAppPaths paths) : ISecretStore
 
     private async Task WriteAsync(Dictionary<string, string> all, CancellationToken cancellationToken)
     {
+        var directory = Path.GetDirectoryName(FilePath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
         var temp = FilePath + ".tmp";
         if (OperatingSystem.IsWindows())
         {

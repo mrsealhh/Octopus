@@ -726,6 +726,585 @@ public class AcpPromptSuggestionsTests
         Assert.True(list[1].AfterTurnSettled);
     }
 
+    [Fact]
+    public void Prompt_suggestion_capabilities_distinguish_acp_advertisement_from_dialect_support()
+    {
+        var registry = AcpDialectRegistry.Shared;
+
+        var claude = registry.Resolve("claude-acp");
+        Assert.True(claude.AdvertisePromptSuggestions);
+        Assert.True(claude.SupportsPromptSuggestions);
+
+        var codex = registry.Resolve("codex-acp");
+        Assert.True(codex.AdvertisePromptSuggestions);
+        Assert.True(codex.SupportsPromptSuggestions);
+
+        var qwen = registry.Resolve("qwen-code");
+        Assert.False(qwen.AdvertisePromptSuggestions);
+        Assert.True(qwen.SupportsPromptSuggestions);
+
+        var grok = registry.Resolve("grok");
+        Assert.False(grok.AdvertisePromptSuggestions);
+        Assert.True(grok.SupportsPromptSuggestions);
+
+        var gemini = registry.Resolve("gemini");
+        Assert.False(gemini.AdvertisePromptSuggestions);
+        Assert.False(gemini.SupportsPromptSuggestions);
+    }
+
+    [Fact]
+    public void Qwen_dialect_translates_wire_and_legacy_prompt_suggestion_notifications()
+    {
+        var dialect = new QwenCodeAcpDialect();
+
+        using (var wireDoc = JsonDocument.Parse("""
+            {
+              "v": 1,
+              "sessionId": "qwen-s1",
+              "suggestion": "  Run\n the\t tests ",
+              "suggestions": ["Run the tests", "NO_PREDICTION", "{\"json\":true}", "Commit the changes"],
+              "promptId": "qwen-s1########1"
+            }
+            """))
+        {
+            var evt = Assert.IsType<AcpPromptSuggestionsUpdatedEvent>(
+                dialect.TryTranslateNotification("_qwen/notify/session/prompt-suggestion", wireDoc.RootElement));
+            Assert.Equal("qwen-s1", evt.SessionId);
+            Assert.Equal(["Run the tests", "Commit the changes"], evt.Suggestions);
+        }
+
+        using (var chipsOnlyDoc = JsonDocument.Parse("""
+            {
+              "v": 1,
+              "sessionId": "qwen-s2",
+              "suggestion": "",
+              "suggestions": ["  Inspect logs  ", "Open PR"],
+              "promptId": "qwen-s2########2"
+            }
+            """))
+        {
+            var evt = Assert.IsType<AcpPromptSuggestionsUpdatedEvent>(
+                dialect.TryTranslateNotification("qwen/notify/session/prompt-suggestion", chipsOnlyDoc.RootElement));
+            Assert.Equal("qwen-s2", evt.SessionId);
+            Assert.Equal(["Inspect logs", "Open PR"], evt.Suggestions);
+        }
+
+        using (var malformedDoc = JsonDocument.Parse("""{"v": 1, "sessionId": "qwen-s3"}"""))
+        {
+            Assert.Null(dialect.TryTranslateNotification("_qwen/notify/session/prompt-suggestion", malformedDoc.RootElement));
+        }
+
+        using (var otherDoc = JsonDocument.Parse("""{"suggestion": "ignored"}"""))
+        {
+            Assert.Null(dialect.TryTranslateNotification("_qwen/notify/session/title-update", otherDoc.RootElement));
+        }
+    }
+
+    [Fact]
+    public async Task Qwen_v1_runtime_routes_prompt_suggestion_notifications_with_turn_settlement_and_session_isolation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = new QwenCodeAcpDialect(),
+                PreferredProtocolVersion = 1,
+            });
+
+        var suggestionEvents = new ConcurrentQueue<AcpPromptSuggestionsUpdatedEvent>();
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpPromptSuggestionsUpdatedEvent s) suggestionEvents.Enqueue(s);
+        };
+
+        JsonElement? initParams = null;
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+
+            using (var initReq = JsonDocument.Parse((await reader.ReadLineAsync(ct))!))
+            {
+                Assert.Equal("initialize", initReq.RootElement.GetProperty("method").GetString());
+                initParams = initReq.RootElement.GetProperty("params").Clone();
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = initReq.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject
+                    {
+                        ["protocolVersion"] = 1,
+                        ["agentInfo"] = new JsonObject { ["name"] = "qwen-code", ["version"] = "0.29.8" },
+                    },
+                }.ToJsonString());
+            }
+
+            using (var newReq = JsonDocument.Parse((await reader.ReadLineAsync(ct))!))
+            {
+                Assert.Equal("session/new", newReq.RootElement.GetProperty("method").GetString());
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = newReq.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject { ["sessionId"] = "qwen-sess-1" },
+                }.ToJsonString());
+            }
+
+            using var promptReq = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            Assert.Equal("session/prompt", promptReq.RootElement.GetProperty("method").GetString());
+
+            // Mid-turn suggestion before session/prompt responds: AfterV1PromptResponse must be false.
+            await writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "_qwen/notify/session/prompt-suggestion",
+                ["params"] = new JsonObject
+                {
+                    ["v"] = 1,
+                    ["sessionId"] = "qwen-sess-1",
+                    ["suggestion"] = "mid-turn qwen suggestion",
+                    ["suggestions"] = new JsonArray(),
+                    ["promptId"] = "qwen-sess-1########1",
+                },
+            }.ToJsonString());
+
+            // Reply to session/prompt.
+            await writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = promptReq.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject { ["stopReason"] = "end_turn" },
+            }.ToJsonString());
+
+            // Foreign sub-session suggestion must be ignored.
+            await writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "_qwen/notify/session/prompt-suggestion",
+                ["params"] = new JsonObject
+                {
+                    ["v"] = 1,
+                    ["sessionId"] = "qwen-sub-session",
+                    ["suggestion"] = "wrong session suggestion",
+                    ["suggestions"] = new JsonArray(),
+                    ["promptId"] = "qwen-sub-session########1",
+                },
+            }.ToJsonString());
+
+            // Post-turn suggestion for the active session.
+            await writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "_qwen/notify/session/prompt-suggestion",
+                ["params"] = new JsonObject
+                {
+                    ["v"] = 1,
+                    ["sessionId"] = "qwen-sess-1",
+                    ["suggestion"] = "Run the integration suite",
+                    ["suggestions"] = new JsonArray(),
+                    ["promptId"] = "qwen-sess-1########1",
+                },
+            }.ToJsonString());
+        }, ct);
+
+        await runtime.StartSessionAsync(Path.GetTempPath(), cancellationToken: ct);
+        var result = await runtime.PromptAsync("fix tests", cancellationToken: ct);
+        Assert.Equal("end_turn", result.StopReason);
+        await WaitUntilAsync(() => suggestionEvents.Count == 2, ct);
+        await serverTask;
+
+        Assert.NotNull(initParams);
+        Assert.False(initParams.Value.GetProperty("clientCapabilities").TryGetProperty("session", out _));
+
+        var list = suggestionEvents.ToArray();
+        Assert.Equal(["mid-turn qwen suggestion"], list[0].Suggestions);
+        Assert.False(list[0].AfterV1PromptResponse);
+        Assert.False(list[0].AfterTurnSettled);
+
+        Assert.Equal(["Run the integration suite"], list[1].Suggestions);
+        Assert.True(list[1].AfterV1PromptResponse);
+        Assert.True(list[1].AfterTurnSettled);
+    }
+
+    [Fact]
+    public async Task Grok_runtime_pulls_prompt_suggestion_after_end_turn_without_blocking_prompt_reply()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = new GrokAcpDialect(),
+                PreferredProtocolVersion = 1,
+                EnablePromptSuggestions = true,
+            });
+
+        var suggestionEvents = new ConcurrentQueue<AcpPromptSuggestionsUpdatedEvent>();
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpPromptSuggestionsUpdatedEvent s) suggestionEvents.Enqueue(s);
+        };
+
+        var releaseSuggestReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var suggestRequestObserved = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowServerExit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        JsonElement? initParams = null;
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+
+            using (var initReq = JsonDocument.Parse((await reader.ReadLineAsync(ct))!))
+            {
+                Assert.Equal("initialize", initReq.RootElement.GetProperty("method").GetString());
+                initParams = initReq.RootElement.GetProperty("params").Clone();
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = initReq.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject
+                    {
+                        ["protocolVersion"] = 1,
+                        ["agentInfo"] = new JsonObject { ["name"] = "grok", ["version"] = "1.0.98" },
+                    },
+                }.ToJsonString());
+            }
+
+            using (var newReq = JsonDocument.Parse((await reader.ReadLineAsync(ct))!))
+            {
+                Assert.Equal("session/new", newReq.RootElement.GetProperty("method").GetString());
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = newReq.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject { ["sessionId"] = "grok-sess-1" },
+                }.ToJsonString());
+            }
+
+            using (var promptReq = JsonDocument.Parse((await reader.ReadLineAsync(ct))!))
+            {
+                Assert.Equal("session/prompt", promptReq.RootElement.GetProperty("method").GetString());
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = promptReq.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject { ["stopReason"] = "end_turn" },
+                }.ToJsonString());
+            }
+
+            using (var suggestReq = JsonDocument.Parse((await reader.ReadLineAsync(ct))!))
+            {
+                Assert.Equal("_x.ai/suggestPrompt", suggestReq.RootElement.GetProperty("method").GetString());
+                var suggestParams = suggestReq.RootElement.GetProperty("params").Clone();
+                suggestRequestObserved.TrySetResult(suggestParams);
+                await releaseSuggestReply.Task.WaitAsync(ct);
+
+                var generation = suggestParams.GetProperty("generation").GetInt64();
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = suggestReq.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject
+                    {
+                        ["suggestion"] = "  Run\n dotnet test  ",
+                        ["generation"] = generation,
+                    },
+                }.ToJsonString());
+            }
+
+            await allowServerExit.Task.WaitAsync(ct);
+        }, ct);
+
+        try
+        {
+            await runtime.StartSessionAsync(Path.GetTempPath(), cancellationToken: ct);
+            // PromptAsync must return immediately without waiting for _x.ai/suggestPrompt to reply.
+            var promptResult = await runtime.PromptAsync("implement feature", cancellationToken: ct);
+            Assert.Equal("end_turn", promptResult.StopReason);
+
+            var observedParams = await suggestRequestObserved.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Equal("grok-sess-1", observedParams.GetProperty("sessionId").GetString());
+            Assert.True(observedParams.GetProperty("generation").GetInt64() >= 1);
+
+            releaseSuggestReply.TrySetResult();
+            await WaitUntilAsync(() => !suggestionEvents.IsEmpty, ct);
+        }
+        finally
+        {
+            releaseSuggestReply.TrySetResult();
+            allowServerExit.TrySetResult();
+        }
+        await serverTask;
+
+        Assert.NotNull(initParams);
+        Assert.False(initParams.Value.GetProperty("clientCapabilities").TryGetProperty("session", out _));
+
+        var suggestion = Assert.Single(suggestionEvents);
+        Assert.Equal(["Run dotnet test"], suggestion.Suggestions);
+        Assert.Equal("grok-sess-1", suggestion.SessionId);
+        Assert.True(suggestion.AfterV1PromptResponse);
+        Assert.True(suggestion.AfterTurnSettled);
+    }
+
+    [Fact]
+    public async Task Grok_runtime_skips_pull_when_disabled_and_discards_stale_turn_reply()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = new GrokAcpDialect(),
+                PreferredProtocolVersion = 1,
+                EnablePromptSuggestions = true,
+            });
+
+        var suggestionEvents = new ConcurrentQueue<AcpPromptSuggestionsUpdatedEvent>();
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpPromptSuggestionsUpdatedEvent s) suggestionEvents.Enqueue(s);
+        };
+
+        var turn1SuggestSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowServerExit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sawCancelRequest = false;
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+
+            async Task<JsonDocument> ReadNextRequestAsync()
+            {
+                while (true)
+                {
+                    var doc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+                    if (doc.RootElement.TryGetProperty("method", out var m) && m.GetString() == "$/cancel_request")
+                    {
+                        sawCancelRequest = true;
+                        doc.Dispose();
+                        continue;
+                    }
+                    return doc;
+                }
+            }
+
+            using (var initReq = await ReadNextRequestAsync())
+            {
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = initReq.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject
+                    {
+                        ["protocolVersion"] = 1,
+                        ["agentInfo"] = new JsonObject { ["name"] = "grok", ["version"] = "1.0.98" },
+                    },
+                }.ToJsonString());
+            }
+
+            using (var newReq = await ReadNextRequestAsync())
+            {
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = newReq.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject { ["sessionId"] = "grok-sess-stale" },
+                }.ToJsonString());
+            }
+
+            // Turn 1 prompt completes -> runtime fires _x.ai/suggestPrompt (gen 1).
+            using (var turn1Prompt = await ReadNextRequestAsync())
+            {
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = turn1Prompt.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject { ["stopReason"] = "end_turn" },
+                }.ToJsonString());
+            }
+
+            int turn1SuggestId;
+            long turn1SuggestGen;
+            using (var turn1Suggest = await ReadNextRequestAsync())
+            {
+                Assert.Equal("_x.ai/suggestPrompt", turn1Suggest.RootElement.GetProperty("method").GetString());
+                turn1SuggestId = turn1Suggest.RootElement.GetProperty("id").GetInt32();
+                turn1SuggestGen = turn1Suggest.RootElement.GetProperty("params").GetProperty("generation").GetInt64();
+                turn1SuggestSeen.TrySetResult();
+            }
+
+            // Turn 2 starts before Turn 1's suggestion replies (the peer may also send $/cancel_request first).
+            using (var turn2Prompt = await ReadNextRequestAsync())
+            {
+                Assert.Equal("session/prompt", turn2Prompt.RootElement.GetProperty("method").GetString());
+
+                // Late Turn 1 suggestion arrives during Turn 2: must be ignored.
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = turn1SuggestId,
+                    ["result"] = new JsonObject
+                    {
+                        ["suggestion"] = "stale turn 1 suggestion",
+                        ["generation"] = turn1SuggestGen,
+                    },
+                }.ToJsonString());
+
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = turn2Prompt.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject { ["stopReason"] = "end_turn" },
+                }.ToJsonString());
+            }
+
+            // Turn 2 suggestion arrives and succeeds.
+            using (var turn2Suggest = await ReadNextRequestAsync())
+            {
+                Assert.Equal("_x.ai/suggestPrompt", turn2Suggest.RootElement.GetProperty("method").GetString());
+                var gen2 = turn2Suggest.RootElement.GetProperty("params").GetProperty("generation").GetInt64();
+                Assert.True(gen2 > turn1SuggestGen);
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = turn2Suggest.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject
+                    {
+                        ["suggestion"] = "fresh turn 2 suggestion",
+                        ["generation"] = gen2,
+                    },
+                }.ToJsonString());
+            }
+
+            await allowServerExit.Task.WaitAsync(ct);
+        }, ct);
+
+        try
+        {
+            await runtime.StartSessionAsync(Path.GetTempPath(), cancellationToken: ct);
+            await runtime.PromptAsync("turn 1", cancellationToken: ct);
+            await turn1SuggestSeen.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            await runtime.PromptAsync("turn 2", cancellationToken: ct);
+            await WaitUntilAsync(() => !suggestionEvents.IsEmpty, ct);
+        }
+        finally
+        {
+            allowServerExit.TrySetResult();
+        }
+        await serverTask;
+
+        Assert.True(sawCancelRequest);
+        var only = Assert.Single(suggestionEvents);
+        Assert.Equal(["fresh turn 2 suggestion"], only.Suggestions);
+    }
+
+    [Fact]
+    public async Task Grok_runtime_does_not_pull_prompt_suggestions_when_disabled_or_cancelled()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = new GrokAcpDialect(),
+                PreferredProtocolVersion = 1,
+                EnablePromptSuggestions = false,
+            });
+
+        var methodsSeen = new ConcurrentQueue<string>();
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+
+            while (await reader.ReadLineAsync(ct) is { } line)
+            {
+                using var doc = JsonDocument.Parse(line);
+                var method = doc.RootElement.GetProperty("method").GetString()!;
+                methodsSeen.Enqueue(method);
+                if (!doc.RootElement.TryGetProperty("id", out var idEl))
+                {
+                    continue;
+                }
+                var result = method switch
+                {
+                    "initialize" => new JsonObject
+                    {
+                        ["protocolVersion"] = 1,
+                        ["agentInfo"] = new JsonObject { ["name"] = "grok", ["version"] = "1.0.98" },
+                    },
+                    "session/new" => new JsonObject { ["sessionId"] = "grok-sess-off" },
+                    "session/prompt" => new JsonObject { ["stopReason"] = "end_turn" },
+                    _ => new JsonObject(),
+                };
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = idEl.GetInt32(),
+                    ["result"] = result,
+                }.ToJsonString());
+            }
+        }, ct);
+
+        await runtime.StartSessionAsync(Path.GetTempPath(), cancellationToken: ct);
+        await runtime.PromptAsync("turn 1", cancellationToken: ct);
+        await Task.Delay(100, ct);
+        await runtime.DisposeAsync();
+        clientToAgentClient.Dispose();
+        await serverTask;
+
+        Assert.DoesNotContain("_x.ai/suggestPrompt", methodsSeen);
+    }
+
+    [Fact]
+    public void Grok_dialect_parses_null_and_rejects_mismatched_generation_responses()
+    {
+        var dialect = new GrokAcpDialect();
+
+        using (var nullDoc = JsonDocument.Parse("""{"suggestion": null, "generation": 3}"""))
+        {
+            Assert.True(dialect.TryParsePromptSuggestionPullResponse(nullDoc.RootElement, 3, out var suggestions));
+            Assert.Empty(suggestions);
+        }
+
+        using (var mismatchDoc = JsonDocument.Parse("""{"suggestion": "wrong gen", "generation": 2}"""))
+        {
+            Assert.False(dialect.TryParsePromptSuggestionPullResponse(mismatchDoc.RootElement, 3, out var suggestions));
+            Assert.Empty(suggestions);
+        }
+
+        using (var noPredictionDoc = JsonDocument.Parse("""{"suggestion": "NO_PREDICTION", "generation": 4}"""))
+        {
+            Assert.True(dialect.TryParsePromptSuggestionPullResponse(noPredictionDoc.RootElement, 4, out var suggestions));
+            Assert.Empty(suggestions);
+        }
+    }
+
     private static AcpQuestionRequest ParseCodexUserInputForm(bool? isOther, bool includeNoneOfTheAbove)
     {
         var isOtherLiteral = isOther == true ? "true" : "false";

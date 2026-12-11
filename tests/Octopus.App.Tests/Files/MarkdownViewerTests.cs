@@ -568,4 +568,46 @@ public class MarkdownViewerTests
             Directory.Delete(dir, true);
         }
     }
+
+    [AvaloniaFact]
+    public async Task Opening_and_reflowing_a_markdown_preview_with_right_aligned_tables_does_not_crash()
+    {
+        // Reproduces TKCode.Arc.StreamMark 1.3.3 TextRunCache use-after-dispose crash
+        // (ShapedBuffer.SplitAscending IndexOutOfRangeException) during TableBlockView.ArrangeOverride
+        // when right-aligned cells reflow across Measure and Arrange passes.
+        const string report = """
+            ---
+            title: Performance Report
+            ---
+
+            ## 依赖包更新总览
+
+            | 包名 | 旧版本 | 新版本 | 说明 |
+            |---|---:|---:|---|
+            | `Jaunt` | `1.0.3` | **`1.0.4`** | 插件 JS 引擎补丁更新 |
+            | `Microsoft.Data.Sqlite` | `10.0.15` | **`10.0.16`** | 保持 10.x 分支以兼容 `SQLitePCLRaw 2.1.14`（Linux `GLIBC_2.28`） |
+            | `Microsoft.Extensions.DependencyInjection` | `11.0.0` | **`11.0.1`** | .NET 11 补丁更新 |
+            | `Microsoft.NET.Test.Sdk` | `18.12.0` | **`18.13.0`** | 测试宿主更新 |
+            | `Microsoft.Windows.Console.ConPTY` | `1.25.260930003` | **`1.25.261109001`** | Windows ConPTY 运行时更新 |
+
+            | 包名 | 当前版本 | 最新版本 | 锁定原因（已核验 `.nuspec`） |
+            |---|---:|---:|---|
+            | `Svg.Skia` | `5.1.1` | `5.2.5` | `Avalonia.Skia 12.2.1` 依赖 `SkiaSharp 3.119.4`；`Svg.Skia 5.2.x` 跳升至 `SkiaSharp 4.151.1` + `HarfBuzzSharp 14.4.0`，ABI 不兼容 |
+            | `SQLitePCLRaw.bundle_e_sqlite3` | `2.1.14` | `3.0.5` | `3.x`（及 `Microsoft.Data.Sqlite 11.x`）将 Linux 原生库最低依赖抬升至 `GLIBC_2.34`，而 `2.1.14` 保持 `GLIBC_2.28` 并已包含 SQLite 3.54.0 安全修复 |
+            """;
+
+        using var h = await FileTabHarness.OpenAsync(report, width: 1000, height: 760);
+        Assert.True(h.Markdown.ShowPreview);
+        h.Settle(200);
+
+        double[] widths = [820, 640, 480, 960, 720, 1100];
+        foreach (var w in widths)
+        {
+            h.Window.Width = w;
+            Frames.Pump();
+            h.Settle(50);
+        }
+
+        Assert.True(h.MarkdownView.PreviewView.Bounds.Height > 0);
+    }
 }

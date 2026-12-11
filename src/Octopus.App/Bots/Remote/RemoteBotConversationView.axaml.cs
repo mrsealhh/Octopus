@@ -72,7 +72,21 @@ public partial class RemoteBotConversationView : UserControl
                 return;
             }
         }
-        if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None || !model.CanSend) return;
+        if (e.Key != Key.Enter) return;
+        var action = Octopus.App.AgentGui.ComposerSendShortcut.ClassifyEnter(
+            e.Key,
+            e.KeyModifiers,
+            model.ComposerSendShortcutMode,
+            supportsSendNow: false);
+        if (action != Octopus.App.AgentGui.ComposerEnterAction.Send) return;
+        if (!model.CanSend)
+        {
+            if (model.ComposerSendShortcutMode == Octopus.Core.Settings.ComposerSendShortcuts.ModEnter)
+            {
+                e.Handled = true;
+            }
+            return;
+        }
         e.Handled = true;
         TimelineView.QueueScrollToBottom(force: true);
         _ = model.SendCommand.ExecuteAsync(null);

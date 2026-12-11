@@ -158,7 +158,9 @@
             </Border>
             </Border>
 
+            <!-- ZIndex keeps the splitter's widened hit area (AppStyles: GridSplitter) above the islands beside it. -->
             <GridSplitter x:Name="LeftSplitter" Grid.Column="1" Width="{DynamicResource OctopusSplitterWidth}"
+                          ResizeDirection="Columns" Cursor="SizeWestEast" ZIndex="20"
                           Background="{DynamicResource OctopusThemeSplitterBackground}"
                           DragCompleted="OnSplitterDragCompleted" />
 
@@ -256,6 +258,7 @@
             </Grid>
 
             <GridSplitter x:Name="RightSplitter" Grid.Column="3" Width="{DynamicResource OctopusSplitterWidth}" IsVisible="False"
+                          ResizeDirection="Columns" Cursor="SizeWestEast" ZIndex="20"
                           Background="{DynamicResource OctopusThemeSplitterBackground}"
                           DragCompleted="OnRightSplitterDragCompleted" />
             <!-- The right panel switches between Project Explorer, single-Bot panel, and Bot Group panel. -->

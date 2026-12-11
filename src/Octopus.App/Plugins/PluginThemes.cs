@@ -91,10 +91,16 @@ public sealed class PluginThemes : IDisposable
         s_isWindowActive = windowActive;
         s_reduceTransparency = reduceTransparency;
         s_reduceMotion = reduceMotion;
-        // Skip resource walks and global overlay invalidation when no plugin theme is active.
-        if (ActiveComposed is null) return;
-        WorkbenchThemeResources.Apply(Application.Current, ActiveComposed);
-        ActiveEffectsChanged?.Invoke(null, EventArgs.Empty);
+        // Skip resource walks when no plugin theme is active, but still notify generic plugin overlays on focus/motion changes.
+        if (ActiveComposed is not null)
+        {
+            WorkbenchThemeResources.Apply(Application.Current, ActiveComposed);
+            ActiveEffectsChanged?.Invoke(null, EventArgs.Empty);
+        }
+        else if (PluginOverlays.Active.Count > 0)
+        {
+            ActiveEffectsChanged?.Invoke(null, EventArgs.Empty);
+        }
     }
 
     private readonly IPluginCatalog _catalog;

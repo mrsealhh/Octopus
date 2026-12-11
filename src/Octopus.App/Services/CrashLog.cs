@@ -1,74 +1,33 @@
-using System.Globalization;
-using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Text;
+using System.Runtime.CompilerServices;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Layout;
 using Avalonia.Threading;
-using Octopus.Platform;
+using Octopus.Runtime.Diagnostics;
 
 namespace Octopus.App.Services;
 
 /// <summary>
-/// Captures unhandled managed exceptions to disk before the process terminates.
-/// Desktop apps launched by the OS (Finder/Dock, Start Menu, desktop entry) discard stderr, and on macOS Avalonia
-/// rethrows UI-thread exceptions through <c>ExceptionDispatchInfo.Throw</c> after unwinding AppKit's run loop, so the
-/// native crash report loses the original C# stack. Writing <see cref="Exception.ToString"/> here preserves it.
+/// Desktop crash logger: delegates pure crash/unobserved-task logging to <see cref="CrashLogCore"/> and adds
+/// Avalonia UI-thread exception recovery (including layout-manager unsticking) and Windows native crash hooks.
 /// </summary>
 public static class CrashLog
 {
-    private const int MaxCrashFiles = 20;
-    private const long MaxUnobservedLogBytes = 2 * 1024 * 1024;
-    private const string CrashPrefix = "crash-";
-    private const string CrashExtension = ".log";
-    private const string UnobservedFileName = "unobserved.log";
-    private const string UnobservedPreviousFileName = "unobserved.prev.log";
-
-    private static readonly Lock Gate = new();
-    private static int s_installed;
     private static int s_dispatcherAttached;
-    private static int s_wroteTerminatingCrash;
-    private static string? s_directory;
-    private static Exception? s_lastCrashException;
 
-    internal static bool HasWrittenTerminatingCrash => Volatile.Read(ref s_wroteTerminatingCrash) != 0;
+    internal static bool HasWrittenTerminatingCrash => CrashLogCore.HasWrittenTerminatingCrash;
 
-    private static string AppVersion { get; } =
-        typeof(CrashLog).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-        ?? typeof(CrashLog).Assembly.GetName().Version?.ToString()
-        ?? "unknown";
+    public static string ResolveLogDirectory(string? dataDirOverride = null, string? homeOverride = null) =>
+        CrashLogCore.ResolveLogDirectory(dataDirOverride, homeOverride);
 
-    /// <summary>
-    /// Directory where crash and unobserved-task logs are written.
-    /// Uses <c>&lt;OCTOPUS_DATA_DIR&gt;/logs</c> when isolated, otherwise <c>~/.octopus/logs</c>.
-    /// </summary>
-    public static string ResolveLogDirectory(string? dataDirOverride = null, string? homeOverride = null)
-    {
-        var isolated = dataDirOverride ?? Environment.GetEnvironmentVariable(FixedAppPaths.Variable);
-        if (!string.IsNullOrWhiteSpace(isolated))
-        {
-            return Path.Combine(Path.GetFullPath(isolated), "logs");
-        }
-
-        var home = homeOverride
-            ?? (OperatingSystem.IsWindows()
-                ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
-                : Environment.GetEnvironmentVariable("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
-        return Path.Combine(home, ".octopus", "logs");
-    }
-
-    /// <summary>
-    /// Registers process-wide handlers for <see cref="AppDomain.UnhandledException"/> and
-    /// <see cref="TaskScheduler.UnobservedTaskException"/>. Safe to call before Avalonia initializes.
-    /// </summary>
     public static void Install(string? directory = null)
     {
-        if (Interlocked.Exchange(ref s_installed, 1) != 0) return;
-        s_directory = directory ?? ResolveLogDirectory();
-        AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
-        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        if (!CrashLogCore.Install(directory, out var resolvedDirectory)) return;
 
         if (directory is null && OperatingSystem.IsWindows())
         {
-            var nativeStatus = WindowsNativeCrashLog.Install(s_directory, StartupTrace.Path, AppVersion);
+            var nativeStatus = WindowsNativeCrashLog.Install(resolvedDirectory, StartupTrace.Path, CrashLogCore.AppVersion);
             if (!string.IsNullOrEmpty(nativeStatus))
             {
                 StartupTrace.Log("crashlog:windows-native", nativeStatus);
@@ -76,118 +35,46 @@ public static class CrashLog
         }
     }
 
-    /// <summary>
-    /// Subscribes to <see cref="Dispatcher.UnhandledException"/> on the UI thread: the managed stack is recorded before the
-    /// native run loop unwinds, and an exception the app can survive is marked handled (see <see cref="ShouldRecover"/>).
-    /// </summary>
     public static void AttachDispatcher()
     {
         if (Interlocked.Exchange(ref s_dispatcherAttached, 1) != 0) return;
         Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
     }
 
-    /// <summary>
-    /// Writes a standalone crash log file for <paramref name="exceptionObject"/> and returns its path, or null when
-    /// the same exception instance was already recorded or writing failed. Never throws.
-    /// </summary>
     public static string? WriteCrash(
         string source,
         object? exceptionObject,
         bool isTerminating,
         string? directory = null,
-        DateTimeOffset? now = null)
-    {
-        try
-        {
-            var exception = exceptionObject as Exception;
-            var timestamp = now ?? DateTimeOffset.Now;
-            var targetDir = directory ?? s_directory ?? ResolveLogDirectory();
+        DateTimeOffset? now = null) =>
+        CrashLogCore.WriteCrash(source, exceptionObject, isTerminating, directory, now);
 
-            lock (Gate)
-            {
-                // One fatal UI exception often passes through Dispatcher.UnhandledException, Program.Main's catch,
-                // and AppDomain.UnhandledException in sequence; keep a single report for the same instance.
-                if (exception is not null && ReferenceEquals(exception, s_lastCrashException))
-                {
-                    return null;
-                }
-
-                Directory.CreateDirectory(targetDir);
-                var path = AllocateCrashPath(targetDir, timestamp);
-                var report = FormatReport(source, exceptionObject, isTerminating, timestamp);
-                File.WriteAllText(path, report, Encoding.UTF8);
-
-                if (exception is not null)
-                {
-                    s_lastCrashException = exception;
-                }
-                if (isTerminating)
-                {
-                    Volatile.Write(ref s_wroteTerminatingCrash, 1);
-                }
-
-                PruneOldCrashFiles(targetDir);
-                TryWriteStderr($"[Octopus] Crash log written to {path}{Environment.NewLine}{report}");
-                return path;
-            }
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Appends an unobserved task exception to <c>unobserved.log</c> (rotating when over 2 MB). Never throws.
-    /// </summary>
     public static string? WriteUnobserved(
         Exception exception,
         string? directory = null,
-        DateTimeOffset? now = null)
-    {
-        try
-        {
-            var timestamp = now ?? DateTimeOffset.Now;
-            var targetDir = directory ?? s_directory ?? ResolveLogDirectory();
+        DateTimeOffset? now = null) =>
+        CrashLogCore.WriteUnobserved(exception, directory, now);
 
-            lock (Gate)
-            {
-                Directory.CreateDirectory(targetDir);
-                var path = Path.Combine(targetDir, UnobservedFileName);
-                RotateIfOversized(path, Path.Combine(targetDir, UnobservedPreviousFileName));
-                var entry = FormatReport("TaskScheduler.UnobservedTaskException", exception, isTerminating: false, timestamp)
-                    + Environment.NewLine + new string('-', 72) + Environment.NewLine;
-                File.AppendAllText(path, entry, Encoding.UTF8);
-                return path;
-            }
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    internal static void ResetDeduplicationForTests() => CrashLogCore.ResetDeduplicationForTests();
 
-    internal static void ResetDeduplicationForTests()
-    {
-        lock (Gate)
-        {
-            s_lastCrashException = null;
-            Volatile.Write(ref s_wroteTerminatingCrash, 0);
-            RecoveredLoggedAt.Clear();
-            s_recoveredSuppressed = 0;
-        }
-    }
+    public static bool ShouldRecover(Exception exception) => CrashLogCore.ShouldRecover(exception);
 
-    private static void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e) =>
-        WriteCrash("AppDomain.UnhandledException", e.ExceptionObject, e.IsTerminating);
+    public static string? WriteRecovered(string source, Exception exception, string? directory = null) =>
+        CrashLogCore.WriteRecovered(source, exception, directory);
+
+    public static int RunGuardedMainLoop(
+        Action<CancellationToken> runLoop,
+        CancellationToken cancellationToken,
+        string source = "Dispatcher.MainLoop",
+        string? directory = null,
+        Func<Exception, bool>? shouldRecover = null) =>
+        CrashLogCore.RunGuardedMainLoop(runLoop, cancellationToken, source, directory, shouldRecover);
+
+    internal static bool TryTakeRecoveredLogSlot(long nowMs, out int suppressed) =>
+        CrashLogCore.TryTakeRecoveredLogSlot(nowMs, out suppressed);
 
     private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        // An exception that escapes a UI-thread callback (a click handler, a binding, a layout pass, a posted job) is not
-        // a reason to take the whole app down: on macOS Avalonia rethrows it after unwinding AppKit's run loop and the
-        // process ends in abort(), and on Windows the process simply exits, losing the user's terminals and unsaved work.
-        // Record it and keep running unless the exception means the process state can no longer be trusted. A failure
-        // that repeats (a handler that throws on every layout pass) is still survived; only its logging is throttled.
         if (e.Handled)
         {
             WriteCrash("Dispatcher.UIThread", e.Exception, isTerminating: false);
@@ -200,6 +87,7 @@ public static class CrashLog
         }
 
         e.Handled = true;
+        RecoverStuckLayoutManagers(e.Exception);
         if (TryTakeRecoveredLogSlot(Environment.TickCount64, out var suppressed))
         {
             var source = suppressed > 0
@@ -210,197 +98,71 @@ public static class CrashLog
         }
     }
 
-    private const int RecoverLogBurstLimit = 20;
-    private const long RecoverLogBurstWindowMs = 10_000;
-    private static readonly Queue<long> RecoveredLoggedAt = new();
-    private static int s_recoveredSuppressed;
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_LayoutManager")]
+    private static extern ILayoutManager GetTopLevelLayoutManager(TopLevel topLevel);
 
-    /// <summary>
-    /// Whether a UI-thread exception may be swallowed: everything except an exception that signals a corrupted process
-    /// (out of memory, bad native memory access, broken code), where continuing could do more harm than ending.
-    /// </summary>
-    public static bool ShouldRecover(Exception exception) =>
-        exception is not (OutOfMemoryException or AccessViolationException or InvalidProgramException or BadImageFormatException);
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_queued")]
+    private static extern ref bool LayoutManagerQueued(
+        [UnsafeAccessorType("Avalonia.Layout.LayoutManager, Avalonia.Base")] object manager);
 
-    /// <summary>
-    /// Records a recovered dispatcher/main-loop exception with burst throttling so repeating failures neither flood
-    /// disk nor prune older crash reports. Returns the written crash log path, or null when throttled/deduplicated.
-    /// </summary>
-    public static string? WriteRecovered(string source, Exception exception, string? directory = null)
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_running")]
+    private static extern ref bool LayoutManagerRunning(
+        [UnsafeAccessorType("Avalonia.Layout.LayoutManager, Avalonia.Base")] object manager);
+
+    internal static void RecoverStuckLayoutManagers(Exception exception)
     {
-        if (!TryTakeRecoveredLogSlot(Environment.TickCount64, out var suppressed))
+        var stack = exception.StackTrace;
+        if (string.IsNullOrEmpty(stack)
+            || (!stack.Contains("LayoutManager.ExecuteLayoutPass", StringComparison.Ordinal)
+                && !stack.Contains("LayoutManager.ExecuteMeasurePass", StringComparison.Ordinal)
+                && !stack.Contains("LayoutManager.ExecuteArrangePass", StringComparison.Ordinal)))
         {
-            return null;
+            return;
         }
-        var label = suppressed > 0
-            ? $"{source} (recovered; {suppressed} more suppressed before this)"
-            : $"{source} (recovered)";
-        return WriteCrash(label, exception, isTerminating: false, directory: directory);
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            return;
+        }
+        foreach (var window in desktop.Windows)
+        {
+            TryUnstickLayoutManager(window);
+        }
     }
 
-    /// <summary>
-    /// Runs a headless dispatcher loop until <paramref name="cancellationToken"/> fires or a fatal exception occurs.
-    /// Recoverable exceptions (including stray <see cref="OperationCanceledException"/> thrown by callbacks while
-    /// shutdown has not been requested) are recorded and survived so the host process does not crash and kill every
-    /// running agent.
-    /// </summary>
-    public static int RunGuardedMainLoop(
-        Action<CancellationToken> runLoop,
-        CancellationToken cancellationToken,
-        string source = "Dispatcher.MainLoop",
-        string? directory = null,
-        Func<Exception, bool>? shouldRecover = null)
+    internal static bool TryUnstickLayoutManager(TopLevel? topLevel)
     {
-        var recover = shouldRecover ?? ShouldRecover;
-        while (!cancellationToken.IsCancellationRequested)
+        if (topLevel is null)
         {
-            try
-            {
-                runLoop(cancellationToken);
-                return 0;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return 0;
-            }
-            catch (Exception ex) when (recover(ex))
-            {
-                WriteRecovered(source, ex, directory);
-            }
-            catch (Exception ex)
-            {
-                WriteCrash(source, ex, isTerminating: true, directory: directory);
-                return 1;
-            }
+            return false;
         }
-
-        return 0;
+        try
+        {
+            return TryUnstickLayoutManager(GetTopLevelLayoutManager(topLevel));
+        }
+        catch
+        {
+            return false;
+        }
     }
 
-    /// <summary>
-    /// Whether a recovered exception gets its own crash file: at most <see cref="RecoverLogBurstLimit"/> within
-    /// <see cref="RecoverLogBurstWindowMs"/>, so a failure repeating on every frame neither floods the disk nor prunes
-    /// the older crash files (<see cref="MaxCrashFiles"/>) that may hold the original cause. <paramref name="suppressed"/>
-    /// is how many were skipped since the last one written.
-    /// </summary>
-    internal static bool TryTakeRecoveredLogSlot(long nowMs, out int suppressed)
+    internal static bool TryUnstickLayoutManager(ILayoutManager? manager)
     {
-        lock (Gate)
+        if (manager is null || !string.Equals(manager.GetType().FullName, "Avalonia.Layout.LayoutManager", StringComparison.Ordinal))
         {
-            while (RecoveredLoggedAt.Count > 0 && nowMs - RecoveredLoggedAt.Peek() > RecoverLogBurstWindowMs)
+            return false;
+        }
+        try
+        {
+            if (!LayoutManagerQueued(manager) || LayoutManagerRunning(manager))
             {
-                RecoveredLoggedAt.Dequeue();
-            }
-            if (RecoveredLoggedAt.Count >= RecoverLogBurstLimit)
-            {
-                s_recoveredSuppressed++;
-                suppressed = 0;
                 return false;
             }
-            RecoveredLoggedAt.Enqueue(nowMs);
-            suppressed = s_recoveredSuppressed;
-            s_recoveredSuppressed = 0;
+            LayoutManagerQueued(manager) = false;
             return true;
         }
-    }
-
-    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e) =>
-        WriteUnobserved(e.Exception);
-
-    private static string AllocateCrashPath(string directory, DateTimeOffset timestamp)
-    {
-        var stamp = timestamp.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
-        var pid = Environment.ProcessId;
-        var baseName = $"{CrashPrefix}{stamp}-{pid}";
-        var candidate = Path.Combine(directory, baseName + CrashExtension);
-        for (var i = 1; File.Exists(candidate); i++)
+        catch
         {
-            candidate = Path.Combine(directory, $"{baseName}-{i}{CrashExtension}");
+            return false;
         }
-        return candidate;
-    }
-
-    private static string FormatReport(string source, object? exceptionObject, bool isTerminating, DateTimeOffset timestamp)
-    {
-        var thread = Thread.CurrentThread;
-        var sb = new StringBuilder(1024);
-        sb.AppendLine("Octopus Crash Report");
-        sb.Append("Timestamp: ")
-          .Append(timestamp.ToString("O", CultureInfo.InvariantCulture))
-          .Append(" (UTC: ")
-          .Append(timestamp.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture))
-          .AppendLine(")");
-        sb.Append("Source: ").AppendLine(source);
-        sb.Append("IsTerminating: ").AppendLine(isTerminating ? "True" : "False");
-        sb.Append("Version: ").AppendLine(AppVersion);
-        sb.Append("PID: ").AppendLine(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-        sb.Append("Thread: #").Append(thread.ManagedThreadId.ToString(CultureInfo.InvariantCulture));
-        if (!string.IsNullOrEmpty(thread.Name))
-        {
-            sb.Append(" (").Append(thread.Name).Append(')');
-        }
-        sb.Append(" [ThreadPool=").Append(thread.IsThreadPoolThread ? "True" : "False").AppendLine("]");
-        sb.Append("OS: ")
-          .Append(RuntimeInformation.OSDescription)
-          .Append(" (")
-          .Append(RuntimeInformation.ProcessArchitecture)
-          .AppendLine(")");
-        sb.Append("Runtime: ").AppendLine(RuntimeInformation.FrameworkDescription);
-
-        if (exceptionObject is Exception ex)
-        {
-            sb.Append("ExceptionType: ").AppendLine(ex.GetType().FullName ?? ex.GetType().Name);
-            sb.Append("HResult: 0x").AppendLine(ex.HResult.ToString("X8", CultureInfo.InvariantCulture));
-            sb.Append("Message: ").AppendLine(ex.Message);
-            sb.AppendLine();
-            sb.AppendLine("StackTrace / Details:");
-            sb.AppendLine(ex.ToString());
-        }
-        else
-        {
-            sb.Append("ExceptionObject: ").AppendLine(exceptionObject?.ToString() ?? "<null>");
-        }
-
-        sb.AppendLine();
-        sb.AppendLine("Recent Breadcrumbs:");
-        sb.AppendLine(CrashBreadcrumbs.FormatRecent());
-
-        return sb.ToString();
-    }
-
-    private static void PruneOldCrashFiles(string directory)
-    {
-        try
-        {
-            var files = Directory.GetFiles(directory, CrashPrefix + "*" + CrashExtension);
-            if (files.Length <= MaxCrashFiles) return;
-            Array.Sort(files, StringComparer.Ordinal);
-            var excess = files.Length - MaxCrashFiles;
-            for (var i = 0; i < excess; i++)
-            {
-                try { File.Delete(files[i]); }
-                catch { }
-            }
-        }
-        catch { }
-    }
-
-    private static void RotateIfOversized(string path, string previousPath)
-    {
-        try
-        {
-            var info = new FileInfo(path);
-            if (info.Exists && info.Length >= MaxUnobservedLogBytes)
-            {
-                File.Move(path, previousPath, overwrite: true);
-            }
-        }
-        catch { }
-    }
-
-    private static void TryWriteStderr(string text)
-    {
-        try { Console.Error.WriteLine(text); }
-        catch { }
     }
 }

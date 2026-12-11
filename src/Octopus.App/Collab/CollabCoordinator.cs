@@ -288,6 +288,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         ["qwen"] = ["qwen", "qwen-code", "通义"],
         ["kimi"] = ["kimi", "kimi-code"],
         ["minimax"] = ["minimax", "mcode", "minimax-code"],
+        ["doubao"] = ["doubao", "doubao-cli", "豆包", "豆包cli"],
     };
 
     internal enum ReplyDeliveryOutcome
@@ -2261,8 +2262,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             if (installedIds.Count > 0 && !installedIds.Contains(def.Id)) continue;
             var surface = AgentSurfaceResolver.Resolve(def, settings, acpAvailable: true);
             var aliases = ExtraAliases.TryGetValue(def.Id, out var a) ? a : [def.Id];
-            var backendRef = _backends?.ResolvePreferredBackendRef(def, settings.ProfileOf(def.Id), callerProject);
+            var profile = settings.ProfileOf(def.Id);
+            var backendRef = _backends?.ResolvePreferredBackendRef(def, profile, callerProject);
             var vendor = VendorEvidenceFor(def, backendRef);
+            var defaultModel = NormalizeDelegationSelector(profile.Model)
+                ?? NormalizeDelegationSelector(settings.DefaultModel);
             list.Add(new CollabAvailableAgentInfo(
                 def.Id,
                 def.Name,
@@ -2271,7 +2275,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 aliases,
                 vendor.Vendor,
                 vendor.Source,
-                vendor.BackendKind));
+                vendor.BackendKind,
+                defaultModel));
         }
         return list;
     }
@@ -2350,7 +2355,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             sb.AppendLine("  <!-- The user addressed these participants inline (each label appears verbatim in the message). Give each the part the sentence assigns to it, dispatch them in parallel, then await_events for their results. -->");
         }
-        sb.AppendLine("  <!-- Use octopus-collab MCP tools: send_message(target_session_id, ...) or read_session(target_session_id) for <session>, and delegate_task(target, goal) for <agent>. -->");
+        sb.AppendLine("  <!-- Use octopus-collab MCP tools: send_message(target_session_id, ...) or read_session(target_session_id) for <session>, and delegate_task(target, goal) for <agent> (omit model/effort unless the user explicitly asked for an override so the target agent uses its configured default model). -->");
         if (mentions.Any(m => m.Kind == CollabMentionKinds.DeviceAgent))
         {
             sb.AppendLine("  <!-- For <device-agent>, call delegate_task(target=<agent>, device=<device_id>, goal): it runs on that computer in a new git worktree of this project. -->");
@@ -2519,6 +2524,14 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         });
     }
 
+    internal static string? NormalizeDelegationSelector(string? value)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        return trimmed is null || string.Equals(trimmed, "default", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : trimmed;
+    }
+
     private bool DelegationConfigurationMatches(CollabTaskRecord task, AgentSurface surface, string? permission, string? model, string? effort, bool compareModelEffort = true)
     {
         // For independent-judge retries the effective configuration snapshot is already compared through the
@@ -2529,8 +2542,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             && item.Surface == surface
             && string.Equals(item.Launch?.Permission, permission, StringComparison.Ordinal)
             && (!compareModelEffort
-                || (string.Equals(item.Launch?.Model, model, StringComparison.Ordinal)
-                    && string.Equals(item.Launch?.Effort, effort, StringComparison.Ordinal)));
+                || (string.Equals(NormalizeDelegationSelector(item.Launch?.Model), NormalizeDelegationSelector(model), StringComparison.Ordinal)
+                    && string.Equals(NormalizeDelegationSelector(item.Launch?.Effort), NormalizeDelegationSelector(effort), StringComparison.Ordinal)));
     }
 
     private static async Task<string?> HashFileSha256Async(string path, CancellationToken cancellationToken)
@@ -3260,14 +3273,16 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 ? AgentBackendRefs.Account(selectedAccount.Id)
                 : _backends?.ResolvePreferredBackendRef(definition, judgeAdmissionProfile!, callerProject);
         static string? NormalizeSelector(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        var requestedModel = NormalizeDelegationSelector(request.Model);
+        var requestedEffort = NormalizeDelegationSelector(request.Effort);
         var effectiveJudgeModel = !request.ExpectIndependentJudge
             ? null
-            : NormalizeSelector(request.Model)
+            : requestedModel
                 ?? NormalizeSelector(judgeAdmissionProfile?.Model)
                 ?? NormalizeSelector(_settings.Current.Agents.DefaultModel);
         var effectiveJudgeEffort = !request.ExpectIndependentJudge
             ? null
-            : NormalizeSelector(request.Effort) ?? NormalizeSelector(judgeAdmissionProfile?.Effort);
+            : requestedEffort ?? NormalizeSelector(judgeAdmissionProfile?.Effort);
         var independentJudgeContextHash = request.ExpectIndependentJudge
             ? IndependentJudgeContextHash(
                 trimmedGoal,
@@ -3309,7 +3324,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                             && string.Equals(t.Stage, memberStage, StringComparison.Ordinal)))
                     && t.IndependentJudgeRequested == request.ExpectIndependentJudge
                     && (!request.ExpectIndependentJudge || string.Equals(t.IndependentJudgeContextHash, independentJudgeContextHash, StringComparison.Ordinal))
-                    && (!exactFeatureRetry || DelegationConfigurationMatches(t, dedupSurface, dedupPermission, request.Model, request.Effort, compareModelEffort: !request.ExpectIndependentJudge)));
+                    && (!exactFeatureRetry || DelegationConfigurationMatches(t, dedupSurface, dedupPermission, requestedModel, requestedEffort, compareModelEffort: !request.ExpectIndependentJudge)));
             }
         }
         if (dup is null && dedupKey is not null)
@@ -3520,8 +3535,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             var profile = _settings.Current.Agents.ProfileOf(definition.Id);
             var launchForCheck = new AgentLaunchOptions
             {
-                Model = request.Model,
-                Effort = request.Effort,
+                Model = requestedModel,
+                Effort = requestedEffort,
                 AccountId = selectedAccount.Id,
                 BackendRef = effectiveJudgeBackendRef,
                 BackendPinned = request.ExpectIndependentJudge,
@@ -3881,8 +3896,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             {
                 // A pinned judge launches exactly what admission resolved and hashed: the effective selectors are
                 // materialized so a default drifting between admission and construction cannot change what launches.
-                Model = request.ExpectIndependentJudge ? effectiveJudgeModel : request.Model,
-                Effort = request.ExpectIndependentJudge ? effectiveJudgeEffort : request.Effort,
+                Model = request.ExpectIndependentJudge ? effectiveJudgeModel : requestedModel,
+                Effort = request.ExpectIndependentJudge ? effectiveJudgeEffort : requestedEffort,
                 AccountId = selectedAccount?.Id,
                 BackendRef = independentJudgeBackendRef,
                 ModelPinned = request.ExpectIndependentJudge,
@@ -9930,6 +9945,18 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var remoteIsolation = device is null ? CollabIsolationMode.Shared : CollabIsolationMode.Worktree;
         var remotePermission = ResolveRemoteDelegationPermission(request, remoteIsolation);
         var autoFetch = device is not null && (request.AutoFetch ?? _settings.Current.Agents.Collab.AutoFetchDeviceWorkspaces);
+        var remoteModel = NormalizeDelegationSelector(request.Model);
+        var remoteEffort = NormalizeDelegationSelector(request.Effort);
+        if (remoteModel is null && device?.TunnelProvider is { Models.Count: > 0 } tunnelProvider)
+        {
+            var localDefaultModel = NormalizeDelegationSelector(_settings.Current.Agents.ProfileOf(definition.Id).Model)
+                ?? NormalizeDelegationSelector(_settings.Current.Agents.DefaultModel);
+            if (localDefaultModel is not null
+                && tunnelProvider.Models.Any(m => string.Equals(m.Id, localDefaultModel, StringComparison.OrdinalIgnoreCase)))
+            {
+                remoteModel = localDefaultModel;
+            }
+        }
 
         ItemMessage created;
         try
@@ -9941,8 +9968,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 TunnelProvider = device?.TunnelProvider,
                 Kind = ItemKinds.Agent,
                 AgentId = definition.Id,
-                Model = request.Model,
-                Effort = request.Effort,
+                Model = remoteModel,
+                Effort = remoteEffort,
                 Permission = remotePermission,
                 Prompt = prompt,
                 CollabDeliveryId = initialDeliveryId,

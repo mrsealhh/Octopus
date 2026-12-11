@@ -143,6 +143,55 @@
         <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Warning}" />
         <Setter Property="BorderThickness" Value="1.5" />
     </Style>
+    <Style Selector="Border.inboxApprovalCard.highRisk">
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Danger}" />
+    </Style>
+    <Style Selector="Border.inboxApprovalCard.highlighted">
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="Border.inboxApprovalCard.dimmed">
+        <Setter Property="Opacity" Value="0.58" />
+    </Style>
+    <Style Selector="Button.riskPillBtn">
+        <Setter Property="CornerRadius" Value="99" />
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Padding="{TemplateBinding Padding}">
+                    <ContentPresenter Content="{TemplateBinding Content}"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="Button.riskPillBtn.high">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource DangerSubtle}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Danger}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
+    </Style>
+    <Style Selector="Button.riskPillBtn.medium">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource WarningSubtle}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Warning}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
+    </Style>
+    <Style Selector="Button.riskPillBtn.low">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SuccessSubtle}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Success}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+    </Style>
     <Style Selector="Border.approvalCodeBox">
         <Setter Property="CornerRadius" Value="10" />
         <Setter Property="Padding" Value="10,7" />
@@ -151,9 +200,9 @@
         <Setter Property="BorderThickness" Value="1" />
     </Style>
     <Style Selector="Button.approvalActionBtn">
-        <Setter Property="CornerRadius" Value="9" />
-        <Setter Property="Padding" Value="12,8" />
-        <Setter Property="MinHeight" Value="40" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="14,10" />
+        <Setter Property="MinHeight" Value="44" />
         <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />

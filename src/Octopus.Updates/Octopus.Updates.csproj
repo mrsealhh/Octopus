@@ -6,7 +6,6 @@
     <ItemGroup>
         <ProjectReference Include="../Octopus.Core/Octopus.Core.csproj" />
         <ProjectReference Include="../Octopus.Platform/Octopus.Platform.csproj" />
-        <ProjectReference Include="../Octopus.Storage/Octopus.Storage.csproj" />
     </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Octopus.Updates.Tests" />

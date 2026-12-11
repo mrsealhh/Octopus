@@ -5,6 +5,17 @@
              xmlns:local="using:Octopus.App.Settings"
              x:Class="Octopus.App.Settings.RemoteDeviceSettingsView"
              x:DataType="local:RemoteDeviceSettingsViewModel">
+    <UserControl.Styles>
+        <Style Selector="arc|Button.danger-ghost">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
+        </Style>
+        <Style Selector="Border.remote-model-row">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="Padding" Value="10,7" />
+        </Style>
+    </UserControl.Styles>
     <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}">
 
         <!-- ==================== 1. Cloud Wake Gate ==================== -->
@@ -225,7 +236,7 @@
                                 <Border Padding="12,10" CornerRadius="10"
                                         Background="{arc:ArcDesignTokenResource Surface}"
                                         BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
-                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
+                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
                                         <StackPanel Spacing="3" VerticalAlignment="Center">
                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                 <TextBlock Classes="name" Text="{Binding Name}" VerticalAlignment="Center" />
@@ -234,12 +245,18 @@
                                             </StackPanel>
                                             <TextBlock Classes="mono" Text="{Binding Id}" />
                                         </StackPanel>
-                                        <arc:Input Grid.Column="1" Width="170" Size="Small" IsLabelVisible="False"
+                                        <arc:Select Grid.Column="1" Width="165" Size="Small" AutoScrollToSelectedItem="False"
+                                                    IsVisible="{Binding HasProviderOptions}"
+                                                    Placeholder="{Binding ProviderPlaceholder}"
+                                                    ItemsSource="{Binding ProviderOptions}"
+                                                    SelectedValue="{Binding SelectedBackendRef, Mode=TwoWay}"
+                                                    VerticalAlignment="Center" />
+                                        <arc:Input Grid.Column="2" Width="160" Size="Small" IsLabelVisible="False"
                                                    Placeholder="{Binding ModelPlaceholder}"
                                                    Text="{Binding DefaultModelText, Mode=TwoWay}" VerticalAlignment="Center" />
-                                        <arc:Button Grid.Column="2" Variant="Ghost" Size="Small"
+                                        <arc:Button Grid.Column="3" Variant="Ghost" Size="Small"
                                                     Content="{Binding SaveModelLabel}" Command="{Binding SaveModelCommand}" VerticalAlignment="Center" />
-                                        <arc:Switch Grid.Column="3" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                                        <arc:Switch Grid.Column="4" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
                                     </Grid>
                                 </Border>
                             </DataTemplate>
@@ -274,9 +291,20 @@
                             <arc:Select Grid.Column="1" Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
                                         ItemsSource="{Binding ProviderProtocolOptions}" SelectedValue="{Binding NewProviderProtocol, Mode=TwoWay}" />
                         </Grid>
-                        <arc:Input Size="Small" IsLabelVisible="False" Placeholder="Base URL（如 https://api.anthropic.com）" Text="{Binding NewProviderBaseUrl, Mode=TwoWay}" />
-                        <arc:Input Size="Small" IsLabelVisible="False" Placeholder="API Key（通过端到端加密通道直写远端密钥库）" Text="{Binding NewProviderApiKey, Mode=TwoWay}" />
-                        <arc:Input Size="Small" IsLabelVisible="False" Placeholder="模型列表（逗号分隔，可选）" Text="{Binding NewProviderModels, Mode=TwoWay}" />
+                        <arc:Input Size="Small" IsLabelVisible="False"
+                                   IsEnabled="{Binding IsNewProviderBaseUrlEditable}"
+                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                   Placeholder="Base URL（如 https://api.anthropic.com）"
+                                   Text="{Binding NewProviderBaseUrl, Mode=TwoWay}" />
+                        <arc:Input Size="Small" IsLabelVisible="False"
+                                   PasswordChar="•"
+                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                   Placeholder="API Key（通过端到端加密通道直写远端密钥库）"
+                                   Text="{Binding NewProviderApiKey, Mode=TwoWay}" />
+                        <arc:Input Size="Small" IsLabelVisible="False"
+                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                   Placeholder="模型列表（逗号分隔，可选）"
+                                   Text="{Binding NewProviderModels, Mode=TwoWay}" />
                         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
                             <arc:Button Variant="Ghost" Size="Small" Content="{Binding CancelLabel}" Command="{Binding ToggleAddProviderCommand}" />
                             <arc:Button Variant="Primary" Size="Small" Content="{Binding SaveLabel}" Command="{Binding SaveNewProviderCommand}" />
@@ -296,20 +324,247 @@
                             <Border Padding="12,10" CornerRadius="10"
                                     Background="{arc:ArcDesignTokenResource Surface}"
                                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
-                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
-                                    <StackPanel Spacing="3" VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <TextBlock Classes="name" Text="{Binding Name}" VerticalAlignment="Center" />
-                                            <arc:Badge Size="Small" Tone="Neutral" Content="{Binding Protocol}" VerticalAlignment="Center" />
-                                            <arc:Badge Size="Small" Tone="{Binding SecretTone}" Content="{Binding SecretBadge}" VerticalAlignment="Center" />
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+                                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <TextBlock Classes="name" Text="{Binding Name}" VerticalAlignment="Center" />
+                                                <arc:Badge Size="Small" Tone="Neutral" Content="{Binding Protocol}" VerticalAlignment="Center" />
+                                                <arc:Badge Size="Small" Tone="{Binding SecretTone}" Content="{Binding SecretBadge}" VerticalAlignment="Center" />
+                                                <arc:Badge Size="Small" Tone="Info" IsVisible="{Binding IsTeamProvider}" Content="{Binding TeamBadgeText}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <TextBlock Classes="mono" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <TextBlock Classes="mono" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
+                                        <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                                                    IsVisible="{Binding CanToggleTunnel}"
+                                                    Content="{Binding TunnelButtonText}" Command="{Binding ToggleTunnelCommand}" VerticalAlignment="Center" />
+                                        <arc:Button Grid.Column="2" Variant="Secondary" Size="Small"
+                                                    IsVisible="{Binding CanEdit}"
+                                                    Content="{Binding EditButtonText}" Command="{Binding ToggleEditCommand}" VerticalAlignment="Center" />
+                                        <arc:Switch Grid.Column="3" IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                    IsEnabled="{Binding CanToggleEnabled}" VerticalAlignment="Center" />
+                                    </Grid>
+
+                                    <!-- Inline Edit Provider Panel -->
+                                    <StackPanel IsVisible="{Binding IsEditing}" Spacing="10">
+                                        <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                                        <arc:Alert Tone="Info" IsVisible="{Binding IsCoWork}" Content="{Binding CoWorkEditHint}" />
+                                        <arc:Alert Tone="Danger" IsVisible="{Binding HasEditError}" Content="{Binding EditErrorMessage}" />
+
+                                        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                                            <StackPanel Grid.Column="0" Spacing="4">
+                                                <TextBlock Classes="label" Text="{Binding NameLabel}" />
+                                                <arc:Input Size="Small" IsLabelVisible="False"
+                                                           Text="{Binding EditName, Mode=TwoWay}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Spacing="4">
+                                                <TextBlock Classes="label" Text="{Binding ProtocolLabel}" />
+                                                <arc:Select Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                                            ItemsSource="{Binding ProtocolOptions}"
+                                                            SelectedValue="{Binding EditProtocol, Mode=TwoWay}" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Classes="label" Text="{Binding BaseUrlLabel}" />
+                                            <arc:Input Size="Small" IsLabelVisible="False"
+                                                       IsEnabled="{Binding IsBaseUrlEditable}"
+                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                       Placeholder="{Binding BaseUrlPlaceholder}"
+                                                       Text="{Binding EditBaseUrl, Mode=TwoWay}" />
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Classes="label" Text="{Binding ApiKeyLabel}" />
+                                            <arc:Input Size="Small" IsLabelVisible="False"
+                                                       PasswordChar="•"
+                                                       IsEnabled="{Binding IsApiKeyInputEnabled}"
+                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                       Placeholder="{Binding ApiKeyPlaceholder}"
+                                                       Text="{Binding EditApiKey, Mode=TwoWay}" />
+                                            <arc:Checkbox IsVisible="{Binding HasSecret}"
+                                                          IsChecked="{Binding ClearApiKey, Mode=TwoWay}"
+                                                          Content="{Binding ClearApiKeyLabel}" />
+                                        </StackPanel>
+
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <TextBlock Classes="label" Text="{Binding ModelsLabel}" VerticalAlignment="Center" />
+                                                    <arc:Badge Size="Small" Tone="Neutral"
+                                                               IsVisible="{Binding HasEditModels}"
+                                                               Content="{Binding EnabledModelsCountText}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
+                                                            IsVisible="{Binding HasEditModels}"
+                                                            VerticalAlignment="Center">
+                                                    <arc:Button Variant="Ghost" Size="Small"
+                                                                Content="{Binding EnableAllModelsLabel}"
+                                                                Command="{Binding EnableAllModelsCommand}" />
+                                                    <arc:Button Variant="Ghost" Size="Small"
+                                                                Content="{Binding DisableAllModelsLabel}"
+                                                                Command="{Binding DisableAllModelsCommand}" />
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <arc:SearchField IsVisible="{Binding HasManyEditModels}"
+                                                             Size="Small"
+                                                             IsLabelVisible="False"
+                                                             Placeholder="{Binding ModelSearchPlaceholder}"
+                                                             Text="{Binding EditModelSearchQuery, Mode=TwoWay}" />
+
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <arc:Input Grid.Column="0" Size="Small" IsLabelVisible="False"
+                                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                           Placeholder="{Binding AddModelPlaceholder}"
+                                                           Text="{Binding NewEditModelId, Mode=TwoWay}" />
+                                                <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                                                            Content="{Binding AddModelLabel}"
+                                                            Command="{Binding AddEditModelCommand}" />
+                                            </Grid>
+
+                                            <Border IsVisible="{Binding HasFilteredEditModels}"
+                                                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                    BorderThickness="1"
+                                                    ClipToBounds="True">
+                                                <ScrollViewer MaxHeight="260"
+                                                              HorizontalScrollBarVisibility="Disabled"
+                                                              VerticalScrollBarVisibility="Auto">
+                                                    <ItemsControl ItemsSource="{Binding FilteredEditModels}" Margin="0,-1,0,0">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="local:RemoteProviderModelRowViewModel">
+                                                                <Border Classes="remote-model-row">
+                                                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                                                                        <arc:Checkbox Grid.Column="0"
+                                                                                      IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                                                      VerticalAlignment="Center" />
+                                                                        <StackPanel Grid.Column="1"
+                                                                                    Spacing="1"
+                                                                                    VerticalAlignment="Center"
+                                                                                    Opacity="{Binding RowOpacity}">
+                                                                            <TextBlock Classes="mono"
+                                                                                       FontWeight="Medium"
+                                                                                       Text="{Binding Id}"
+                                                                                       TextTrimming="CharacterEllipsis" />
+                                                                            <TextBlock Classes="hint"
+                                                                                       IsVisible="{Binding HasDisplayName}"
+                                                                                       Text="{Binding DisplayName}"
+                                                                                       TextTrimming="CharacterEllipsis" />
+                                                                        </StackPanel>
+                                                                        <arc:Badge Grid.Column="2"
+                                                                                   Size="Small"
+                                                                                   Tone="Neutral"
+                                                                                   IsVisible="{Binding HasTier}"
+                                                                                   Content="{Binding Tier}"
+                                                                                   VerticalAlignment="Center" />
+                                                                        <arc:Button Grid.Column="3"
+                                                                                    Variant="Ghost"
+                                                                                    Size="Small"
+                                                                                    Command="{Binding RemoveCommand}"
+                                                                                    AutomationProperties.Name="{Binding RemoveTooltip}"
+                                                                                    arc:Tooltip.Tip="{Binding RemoveTooltip}"
+                                                                                    VerticalAlignment="Center">
+                                                                            <lucide:LucideIcon Kind="X" Size="13" />
+                                                                        </arc:Button>
+                                                                    </Grid>
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </ScrollViewer>
+                                            </Border>
+
+                                            <TextBlock Classes="hint"
+                                                       IsVisible="{Binding HasNoModelFilterMatches}"
+                                                       Text="{Binding NoModelMatchesText}" />
+
+                                            <StackPanel Spacing="4" IsVisible="{Binding ShowLegacyModelsInput}">
+                                                <arc:Input Size="Small" IsLabelVisible="False"
+                                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                           Placeholder="{Binding ModelsPlaceholder}"
+                                                           Text="{Binding EditModelsText, Mode=TwoWay}" />
+                                                <TextBlock Classes="hint"
+                                                           Text="{Binding LegacyModelsHint}"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <!-- Collapsible Advanced Options -->
+                                        <StackPanel Spacing="8">
+                                            <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Left"
+                                                        Content="{Binding AdvancedToggleLabel}"
+                                                        Command="{Binding ToggleAdvancedCommand}" />
+
+                                            <Border IsVisible="{Binding IsAdvancedExpanded}"
+                                                    Padding="12" CornerRadius="8"
+                                                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+                                                <StackPanel Spacing="10">
+                                                    <StackPanel Spacing="4">
+                                                        <TextBlock Classes="label" Text="{Binding ModelVendorLabel}" />
+                                                        <arc:Input Size="Small" IsLabelVisible="False"
+                                                                   Placeholder="{Binding ModelVendorPlaceholder}"
+                                                                   Text="{Binding EditModelVendor, Mode=TwoWay}" />
+                                                    </StackPanel>
+
+                                                    <StackPanel Spacing="4" IsVisible="{Binding IsAnthropicProtocol}">
+                                                        <TextBlock Classes="label" Text="{Binding AuthEnvLabel}" />
+                                                        <arc:Select Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                                                    ItemsSource="{Binding AuthEnvOptions}"
+                                                                    SelectedValue="{Binding EditAuthEnvPreference, Mode=TwoWay}" />
+                                                    </StackPanel>
+
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                                        <TextBlock Classes="label" Text="{Binding IsolateConfigDirLabel}" VerticalAlignment="Center" />
+                                                        <arc:Switch Grid.Column="1" IsChecked="{Binding EditIsolateConfigDir, Mode=TwoWay}" />
+                                                    </Grid>
+
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding CanToggleTunnel}">
+                                                        <TextBlock Classes="label" Text="{Binding AllowRemoteTunnelLabel}" VerticalAlignment="Center" />
+                                                        <arc:Switch Grid.Column="1" IsChecked="{Binding EditAllowRemoteTunnel, Mode=TwoWay}" />
+                                                    </Grid>
+
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding IsAnthropicProtocol}">
+                                                        <TextBlock Classes="label" Text="{Binding EnableAutoModeServerLabel}" VerticalAlignment="Center" />
+                                                        <arc:Switch Grid.Column="1" IsChecked="{Binding EditEnableAutoModeServer, Mode=TwoWay}" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <arc:Button Classes="danger-ghost" Variant="Ghost" Size="Small"
+                                                            IsVisible="{Binding CanDelete}"
+                                                            IsEnabled="{Binding !IsConfirmingDelete}"
+                                                            Content="{Binding DeleteLabel}"
+                                                            Command="{Binding RequestDeleteCommand}" />
+                                                <arc:Button Variant="Danger" Size="Small"
+                                                            IsVisible="{Binding IsConfirmingDelete}"
+                                                            IsEnabled="{Binding !IsSavingEdit}"
+                                                            Content="{Binding ConfirmDeleteLabel}"
+                                                            Command="{Binding ConfirmDeleteCommand}" />
+                                                <arc:Button Variant="Ghost" Size="Small"
+                                                            IsVisible="{Binding IsConfirmingDelete}"
+                                                            IsEnabled="{Binding !IsSavingEdit}"
+                                                            Content="{Binding CancelLabel}"
+                                                            Command="{Binding CancelDeleteCommand}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <arc:Button Variant="Ghost" Size="Small"
+                                                            IsEnabled="{Binding !IsSavingEdit}"
+                                                            Content="{Binding CancelLabel}"
+                                                            Command="{Binding CancelEditCommand}" />
+                                                <arc:Button Variant="Primary" Size="Small"
+                                                            IsEnabled="{Binding !IsSavingEdit}"
+                                                            Content="{Binding SaveLabel}"
+                                                            Command="{Binding SaveEditCommand}" />
+                                            </StackPanel>
+                                        </Grid>
                                     </StackPanel>
-                                    <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
-                                                IsVisible="{Binding CanToggleTunnel}"
-                                                Content="{Binding TunnelButtonText}" Command="{Binding ToggleTunnelCommand}" VerticalAlignment="Center" />
-                                    <arc:Switch Grid.Column="2" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
-                                </Grid>
+                                </StackPanel>
                             </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>

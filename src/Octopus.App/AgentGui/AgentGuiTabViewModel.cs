@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -14,6 +15,7 @@ using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Accounts;
+using Octopus.Agents.Engine;
 using Octopus.Agents.Sessions;
 using Octopus.Agents.Subagents;
 using Octopus.App.Activity;
@@ -291,7 +293,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         bool IsMultiActivityTray,
         BackgroundBashViewModel? SingleBackgroundShell,
         bool ShowCollapsedSingleShellActions,
-        bool ShowCollapsedSingleShellStop,
         bool HasRunningSubagents,
         bool HasRunningBackgroundShells,
         bool HasRunningWorkflowTasks,
@@ -411,10 +412,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private Action<AcpRuntimeEvent>? _sessionEventHandler;
     private IAcpSession? _session;
     private AssistantTurnItem? _activeTurn;
+    private sealed record EnvBackedModelOverride(IAcpSession Session, string ModelId, string? UnderlyingModelId);
     private string? _desiredModelId;
     private string? _desiredEffortId;
     private bool? _desiredFast;
     private string? _confirmedModelId;
+    private EnvBackedModelOverride? _activeEnvBackedModel;
     private bool _reconnectingForModel;
     private int _pendingConnectorReconnect;
     private bool _hasSyncedInitialPreferences;
@@ -652,12 +655,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         Octopus.App.Bots.Channels.BotChannelRuntime? channelRuntime = null,
         IAgentCatalog? agentCatalog = null,
         IAgentSessionService? agentSessions = null,
-        ITeamConfigService? teamConfig = null)
+        ITeamConfigService? teamConfig = null,
+        IEngineCatalog? engineCatalog = null)
     {
         _project = project;
         _item = item;
         _definition = definition;
         _agentCatalog = agentCatalog;
+        EngineCatalog = engineCatalog;
         _settings = settings;
         _promptSuggestionsEnabled = settings.Current.Agents.IsPromptSuggestionsEnabled(definition.Id);
         _scanner = scanner;
@@ -730,8 +735,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             onModelChanged: ApplyModelAsync,
             onConfigSelectChanged: ApplyConfigSelectAsync,
             onConfigBoolChanged: ApplyConfigBoolAsync);
-        Composer.PropertyChanged += OnComposerCapabilitiesPropertyChanged;
         InitAgentSwitchState();
+        if (engineCatalog is not null && agentCatalog is not null)
+        {
+            EnginePicker = new EnginePickerViewModel(engineCatalog, agentCatalog, this);
+        }
         QueueRefreshLocalSkills();
         _titledFromPrompt = !SessionName.IsDefaultTitle(_item.Title, AgentName, AgentId);
 
@@ -823,6 +831,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
     {
         OnPropertyChanged(nameof(ComposerPlaceholder));
+        OnPropertyChanged(nameof(ComposerHint));
+        OnPropertyChanged(nameof(SendNowTooltip));
+        OnPropertyChanged(nameof(SendButtonTooltip));
         NotifyPromptSuggestionPresentationChanged();
         NotifyPromptSuggestionSettingsChanged();
     });
@@ -838,6 +849,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 ClearPromptSuggestion();
             }
+            OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+            OnPropertyChanged(nameof(ComposerHint));
+            OnPropertyChanged(nameof(SendNowTooltip));
+            OnPropertyChanged(nameof(SendButtonTooltip));
             NotifyPromptSuggestionSettingsChanged();
         });
     }
@@ -1945,7 +1961,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool IsMultiActivityTray => HasActivityTray && !IsSingleBackgroundShell;
     public BackgroundBashViewModel? SingleBackgroundShell => IsSingleBackgroundShell ? BackgroundShells[0] : null;
     public bool ShowCollapsedSingleShellActions => IsSingleBackgroundShell && !IsActivityTrayExpanded;
-    public bool ShowCollapsedSingleShellStop => ShowCollapsedSingleShellActions && (SingleBackgroundShell?.IsRunning ?? false);
     public bool HasSelectedSubagent => SelectedSubagent is not null;
     public bool HasSelectedBackgroundShell => SelectedBackgroundShell is not null;
     public bool HasRunningSubagents => Subagents.Any(s => s.IsRunning);
@@ -2080,7 +2095,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     partial void OnIsActivityTrayExpandedChanged(bool value)
     {
         OnPropertyChanged(nameof(ShowCollapsedSingleShellActions));
-        OnPropertyChanged(nameof(ShowCollapsedSingleShellStop));
         OnPropertyChanged(nameof(ShowCollapsedActiveTaskPreview));
     }
 
@@ -2165,11 +2179,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public string FirstQueuedPreview => QueuedPrompts.Count > 0 ? QueuedPrompts[0].PreviewText : "";
     public bool ShowCollapsedQueuePreview => !IsQueueExpanded && HasQueuedPrompts;
     public string QueuedBadgeText => AppLangResources.Format(AppLangResourceKind.AgentGuiQueuedBadge, QueuedPrompts.Count);
-    public string SendNowTooltip => AppLangResources.Format(AppLangResourceKind.AgentGuiSendNowTip, OperatingSystem.IsMacOS() ? "⌘↵" : "Ctrl+↵");
+    internal string ComposerSendShortcutMode => ComposerSendShortcut.ResolveMode(_settings);
+    public string SendNowTooltip => ComposerSendShortcut.FormatSendNowTooltip(ComposerSendShortcutMode);
     public string SendButtonTooltip => ShowComposerLoading
         ? StopButtonLabel
         : IsTurnActive
-            ? AppLangResources.Get(AppLangResourceKind.AgentGuiQueuePromptTip)
+            ? ComposerSendShortcut.FormatQueuePromptTooltip(ComposerSendShortcutMode)
             : AppLangResources.Get(AppLangResourceKind.AgentGuiSend);
     public string StopButtonLabel => IsCancelling
         ? AppLangResources.Get(AppLangResourceKind.AgentGuiStopping)
@@ -2186,9 +2201,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         && !IsConnecting;
 
     public string EmptyTitle => AppLangResources.Format(AppLangResourceKind.AgentGuiEmptyTitle, AgentName);
-    public string ComposerPlaceholder => AppLangResources.Format(AppLangResourceKind.AgentGuiComposerPlaceholder, AgentName);
+    public string ComposerPlaceholder => ComposerSendShortcut.FormatComposerPlaceholder(AgentName, ComposerSendShortcutMode);
+    public string ComposerHint => ComposerSendShortcut.FormatComposerHint(ComposerSendShortcutMode);
     public string? PromptSuggestion => _promptSuggestion.Suggestion;
-    public bool SupportsNativePromptSuggestions => _dialects.Resolve(_definition.Acp?.Dialect).AdvertisePromptSuggestions;
+    public bool SupportsNativePromptSuggestions => _dialects.Resolve(_definition.Acp?.Dialect).SupportsPromptSuggestions;
     public bool IsPromptSuggestionsEnabled => _settings.Current.Agents.IsPromptSuggestionsEnabled(_definition.Id);
     public bool GlobalPromptSuggestionsEnabled
     {
@@ -2786,7 +2802,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var enablePromptSuggestions = agentSettings.IsPromptSuggestionsEnabled(_definition.Id);
             _promptSuggestionsEnabled = enablePromptSuggestions;
             var sessionPromptSuggestionsActive = enablePromptSuggestions
-                && _dialects.Resolve(_definition.Acp?.Dialect).AdvertisePromptSuggestions;
+                && _dialects.Resolve(_definition.Acp?.Dialect).SupportsPromptSuggestions;
 
             var callbacks = new AcpSessionCallbacks
             {
@@ -2903,6 +2919,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     && (string.Equals(AgentId, "codex", StringComparison.OrdinalIgnoreCase)
                         || string.Equals(AgentId, "claude", StringComparison.OrdinalIgnoreCase));
                 _pluginAgents?.NotifySessionStarted(_item.Id, AgentId, AgentName, _item.DisplayTitle, WorkingDirectory);
+                ClearActiveEnvBackedModel();
                 Composer.UpdateFromSession(
                     session.Initialized,
                     session.Modes ?? started.Modes,
@@ -2978,29 +2995,54 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 confirmedStartupPermission = await ApplyStartupPermissionAsync(session, generation, perm, isExplicitLaunchPermission, launchedWithFullArgs, ct).ConfigureAwait(false);
             }
 
+            var envBackedCustomModelApplied = false;
+            var initialTargetModel = effectiveInitialModel;
+            if (session.Dialect.ReconnectOnCustomModelSwitch
+                && !string.IsNullOrWhiteSpace(initialTargetModel)
+                && !IsSessionAdvertisedModel(session, initialTargetModel))
+            {
+                var desiredCustomModel = initialTargetModel;
+                var hasCustomChoice = await Dispatcher.UIThread.InvokeAsync(() =>
+                    Composer.ModelChoices.Any(c => string.Equals(c.Id, desiredCustomModel, StringComparison.OrdinalIgnoreCase)));
+                var hasEnvBackedCustomModel = !hasCustomChoice
+                    && _definition.Capabilities.Model?.AllowCustom == true
+                    && (FindSessionModelConfigOption(session, Composer.ModelConfigId) is not null
+                        || session.Models is { AvailableModels.Count: > 0 })
+                    && HasEnvBackedLaunchModel(plan.Environment, desiredCustomModel);
+                if (hasCustomChoice || hasEnvBackedCustomModel)
+                {
+                    await TrySelectDefaultSlotForEnvModelAsync(session, ct).ConfigureAwait(false);
+                    var underlyingModelId = GetSessionReportedModelId(session);
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (!IsCurrentConnect(generation, attempt.Cancellation) || !ReferenceEquals(_session, session))
+                        {
+                            return;
+                        }
+                        if (!hasCustomChoice)
+                        {
+                            Composer.EnsureCustomModelChoiceSilently(desiredCustomModel);
+                        }
+                        Volatile.Write(
+                            ref _activeEnvBackedModel,
+                            new EnvBackedModelOverride(session, desiredCustomModel, underlyingModelId));
+                        Composer.SyncModelSelectionSilently(desiredCustomModel);
+                        _confirmedModelId = desiredCustomModel;
+                    });
+                    envBackedCustomModelApplied = true;
+                }
+            }
+
             // Apply requested launch/profile model, effort, and fast mode when the session started on a different default.
             var syncedInitialPreferences = false;
             if (!_hasSyncedInitialPreferences)
             {
-                await ApplyInitialLaunchPreferencesAsync(session, ct).ConfigureAwait(false);
+                await ApplyInitialLaunchPreferencesAsync(
+                    session,
+                    ct,
+                    skipModel: envBackedCustomModelApplied,
+                    initialModelOverride: initialTargetModel).ConfigureAwait(false);
                 syncedInitialPreferences = true;
-            }
-            if (session.Dialect.ReconnectOnCustomModelSwitch
-                && !string.IsNullOrWhiteSpace(_desiredModelId)
-                && !IsSessionAdvertisedModel(session, _desiredModelId))
-            {
-                var desiredCustomModel = _desiredModelId;
-                var hasCustomChoice = await Dispatcher.UIThread.InvokeAsync(() =>
-                    Composer.ModelChoices.Any(c => string.Equals(c.Id, desiredCustomModel, StringComparison.OrdinalIgnoreCase)));
-                if (hasCustomChoice)
-                {
-                    await TrySelectDefaultSlotForEnvModelAsync(session, ct).ConfigureAwait(false);
-                    SetUi(() =>
-                    {
-                        Composer.SyncModelSelectionSilently(desiredCustomModel);
-                        _confirmedModelId = desiredCustomModel;
-                    });
-                }
             }
 
             var becameReady = false;
@@ -4063,13 +4105,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                             OnPropertyChanged(nameof(HasErrorBanner));
                             if (session.IsConnected && IsCurrentSessionReady())
                             {
-                                Composer.UpdateFromSession(
-                                    session.Initialized,
-                                    session.Modes,
-                                    session.Models,
-                                    session.ConfigOptions,
-                                    session.AvailableCommands,
-                                    preserveConfiguredPermission: false);
+                                UpdateComposerFromSession(session, preserveConfiguredPermission: false);
                             }
                             else if (!string.IsNullOrWhiteSpace(previousPermToRestore))
                             {
@@ -4289,6 +4325,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         }
                     }
                     RefreshDiagnostics();
+                    SettleRunningBackgroundShells(sessionEnded: false);
                     EnsureLiveTickTimer();
                     if (Subagents.Any(s => s.IsRunning && s.RunsAsynchronously))
                     {
@@ -4365,6 +4402,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                             _activity?.ReportCancelled(_item.Id);
                         }
                     }
+                    SettleRunningBackgroundShells(sessionEnded: false);
                     EnsureLiveTickTimer();
                 });
                 if (_activeCollabTransferred)
@@ -4414,6 +4452,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                             _activity?.ReportCancelled(_item.Id);
                         }
                     }
+                    SettleRunningBackgroundShells(sessionEnded: false);
                     EnsureLiveTickTimer();
                 });
                 if (_activeCollabTransferred)
@@ -4464,6 +4503,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         _activity?.ReportStatus(_item.Id, ItemActivity.Error);
                     }
                     RefreshDiagnostics();
+                    SettleRunningBackgroundShells(sessionEnded: true);
                     EnsureLiveTickTimer();
                 });
                 _collab?.NotifyTurnAborted(_item.Id, authMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
@@ -4482,7 +4522,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     var closingTurn = _activeTurn ?? assistantTurn;
                     // AcpClosedEvent may have marked this turn TransportLost just before the prompt task failed; keep that
                     // stronger fact instead of rewriting it as a generic error.
-                    closingTurn.Complete(ex.Message, stopKind: closingTurn.StopKind ?? AcpStopKinds.Error);
+                    var transportLost = closingTurn.StopKind is AcpStopKinds.TransportLost
+                        || ex is AcpConnectionClosedException
+                        || !session.IsConnected;
+                    closingTurn.Complete(
+                        ex.Message,
+                        stopKind: transportLost ? AcpStopKinds.TransportLost : (closingTurn.StopKind ?? AcpStopKinds.Error));
                     if (_uiActiveTurnEpoch == myEpoch)
                     {
                         _activeTurn = null;
@@ -4490,18 +4535,42 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
                     }
                     ResetInteractiveWaitOnUi();
-                    if (ReferenceEquals(_session, session) && IsCurrentSessionReady())
+                    if (ReferenceEquals(_session, session))
                     {
-                        var wasReady = State == AgentGuiState.Ready;
-                        _pendingStateActivityOverride = ItemActivity.Error;
-                        State = AgentGuiState.Ready;
-                        _pendingStateActivityOverride = null;
-                        if (wasReady)
+                        if (transportLost)
                         {
-                            _activity?.ReportStatus(_item.Id, ItemActivity.Error);
+                            // The agent's transport is gone: stay disconnected so the reconnect entry (header and composer strip)
+                            // remains visible. Reporting Ready here left the only trace at the end of the timeline, where a long
+                            // conversation hides it (#316).
+                            Volatile.Write(ref _readySessionGeneration, 0);
+                            var wasDisconnected = State == AgentGuiState.Disconnected;
+                            _pendingStateActivityOverride = ItemActivity.Error;
+                            State = AgentGuiState.Disconnected;
+                            _pendingStateActivityOverride = null;
+                            if (wasDisconnected)
+                            {
+                                _activity?.ReportStatus(_item.Id, ItemActivity.Error);
+                            }
+                            if (string.IsNullOrWhiteSpace(ErrorBanner))
+                            {
+                                ErrorBanner = ex.Message;
+                                OnPropertyChanged(nameof(HasErrorBanner));
+                            }
+                        }
+                        else if (IsCurrentSessionReady())
+                        {
+                            var wasReady = State == AgentGuiState.Ready;
+                            _pendingStateActivityOverride = ItemActivity.Error;
+                            State = AgentGuiState.Ready;
+                            _pendingStateActivityOverride = null;
+                            if (wasReady)
+                            {
+                                _activity?.ReportStatus(_item.Id, ItemActivity.Error);
+                            }
                         }
                     }
                     RefreshDiagnostics();
+                    SettleRunningBackgroundShells(sessionEnded: State == AgentGuiState.Disconnected);
                     EnsureLiveTickTimer();
                 });
                 _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
@@ -4596,13 +4665,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                                 RefreshQueueState();
                                 ErrorBanner = restoreError ?? $"Failed to restore permission mode '{restorePerm}'.";
                                 OnPropertyChanged(nameof(HasErrorBanner));
-                                Composer.UpdateFromSession(
-                                    session.Initialized,
-                                    session.Modes,
-                                    session.Models,
-                                    session.ConfigOptions,
-                                    session.AvailableCommands,
-                                    preserveConfiguredPermission: false);
+                                UpdateComposerFromSession(session, preserveConfiguredPermission: false);
                             });
                         }
                     }
@@ -5004,6 +5067,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         }
                     }
                     return transcriptPath is null ? null : ClaudeSessionSource.ReadTurnsFromFile(transcriptPath, ct);
+                }
+
+                if (string.Equals(AgentId, GrokSessionSource.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    var grokHome = environment.FirstOrDefault(kv => comparer.Equals(kv.Key, "GROK_HOME")).Value;
+                    if (string.IsNullOrWhiteSpace(grokHome))
+                    {
+                        grokHome = Path.Combine(home, ".grok");
+                    }
+                    var updatesPath = GrokSessionSource.FindUpdatesFile(grokHome, sessionId);
+                    return updatesPath is null ? null : GrokSessionSource.ReadTurnsFromFile(updatesPath, ct);
                 }
 
                 return null;
@@ -6375,16 +6449,65 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [RelayCommand]
     public void InsertSlashCommand(SlashCommandSuggestion? cmd)
     {
-        if (cmd is null || !Composer.AllCommands.Any(c => ReferenceEquals(c, cmd))) return;
+        if (cmd is null) return;
         var text = InputText;
         var caret = Math.Clamp(_caretForPickers, 0, text.Length);
         if (SlashCommandText.FindQuery(text, caret, _mentionSpans, Composer.SkillSigil) is not { } query) return;
+
+        if (cmd.PluginCommandId is { } pluginCmdId && PluginComposerService.Current is { } pluginComposer)
+        {
+            IsCommandPopupOpen = false;
+            _dismissedSlashTriggerKey = null;
+            var remaining = string.Concat(text.AsSpan(0, query.Start), text.AsSpan(query.End)).TrimStart();
+            InputText = remaining;
+            ComposerCaretIndex = Math.Clamp(query.Start, 0, remaining.Length);
+            var ctx = new JsonObject
+            {
+                ["itemId"] = _item.Id,
+                ["projectId"] = _project.Id,
+                ["projectPath"] = _project.Path,
+                ["inputText"] = remaining,
+                ["command"] = cmd.Name,
+            };
+            _ = ExecutePluginSlashCommandAsync(pluginComposer, pluginCmdId, ctx);
+            return;
+        }
+
+        if (!Composer.AllCommands.Any(c => ReferenceEquals(c, cmd))) return;
 
         var inserted = SlashCommandText.ApplyInsertion(text, caret, query, cmd.InsertToken, [cmd.Name]);
         IsCommandPopupOpen = false;
         _dismissedSlashTriggerKey = null;
         InputText = inserted.Text;
         ComposerCaretIndex = inserted.Caret;
+    }
+
+    private async Task ExecutePluginSlashCommandAsync(PluginComposerService service, string pluginCmdId, JsonObject ctx)
+    {
+        var result = await service.ExecuteSlashCommandAsync(pluginCmdId, ctx);
+        if (result is null || _disposed) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed) return;
+            if (result.ClearInput)
+            {
+                InputText = "";
+                ComposerCaretIndex = 0;
+            }
+            else if (result.ReplaceText is { } replaced)
+            {
+                InputText = replaced;
+                ComposerCaretIndex = replaced.Length;
+            }
+            else if (!string.IsNullOrEmpty(result.InsertText))
+            {
+                var current = InputText;
+                var pos = Math.Clamp(ComposerCaretIndex, 0, current.Length);
+                var next = string.Concat(current.AsSpan(0, pos), result.InsertText, current.AsSpan(pos));
+                InputText = next;
+                ComposerCaretIndex = pos + result.InsertText.Length;
+            }
+        });
     }
 
     internal void DismissInlinePickers()
@@ -6620,7 +6743,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void UpdateInlinePickers(string text)
     {
-        var slashQuery = Composer.AllCommands.Count > 0
+        var hasCommands = Composer.AllCommands.Count > 0 || PluginComposerService.Current?.HasSlashCommands == true;
+        var slashQuery = hasCommands
             ? SlashCommandText.FindQuery(text, _caretForPickers, _mentionSpans, Composer.SkillSigil)
             : null;
         var mentionQuery = MentionText.FindQuery(text, _caretForPickers, _mentionSpans);
@@ -6681,11 +6805,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (oldValue is not null)
         {
+            oldValue.PropertyChanged -= OnComposerCapabilitiesPropertyChanged;
             oldValue.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
             IsCommandPopupOpen = false;
             _filteredCommands.Clear();
         }
+        newValue.PropertyChanged += OnComposerCapabilitiesPropertyChanged;
         newValue.AllCommands.CollectionChanged += OnComposerCommandsChanged;
+        OnPropertyChanged(nameof(ShowEngineCapsule));
+        OnPropertyChanged(nameof(IsEngineCapsuleOpen));
     }
 
     private void OnComposerCommandsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -6712,6 +6840,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 : cmd.Description.Contains(q, StringComparison.OrdinalIgnoreCase) ? 3
                 : -1;
             if (rank >= 0) scored.Add((rank, cmd));
+        }
+        if (isLeading && PluginComposerService.Current is { HasSlashCommands: true } pluginComposer)
+        {
+            foreach (var pcmd in pluginComposer.SlashCommands)
+            {
+                var rank = string.IsNullOrEmpty(q) ? 1
+                    : string.Equals(pcmd.Name, q, StringComparison.OrdinalIgnoreCase) ? 0
+                    : pcmd.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 1
+                    : pcmd.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ? 2
+                    : pcmd.Description.Contains(q, StringComparison.OrdinalIgnoreCase) ? 3
+                    : -1;
+                if (rank >= 0)
+                {
+                    scored.Add((rank, new SlashCommandSuggestion(pcmd.Name, pcmd.Description, null, isSkill: false, tokenPrefix: '/', pluginCommandId: pcmd.Id)));
+                }
+            }
         }
         _filteredCommands.ReplaceAll(scored.OrderBy(static c => c.Rank).Take(16).Select(static c => c.Command).ToList());
         SelectedPickerIndex = 0;
@@ -7322,13 +7466,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         || State is AgentGuiState.Disconnected or AgentGuiState.Error
                         || (Composer.SelectedPermissionId == PermissionModes.Full
                             && _definition.Acp?.FullAccessArgs is { Count: > 0 });
-                    Composer.UpdateFromSession(
-                        _session.Initialized,
-                        _session.Modes,
-                        _session.Models,
-                        _session.ConfigOptions,
-                        _session.AvailableCommands,
-                        preserveConfiguredPermission: preservePerm);
+                    UpdateComposerFromSession(_session, preserveConfiguredPermission: preservePerm);
                     _confirmedModelId = Composer.SelectedModelId;
                 }
                 return false;
@@ -7377,6 +7515,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 _uiActiveTurnEpoch = 0;
                 ResetInteractiveWaitOnUi();
                 State = AgentGuiState.Disconnected;
+                SettleRunningBackgroundShells(sessionEnded: true);
+                EnsureLiveTickTimer();
                 FinalizeSessionStats(string.IsNullOrWhiteSpace(closed.Reason.Message)
                     ? null
                     : Octopus.Core.Usage.SessionExitReasons.Error);
@@ -7849,11 +7989,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 var outText = update.Stdout ?? (update.TextOutputs.Count > 0 ? string.Join("\n", update.TextOutputs) : null);
                 shell.AppendOutput(outText, update.Stderr, markUnread: true);
-                if (update.ExitCode.HasValue)
+                if (update.ExitCode.HasValue || update.Status == "failed")
                 {
                     shell.MarkExited(update.ExitCode, update.Status == "failed", now);
                 }
+                else if (shell.IsStatusUnknown && State == AgentGuiState.Working)
+                {
+                    shell.MarkRunning(now);
+                }
                 NotifyOrchestrationProperties();
+                EnsureLiveTickTimer();
             }
             return;
         }
@@ -7864,6 +8009,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 shell.MarkStopped(now);
                 NotifyOrchestrationProperties();
+                EnsureLiveTickTimer();
             }
             return;
         }
@@ -7891,7 +8037,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 update.Description,
                 now,
                 onSelect: SelectBackgroundShell,
-                onStop: StopBackgroundShell,
+                onDismiss: DismissBackgroundShell,
                 onOpenTerminal: OpenBackgroundShellInTerminal);
             _shellsById[id] = shell;
             BackgroundShells.Add(shell);
@@ -7908,8 +8054,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             shell.MarkExited(update.ExitCode, failed: true, now);
         }
-        else if (update.ExitCode == 0 && !string.IsNullOrEmpty(update.Stdout)
-            && !update.Stdout.Contains("running in background", StringComparison.OrdinalIgnoreCase))
+        else if (update.ExitCode == 0
+            && (string.IsNullOrEmpty(update.Stdout)
+                || !update.Stdout.Contains("running in background", StringComparison.OrdinalIgnoreCase)))
         {
             shell.MarkExited(0, failed: false, now);
         }
@@ -8329,11 +8476,54 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         NotifyOrchestrationProperties();
     }
 
-    private void StopBackgroundShell(BackgroundBashViewModel shell)
+    /// <summary>
+    /// Removes a background shell row from the tray. ACP tool-call events do not expose a kill RPC for agent-managed
+    /// background shells, so the UI removes the entry honestly instead of pretending the process was terminated.
+    /// </summary>
+    private void DismissBackgroundShell(BackgroundBashViewModel shell)
     {
-        shell.MarkStopped(DateTimeOffset.Now);
+        if (!BackgroundShells.Remove(shell)) return;
+        _shellsById.Remove(shell.Id);
+        if (!string.IsNullOrWhiteSpace(shell.TaskId)
+            && _shellsByTaskId.TryGetValue(shell.TaskId, out var byTask)
+            && ReferenceEquals(byTask, shell))
+        {
+            _shellsByTaskId.Remove(shell.TaskId);
+        }
+        if (ReferenceEquals(SelectedBackgroundShell, shell))
+        {
+            SelectedBackgroundShell = BackgroundShells.FirstOrDefault();
+        }
         NotifyOrchestrationProperties();
         EnsureLiveTickTimer();
+    }
+
+    private void SettleRunningBackgroundShells(bool sessionEnded)
+    {
+        if (BackgroundShells.Count == 0) return;
+        var now = DateTimeOffset.Now;
+        var changed = false;
+        foreach (var shell in BackgroundShells)
+        {
+            var before = shell.Status;
+            if (sessionEnded)
+            {
+                shell.MarkSessionEnded(now);
+            }
+            else
+            {
+                shell.MarkTurnEnded(now);
+            }
+            if (!string.Equals(shell.Status, before, StringComparison.Ordinal))
+            {
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            NotifyOrchestrationProperties();
+            EnsureLiveTickTimer();
+        }
     }
 
     private void OpenBackgroundShellInTerminal(BackgroundBashViewModel shell)
@@ -8407,7 +8597,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             IsMultiActivityTray,
             SingleBackgroundShell,
             ShowCollapsedSingleShellActions,
-            ShowCollapsedSingleShellStop,
             HasRunningSubagents,
             HasRunningBackgroundShells,
             HasRunningWorkflowTasks,
@@ -8450,7 +8639,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             OnPropertyChanged(nameof(IsMultiActivityTray));
             OnPropertyChanged(nameof(SingleBackgroundShell));
             OnPropertyChanged(nameof(ShowCollapsedSingleShellActions));
-            OnPropertyChanged(nameof(ShowCollapsedSingleShellStop));
             OnPropertyChanged(nameof(HasRunningSubagents));
             OnPropertyChanged(nameof(HasRunningBackgroundShells));
             OnPropertyChanged(nameof(HasRunningWorkflowTasks));
@@ -8490,7 +8678,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (prev.IsMultiActivityTray != next.IsMultiActivityTray) OnPropertyChanged(nameof(IsMultiActivityTray));
         if (!ReferenceEquals(prev.SingleBackgroundShell, next.SingleBackgroundShell)) OnPropertyChanged(nameof(SingleBackgroundShell));
         if (prev.ShowCollapsedSingleShellActions != next.ShowCollapsedSingleShellActions) OnPropertyChanged(nameof(ShowCollapsedSingleShellActions));
-        if (prev.ShowCollapsedSingleShellStop != next.ShowCollapsedSingleShellStop) OnPropertyChanged(nameof(ShowCollapsedSingleShellStop));
         if (prev.HasRunningSubagents != next.HasRunningSubagents) OnPropertyChanged(nameof(HasRunningSubagents));
         if (prev.HasRunningBackgroundShells != next.HasRunningBackgroundShells) OnPropertyChanged(nameof(HasRunningBackgroundShells));
         if (prev.HasRunningWorkflowTasks != next.HasRunningWorkflowTasks) OnPropertyChanged(nameof(HasRunningWorkflowTasks));
@@ -9168,6 +9355,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             StopLiveTickTimer();
         }
     }
+
+    internal bool IsLiveTickTimerRunning => _liveTickTimer is not null;
 
     private void EnsureLiveTickTimer()
     {
@@ -10240,13 +10429,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (_disposed || !ReferenceEquals(_session, session)) return;
                 ErrorBanner = $"Failed to apply permission mode '{unifiedMode}': {ex.Message}";
                 OnPropertyChanged(nameof(HasErrorBanner));
-                Composer.UpdateFromSession(
-                    session.Initialized,
-                    session.Modes,
-                    session.Models,
-                    session.ConfigOptions,
-                    session.AvailableCommands,
-                    preserveConfiguredPermission: false);
+                UpdateComposerFromSession(session, preserveConfiguredPermission: false);
             });
             return ResolveConfirmedUnifiedPermissionMode(session);
         }
@@ -10266,13 +10449,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (_disposed || !ReferenceEquals(_session, session)) return;
-                Composer.UpdateFromSession(
-                    session.Initialized,
-                    session.Modes,
-                    session.Models,
-                    session.ConfigOptions,
-                    session.AvailableCommands,
-                    preserveConfiguredPermission: launchedWithFullArgs);
+                UpdateComposerFromSession(session, preserveConfiguredPermission: launchedWithFullArgs);
                 _confirmedModelId = Composer.SelectedModelId;
             });
             return ResolveConfirmedUnifiedPermissionMode(session);
@@ -10483,13 +10660,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         ? $"{AgentName} did not confirm permission mode '{unifiedMode}' ({nativeMode})."
                         : $"{AgentName} reported mode '{reportedMode}' instead of requested permission mode '{unifiedMode}' ({nativeMode}).";
                     OnPropertyChanged(nameof(HasErrorBanner));
-                    Composer.UpdateFromSession(
-                        session.Initialized,
-                        session.Modes,
-                        session.Models,
-                        session.ConfigOptions,
-                        session.AvailableCommands,
-                        preserveConfiguredPermission: false);
+                    UpdateComposerFromSession(session, preserveConfiguredPermission: false);
                 });
                 return;
             }
@@ -10533,13 +10704,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (_disposed || !ReferenceEquals(_session, session) || seq != Volatile.Read(ref _permissionWriteSeq)) return;
                 ErrorBanner = $"Failed to apply permission mode '{unifiedMode}': {ex.Message}";
                 OnPropertyChanged(nameof(HasErrorBanner));
-                Composer.UpdateFromSession(
-                    session.Initialized,
-                    session.Modes,
-                    session.Models,
-                    session.ConfigOptions,
-                    session.AvailableCommands,
-                    preserveConfiguredPermission: false);
+                UpdateComposerFromSession(session, preserveConfiguredPermission: false);
             });
         }
         finally
@@ -10586,6 +10751,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (_session is null || string.IsNullOrWhiteSpace(modelId)) return;
         var session = _session;
         var previousModel = _confirmedModelId;
+        var previousEnvModel = Interlocked.Exchange(ref _activeEnvBackedModel, null);
         try
         {
             if (configId is not null)
@@ -10630,6 +10796,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             SetUi(() =>
             {
+                if (ReferenceEquals(_session, session)
+                    && previousEnvModel is not null
+                    && ReferenceEquals(previousEnvModel.Session, session))
+                {
+                    Interlocked.CompareExchange(ref _activeEnvBackedModel, previousEnvModel, null);
+                }
                 if (!string.Equals(Composer.SelectedModelId, previousModel, StringComparison.Ordinal))
                 {
                     Composer.SyncModelSelectionSilently(previousModel);
@@ -10645,9 +10817,26 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         _reconnectingForModel = true;
         _desiredModelId = modelId;
+        var currentEffort = Composer.ShowEffortSelector ? Composer.SelectedEffortId : null;
+        if (!string.IsNullOrWhiteSpace(currentEffort))
+        {
+            _desiredEffortId = currentEffort;
+        }
         _item.Launch ??= new AgentLaunchOptions();
         _item.Launch.Model = modelId;
-        SetUi(() => _bots?.UpdateChatLaunch(_item.Id, chat => chat.Model = modelId));
+        if (!string.IsNullOrWhiteSpace(_desiredEffortId))
+        {
+            _item.Launch.Effort = _desiredEffortId;
+        }
+        _hasSyncedInitialPreferences = false;
+        SetUi(() => _bots?.UpdateChatLaunch(_item.Id, chat =>
+        {
+            chat.Model = modelId;
+            if (!string.IsNullOrWhiteSpace(_desiredEffortId))
+            {
+                chat.Effort = _desiredEffortId;
+            }
+        }));
         try
         {
             await ConnectAsync();
@@ -10656,6 +10845,56 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             _reconnectingForModel = false;
         }
+    }
+
+    private void ClearActiveEnvBackedModel() => Volatile.Write(ref _activeEnvBackedModel, null);
+
+    private string? ResolvePreservedEnvBackedModelId(IAcpSession session)
+    {
+        var active = Volatile.Read(ref _activeEnvBackedModel);
+        if (active is null || !ReferenceEquals(active.Session, session))
+        {
+            return null;
+        }
+        var reportedModelId = GetSessionReportedModelId(session);
+        if (!string.Equals(reportedModelId, active.UnderlyingModelId, StringComparison.OrdinalIgnoreCase))
+        {
+            // Adapter switched its underlying model slot (e.g. via /model command); stop overriding it.
+            Interlocked.CompareExchange(ref _activeEnvBackedModel, null, active);
+            return null;
+        }
+        return active.ModelId;
+    }
+
+    private void UpdateComposerFromSession(IAcpSession session, bool preserveConfiguredPermission)
+    {
+        var preserveModelId = ResolvePreservedEnvBackedModelId(session);
+        Composer.UpdateFromSession(
+            session.Initialized,
+            session.Modes,
+            session.Models,
+            session.ConfigOptions,
+            session.AvailableCommands,
+            preserveConfiguredPermission: preserveConfiguredPermission,
+            preserveModelId: preserveModelId);
+    }
+
+    private static string? GetSessionReportedModelId(IAcpSession session)
+    {
+        var modelOpt = FindSessionModelConfigOption(session, configId: null);
+        if (modelOpt is { Options.Count: > 0 })
+        {
+            return !string.IsNullOrWhiteSpace(modelOpt.CurrentValue)
+                ? modelOpt.CurrentValue
+                : modelOpt.Options[0].Value;
+        }
+        if (session.Models is { AvailableModels.Count: > 0 } models)
+        {
+            return !string.IsNullOrWhiteSpace(models.CurrentModelId)
+                ? models.CurrentModelId
+                : models.AvailableModels[0].ModelId;
+        }
+        return null;
     }
 
     private static bool IsSessionAdvertisedModel(IAcpSession session, string modelId)
@@ -10686,6 +10925,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             ? session.ConfigOptions.FirstOrDefault(o => string.Equals(o.Id, configId, StringComparison.OrdinalIgnoreCase))
             : session.ConfigOptions.FirstOrDefault(o =>
                 string.Equals(o.Category, "model", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(o.Category, "model_config", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(o.Id, "model", StringComparison.OrdinalIgnoreCase));
 
     private static bool WasModelSwitchRejectedByAdapter(IAcpSession session, string requestedModelId, string? configId)
@@ -10747,17 +10987,50 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         catch { }
     }
 
-    private async Task ApplyInitialLaunchPreferencesAsync(IAcpSession session, CancellationToken ct)
+    private static bool HasEnvBackedLaunchModel(IReadOnlyDictionary<string, string> env, string modelId)
     {
-        if (!string.IsNullOrWhiteSpace(_desiredModelId)
+        if (env.TryGetValue("ANTHROPIC_MODEL", out var anthropicModel)
+            && string.Equals(anthropicModel?.Trim(), modelId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        if (env.TryGetValue("CODEX_CONFIG", out var codexConfig) && !string.IsNullOrWhiteSpace(codexConfig))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(codexConfig);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("model", out var modelEl)
+                    && modelEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    && string.Equals(modelEl.GetString()?.Trim(), modelId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+            }
+        }
+        return false;
+    }
+
+    private async Task ApplyInitialLaunchPreferencesAsync(
+        IAcpSession session,
+        CancellationToken ct,
+        bool skipModel = false,
+        string? initialModelOverride = null)
+    {
+        var desiredModel = !string.IsNullOrWhiteSpace(initialModelOverride) ? initialModelOverride.Trim() : _desiredModelId;
+        if (!skipModel
+            && !string.IsNullOrWhiteSpace(desiredModel)
             && (Composer.ShowModelSelector || Composer.ModelConfigId is not null || session.Models is not null))
         {
             var modelOpt = Composer.ModelConfigId is { } cfgId
                 ? session.ConfigOptions.FirstOrDefault(o => string.Equals(o.Id, cfgId, StringComparison.OrdinalIgnoreCase))
                 : null;
             var targetModelId = modelOpt is not null
-                ? (session.Dialect.ResolveModelConfigValue(_desiredModelId, modelOpt.Options) ?? _desiredModelId)
-                : _desiredModelId;
+                ? (session.Dialect.ResolveModelConfigValue(desiredModel, modelOpt.Options) ?? desiredModel)
+                : desiredModel;
             if (!string.Equals(Composer.SelectedModelId, targetModelId, StringComparison.OrdinalIgnoreCase))
             {
                 try
@@ -10770,11 +11043,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     {
                         await session.SetModelAsync(targetModelId, ct).ConfigureAwait(false);
                     }
-                    SetUi(() =>
+                    if (!WasModelSwitchRejectedByAdapter(session, targetModelId, Composer.ModelConfigId))
                     {
-                        Composer.SyncModelSelectionSilently(targetModelId);
-                        _confirmedModelId = targetModelId;
-                    });
+                        SetUi(() =>
+                        {
+                            Composer.SyncModelSelectionSilently(targetModelId);
+                            _confirmedModelId = targetModelId;
+                        });
+                    }
+                    else if (GetSessionReportedModelId(session) is { Length: > 0 } reportedModel)
+                    {
+                        SetUi(() => _confirmedModelId = reportedModel);
+                    }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -10913,6 +11193,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         await DisconnectInternalAsync();
         await RunOnUiAsync(() =>
         {
+            SettleRunningBackgroundShells(sessionEnded: true);
             var (closedOwned, _, closedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
             _collab?.UnregisterGuiSession(this, closedOwned.Count > 0 ? closedOwned : null);
             NotifyDiscardedTurnsFailed(closedOps, $"{AgentName} session was closed.", cancelled: true);
@@ -11165,6 +11446,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _isTurnActive = false;
         SetUi(() => IsCancelling = false);
         CancelIfAlive(connectCts);
+        connectCts?.Dispose();
         CancelIfAlive(turnCts);
         turnCts?.Dispose();
 
@@ -11182,6 +11464,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         CancelPendingSessionEnrichment();
         FinalizeSessionStats();
         Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
+        EnginePicker?.Dispose();
         _projects.Changed -= OnProjectsChanged;
         _settings.Changed -= OnSettingsChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
@@ -11257,6 +11540,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _activeTurn = null;
         _activity?.ReportExit(_item.Id);
         CancelIfAlive(connectCts);
+        connectCts?.Dispose();
         CancelIfAlive(turnCts);
         turnCts?.Dispose();
         if (old is not null)
@@ -11281,6 +11565,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             Interlocked.Increment(ref _promptSuggestionEpoch);
             QueuedPrompts.Clear();
             Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
+            foreach (var chip in Attachments) chip.Dispose();
             Attachments.Clear();
             FilteredCommands.Clear();
             FilteredFiles.Clear();
@@ -11295,6 +11580,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         foreach (var item in Timeline)
         {
             if (item is AssistantTurnItem turn) turn.Dispose();
+            else if (item is UserTurnItem userTurn) userTurn.Dispose();
         }
         Timeline.Clear();
         DisposeToolSpillStore(background: backgroundSpillCleanup);

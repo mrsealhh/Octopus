@@ -38,12 +38,14 @@ public static class PluginStartup
             JsonObject PublishState()
             {
                 var isDesktop = Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime;
+                var visible = window is not null
+                    ? (window.IsVisible && window.WindowState != Avalonia.Controls.WindowState.Minimized)
+                    : !isDesktop;
+                manager.SetAppVisibility(visible);
                 var state = new JsonObject
                 {
                     ["focused"] = window?.IsActive ?? !isDesktop,
-                    ["visible"] = window is not null
-                        ? (window.IsVisible && window.WindowState != Avalonia.Controls.WindowState.Minimized)
-                        : !isDesktop,
+                    ["visible"] = visible,
                     ["idleSeconds"] = (long)(DateTimeOffset.Now - lastInput).TotalSeconds,
                     ["appearance"] = ArcTheme.Manager.IsDark ? "dark" : "light",
                     ["language"] = PluginText.Language,
@@ -56,25 +58,38 @@ public static class PluginStartup
 
             void StateChanged() => manager.Broadcast("app.state", PublishState());
 
+            void OnWindowActivatedOrDeactivated(object? _, EventArgs __) => StateChanged();
+            void OnWindowPropertyChanged(object? _, Avalonia.AvaloniaPropertyChangedEventArgs e)
+            {
+                if (e.Property == Avalonia.Controls.Window.WindowStateProperty
+                    || e.Property == Avalonia.Controls.Window.IsVisibleProperty)
+                {
+                    StateChanged();
+                }
+            }
+            void OnWindowKeyDown(object? _, Avalonia.Input.KeyEventArgs __) => lastInput = DateTimeOffset.Now;
+            void OnWindowPointerPressed(object? _, Avalonia.Input.PointerPressedEventArgs __) => lastInput = DateTimeOffset.Now;
+
             void AttachWindow(Avalonia.Controls.Window? candidate, bool broadcast)
             {
                 if (ReferenceEquals(window, candidate)) return;
+                if (window is not null)
+                {
+                    window.Activated -= OnWindowActivatedOrDeactivated;
+                    window.Deactivated -= OnWindowActivatedOrDeactivated;
+                    window.PropertyChanged -= OnWindowPropertyChanged;
+                    window.RemoveHandler(Avalonia.Input.InputElement.KeyDownEvent, OnWindowKeyDown);
+                    window.RemoveHandler(Avalonia.Input.InputElement.PointerPressedEvent, OnWindowPointerPressed);
+                }
                 window = candidate;
                 if (window is not null)
                 {
                     // Focus, visibility and minimizing drive the plugins' "only when visible" schedules (scheduler.every).
-                    window.Activated += (_, _) => StateChanged();
-                    window.Deactivated += (_, _) => StateChanged();
-                    window.PropertyChanged += (_, e) =>
-                    {
-                        if (e.Property == Avalonia.Controls.Window.WindowStateProperty
-                            || e.Property == Avalonia.Controls.Window.IsVisibleProperty)
-                        {
-                            StateChanged();
-                        }
-                    };
-                    window.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, _) => lastInput = DateTimeOffset.Now, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
-                    window.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent, (_, _) => lastInput = DateTimeOffset.Now, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+                    window.Activated += OnWindowActivatedOrDeactivated;
+                    window.Deactivated += OnWindowActivatedOrDeactivated;
+                    window.PropertyChanged += OnWindowPropertyChanged;
+                    window.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnWindowKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+                    window.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent, OnWindowPointerPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
                 }
                 if (broadcast)
                 {

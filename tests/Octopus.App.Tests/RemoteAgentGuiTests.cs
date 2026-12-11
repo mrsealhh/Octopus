@@ -1318,7 +1318,8 @@ public class RemoteAgentGuiTests
             Assert.Contains(descendants, d => d is AgentConversationEmptyView);
             Assert.Contains(descendants, d => d is AgentScriptPreviewView);
             Assert.NotNull(view.FindControl<TKCode.Arc.Popover>("PermissionPickerPopover"));
-            Assert.NotNull(view.FindControl<TKCode.Arc.Popover>("ModelPickerPopover"));
+            Assert.NotNull(Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(view).OfType<EnginePickerView>().Single()
+                .FindControl<TKCode.Arc.Popover>("EnginePopover"));
             Assert.NotNull(view.FindControl<Avalonia.Controls.Button>("FastToggleGroup"));
             Assert.NotNull(view.FindControl<Avalonia.Controls.Button>("ThinkingToggleGroup"));
             Assert.NotNull(view.FindControl<TKCode.Arc.Popover>("CustomOptionsPickerPopover"));
@@ -1492,11 +1493,10 @@ public class RemoteAgentGuiTests
         await Until(() => vm.State == AgentGuiState.Error && !string.IsNullOrWhiteSpace(vm.ErrorBanner),
             $"initial auth failure propagated to remote view (state={vm.State}, error={vm.ErrorBanner})");
 
-        // Unified engine capsule hosts both AgentPickerPopover and ModelPickerPopover on remote tabs.
-        var capsule = view.FindControl<Avalonia.Controls.Border>("SplitModelCapsule");
-        Assert.NotNull(capsule);
-        var agentPopover = view.FindControl<TKCode.Arc.Popover>("AgentPickerPopover");
-        Assert.NotNull(agentPopover);
+        // The unified engine picker replaces the separate agent and model popovers on remote tabs too.
+        var picker = Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(view).OfType<EnginePickerView>().Single();
+        Assert.NotNull(picker.FindControl<Avalonia.Controls.Border>("EngineCapsule"));
+        Assert.NotNull(picker.FindControl<TKCode.Arc.Popover>("EnginePopover"));
         Assert.True(vm.CanSwitchAgent,
             $"expected >1 switchable agents (count={vm.SwitchableAgents.Count}, agents=[{string.Join(",", vm.SwitchableAgents.Select(a => a.AgentId))}], state={vm.State}, err={vm.ErrorBanner})");
         Assert.True(vm.ShowEngineCapsule);

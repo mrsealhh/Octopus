@@ -95,6 +95,40 @@
             <Setter Property="BorderBrush" Value="{DynamicResource OctopusThemeComposerFocusBorder}" />
         </Style>
 
+        <!-- Height grip straddling the composer card's top edge (ComposerResizeGrip): a pill shows on hover and while
+             dragging. It spans the full edge so the resize cursor and the drag work anywhere along that line, not just
+             in the middle. -->
+        <Style Selector="Border.composerResizeGrip">
+            <Setter Property="Height" Value="10" />
+            <Setter Property="Margin" Value="0,-5,0,0" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Cursor" Value="SizeNorthSouth" />
+            <Setter Property="ZIndex" Value="10" />
+        </Style>
+        <Style Selector="Border.composerResizeGrip > Border.composerResizeGripPill">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="3" />
+            <Setter Property="CornerRadius" Value="1.5" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <!-- The hover class is applied by ComposerResizeGrip after a 300 ms dwell (VS Code sash behaviour) so merely
+             sweeping across the edge shows nothing; dragging uses the same opacity, so pressing never darkens it. -->
+        <Style Selector="Border.composerResizeGrip.hover > Border.composerResizeGripPill">
+            <Setter Property="Opacity" Value="0.6" />
+        </Style>
+        <Style Selector="Border.composerResizeGrip.dragging > Border.composerResizeGripPill">
+            <Setter Property="Opacity" Value="0.6" />
+        </Style>
+
         <!-- T3-inspired inline timeline divider & pending handoff banner for mid-session agent switching -->
         <Style Selector="Border.agentSwitchPill">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />

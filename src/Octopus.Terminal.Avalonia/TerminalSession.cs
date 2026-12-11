@@ -621,6 +621,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 _core.Reset();
                 _core.SetDefaultColors(_initialPalette, _initialScheme);
                 _cachedInputModes = _core.ReadInputModes();
+                ClearResetStateLocked();
                 _history?.AppendReset(_head);
                 foreach (var tap in _taps) tap.OnReset(_head);
                 _head++;
@@ -638,6 +639,20 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         {
             _lifecycleGate.Release();
         }
+    }
+
+    /// <summary>
+    /// ⌘K-style clear of screen and scrollback. <see cref="TerminalCore.Clear"/> drops the scrollback without raising
+    /// the FullReset effect either, so decorations and anchors of the wiped rows are cleared here as well.
+    /// </summary>
+    public void ClearScreen()
+    {
+        Use(core =>
+        {
+            if (!core.IsParserGround) return;
+            core.Clear(ClearTarget.All);
+            ClearResetStateLocked();
+        });
     }
 
     /// <summary>Runs <paramref name="action"/> on the core under the lock. Must not be called from effect callbacks.</summary>
@@ -1217,6 +1232,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                     _core.Reset();
                     _core.SetDefaultColors(_initialPalette, _initialScheme);
                     _cachedInputModes = _core.ReadInputModes();
+                    ClearResetStateLocked();
                     break;
                 case TerminalMirrorEventKind.Snapshot when change.Snapshot is { } snapshot:
                     // The whole terminal as the owning side has it, in place of this one; the colors stay this side's.
@@ -1226,6 +1242,16 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                     _size = restored.Size;
                     _core.SetDefaultColors(_initialPalette, _initialScheme);
                     _cachedInputModes = _core.ReadInputModes();
+                    // The snapshot does preserve the owning side's rows and scrollbar state, but the row anchors
+                    // gathered against the replaced local core cannot be proven to belong to this buffer (the
+                    // resync happened exactly because the two diverged), so dropping them is the safe choice.
+                    ClearResetStateLocked();
+                    // The offset is the restored core's own, not 0: sync it now, not at the next frame, so the
+                    // first semantic prompt or inline image after the resync anchors to the right row.
+                    if (_core.CaptureFrame(force: true) is { } restoredFrame)
+                    {
+                        Volatile.Write(ref _lastScrollbarOffset, restoredFrame.Scrollbar.Offset);
+                    }
                     _dirtyWhileHidden = true;
                     break;
             }
@@ -1308,6 +1334,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         LinkStopped = null;
         SizeOwnerChanged = null;
         PendingInputRecoveryChanged = null;
+        ClipboardWriteRequested = null;
     }
 
     private bool StartLink(long? expectedEpoch, bool allowNullLaunch, out ITerminalConnection? abortedConnection)
@@ -1841,7 +1868,18 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     void ITerminalEffects.FullReset()
     {
+        ClearResetStateLocked();
+    }
+
+    // Programmatic TerminalCore.Reset()/Restore()/Clear(All) do not raise the FullReset effect (only the RIS
+    // escape does), so everything anchored to the wiped or replaced buffer has to go by hand: the decorations,
+    // the parser state of a half-read image sequence (a reset is a byte-stream boundary), and the cached
+    // scrollbar offset, which belongs to the old core (a buffer without scrollback has its viewport top at 0).
+    private void ClearResetStateLocked()
+    {
         _commandBlocks.Clear();
         _inlineImages.Clear();
+        _inlineImageParser.Reset();
+        Volatile.Write(ref _lastScrollbarOffset, 0);
     }
 }

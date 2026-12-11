@@ -156,11 +156,13 @@
                 </Button>
             </arc:Popover.Trigger>
 
-            <!-- Adaptive-width popup container: never clamped to narrow trigger width (#49) -->
-            <Grid x:Name="PopupRoot"
-                  RowDefinitions="Auto,Auto,*"
-                  MinWidth="{Binding PopupMinWidth}"
-                  MaxWidth="{Binding PopupMaxWidth}">
+            <!-- Adaptive-width popup container: realized lazily on first open so closed dropdowns build zero option controls. -->
+            <common:DeferredContent x:Name="PopupContentSlot" IsRealized="{Binding IsOpen}">
+                <DataTemplate x:DataType="common:SearchableSelectState">
+                    <Grid x:Name="PopupRoot"
+                          RowDefinitions="Auto,Auto,*"
+                          MinWidth="{Binding PopupMinWidth}"
+                          MaxWidth="{Binding PopupMaxWidth}">
                 <!-- Search input (#48) -->
                 <arc:SearchField x:Name="SearchBox"
                                  Grid.Row="0"
@@ -303,8 +305,10 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </StackPanel>
-                </arc:ScrollArea>
-            </Grid>
+                        </arc:ScrollArea>
+                    </Grid>
+                </DataTemplate>
+            </common:DeferredContent>
         </arc:Popover>
     </StackPanel>
 </UserControl>

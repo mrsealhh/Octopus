@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -14,6 +15,7 @@ namespace Octopus.Sandbox.Providers.OpenSandbox;
 /// </summary>
 internal sealed class OpenSandboxPtyConnection : ITerminalConnection
 {
+    private static readonly byte[] CtrlC = [0x03];
     private readonly ClientWebSocket _socket;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly TaskCompletionSource<TerminalExit> _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -31,7 +33,7 @@ internal sealed class OpenSandboxPtyConnection : ITerminalConnection
     public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReadOutputAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var buffer = new byte[8192];
+        var buffer = ArrayPool<byte>.Shared.Rent(8192);
         try
         {
             while (!cancellationToken.IsCancellationRequested && _socket.State == WebSocketState.Open)
@@ -69,6 +71,7 @@ internal sealed class OpenSandboxPtyConnection : ITerminalConnection
         }
         finally
         {
+            ArrayPool<byte>.Shared.Return(buffer);
             _exited.TrySetResult(new TerminalExit(0, null));
         }
     }
@@ -81,10 +84,10 @@ internal sealed class OpenSandboxPtyConnection : ITerminalConnection
         }
 
         var text = Encoding.UTF8.GetString(input.Span);
-        var json = JsonSerializer.Serialize(
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(
             new OpenSandboxTerminalInputFrame { Type = "input", Data = text },
             SandboxJsonContext.Default.OpenSandboxTerminalInputFrame);
-        await SendTextAsync(json, cancellationToken).ConfigureAwait(false);
+        await SendTextBytesAsync(bytes, cancellationToken).ConfigureAwait(false);
     }
 
     public async ValueTask ResizeAsync(int columns, int rows, int pixelWidth, int pixelHeight)
@@ -94,15 +97,15 @@ internal sealed class OpenSandboxPtyConnection : ITerminalConnection
             return;
         }
 
-        var json = JsonSerializer.Serialize(
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(
             new OpenSandboxTerminalResizeFrame { Type = "resize", Cols = Math.Max(1, columns), Rows = Math.Max(1, rows) },
             SandboxJsonContext.Default.OpenSandboxTerminalResizeFrame);
-        await SendTextAsync(json, CancellationToken.None).ConfigureAwait(false);
+        await SendTextBytesAsync(bytes, CancellationToken.None).ConfigureAwait(false);
     }
 
     public ValueTask SignalAsync(TerminalSignal signal) => signal switch
     {
-        TerminalSignal.Interrupt or TerminalSignal.Terminate => WriteAsync(new byte[] { 0x03 }),
+        TerminalSignal.Interrupt or TerminalSignal.Terminate => WriteAsync(CtrlC),
         _ => DisposeAsync(),
     };
 
@@ -134,9 +137,8 @@ internal sealed class OpenSandboxPtyConnection : ITerminalConnection
         }
     }
 
-    private async ValueTask SendTextAsync(string json, CancellationToken cancellationToken)
+    private async ValueTask SendTextBytesAsync(byte[] bytes, CancellationToken cancellationToken)
     {
-        var bytes = Encoding.UTF8.GetBytes(json);
         await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {

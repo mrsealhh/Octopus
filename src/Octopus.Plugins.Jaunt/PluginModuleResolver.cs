@@ -14,6 +14,7 @@ internal sealed class PluginModuleResolver(string pluginId, string packageDirect
 {
     public const int MaxSourceBytes = 4 * 1024 * 1024;
     public const int MaxBytesModule = 4 * 1024 * 1024;
+    private const int MaxCachedModules = 256;
 
     private static readonly Lazy<JsModule> Sdk = new(() =>
         JsCompiler.CompileModule(PluginSdk.Source, new JsCompileOptions { SourceName = PluginSdk.ModuleId }));
@@ -66,6 +67,10 @@ internal sealed class PluginModuleResolver(string pluginId, string packageDirect
         {
             throw new PluginLoadException($"{id} is larger than {limit / 1024 / 1024} MB.", id);
         }
+        if (Cache.Count >= MaxCachedModules)
+        {
+            PruneCache();
+        }
         return Cache.GetOrAdd((full, info.Length, info.LastWriteTimeUtc, type), _ =>
         {
             var options = new JsCompileOptions { SourceName = id, MaxSourceLength = MaxSourceBytes, Timeout = TimeSpan.FromSeconds(5) };
@@ -77,6 +82,34 @@ internal sealed class PluginModuleResolver(string pluginId, string packageDirect
                 _ => JsCompiler.CompileModule(File.ReadAllText(full), options),
             };
         });
+    }
+
+    private static void PruneCache()
+    {
+        foreach (var key in Cache.Keys)
+        {
+            try
+            {
+                var fi = new FileInfo(key.Path);
+                if (!fi.Exists || fi.Length != key.Length || fi.LastWriteTimeUtc != key.Written)
+                {
+                    Cache.TryRemove(key, out _);
+                }
+            }
+            catch
+            {
+                Cache.TryRemove(key, out _);
+            }
+        }
+        if (Cache.Count >= MaxCachedModules)
+        {
+            var toDrop = Cache.Count / 2;
+            foreach (var key in Cache.Keys)
+            {
+                if (toDrop-- <= 0) break;
+                Cache.TryRemove(key, out _);
+            }
+        }
     }
 
     /// <summary>Joins a relative specifier to the referrer's directory; null when it climbs above the package root.</summary>

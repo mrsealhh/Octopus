@@ -11,6 +11,7 @@
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="../../src/Octopus.Updates/Octopus.Updates.csproj" />
+        <ProjectReference Include="../../src/Octopus.Storage/Octopus.Storage.csproj" />
     </ItemGroup>
     <ItemGroup>
         <!-- A manifest made by tools/make-update-manifest.py and signed by openssl with a throw-away key. -->

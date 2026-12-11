@@ -44,63 +44,102 @@ public sealed class DevinSessionSource : ISessionSource
     public Task<SessionTranscript> ReadAsync(AgentSessionInfo session, CancellationToken cancellationToken = default) =>
         Task.Run(() => Read(session, cancellationToken), cancellationToken);
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CachedDbSessions> _dbCache = new(StringComparer.Ordinal);
+    private sealed record CachedDbSessions(long Length, long WriteTicks, long WalLength, long WalTicks, IReadOnlyList<AgentSessionInfo> Sessions);
+
+    private static (long Length, long WriteTicks, long WalLength, long WalTicks) ReadDbStamp(string dbPath)
+    {
+        var dbInfo = new FileInfo(dbPath);
+        var walInfo = new FileInfo(dbPath + "-wal");
+        return (
+            dbInfo.Exists ? dbInfo.Length : -1,
+            dbInfo.Exists ? dbInfo.LastWriteTimeUtc.Ticks : 0,
+            walInfo.Exists ? walInfo.Length : -1,
+            walInfo.Exists ? walInfo.LastWriteTimeUtc.Ticks : 0);
+    }
+
     private List<AgentSessionInfo> List(string accountDirectory, string? projectPath, CancellationToken ct)
     {
         var dbPath = Path.Combine(accountDirectory, "sessions.db");
         if (!File.Exists(dbPath)) return [];
         try
         {
-            using var connection = OpenReadOnly(dbPath);
-            var rows = new List<SessionRow>();
-            using (var command = connection.CreateCommand())
+            var stamp = ReadDbStamp(dbPath);
+            IReadOnlyList<AgentSessionInfo> allSessions;
+            if (_dbCache.TryGetValue(dbPath, out var cached)
+                && cached.Length == stamp.Length
+                && cached.WriteTicks == stamp.WriteTicks
+                && cached.WalLength == stamp.WalLength
+                && cached.WalTicks == stamp.WalTicks)
             {
-                command.CommandText = """
-                    SELECT id, working_directory, title, model, created_at, last_activity_at, main_chain_id
-                    FROM sessions
-                    WHERE hidden = 0
-                    ORDER BY last_activity_at DESC
-                    """;
-                using var reader = command.ExecuteReader();
-                while (reader.Read())
+                allSessions = cached.Sessions;
+            }
+            else
+            {
+                using var connection = OpenReadOnly(dbPath);
+                var rows = new List<SessionRow>();
+                using (var command = connection.CreateCommand())
+                {
+                    command.CommandText = """
+                        SELECT id, working_directory, title, model, created_at, last_activity_at, main_chain_id
+                        FROM sessions
+                        WHERE hidden = 0
+                        ORDER BY last_activity_at DESC
+                        """;
+                    using var reader = command.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var workingDirectory = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                        rows.Add(new SessionRow(
+                            reader.GetString(0),
+                            string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
+                            reader.IsDBNull(2) ? null : reader.GetString(2),
+                            reader.IsDBNull(3) ? null : reader.GetString(3),
+                            reader.GetInt64(4),
+                            reader.GetInt64(5),
+                            reader.IsDBNull(6) ? null : reader.GetInt64(6)));
+                    }
+                }
+
+                List<AgentSessionInfo> built = [with(capacity: rows.Count)];
+                foreach (var row in rows)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var workingDirectory = reader.IsDBNull(1) ? "" : reader.GetString(1);
-                    if (projectPath is not null && !SamePath(workingDirectory, projectPath)) continue;
-                    rows.Add(new SessionRow(
-                        reader.GetString(0),
-                        string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
-                        reader.IsDBNull(2) ? null : reader.GetString(2),
-                        reader.IsDBNull(3) ? null : reader.GetString(3),
-                        reader.GetInt64(4),
-                        reader.GetInt64(5),
-                        reader.IsDBNull(6) ? null : reader.GetInt64(6)));
+                    var summary = ReadChainSummary(connection, row.Id, row.MainChainId, ct);
+                    if (summary.UserCount + summary.AssistantCount == 0) continue;
+                    var title = NonEmpty(row.Title) ?? Shorten(summary.FirstPrompt) ?? row.Id;
+                    built.Add(new AgentSessionInfo(
+                        Id,
+                        accountDirectory,
+                        row.Id,
+                        title,
+                        UnixSeconds(row.CreatedAt),
+                        UnixSeconds(row.UpdatedAt),
+                        summary.UserCount + summary.AssistantCount,
+                        summary.Model ?? row.Model,
+                        GitBranch: null,
+                        dbPath,
+                        WorkingDirectory: row.WorkingDirectory,
+                        Summary: summary.LastAssistant,
+                        SummaryRole: summary.LastAssistant is not null ? "assistant" : null));
                 }
+                built.Sort(static (a, b) => b.UpdatedAt.CompareTo(a.UpdatedAt));
+                if (_dbCache.Count >= 16) _dbCache.Clear();
+                _dbCache[dbPath] = new CachedDbSessions(stamp.Length, stamp.WriteTicks, stamp.WalLength, stamp.WalTicks, built);
+                allSessions = built;
             }
 
-            List<AgentSessionInfo> result = [with(capacity: rows.Count)];
-            foreach (var row in rows)
+            if (projectPath is null) return [.. allSessions];
+            List<AgentSessionInfo> filtered = [];
+            foreach (var item in allSessions)
             {
-                ct.ThrowIfCancellationRequested();
-                var summary = ReadChainSummary(connection, row.Id, row.MainChainId, ct);
-                if (summary.UserCount + summary.AssistantCount == 0) continue;
-                var title = NonEmpty(row.Title) ?? Shorten(summary.FirstPrompt) ?? row.Id;
-                result.Add(new AgentSessionInfo(
-                    Id,
-                    accountDirectory,
-                    row.Id,
-                    title,
-                    UnixSeconds(row.CreatedAt),
-                    UnixSeconds(row.UpdatedAt),
-                    summary.UserCount + summary.AssistantCount,
-                    summary.Model ?? row.Model,
-                    GitBranch: null,
-                    dbPath,
-                    WorkingDirectory: row.WorkingDirectory,
-                    Summary: summary.LastAssistant,
-                    SummaryRole: summary.LastAssistant is not null ? "assistant" : null));
+                if (SamePath(item.WorkingDirectory ?? "", projectPath))
+                {
+                    filtered.Add(item);
+                }
             }
-            result.Sort(static (a, b) => b.UpdatedAt.CompareTo(a.UpdatedAt));
-            return result;
+            return filtered;
         }
         catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException)
         {

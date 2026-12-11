@@ -557,11 +557,15 @@ public sealed class AgentAccountService : IAgentAccountService
 
     // ---- globalKeyring (Antigravity CLI) ----
 
+    private sealed record LiveGlobalCredential(string? KeyringCredential, IReadOnlyDictionary<string, string> CredentialFiles)
+    {
+        public bool IsEmpty => string.IsNullOrEmpty(KeyringCredential) && CredentialFiles.Count == 0;
+    }
+
     public async Task<bool> HasLiveKeyringCredentialAsync(AgentDefinition definition, CancellationToken cancellationToken = default)
     {
-        if (!_secrets.IsAvailable || SlotOf(definition) is not { } slot) return false;
-        var value = await _secrets.GetExternalAsync(slot, cancellationToken).ConfigureAwait(false);
-        return !string.IsNullOrEmpty(value);
+        var live = await ReadLiveGlobalCredentialAsync(definition, cancellationToken).ConfigureAwait(false);
+        return !live.IsEmpty;
     }
 
     public async Task<AgentAccountRecord> CaptureLiveKeyringAsync(
@@ -570,15 +574,15 @@ public sealed class AgentAccountService : IAgentAccountService
         string? overwriteAccountId = null,
         CancellationToken cancellationToken = default)
     {
-        var slot = SlotOf(definition) ?? throw new InvalidOperationException($"Agent '{definition.Id}' has no keyring slot.");
-        var live = await _secrets.GetExternalAsync(slot, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrEmpty(live))
+        EnsureSecretStoreForGlobalCredential();
+        var live = await ReadLiveGlobalCredentialAsync(definition, cancellationToken).ConfigureAwait(false);
+        if (live.IsEmpty)
         {
-            throw new InvalidOperationException("No active login credential was found in the system keychain.");
+            throw new InvalidOperationException("No active login credential was found in the system keychain or credential files.");
         }
 
         var id = !string.IsNullOrWhiteSpace(overwriteAccountId) ? overwriteAccountId! : NewAccountId(definition.Id);
-        await _secrets.SetAsync(SnapshotService(definition.Id), id, live, cancellationToken).ConfigureAwait(false);
+        await _secrets.SetAsync(SnapshotService(definition.Id), id, SerializeSnapshot(live), cancellationToken).ConfigureAwait(false);
 
         AgentAccountRecord? result = null;
         _store.Update(doc =>
@@ -612,14 +616,20 @@ public sealed class AgentAccountService : IAgentAccountService
 
     public async Task<KeyringLoginPreparation> PrepareNewKeyringLoginAsync(AgentDefinition definition, CancellationToken cancellationToken = default)
     {
-        var slot = SlotOf(definition) ?? throw new InvalidOperationException($"Agent '{definition.Id}' has no keyring slot.");
-        var current = await _secrets.GetExternalAsync(slot, cancellationToken).ConfigureAwait(false);
+        EnsureSecretStoreForGlobalCredential();
+        var previous = await ReadLiveGlobalCredentialAsync(definition, cancellationToken).ConfigureAwait(false);
         var activeId = GetActiveGlobalAccountId(definition.Id);
-        if (!string.IsNullOrEmpty(current))
+        try
         {
-            await _secrets.DeleteExternalAsync(slot, cancellationToken).ConfigureAwait(false);
+            await ClearLiveGlobalCredentialAsync(definition, cancellationToken).ConfigureAwait(false);
         }
-        return new KeyringLoginPreparation(current, activeId);
+        catch
+        {
+            // The CLI must never start with a half-cleared login state. Best effort: put back whatever was read first.
+            await TryApplyLiveGlobalCredentialAsync(definition, previous).ConfigureAwait(false);
+            throw;
+        }
+        return new KeyringLoginPreparation(previous.KeyringCredential, activeId, previous.CredentialFiles);
     }
 
     public async Task<AgentAccountRecord?> CompleteNewKeyringLoginAsync(
@@ -628,35 +638,52 @@ public sealed class AgentAccountService : IAgentAccountService
         KeyringLoginPreparation preparation,
         CancellationToken cancellationToken = default)
     {
-        var slot = SlotOf(definition) ?? throw new InvalidOperationException($"Agent '{definition.Id}' has no keyring slot.");
-        var fresh = await _secrets.GetExternalAsync(slot, cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrEmpty(fresh))
+        EnsureSecretStoreForGlobalCredential();
+        var fresh = await ReadLiveGlobalCredentialAsync(definition, cancellationToken).ConfigureAwait(false);
+        var previous = new LiveGlobalCredential(preparation.PreviousKeyringCredential, preparation.PreviousCredentialFiles);
+        if (!fresh.IsEmpty && !SameLiveCredential(fresh, previous))
         {
             return await CaptureLiveKeyringAsync(definition, label, null, cancellationToken).ConfigureAwait(false);
         }
 
-        // User cancelled or exited before signing in: restore the previous live credential so nothing is lost.
-        if (!string.IsNullOrEmpty(preparation.PreviousCredential))
+        // User cancelled, exited before signing in, or an already-running session rewrote the old credential:
+        // restore the previous machine-wide state so nothing is lost and the old account is not saved under a new label.
+        await ApplyLiveGlobalCredentialAsync(definition, previous, cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(preparation.PreviousActiveAccountId))
         {
-            await _secrets.SetExternalAsync(slot, preparation.PreviousCredential, cancellationToken).ConfigureAwait(false);
-            if (!string.IsNullOrEmpty(preparation.PreviousActiveAccountId))
-            {
-                _store.Update(doc => doc.ActiveGlobalAccounts[definition.Id] = preparation.PreviousActiveAccountId!);
-            }
+            _store.Update(doc => doc.ActiveGlobalAccounts[definition.Id] = preparation.PreviousActiveAccountId!);
         }
         return null;
     }
 
     public async Task SwitchGlobalKeyringAsync(AgentDefinition definition, string accountId, CancellationToken cancellationToken = default)
     {
-        var slot = SlotOf(definition) ?? throw new InvalidOperationException($"Agent '{definition.Id}' has no keyring slot.");
-        var snapshot = await _secrets.GetAsync(SnapshotService(definition.Id), accountId, cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrEmpty(snapshot))
+        EnsureSecretStoreForGlobalCredential();
+        var stored = await _secrets.GetAsync(SnapshotService(definition.Id), accountId, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(stored))
         {
             throw new InvalidOperationException($"Saved credential snapshot '{accountId}' was not found in the system keychain.");
         }
 
-        await _secrets.SetExternalAsync(slot, snapshot, cancellationToken).ConfigureAwait(false);
+        var snapshot = DeserializeSnapshot(stored);
+        var target = new LiveGlobalCredential(snapshot.KeyringCredential, snapshot.CredentialFiles);
+        if (target.IsEmpty)
+        {
+            throw new InvalidOperationException($"Saved credential snapshot '{accountId}' is empty.");
+        }
+
+        var previous = await ReadLiveGlobalCredentialAsync(definition, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await ApplyLiveGlobalCredentialAsync(definition, target, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // A switch touches the OS keyring and one or more files; do not leave a mixture of two accounts behind.
+            await TryApplyLiveGlobalCredentialAsync(definition, previous).ConfigureAwait(false);
+            throw;
+        }
+
         _store.Update(doc =>
         {
             doc.ActiveGlobalAccounts[definition.Id] = accountId;
@@ -665,6 +692,232 @@ public sealed class AgentAccountService : IAgentAccountService
                 record.LastUsedAt = DateTimeOffset.UtcNow;
             }
         });
+    }
+
+    private async Task<LiveGlobalCredential> ReadLiveGlobalCredentialAsync(AgentDefinition definition, CancellationToken cancellationToken)
+    {
+        string? keyring = null;
+        if (_secrets.IsAvailable && SlotOf(definition) is { } slot)
+        {
+            keyring = await _secrets.GetExternalAsync(slot, cancellationToken).ConfigureAwait(false);
+        }
+
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var path in CredentialFilePaths(definition))
+        {
+            var content = await ReadCredentialFileAsync(path, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(content))
+            {
+                files[path] = content;
+            }
+        }
+        return new LiveGlobalCredential(keyring, files);
+    }
+
+    private async Task ClearLiveGlobalCredentialAsync(AgentDefinition definition, CancellationToken cancellationToken)
+    {
+        if (_secrets.IsAvailable && SlotOf(definition) is { } slot)
+        {
+            await _secrets.DeleteExternalAsync(slot, cancellationToken).ConfigureAwait(false);
+        }
+
+        foreach (var path in CredentialFilePaths(definition))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    private async Task ApplyLiveGlobalCredentialAsync(
+        AgentDefinition definition,
+        LiveGlobalCredential credential,
+        CancellationToken cancellationToken)
+    {
+        if (SlotOf(definition) is { } slot)
+        {
+            if (!string.IsNullOrEmpty(credential.KeyringCredential))
+            {
+                await _secrets.SetExternalAsync(slot, credential.KeyringCredential, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await _secrets.DeleteExternalAsync(slot, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        foreach (var path in CredentialFilePaths(definition))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (credential.CredentialFiles.TryGetValue(path, out var content) && !string.IsNullOrEmpty(content))
+            {
+                await WriteCredentialFileAsync(path, content, cancellationToken).ConfigureAwait(false);
+            }
+            else if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    private async Task TryApplyLiveGlobalCredentialAsync(
+        AgentDefinition definition,
+        LiveGlobalCredential credential)
+    {
+        try
+        {
+            // Rollback must run even when the original operation was cancelled halfway through.
+            await ApplyLiveGlobalCredentialAsync(definition, credential, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Rollback is best effort; the original failure is more useful than a secondary restore failure.
+        }
+    }
+
+    private IReadOnlyList<string> CredentialFilePaths(AgentDefinition definition)
+    {
+        if (definition.Accounts is not { Mode: AccountModes.GlobalKeyring, CredentialFiles: { Count: > 0 } declared })
+        {
+            return [];
+        }
+
+        var comparison = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        var seen = new HashSet<string>(comparison);
+        var paths = new List<string>(declared.Count);
+        foreach (var raw in declared)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var normalized = SignalAccounts.NormalizeDirectory(raw, _home);
+            if (normalized.Length > 0 && seen.Add(normalized))
+            {
+                paths.Add(normalized);
+            }
+        }
+        return paths;
+    }
+
+    private void EnsureSecretStoreForGlobalCredential()
+    {
+        if (!_secrets.IsAvailable)
+        {
+            throw new NotSupportedException("There is no keystore on this machine.");
+        }
+    }
+
+    private static async Task<string?> ReadCredentialFileAsync(string path, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task WriteCredentialFileAsync(string path, string content, CancellationToken cancellationToken)
+    {
+        var parent = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(parent))
+        {
+            Directory.CreateDirectory(parent);
+        }
+
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+            };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
+            await using (var stream = new FileStream(temp, options))
+            {
+                var bytes = Encoding.UTF8.GetBytes(content);
+                await stream.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+            }
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private static string SerializeSnapshot(LiveGlobalCredential credential)
+    {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (path, content) in credential.CredentialFiles)
+        {
+            files[path] = content;
+        }
+
+        var snapshot = new GlobalCredentialSnapshot
+        {
+            Format = GlobalCredentialSnapshot.FormatValue,
+            KeyringCredential = credential.KeyringCredential,
+            CredentialFiles = files,
+        };
+        return JsonSerializer.Serialize(snapshot, GlobalCredentialSnapshotJsonContext.Default.GlobalCredentialSnapshot);
+    }
+
+    private static GlobalCredentialSnapshot DeserializeSnapshot(string stored)
+    {
+        try
+        {
+            var parsed = JsonSerializer.Deserialize(stored, GlobalCredentialSnapshotJsonContext.Default.GlobalCredentialSnapshot);
+            if (parsed is not null && string.Equals(parsed.Format, GlobalCredentialSnapshot.FormatValue, StringComparison.Ordinal))
+            {
+                return parsed;
+            }
+        }
+        catch (JsonException)
+        {
+            // Legacy snapshots are the raw third-party keyring value, which may itself be non-JSON text.
+        }
+
+        return new GlobalCredentialSnapshot
+        {
+            KeyringCredential = stored,
+        };
+    }
+
+    private static bool SameLiveCredential(LiveGlobalCredential left, LiveGlobalCredential right)
+    {
+        if (!string.Equals(left.KeyringCredential, right.KeyringCredential, StringComparison.Ordinal)
+            || left.CredentialFiles.Count != right.CredentialFiles.Count)
+        {
+            return false;
+        }
+        foreach (var (path, content) in left.CredentialFiles)
+        {
+            if (!right.CredentialFiles.TryGetValue(path, out var other) || !string.Equals(content, other, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ---- helpers ----

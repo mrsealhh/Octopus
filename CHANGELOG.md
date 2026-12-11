@@ -2,6 +2,123 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3046 — 2026-12-11
+
+### 修复
+
+- **设置页切换至远端设备卡死与内存暴涨**：修复在设置页切换到在线远端设备（默认「智能体」页）时，无托管供应商选项的智能体行 `arc:Select` 将 `SelectedValue` 回写为 `null` 导致并发触发 `UpdateHostSettingsAsync` 与全量行重建的指数级死循环；同步为所有远端设置行增加 `Detach()` 与已提交状态比对、忽略 `SelectingItemsControl` 空值回写，并在快照应用时对数值范围做边界钳位，防止未加载/卸载/切换语言期间触发多余远程写回。
+
+## 1.0.3045 — 2026-12-11
+
+### 新功能与改进
+
+- **Grok CLI 会话识别与恢复**：新增 `GrokSessionSource` 读取本地 `~/.grok/sessions/`（支持 `summary.json`、`updates.jsonl` 与 `.cwd` 长路径分组，过滤隐藏/子智能体及空会话），接入会话面板、ACP 会话历史元数据补全与本地转录兜底，并支持 `grok --resume {id}` 按 ID 恢复与跨账户迁移。
+- **引擎与权限选择器重设计**：重构 `EnginePickerView` 与分级权限面板（`PermissionSegmentedPanel`）及行内推理强度条（`InlineEffortBars`），支持收藏分组、统一智能体/模型切换与会话中途切换供应商；启动器、设置页、Bot 与无头宿主同步支持云主机模型供应商选择（#297）。
+- **Linux X11 渲染调优与诊断**：新增 `LinuxRenderingOptions`（支持 `OCTOPUS_LINUX_RENDERER`、`OCTOPUS_LINUX_PARTIAL_PRESENTATION`、`OCTOPUS_LINUX_XSHM` 环境变量与运行时图形探针），补充中英文 README 平台说明。
+- **Bot 委派对话与无头宿主发布**：支持将委派的 Bot 子对话嵌套展示并绑定本地项目；CI 支持将 Linux `Octopus-Host` 运行时包随 GitHub Releases 一起发布（#317）。
+- **移动端 4 标签壳与协作体验升级**：重构四标签主壳（Activity / Bots / Devices / Account）；Activity 新增审批风险分级、合并收件箱、深链高亮、全局快速派单悬浮按钮（QuickDispatch）与日历页（`BotCalendarPage`）；变更页支持按风险汇总与行级反馈，新增三档通知预设与免打扰时段。
+
+### 修复
+
+- **ACP 断连可见性与自动重连**（#318）：保持断连提示可见并在桌面端、移动端与无头宿主侧自动重连。
+- **插件引擎故障预算与启动串行化**（#289）：为插件内部引擎故障分配独立重启预算，并串行化 `agents.launch` 界面稳定等待。
+- **无头宿主退出与 Bot 目录健壮性**：改进 `Octopus.Host` 退出时的异步服务释放保护，确保 Bot 根目录不可访问时 `BotService.Load` 不崩溃。
+- **移动端图片压缩与图标缓存写入**：防止缩放后的图片被原图发送，并串行化项目图标磁盘缓存写入。
+
+## 1.0.3044 — 2026-12-10
+
+### 新功能与改进
+
+- **可调面板分隔条与输入框高度**（#286）：为全局 `GridSplitter` 增加加宽命中区、VS Code 风格延迟悬停高亮与键盘焦点提示；聊天输入框顶部支持拖拽调整高度并持久化（双击恢复自适应，随窗口缩放按 60% 上限约束）；独立会话窗口右侧抽屉支持列宽拖拽与开关记忆。
+- **聊天输入框右键菜单**（#304）：本机、远端与共享会话输入框新增右键菜单（剪切、复制、粘贴、全选），异步检测剪贴板非空文本与图片状态（空剪贴板与只读态自动置灰，支持右键粘贴图片附件）。
+- **插件对话框自定义尺寸**（#287）：`ui.showDialog` 新增 `width`（320–1600 px）、`height`（240–1600 px）与 `maxHeight`（240–1600 px，默认 640 px）参数；插件引擎升至 `2.4.0` 并同步 SDK 与 `octopus.d.ts`。
+- **Grok 与 Qwen Code 后续提示建议**：为 `GrokAcpDialect` 实现回合后拉取式提示建议（`_x.ai/suggestPrompt`，支持代际与取消控制），为 `QwenCodeAcpDialect` 接入推送式提示建议通知，并统一以 `SupportsPromptSuggestions` 判定能力。
+- **依赖更新**：升级 `Jaunt` 至 `1.0.5`。
+
+### 修复
+
+- **会话结束后后台终端误报「运行中」**（#314）：回合结束（`end_turn` / 取消 / 报错）或会话断连/关闭时自动收敛未汇报退出的后台终端状态并停表，不再保留无法真正终止进程的红色「终止」按钮，改为诚实的「从列表移除」且不再伪造退出码 143 或假日志。
+- **Windows 最小化后单击任务栏无法一次还原**（#291）：捕获原生还原后的 `WM_SIZE(SIZE_RESTORED / SIZE_MAXIMIZED)` 与 `WM_SHOWWINDOW` 信号同步托管 `WindowState`，按 `IsZoomed` 保留最大化状态且不影响正常窗口系统菜单与缩放性能。
+- **富文本复制纯文本残留 Markdown 标记**（#303）：默认复制的纯文本槽采用分段提取，去除 `**`、`` ` ``、代码围栏与 `[文字](url)` 标记，同时完整保留代码块首/中/尾空行以及跨消息选区中用户纯文本的原始空行与字面符号；「复制为 Markdown」保持输出源码。
+
+## 1.0.3043 — 2026-12-10
+
+### 新功能与改进
+
+- **插件通知 API 增强**（#288, #307）：`notifications.show` 支持 `kind`/`duration`（0 为常驻）/按插件命名空间的去重 `id` 与动作按钮，新增 `notifications.dismiss` 按 id 关闭；插件引擎升至 2.3.0 并同步 SDK、`octopus.d.ts` 与权限文档。
+- **侧栏会话行改进**（#292, #301）：长标题悬停显示完整提示（智能体会话附模型与工作目录）；「关闭」提到右键菜单顶部紧跟「重命名」，置顶/排序项收进「排序」子菜单；新增「在文件管理器中显示」与「复制路径」（远程/沙箱目录自动禁用）。
+- **文件标签页右键菜单**（#293, #298）：新增「在文件管理器中显示」与「复制路径」，SSH 远端文件复制远端路径并禁用揭示。
+- **远程宿主模型供应商管理**：宿主设置快照与更新携带结构化模型条目（显示名/启用/tier），远程设备设置页可直接编辑，无头宿主应用配置，输入框模型列表隐藏被禁用的模型。
+- **添加模型提供商页布局**（#302, #310）：模型 ID/显示名独占一行不再被按钮挤压，effort 按钮换行自适应，截断时悬停显示完整 ID。
+
+### 修复
+
+- **插件引擎被宿主异常击穿**（#289, #290）：宿主处理插件消息抛出的 .NET 异常不再穿透 Jaunt 边界导致引擎 fault（`Arg_IndexOutOfRangeException` 三连停用插件），降级为插件日志警告。
+- **终端命令装饰重启后残留**（#295, #309）：程序化 `Reset`/`Restore`/清屏快捷键不触发 `FullReset` 导致 ✓/✗ 装饰块按已失效行号残留；现在重启、镜像 Reset/快照与清屏都会清空装饰块与内联图片，并同步滚动条偏移。
+- **控制台设备版本不更新**（#299, #311）：token 刷新与 Relay 注册可携带当前版本/平台，设备升级后控制台版本号不再停留在首次连接时的值（服务端配套已部署）。
+- **Doubao GUI 模式 stdio MCP 启动失败**（#294, #313）：MCP 启动失败时按失败的服务器精确降级、保留健康条目，不再让整个 GUI 会话无法连接；仅影响 doubao 方言，其他智能体行为不变。
+- **agy fallback token 未随凭据快照**：保存 agy 帐户时同步快照 fallback token 与 keyring 凭据。
+- **新增帐户时丢失未保存的全局登录**：再添加一个帐户时保留当前已登录/未保存的全局帐户状态。
+
+## 1.0.3042 — 2026-12-10
+
+### 新功能与改进
+
+- **云端无头宿主能力对齐桌面端**：将 Bot、Bot 群组、IM 渠道、协作编排、插件、会话活动统计、项目图标与预览 URL 策略等非 UI 能力下沉至 `Octopus.Runtime`；云端 `octopus-host` 现在内置 Jaunt 插件运行时、官方 IM 渠道桥与完整 Bot/协作/调度能力（除原生界面截图外与桌面端能力一致）。
+- **云端宿主启动与内存优化**：Relay 连接前仅执行快速初始化，完整智能体扫描、插件激活、IM 渠道、Bot/项目调度与待投递恢复改为后台并行启动；启用 Workstation GC、释放未使用虚拟内存并在启动后压缩堆，降低云容器冷启动与常驻内存。
+- **云端 Bot 文件与模型管理**：无头宿主支持 Bot 创建/导入/更新、头像、SOUL/MEMORY 条件写入（SHA-256 防并发覆盖）、默认模型发现、跨重启持久化与跨主机 Bot 群组。
+- **设置页与下拉选择性能**：设置页按需创建设备选择器、同步弹窗与具体设置页；智能体详情、未安装列表和 `SearchableSelect` 弹层改为展开/打开时才构建视觉树，并缓存系统字体与自定义智能体 ID 扫描结果，减少设置页打开卡顿与内存占用。
+- **云端密钥读取缓存**：`CloudSecretStore` 增加读写穿透内存缓存，避免 IM 渠道、Bot 连接器、模型 Provider 与 Relay 会话校验高频重复读取磁盘。
+
+### 修复
+
+- **非默认设置页打开时的多余加载**：打开“通用”“Providers”等指定设置页时不再先创建默认智能体页，避免大型页面被无意义实例化。
+- **高频文件扫描开销**：自定义智能体定义按文件修改时间与长度缓存 ID 解析结果，避免设置页与扫描流程反复解析全部 JSON 文件。
+
+## 1.0.3041 — 2026-12-09
+
+### 新功能与改进
+
+- **项目定时任务（Schedules）**：新增项目级定时任务调度，支持在资源管理器新增 Schedules 面板查看与管理计划任务，`octopus` CLI 新增 schedule 命令组，配套 JSON 持久化存储与完整测试覆盖。
+- **编辑器内联补全与 AI 对话**：编辑器支持 Tab 键接受幽灵文本（ghost-text）内联补全，并可针对当前文件发起 AI 对话（#73）。
+- **可配置发送/换行快捷键**：输入框发送与换行快捷键可自定义（#284）。
+- **原生 Doubao 智能体**：新增原生豆包 CLI 与 ACP 支持（#283）。
+- **远程 Markdown 图片渲染**：远程会话中的 Markdown 图片可正确解析与渲染。
+- **远程设备可读路径设置**：宿主端新增可读路径与 Provider 设置辅助，远程设备设置界面同步更新。
+
+### 修复
+
+- **搜索结果定位**：打开内容匹配项时跳转至匹配行列、选中匹配文本并聚焦编辑器（#276, #277）。
+
+## 1.0.3040 — 2026-12-09
+
+### 新功能与改进
+
+- **插件系统 Phase 2 能力扩展**：新增插件浮层渲染层（`PluginOverlayLayer`）、输入框扩展与时间线贡献点、插件定时任务调度器（`PluginTimerScheduler`）、运行看门狗（`PluginWatchdog`）及性能面板展示，并同步更新内置插件开发文档与 `octopus.d.ts` 类型声明。
+- **云端无头运行时解耦（`Octopus.Runtime`）**：拆分无界面 `Octopus.Runtime` 核心运行时层，使云端 `Octopus.Host` 脱离 `Octopus.App` / Avalonia / Skia UI 依赖并显著降低容器内存与镜像体积；同步将 `ISettingsStore` 下沉至 `Octopus.Core`，彻底切断移动端 `Octopus.Mobile` 对 SQLite 的传递依赖。
+- **性能与内存治理**：优化 `TerminalHistoryRing` 环形缓冲与终端内联图片缓存回收、重构 SQLite 会话扫描查询与 `PRAGMA` 重连配置、优化移动端大图单次缩放解码与切后台缓存清理、修复多处静态事件与 `Bitmap` 释放遗漏，以及渲染热路径分配。
+- **依赖更新**：升级 `TKCode.Arc.*` 至 `1.3.4-preview.3`，同步更新 `Jaunt`（`1.0.4`）、`Microsoft.Data.Sqlite`（`10.0.16`）、`Microsoft.Extensions.DependencyInjection`（`11.0.1`）、`Microsoft.NET.Test.Sdk`（`18.13.0`）与 `Microsoft.Windows.Console.ConPTY`（`1.25.261109001`）。
+
+### 修复
+
+- **Markdown 表格打开与窗口缩放崩溃卡死**：通过升级 `TKCode.Arc.StreamMark` 至 `1.3.4-preview.3`，修复 `TextRunCache` 中引用计数 `ShapedTextRun` 二次释放导致的 `ShapedBuffer.SplitAscending` `IndexOutOfRangeException`（打开含右对齐表格的 Markdown 文档或缩放窗口时崩溃）。
+- **布局异常恢复后窗口永久冻结**：在 `CrashLog.OnDispatcherUnhandledException` 恢复布局阶段异常时，自动重置 Avalonia `LayoutManager._queued` 卡死标志，避免单次布局异常导致整个窗口永久停止排版与响应。
+- **桌面端 NativeAOT 发布与并发产物上传**：修复 `PluginComposerService` 与 `PluginTimelineService` 中 `JsonArray` 集合表达式触发的 `IL3050` AOT 编译错误，并为 `publish-release-server.py` 增加草稿转发布瞬间的 `409 already_published` 资产上传重试（补齐 `v1.0.3039` 缺失的桌面端与 CLI 包）。
+
+## 1.0.3039 — 2026-12-09
+
+### 新功能与改进
+
+- **插件系统 Phase 2 能力扩展**：新增插件浮层渲染层（`PluginOverlayLayer`）、输入框扩展与时间线贡献点、插件定时任务调度器（`PluginTimerScheduler`）、运行看门狗（`PluginWatchdog`）及性能面板展示，并同步更新内置插件开发文档与 `octopus.d.ts` 类型声明。
+- **云端无头运行时解耦（`Octopus.Runtime`）**：拆分无界面 `Octopus.Runtime` 核心运行时层，使云端 `Octopus.Host` 脱离 `Octopus.App` / Avalonia / Skia UI 依赖并显著降低容器内存与镜像体积；同步将 `ISettingsStore` 下沉至 `Octopus.Core`，彻底切断移动端 `Octopus.Mobile` 对 SQLite 的传递依赖。
+- **性能与内存治理**：优化 `TerminalHistoryRing` 环形缓冲与终端内联图片缓存回收、重构 SQLite 会话扫描查询与 `PRAGMA` 重连配置、优化移动端大图单次缩放解码与切后台缓存清理、修复多处静态事件与 `Bitmap` 释放遗漏，以及渲染热路径分配。
+- **依赖更新**：升级 `TKCode.Arc.*` 至 `1.3.4-preview.3`，同步更新 `Jaunt`（`1.0.4`）、`Microsoft.Data.Sqlite`（`10.0.16`）、`Microsoft.Extensions.DependencyInjection`（`11.0.1`）、`Microsoft.NET.Test.Sdk`（`18.13.0`）与 `Microsoft.Windows.Console.ConPTY`（`1.25.261109001`）。
+
+### 修复
+
+- **Markdown 表格打开与窗口缩放崩溃卡死**：通过升级 `TKCode.Arc.StreamMark` 至 `1.3.4-preview.3`，修复 `TextRunCache` 中引用计数 `ShapedTextRun` 二次释放导致的 `ShapedBuffer.SplitAscending` `IndexOutOfRangeException`（打开含右对齐表格的 Markdown 文档或缩放窗口时崩溃）。
+- **布局异常恢复后窗口永久冻结**：在 `CrashLog.OnDispatcherUnhandledException` 恢复布局阶段异常时，自动重置 Avalonia `LayoutManager._queued` 卡死标志，避免单次布局异常导致整个窗口永久停止排版与响应。
+
 ## 1.0.3037 — 2026-12-09
 
 ### 改进

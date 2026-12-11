@@ -10,6 +10,7 @@ public interface IAgentComposerContext
     string InputText { get; set; }
     int ComposerCaretIndex { get; set; }
     string ComposerPlaceholder { get; }
+    string ComposerHint => ComposerSendShortcut.FormatComposerHint();
     bool IsInputEnabled { get; }
     AgentComposerCapabilities Composer { get; }
     ObservableCollection<AttachmentChipViewModel> Attachments { get; }

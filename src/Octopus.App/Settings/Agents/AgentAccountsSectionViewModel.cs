@@ -198,6 +198,13 @@ public sealed partial class AgentAccountsSectionViewModel : ObservableObject, ID
 
         if (!await ConfirmGlobalSwitchIfRunningAsync(name)) return;
 
+        // A successful new login replaces the machine-wide state. Keep an unsaved current login recoverable first.
+        if (_accounts.GetActiveGlobalAccountId(_row.Definition.Id) is null
+            && await _accounts.HasLiveKeyringCredentialAsync(_row.Definition))
+        {
+            await _accounts.CaptureLiveKeyringAsync(_row.Definition, AppLangResources.Get(AppLangResourceKind.AccountCurrentLoginLabel));
+        }
+
         var prep = await _accounts.PrepareNewKeyringLoginAsync(_row.Definition);
         try
         {

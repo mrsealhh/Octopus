@@ -198,6 +198,7 @@ public sealed class FakeAcpSession : IAcpSession
     }
 
     public bool RejectUnknownConfigValues { get; set; }
+    public bool EmitConfigOptionsOnSet { get; set; }
 
     public async Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default)
     {
@@ -216,6 +217,10 @@ public sealed class FakeAcpSession : IAcpSession
             return;
         }
         opt.CurrentValue = value;
+        if (EmitConfigOptionsOnSet)
+        {
+            Emit(new AcpConfigOptionsUpdatedEvent([.. MutableConfigOptions]));
+        }
     }
 
     public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default)
@@ -581,8 +586,9 @@ public class AgentGuiTests
             Assert.False(vm.Composer.ShowThinkingToggle);
 
             // Verify composer model popover opens via its trigger and closes cleanly on selection.
-            var modelPopover = view.FindControl<TKCode.Arc.Popover>("ModelPickerPopover")!;
-            var modelTrigger = view.FindControl<Avalonia.Controls.Button>("ModelSelector")!;
+            var enginePicker = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(view).OfType<EnginePickerView>().Single();
+            var modelPopover = enginePicker.FindControl<TKCode.Arc.Popover>("EnginePopover")!;
+            var modelTrigger = enginePicker.FindControl<Avalonia.Controls.Button>("EngineTrigger")!;
             modelTrigger.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             Assert.True(modelPopover.IsOpen);
@@ -1694,18 +1700,17 @@ public class AgentGuiTests
             Assert.True(vm.HasSelectedSubagent);
             Assert.Same(runningSub, vm.SelectedSubagent);
 
-            // Background Bash tracked across turn with detected port :5173 & inline expandable live output
+            // Background Bash settles honestly when the turn ends (Issue #314), keeping port :5173 & expandable logs
             var bgShell = Assert.Single(vm.BackgroundShells);
             Assert.Equal(":5173", bgShell.DetectedPort);
-            Assert.True(bgShell.IsRunning);
-            Assert.True(await vm.HasRunningChildAsync());
+            Assert.False(bgShell.IsRunning);
+            Assert.True(bgShell.IsStatusUnknown);
+            Assert.True(await vm.HasRunningChildAsync()); // runningSub is still active
             bgShell.ToggleLogsCommand.Execute(null);
             window.UpdateLayout();
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             Assert.True(bgShell.IsLogsExpanded);
             Assert.True(vm.HasExpandedBackgroundShellLogs);
-            bgShell.StopCommand.Execute(null);
-            Assert.False(bgShell.IsRunning);
 
             // Bash Style 2: multiline python script stays strictly single-line in header & opens full-script modal
             var turn = vm.Timeline.OfType<AssistantTurnItem>().Last();
@@ -1725,10 +1730,12 @@ public class AgentGuiTests
             vm.ScriptPreview.CloseCommand.Execute(null);
             Assert.False(vm.ScriptPreview.IsOpen);
 
-            // Escape / collapse closes inline background shell logs cleanly
+            // Escape / collapse closes inline background shell logs cleanly, and Dismiss removes the row from the tray
             vm.CollapseExpandedShellLogs();
             Assert.False(bgShell.IsLogsExpanded);
             Assert.False(vm.HasExpandedBackgroundShellLogs);
+            bgShell.DismissCommand.Execute(null);
+            Assert.Empty(vm.BackgroundShells);
         }
         finally
         {
@@ -2814,12 +2821,13 @@ public class AgentGuiTests
             Assert.False(vm.IsMultiActivityTray);
             Assert.False(vm.IsActivityTrayExpanded);
             Assert.True(vm.ShowCollapsedSingleShellActions);
-            Assert.True(vm.ShowCollapsedSingleShellStop);
             Assert.DoesNotContain("0/0", vm.ActivityTraySummary);
 
             var shell = Assert.Single(vm.BackgroundShells);
             Assert.Equal("dotnet run --project …/TestRunner.csproj", shell.CompactCommand);
             Assert.Equal("Build succeeded. Watching emulator...", shell.LastLogLine);
+            Assert.False(shell.IsRunning);
+            Assert.True(shell.IsStatusUnknown);
 
             vm.OpenSingleShellLogsCommand.Execute(null);
             window.UpdateLayout();
@@ -2828,10 +2836,218 @@ public class AgentGuiTests
             Assert.True(shell.IsLogsExpanded);
             Assert.False(vm.ShowCollapsedSingleShellActions);
 
-            shell.StopCommand.Execute(null);
-            vm.ToggleActivityTrayCommand.Execute(null);
-            Assert.False(vm.IsActivityTrayExpanded);
-            Assert.False(vm.ShowCollapsedSingleShellStop);
+            shell.DismissCommand.Execute(null);
+            Assert.Empty(vm.BackgroundShells);
+            Assert.False(vm.HasBackgroundShells);
+            Assert.False(vm.HasActivityTray);
+        }
+        finally
+        {
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Background_shell_settles_on_turn_end_stops_timer_and_accepts_later_exit_code()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-bg-settle-").FullName;
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(tempDir, "bg-settle");
+        var opener = AppHost.Get<IItemOpener>();
+        var registry = AppHost.Get<ITabContentRegistry>();
+
+        var releaseTurn1 = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turnNumber = 0;
+
+        fakeFactory.ConfigureNext = session =>
+        {
+            session.PromptHandler = (s, _, _, _) =>
+            {
+                if (++turnNumber == 1)
+                {
+                    s.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+                    {
+                        ToolCallId = "bg-settle-1",
+                        Kind = "execute",
+                        Title = "npm run build",
+                        Command = "npm run build",
+                        IsBackground = true,
+                        BackgroundTaskId = "task-settle-1",
+                        Status = "in_progress",
+                        Stdout = "Command running in background with ID: task-settle-1",
+                    }));
+                    return releaseTurn1.Task;
+                }
+
+                s.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+                {
+                    ToolCallId = "task-output-1",
+                    WorkflowAction = "background_output",
+                    BackgroundTaskId = "task-settle-1",
+                    Status = "completed",
+                    ExitCode = 0,
+                    Stdout = "Build finished.",
+                }));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            };
+        };
+
+        var item = opener.OpenAgent("opencode")!;
+        var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1100, Height = 760, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            vm.InputText = "Start background build";
+            var turn1Task = vm.SendPromptAsync();
+
+            await WaitUntilAsync(() => vm.HasBackgroundShells);
+            var shell = Assert.Single(vm.BackgroundShells);
+            Assert.True(shell.IsRunning);
+            Assert.True(vm.HasRunningBackgroundShells);
+            Assert.True(vm.IsLiveTickTimerRunning);
+            Assert.True(await vm.HasRunningChildAsync());
+
+            releaseTurn1.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            await turn1Task;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            // Issue #314: once the turn ends without an exit code, the shell must not keep claiming to be running
+            // or keep the live tick timer alive.
+            Assert.False(shell.IsRunning);
+            Assert.True(shell.IsStatusUnknown);
+            Assert.NotNull(shell.EndedAt);
+            Assert.False(vm.HasRunningBackgroundShells);
+            Assert.False(vm.IsLiveTickTimerRunning);
+            Assert.False(await vm.HasRunningChildAsync());
+            Assert.Equal(
+                Octopus.App.Localization.AppLangResources.Format(Octopus.App.Localization.AppLangResourceKind.AgentGuiActivityTrayShellsCountSummary, 1),
+                vm.ActivityTraySummary);
+
+            // A later turn reporting the real exit code updates the settled shell cleanly.
+            vm.InputText = "Check build output";
+            await vm.SendPromptAsync();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            Assert.False(shell.IsRunning);
+            Assert.False(shell.IsStatusUnknown);
+            Assert.True(shell.IsCompleted);
+            Assert.Equal(0, shell.ExitCode);
+            Assert.False(vm.IsLiveTickTimerRunning);
+        }
+        finally
+        {
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Background_shell_settles_on_cancel_session_close_and_genuine_stop_without_fake_logs()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-bg-cancel-").FullName;
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(tempDir, "bg-cancel");
+        var opener = AppHost.Get<IItemOpener>();
+        var registry = AppHost.Get<ITabContentRegistry>();
+
+        FakeAcpSession? capturedSession = null;
+        fakeFactory.ConfigureNext = session =>
+        {
+            capturedSession = session;
+            session.PromptHandler = (s, _, _, ct) =>
+            {
+                s.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+                {
+                    ToolCallId = "bg-cancel-1",
+                    Kind = "execute",
+                    Title = "npm run dev",
+                    Command = "npm run dev",
+                    IsBackground = true,
+                    BackgroundTaskId = "task-cancel-1",
+                    Status = "in_progress",
+                    Stdout = "running in background",
+                }));
+                s.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+                {
+                    ToolCallId = "bg-stop-2",
+                    Kind = "execute",
+                    Title = "dotnet watch",
+                    Command = "dotnet watch",
+                    IsBackground = true,
+                    BackgroundTaskId = "task-stop-2",
+                    Status = "in_progress",
+                    Stdout = "running in background",
+                }));
+                s.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+                {
+                    ToolCallId = "kill-2",
+                    WorkflowAction = "background_stop",
+                    BackgroundTaskId = "task-stop-2",
+                    Status = "completed",
+                }));
+                return Task.FromException<AcpPromptResult>(new OperationCanceledException(ct));
+            };
+        };
+
+        var item = opener.OpenAgent("opencode")!;
+        var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1100, Height = 760, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            vm.InputText = "Run background tasks";
+            await vm.SendPromptAsync();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(2, vm.BackgroundShells.Count);
+            var cancelledShell = vm.BackgroundShells[0];
+            var stoppedShell = vm.BackgroundShells[1];
+
+            // Cancelled turn settles still-running shells and stops the timer.
+            Assert.False(cancelledShell.IsRunning);
+            Assert.True(cancelledShell.IsStatusUnknown);
+            Assert.False(vm.IsLiveTickTimerRunning);
+            Assert.False(await vm.HasRunningChildAsync());
+
+            // Agent-reported background_stop marks stopped cleanly without fabricating ExitCode 143 or fake stderr.
+            Assert.Equal("stopped", stoppedShell.Status);
+            Assert.True(stoppedShell.IsCompleted);
+            Assert.Null(stoppedShell.ExitCode);
+            Assert.DoesNotContain(stoppedShell.Logs, l => l.Text.Contains("Process stopped.", StringComparison.Ordinal));
+
+            // Session disconnect settles unknown-status shells to session_ended.
+            capturedSession!.Emit(new AcpClosedEvent(new IOException("session closed")));
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Disconnected);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("session_ended", cancelledShell.Status);
+            Assert.False(cancelledShell.IsStatusUnknown);
+            Assert.True(cancelledShell.IsCompleted);
+            Assert.False(vm.IsLiveTickTimerRunning);
+
+            // Dismiss removes the entry from the list cleanly.
+            cancelledShell.DismissCommand.Execute(null);
+            Assert.Single(vm.BackgroundShells);
         }
         finally
         {
@@ -4634,6 +4850,147 @@ public class AgentGuiTests
             Assert.Contains(createdSessions[1].SetConfigs, c => c.Id == "model" && c.Value == "default");
             Assert.Equal("claude-fable-5-2", vm.Composer.SelectedModelId);
             Assert.Null(vm.ErrorBanner);
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            window.Close();
+            vm.Dispose();
+            await tabs.ReleaseAsync(item.Id);
+            await providers.RemoveAsync(savedProvider.Id);
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task ClaudeCustomModel_CyclingEffortAndReconnectingPreservesModelAndEffort()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-claude-effort-").FullName;
+        var providers = AppHost.Get<Octopus.Agents.Providers.IModelProviderService>();
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+        var savedProvider = await providers.SaveAsync(new ModelProviderRecord
+        {
+            Name = "Routin.ai Gateway",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://gw.routin.example/anthropic",
+            Models =
+            [
+                new ManagedModelSpec { Id = "claude-sonnet-5-5", Tier = ModelSlotTier.None, Enabled = true },
+                new ManagedModelSpec { Id = "claude-opus-5-5", Tier = ModelSlotTier.None, Enabled = true },
+            ],
+        }, "sk-routin-test");
+
+        var createdSessions = new List<FakeAcpSession>();
+        fakeFactory.ConfigureNext = session =>
+        {
+            createdSessions.Add(session);
+            session.RejectUnknownConfigValues = true;
+            session.EmitConfigOptionsOnSet = true;
+            session.MutableConfigOptions =
+            [
+                new AcpSessionConfigOption
+                {
+                    Id = "model",
+                    Name = "Model",
+                    Category = "model",
+                    CurrentValue = "opus",
+                    Options =
+                    [
+                        new AcpConfigSelectOption { Value = "default", Name = "Default (recommended)" },
+                        new AcpConfigSelectOption { Value = "opus", Name = "Sonnet 5.5 (opus)" },
+                        new AcpConfigSelectOption { Value = "sonnet", Name = "Sonnet 5.5 (sonnet)" },
+                    ],
+                },
+                new AcpSessionConfigOption
+                {
+                    Id = "reasoning_effort",
+                    Name = "Effort",
+                    Category = "thought_level",
+                    CurrentValue = "default",
+                    Options =
+                    [
+                        new AcpConfigSelectOption { Value = "default", Name = "Default" },
+                        new AcpConfigSelectOption { Value = "low", Name = "Low" },
+                        new AcpConfigSelectOption { Value = "medium", Name = "Medium" },
+                        new AcpConfigSelectOption { Value = "high", Name = "High" },
+                    ],
+                },
+            ];
+        };
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir, "claude-effort-preserve");
+        var opener = AppHost.Get<IItemOpener>();
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var item = opener.OpenAgent("claude", new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Gui,
+            BackendRef = AgentBackendRefs.Provider(savedProvider.Id),
+            Model = "claude-sonnet-5-5",
+        })!;
+        var view = Assert.IsType<AgentGuiTabView>(tabs.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 960, Height = 640, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && createdSessions.Count == 1);
+            Assert.Equal("claude-sonnet-5-5", vm.Composer.SelectedModelId);
+            Assert.Equal("default", vm.Composer.SelectedEffortId);
+
+            // Clicking the quick-cycle effort pill emits AcpConfigOptionsUpdatedEvent with model="default".
+            // The custom env-backed model selection must remain "claude-sonnet-5-5" instead of resetting to "default".
+            vm.Composer.CycleEffortCommand.Execute(null);
+            await WaitUntilAsync(() => createdSessions[0].SetConfigs.Contains(("reasoning_effort", "low")));
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal("low", vm.Composer.SelectedEffortId);
+            Assert.Equal("claude-sonnet-5-5", vm.Composer.SelectedModelId);
+
+            vm.Composer.CycleEffortCommand.Execute(null);
+            await WaitUntilAsync(() => createdSessions[0].SetConfigs.Contains(("reasoning_effort", "medium")));
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal("medium", vm.Composer.SelectedEffortId);
+            Assert.Equal("claude-sonnet-5-5", vm.Composer.SelectedModelId);
+
+            // Switching to another third-party model reconnects with ANTHROPIC_MODEL="claude-opus-5-5"
+            // and restores the chosen "medium" effort instead of resetting effort back to "default".
+            var opusChoice = vm.Composer.ModelChoices.Single(c => c.Id == "claude-opus-5-5");
+            opusChoice.SelectCommand.Execute(null);
+            await WaitUntilAsync(() => createdSessions.Count == 2 && vm.State == AgentGuiState.Ready);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal("claude-opus-5-5", createdSessions[1].Plan.Environment["ANTHROPIC_MODEL"]);
+            Assert.Contains(("reasoning_effort", "medium"), createdSessions[1].SetConfigs);
+            Assert.Equal("claude-opus-5-5", vm.Composer.SelectedModelId);
+            Assert.Equal("medium", vm.Composer.SelectedEffortId);
+
+            // Cycling effort again after reconnect still preserves "claude-opus-5-5".
+            vm.Composer.CycleEffortCommand.Execute(null);
+            await WaitUntilAsync(() => createdSessions[1].SetConfigs.Contains(("reasoning_effort", "high")));
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal("high", vm.Composer.SelectedEffortId);
+            Assert.Equal("claude-opus-5-5", vm.Composer.SelectedModelId);
+
+            // Explicitly choosing the built-in "default" slot clears the custom override and selects "default".
+            var defaultChoice = vm.Composer.ModelChoices.Single(c => c.Id == "default");
+            defaultChoice.SelectCommand.Execute(null);
+            await WaitUntilAsync(() => createdSessions[1].SetConfigs.Count(c => c.Id == "model" && c.Value == "default") >= 2);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal("default", vm.Composer.SelectedModelId);
+
+            // Switch back to a custom model and verify an external adapter model change (e.g. /model sonnet) clears the override.
+            var sonnetCustomChoice = vm.Composer.ModelChoices.Single(c => c.Id == "claude-sonnet-5-5");
+            sonnetCustomChoice.SelectCommand.Execute(null);
+            await WaitUntilAsync(() => createdSessions.Count == 3 && vm.State == AgentGuiState.Ready);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal("claude-sonnet-5-5", vm.Composer.SelectedModelId);
+            Assert.Equal("high", vm.Composer.SelectedEffortId);
+
+            createdSessions[2].MutableConfigOptions[0].CurrentValue = "sonnet";
+            createdSessions[2].Emit(new AcpConfigOptionsUpdatedEvent([.. createdSessions[2].MutableConfigOptions]));
+            await WaitUntilAsync(() => vm.Composer.SelectedModelId == "sonnet");
+            Assert.Equal("sonnet", vm.Composer.SelectedModelId);
         }
         finally
         {

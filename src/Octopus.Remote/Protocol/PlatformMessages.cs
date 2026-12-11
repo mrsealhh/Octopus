@@ -23,6 +23,12 @@ public sealed class PendingApprovalMessage
     public string Title { get; set; } = "";
     public string? Detail { get; set; }
     public string? Warning { get; set; }
+    /// <summary>Optional server-assessed risk tier (<c>"low"</c> / <c>"medium"</c> / <c>"high"</c>); older clients ignore, newer clients fall back to heuristics when null.</summary>
+    public string? Risk { get; set; }
+    /// <summary>Optional plain-language consequence summary (UI must label it as an AI summary).</summary>
+    public string? Summary { get; set; }
+    /// <summary>Optional Unix epoch milliseconds when this approval was created on the host.</summary>
+    public long? CreatedAtMs { get; set; }
     public List<AcpOptionMessage> Options { get; set; } = [];
 }
 
@@ -245,9 +251,18 @@ public sealed class HostAgentSettingMessage
     public string? Version { get; set; }
     public bool Enabled { get; set; } = true;
     public string? DefaultModel { get; set; }
+    public string? DefaultBackend { get; set; }
     public string? DefaultEffort { get; set; }
     public string? Surface { get; set; }
     public bool SupportsAcp { get; set; }
+}
+
+public sealed class HostProviderModelMessage
+{
+    public string Id { get; set; } = "";
+    public string? DisplayName { get; set; }
+    public bool Enabled { get; set; } = true;
+    public string? Tier { get; set; }
 }
 
 public sealed class HostProviderSummaryMessage
@@ -260,6 +275,13 @@ public sealed class HostProviderSummaryMessage
     public bool HasSecret { get; set; }
     public int ModelCount { get; set; }
     public bool AllowRemoteTunnel { get; set; }
+    public string? ModelVendor { get; set; }
+    public string? AuthEnvPreference { get; set; }
+    public bool IsolateConfigDir { get; set; } = true;
+    public bool EnableAutoModeServer { get; set; }
+    public string? Source { get; set; }
+    public List<string> ModelIds { get; set; } = [];
+    public List<HostProviderModelMessage> Models { get; set; } = [];
 }
 
 public sealed class HostProviderUpsertMessage
@@ -271,8 +293,14 @@ public sealed class HostProviderUpsertMessage
     public bool Enabled { get; set; } = true;
     public bool AllowRemoteTunnel { get; set; }
     public string? ApiKey { get; set; }
+    public bool? ClearApiKey { get; set; }
+    public string? ModelVendor { get; set; }
     public string? AuthEnvPreference { get; set; }
+    public bool? IsolateConfigDir { get; set; }
+    public bool? EnableAutoModeServer { get; set; }
+    public bool ReplaceModels { get; set; }
     public List<string> ModelIds { get; set; } = [];
+    public List<HostProviderModelMessage>? Models { get; set; }
 }
 
 public sealed class HostMcpServerMessage
@@ -357,12 +385,15 @@ public sealed class UpdateHostSettingsMessage
     public bool? ToggleAgentEnabled { get; set; }
     public string? SetAgentModelId { get; set; }
     public string? SetAgentModelValue { get; set; }
+    public string? SetAgentBackendId { get; set; }
+    public string? SetAgentBackendValue { get; set; }
     public string? ToggleProviderId { get; set; }
     public bool? ToggleProviderEnabled { get; set; }
     public string? ToggleProviderTunnelId { get; set; }
     public bool? ToggleProviderTunnelEnabled { get; set; }
     public bool? SyncCoWorkProviders { get; set; }
     public List<HostProviderUpsertMessage>? UpsertProviders { get; set; }
+    public string? RemoveProviderId { get; set; }
     public string? ToggleMcpServerId { get; set; }
     public bool? ToggleMcpServerEnabled { get; set; }
     public List<HostMcpServerMessage>? UpsertMcpServers { get; set; }

@@ -7,6 +7,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.Core.Projects;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 using TKCode.Arc.Motion;
@@ -222,15 +223,18 @@ public partial class ItemRowView : UserControl
 
     internal static List<MenuFactory.Entry> MenuOf(ItemRowViewModel model)
     {
+        // Close sits right under Rename so it is visible the moment the menu opens (issue #292); the destructive
+        // style stays. The four ordering rows collapse into one Sort submenu to keep the menu short.
         var entries = new List<MenuFactory.Entry>
         {
             new(AppLangResources.Get(AppLangResourceKind.Rename), model.BeginRenameCommand, Glyph: ArcIcons.Pencil),
+            new(AppLangResources.Get(AppLangResourceKind.CloseItem), model.CloseCommand, IsDestructive: true, Glyph: ArcIcons.X),
         };
         if (model.CanRestart)
         {
-            entries.Add(new(AppLangResources.Get(AppLangResourceKind.Restart), model.RestartCommand, Glyph: ArcIcons.RotateCw));
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.Restart), model.RestartCommand, SeparatorBefore: true, Glyph: ArcIcons.RotateCw));
         }
-        entries.Add(new(AppLangResources.Get(AppLangResourceKind.MoveToRightGroup), model.MoveToNewGroupCommand, Glyph: ArcIcons.PanelRight));
+        entries.Add(new(AppLangResources.Get(AppLangResourceKind.MoveToRightGroup), model.MoveToNewGroupCommand, SeparatorBefore: !model.CanRestart, Glyph: ArcIcons.PanelRight));
         if (model.CanOpenInNewWindow)
         {
             entries.Add(new(
@@ -239,14 +243,24 @@ public partial class ItemRowView : UserControl
                 Glyph: Lucide.Geometry(LucideIconKind.ExternalLink)));
         }
 
+        if (model.Item.Kind is ProjectItemKind.Terminal or ProjectItemKind.Agent)
+        {
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.RevealInFileManager), model.RevealWorkingDirectoryCommand, SeparatorBefore: true, Glyph: ArcIcons.FolderOpen));
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath), model.CopyWorkingDirectoryPathCommand, Glyph: ArcIcons.Copy));
+        }
+
         if (model.CanReorder)
         {
             var pinLabel = AppLangResources.Get(model.IsPinned ? AppLangResourceKind.UnpinItem : AppLangResourceKind.PinItem);
             var pinGlyph = Lucide.Geometry(model.IsPinned ? LucideIconKind.PinOff : LucideIconKind.Pin);
-            entries.Add(new(pinLabel, model.TogglePinCommand, SeparatorBefore: true, Glyph: pinGlyph));
-            entries.Add(new(AppLangResources.Get(AppLangResourceKind.MoveItemToTop), model.MoveToTopCommand, Glyph: Lucide.Geometry(LucideIconKind.ArrowUpToLine)));
-            entries.Add(new(AppLangResources.Get(AppLangResourceKind.MoveItemToBottom), model.MoveToBottomCommand, Glyph: Lucide.Geometry(LucideIconKind.ArrowDownToLine)));
-            entries.Add(new(AppLangResources.Get(AppLangResourceKind.ResetAutoOrder), model.ResetAutoOrderCommand, Glyph: Lucide.Geometry(LucideIconKind.RotateCcw)));
+            var sortChildren = new List<MenuFactory.Entry>
+            {
+                new(pinLabel, model.TogglePinCommand, Glyph: pinGlyph),
+                new(AppLangResources.Get(AppLangResourceKind.MoveItemToTop), model.MoveToTopCommand, Glyph: Lucide.Geometry(LucideIconKind.ArrowUpToLine)),
+                new(AppLangResources.Get(AppLangResourceKind.MoveItemToBottom), model.MoveToBottomCommand, Glyph: Lucide.Geometry(LucideIconKind.ArrowDownToLine)),
+                new(AppLangResources.Get(AppLangResourceKind.ResetAutoOrder), model.ResetAutoOrderCommand, Glyph: Lucide.Geometry(LucideIconKind.RotateCcw)),
+            };
+            entries.Add(new MenuFactory.Entry(AppLangResources.Get(AppLangResourceKind.SortSubmenu), null, SeparatorBefore: true, Glyph: Lucide.Geometry(LucideIconKind.ArrowUpDown)) { Children = sortChildren });
         }
 
         if (model.CanFetchBackWorkspace)
@@ -258,7 +272,6 @@ public partial class ItemRowView : UserControl
             entries.Add(new(model.RemoveWorkspaceLabel, model.RemoveWorkspaceCommand, SeparatorBefore: !model.CanFetchBackWorkspace, Glyph: ArcIcons.Trash2));
         }
 
-        entries.Add(new(AppLangResources.Get(AppLangResourceKind.CloseItem), model.CloseCommand, IsDestructive: true, SeparatorBefore: true, Glyph: ArcIcons.X));
         return entries;
     }
 

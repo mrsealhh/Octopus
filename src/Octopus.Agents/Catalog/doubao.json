@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "id": "doubao",
+  "name": "Doubao CLI",
+  "icon": "doubao",
+  "homepage": "https://www.doubao.com",
+  "verified": false,
+  "modelVendor": "bytedance",
+  "detect": {
+    "executables": ["doubao"],
+    "versionArgs": ["--version"],
+    "versionRegex": "(\\d+\\.\\d+\\.\\d+)",
+    "installHints": [
+      { "kind": "npm", "command": "npm install -g @bytedance/doubao-cli --foreground-scripts" }
+    ]
+  },
+  "capabilities": {
+    "model": {
+      "args": ["--model", "{value}"],
+      "allowCustom": true,
+      "options": []
+    },
+    "effort": {
+      "label": "Effort",
+      "args": ["--effort", "{value}"],
+      "options": [
+        { "id": "none", "label": "None" },
+        { "id": "minimal", "label": "Minimal" },
+        { "id": "low", "label": "Low" },
+        { "id": "medium", "label": "Medium" },
+        { "id": "high", "label": "High" },
+        { "id": "xhigh", "label": "Extra high" },
+        { "id": "max", "label": "Max" }
+      ]
+    },
+    "permission": {
+      "default": "default",
+      "modes": {
+        "default": { "args": [] },
+        "acceptEdits": { "args": ["--permission-mode", "ask_risky"] },
+        "auto": { "args": ["--permission-mode", "always_allow"] },
+        "full": { "args": ["--dangerously-bypass-approvals-and-sandbox"], "danger": true }
+      }
+    },
+    "prompt": { "mode": "flag", "args": ["-p", "{value}"] },
+    "resume": { "continueLatest": ["-c"], "byId": ["--resume", "{id}"] },
+    "extraArgs": true,
+    "env": { "allowCustom": true }
+  },
+  "acp": {
+    "mode": "native",
+    "args": [
+      "acp",
+      "serve"
+    ],
+    "fullAccessArgs": [
+      "--yolo"
+    ],
+    "dialect": "doubao",
+    "permissionStrategy": "agentMode",
+    "permissionModes": {
+      "default": "default",
+      "auto": "auto",
+      "plan": "plan",
+      "full": "bypass_permissions"
+    }
+  }
+}

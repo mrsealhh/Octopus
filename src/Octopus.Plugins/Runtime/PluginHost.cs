@@ -56,13 +56,14 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     private readonly IPluginHostOwner _owner;
     private readonly ConcurrentDictionary<long, TaskCompletionSource<string>> _calls = new();
     private readonly ConcurrentDictionary<long, CancellationTokenSource> _requests = new();
-    private readonly ConcurrentDictionary<long, Timer> _timers = new();
+    private readonly PluginTimerScheduler _timers;
     private readonly ConcurrentDictionary<string, PluginSubscription> _subscriptions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _commands = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string Kind, string Id), long> _providers = new();
     private long _providerRegistrationVersion;
     private readonly LinkedList<PluginLogEntry> _log = new();
     private readonly Channel<PluginLogEntry> _logFile = Channel.CreateUnbounded<PluginLogEntry>(new UnboundedChannelOptions { SingleReader = true });
+    private int _logWriterStarted;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private IPluginRuntime? _runtime;
     private long _nextCall;
@@ -75,7 +76,9 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
         Manifest = package.Manifest ?? throw new ArgumentException("The package has no manifest.", nameof(package));
         Grants = grants;
         _owner = owner;
-        _ = Task.Run(WriteLogFileAsync);
+        _timers = new PluginTimerScheduler(
+            id => _runtime?.Post(new PluginInbound(InboundKind.Timer, id, "", "")),
+            warning => Write(PluginLogLevel.Warn, warning));
     }
 
     public string Id => Manifest.Id;
@@ -107,6 +110,12 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
         _providers.TryGetValue((kind, id), out var version) ? version : null;
     public IReadOnlyCollection<PluginSubscription> Subscriptions => _subscriptions.Values.ToList();
     public PluginRuntimeStats? Stats => _runtime?.Stats;
+    public int ActiveTimerCount => _timers.ActiveCount;
+    public bool IsBackgroundThrottled => _timers.IsBackgroundThrottled;
+    public int SubscriptionCount => _subscriptions.Count;
+    public int CommandCount => _commands.Count;
+    public int ProviderCount => _providers.Count;
+    public void ResetPeakStats() => (_runtime as IPluginRuntimeDiagnostics)?.ResetPeakStats();
 
     public IReadOnlyList<PluginLogEntry> Log
     {
@@ -244,8 +253,7 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     private async Task StopRuntimeAsync()
     {
         var runtime = Interlocked.Exchange(ref _runtime, null);
-        foreach (var (_, timer) in _timers) timer.Dispose();
-        _timers.Clear();
+        _timers.ClearAll();
         foreach (var (_, cts) in _requests) cts.Cancel();
         _requests.Clear();
         foreach (var (_, call) in _calls) call.TrySetException(new PluginInvokeException("Stopped", "The plugin stopped."));
@@ -269,6 +277,7 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await StopRuntimeAsync().ConfigureAwait(false);
+        _timers.Dispose();
         _logFile.Writer.TryComplete();
     }
 
@@ -309,6 +318,11 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     /// <summary>Sends an event to the plugin's subscriptions of <paramref name="event"/> whose arguments <paramref name="matches"/>.</summary>
     public void Emit(string @event, JsonNode? payload, Func<JsonNode?, bool>? matches = null)
     {
+        if (IsCoalescableSnapshotEvent(@event))
+        {
+            EmitCoalesced(@event, payload, matches);
+            return;
+        }
         if (_runtime is not { } runtime) return;
         string? json = null;
         foreach (var (_, subscription) in _subscriptions)
@@ -317,6 +331,34 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
             json ??= payload?.ToJsonString() ?? "null";
             runtime.Post(new PluginInbound(InboundKind.Event, 0, subscription.Key, json));
         }
+    }
+
+    /// <summary>
+    /// Sends a state-snapshot event, replacing any unconsumed queued snapshot for the same subscription key when the runtime supports coalescing.
+    /// </summary>
+    public void EmitCoalesced(string @event, JsonNode? payload, Func<JsonNode?, bool>? matches = null)
+    {
+        if (_runtime is not { } runtime) return;
+        var coalescing = runtime as IPluginCoalescingRuntime;
+        string? json = null;
+        foreach (var (_, subscription) in _subscriptions)
+        {
+            if (subscription.Event != @event || (matches is not null && !matches(subscription.Args))) continue;
+            json ??= payload?.ToJsonString() ?? "null";
+            var inbound = new PluginInbound(InboundKind.Event, 0, subscription.Key, json);
+            if (coalescing is not null) coalescing.PostCoalesced(subscription.Key, inbound);
+            else runtime.Post(inbound);
+        }
+    }
+
+    private static bool IsCoalescableSnapshotEvent(string @event) =>
+        @event is "sessions.telemetry" or "layout.changed" or "app.state" or "theme.changed";
+
+    /// <summary>Throttles short repeating timers while the app window is hidden/minimized (exempting messaging channel plugins).</summary>
+    internal void SetBackgroundThrottled(bool throttled)
+    {
+        if (throttled && Manifest.Contributes.Channels.Count > 0) return;
+        _timers.SetBackgroundThrottled(throttled);
     }
 
     /// <summary>Sends an event to one subscription key (when a module tracks the key itself, e.g. a file watcher).</summary>
@@ -409,17 +451,26 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
 
     private void HandleNotify(string method, string json, string text)
     {
+        if (FastControlNotify.TryParse(method, json, out var fast))
+        {
+            switch (fast)
+            {
+                case TimerSetOp(var id, var ms, var repeat):
+                    _timers.Set(id, ms, repeat);
+                    break;
+                case TimerClearOp(var id):
+                    _timers.Clear(id);
+                    break;
+                case RequestCancelOp(var id):
+                    if (_requests.TryGetValue(id, out var cts)) cts.Cancel();
+                    break;
+                case null:
+                    break;
+            }
+            return;
+        }
         switch (method)
         {
-            case "timer.set":
-                SetTimer(Parse(json));
-                return;
-            case "timer.clear":
-                if (Parse(json)?["id"]?.GetValue<double>() is { } clearId && _timers.TryRemove((long)clearId, out var t)) t.Dispose();
-                return;
-            case "request.cancel":
-                if (Parse(json)?["id"]?.GetValue<double>() is { } requestId && _requests.TryGetValue((long)requestId, out var cts)) cts.Cancel();
-                return;
             case "events.subscribe":
                 if (Parse(json) is { } subArgs && subArgs["key"]?.GetValue<string>() is { } key && subArgs["event"]?.GetValue<string>() is { } ev)
                 {
@@ -506,36 +557,12 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
             "launchContributor" => c.LaunchContributors.Any(l => l.Id == id),
             "approvalHook" => c.ApprovalHooks.Any(a => a.Id == id),
             "channel" or "channels" => c.Channels.Any(ch => ch.Id == id),
+            "composerAction" => c.ComposerActions.Any(a => a.Id == id),
+            "slashCommand" => c.SlashCommands.Any(s => s.Id == id),
+            "timelineAction" => c.TimelineActions.Any(a => a.Id == id),
+            "timelineCard" => c.TimelineCards.Any(card => card.Id == id),
             _ => false,
         };
-    }
-
-    private void SetTimer(JsonNode? args)
-    {
-        if (args?["id"]?.GetValue<double>() is not { } rawId) return;
-        var id = (long)rawId;
-        var ms = Math.Max(16, (long)(args["ms"]?.GetValue<double>() ?? 16));
-        var repeat = args["repeat"]?.GetValue<bool>() ?? false;
-        if (_timers.Count >= 1000)
-        {
-            Write(PluginLogLevel.Warn, "More than 1000 active timers; this one is ignored.");
-            return;
-        }
-        var period = repeat ? TimeSpan.FromMilliseconds(ms) : Timeout.InfiniteTimeSpan;
-        Timer? timer = null;
-        timer = new Timer(_ =>
-        {
-            if (!repeat)
-            {
-                if (_timers.TryRemove(id, out var removed)) removed.Dispose();
-                else timer?.Dispose();
-            }
-            _runtime?.Post(new PluginInbound(InboundKind.Timer, id, "", ""));
-        }, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        if (_timers.TryRemove(id, out var previous)) previous.Dispose();
-        _timers[id] = timer;
-        try { timer.Change(TimeSpan.FromMilliseconds(ms), period); }
-        catch (ObjectDisposedException) { }
     }
 
     string IPluginRuntimeSink.OnSync(string method, string json)
@@ -580,6 +607,10 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
             while (_log.Count > LogCapacity) _log.RemoveFirst();
         }
         _logFile.Writer.TryWrite(entry);
+        if (Interlocked.CompareExchange(ref _logWriterStarted, 1, 0) == 0)
+        {
+            _ = Task.Run(WriteLogFileAsync);
+        }
         Logged?.Invoke(this, entry);
     }
 

@@ -70,6 +70,7 @@ public sealed class AgentIcon : Border
         ["glm"] = ("#3859FF", "G"),
         ["comate"] = ("#2932E1", "C"),
         ["trae"] = ("#10B981", "T"),
+        ["doubao"] = ("#1E37FC", "D"),
         ["dimcode"] = ("#6366F1", "D"),
         ["cortex"] = ("#29B5E8", "C"),
         ["poolside"] = ("#0EA5E9", "P"),

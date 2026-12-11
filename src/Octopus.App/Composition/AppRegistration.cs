@@ -18,6 +18,7 @@ internal static class AppRegistration
         services.AddSingleton<ThemeService>();
         services.AddSingleton<ISystemFontCatalog, SystemFontCatalog>();
         services.AddSingleton<IWindowsTerminalFontCatalog, WindowsTerminalFontCatalog>();
+        services.AddSingleton<Octopus.Agents.Engine.IEngineCatalog>(EngineCatalogFactory.Create);
         ShellModule.Register(services);       // shell, sidebar, workspace, launcher, terminals, files, dialogs
         CollabModule.Register(services);      // multi-agent collaboration bus, local MCP gateway, cross-session routing
         BotsModule.Register(services);        // bots: home directories, left bot tree panel, right bot panel

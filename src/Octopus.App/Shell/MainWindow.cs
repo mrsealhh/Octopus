@@ -49,7 +49,10 @@ public class MainWindow : ArcWindow
         Title = "Octopus";
         // The window and taskbar icon on Windows and Linux (the exe's own icon is in the csproj). macOS has no window
         // icon: its Dock icon is set by the platform service.
-        Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Octopus/Assets/Icon/octopus.png")));
+        using (var iconStream = AssetLoader.Open(new Uri("avares://Octopus/Assets/Icon/octopus.png")))
+        {
+            Icon = new WindowIcon(iconStream);
+        }
         using (var dock = AssetLoader.Open(new Uri("avares://Octopus/Assets/Icon/dock.png")))
         using (var png = new MemoryStream())
         {
@@ -102,7 +105,7 @@ public class MainWindow : ArcWindow
         AddHandler(PointerPressedEvent, OnTopRowPressed, Avalonia.Interactivity.RoutingStrategies.Bubble);
         Opened += (_, _) =>
         {
-            StartupTrace.Log("window:opened");
+            StartupTrace.Log("window:opened", $"scaling={RenderScaling:0.##} transparency={ActualTransparencyLevel}");
             ApplyWindowGlass();
             SyncWindowSpinState();
         };

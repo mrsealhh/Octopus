@@ -57,6 +57,7 @@ internal static class ShellModule
         // Remote operation, host side: this computer's workspace for paired devices, and the service that lets them in.
         services.AddSingleton<Octopus.App.Remote.RemoteIdentityProvider>();
         services.AddSingleton<Octopus.App.Remote.HostWorkspace>();
+        services.AddSingleton<Octopus.App.Remote.IHostWorkspaceRuntime>(p => p.GetRequiredService<Octopus.App.Remote.HostWorkspace>());
         // Device side: the hosts this computer is paired with and the connections to them.
         services.AddSingleton<Octopus.App.Remote.RelayAccess>();
         services.AddSingleton<Octopus.App.Remote.CoWorkIntegrationService>();
@@ -70,7 +71,18 @@ internal static class ShellModule
         services.AddSingleton<Octopus.App.Services.Workspaces.IDeviceWorkspaceOperations>(sp => sp.GetRequiredService<Octopus.App.Remote.DeviceWorkspaces>());
         services.AddSingleton<MarkdownImageCacheService>();
         services.AddSingleton<BackgroundMemoryTrimService>();
-        services.AddSingleton<Octopus.App.Remote.RemoteHostRuntime>();
+        Octopus.App.Remote.RemoteHostRuntime.ConfigureDesktopTerminalBuild(
+            typeof(TKCode.Terminal.Core.TerminalCore).Assembly
+                .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), inherit: false)
+                .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+                .FirstOrDefault()?.InformationalVersion);
+        Octopus.App.Remote.RemoteHostRuntime.AdvertiseCapability(Octopus.Remote.Protocol.RemoteMethods.CapabilityAcpSwitchBackend);
+        services.AddSingleton<Octopus.App.Remote.RemoteHostRuntime>(sp => new Octopus.App.Remote.RemoteHostRuntime(
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<Octopus.App.Remote.RemoteIdentityProvider>(),
+            sp.GetRequiredService<Octopus.App.Remote.IHostWorkspaceRuntime>(),
+            sp.GetService<Octopus.App.Remote.RelayAccess>(),
+            isDark: static () => Avalonia.Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark));
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartOptions>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartService>();
         services.AddSingleton<Octopus.App.Remote.TeamSyncService>();

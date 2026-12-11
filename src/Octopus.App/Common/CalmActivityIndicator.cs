@@ -1,8 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Rendering.SceneGraph;
+using Avalonia.Skia;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using SkiaSharp;
 using TKCode.Arc;
 using TKCode.Arc.DesignTokens;
 using TKCode.Arc.Motion;
@@ -310,23 +313,46 @@ public sealed class CalmActivityIndicator : Control
         // Smooth 1.25s unhurried rotation with gently breathing arc length (100°..230°).
         const double period = 1.25;
         var phase = (elapsedSec % period) / period;
-        var startDeg = phase * 360.0 - 90.0;
-        var sweepDeg = 125.0 + 75.0 * Math.Sin(phase * Math.PI * 2.0) * 0.5 + 37.5;
+        var startDeg = (float)(phase * 360.0 - 90.0);
+        var sweepDeg = (float)(125.0 + 75.0 * Math.Sin(phase * Math.PI * 2.0) * 0.5 + 37.5);
 
-        var startRad = startDeg * Math.PI / 180.0;
-        var endRad = (startDeg + sweepDeg) * Math.PI / 180.0;
-        var startPt = new Point(cx + radius * Math.Cos(startRad), cy + radius * Math.Sin(startRad));
-        var endPt = new Point(cx + radius * Math.Cos(endRad), cy + radius * Math.Sin(endRad));
+        context.Custom(new RingArcDrawOperation(
+            new Rect(0, 0, w, h),
+            new SKRect((float)(cx - radius), (float)(cy - radius), (float)(cx + radius), (float)(cy + radius)),
+            startDeg,
+            sweepDeg,
+            (float)stroke,
+            new SKColor(accent.R, accent.G, accent.B, accent.A)));
+    }
 
-        var geometry = new StreamGeometry();
-        using (var ctx = geometry.Open())
+    private sealed class RingArcDrawOperation(
+        Rect bounds,
+        SKRect oval,
+        float startDeg,
+        float sweepDeg,
+        float strokeWidth,
+        SKColor color) : ICustomDrawOperation
+    {
+        public Rect Bounds => bounds;
+        public void Dispose() { }
+        public bool Equals(ICustomDrawOperation? other) => false;
+        public bool HitTest(Point p) => false;
+
+        public void Render(ImmediateDrawingContext context)
         {
-            ctx.BeginFigure(startPt, isFilled: false);
-            ctx.ArcTo(endPt, new Size(radius, radius), 0, isLargeArc: sweepDeg > 180.0, SweepDirection.Clockwise);
-            ctx.EndFigure(isClosed: false);
+            var leaseFeature = context.TryGetFeature<ISkiaSharpApiLeaseFeature>();
+            if (leaseFeature is null) return;
+            using var lease = leaseFeature.Lease();
+            using var paint = new SKPaint
+            {
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = strokeWidth,
+                StrokeCap = SKStrokeCap.Round,
+                IsAntialias = true,
+                Color = color,
+            };
+            lease.SkCanvas.DrawArc(oval, startDeg, sweepDeg, useCenter: false, paint);
         }
-
-        context.DrawGeometry(null, _cachedArcPen, geometry);
     }
 
     private static void RenderPulseDot(DrawingContext context, double w, double h, IBrush baseBrush, double elapsedSec)

@@ -32,11 +32,32 @@ public sealed class AppSettingsModel
     public InlineAiSettings InlineAi { get; set; } = new();
     /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>
     public Dictionary<string, string> ShortcutOverrides { get; set; } = [];
+    /// <summary>Chat composer send/newline keyboard mode (<see cref="ComposerSendShortcuts"/>).</summary>
+    public string ComposerSendShortcut { get; set; } = ComposerSendShortcuts.Enter;
     /// <summary>Machine-local Workspace Trust approvals mapping project key to approved canonical SHA-256 hash of <c>.octopus/team.json</c> executable entries.</summary>
     public Dictionary<string, string> TrustedTeamConfigHashes { get; set; } = [];
 
     /// <summary>Creates a shallow copy so persistence can substitute disk-only nested lists without mutating <see cref="AppSettingsModel"/> in place.</summary>
     public AppSettingsModel ShallowClone() => (AppSettingsModel)MemberwiseClone();
+}
+
+/// <summary>Supported chat composer send/newline shortcut modes.</summary>
+public static class ComposerSendShortcuts
+{
+    /// <summary>Enter sends, Shift+Enter inserts a newline (default).</summary>
+    public const string Enter = "enter";
+
+    /// <summary>Ctrl+Enter (or Cmd+Enter on macOS) sends, Enter inserts a newline.</summary>
+    public const string ModEnter = "modEnter";
+
+    public static bool IsKnown(string? value) => value is Enter or ModEnter;
+
+    public static string Normalize(string? value) =>
+        string.Equals(value, ModEnter, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value, "ctrlEnter", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value, "cmdEnter", StringComparison.OrdinalIgnoreCase)
+            ? ModEnter
+            : Enter;
 }
 
 /// <summary>Disk cache preferences for Markdown and cross-machine remote images.</summary>
@@ -163,14 +184,31 @@ public sealed class ExperimentalSettings
     public bool Debugger { get; set; }
 }
 
-/// <summary>Preferred provider and model for in-editor <c>Cmd/Ctrl+K</c> inline AI edit and ask (Issue #73).</summary>
+/// <summary>Preferred provider, model, and opt-in completion preferences for in-editor AI (Issue #73).</summary>
 public sealed class InlineAiSettings
 {
+    public const int DefaultAutoCompleteDebounceMs = 450;
+    public const int MinAutoCompleteDebounceMs = 150;
+    public const int MaxAutoCompleteDebounceMs = 2000;
+
     /// <summary>Managed provider id (null = auto-pick first enabled API-key provider or CoWork).</summary>
     public string? ProviderId { get; set; }
 
     /// <summary>Model id within the resolved provider (null = first enabled model or protocol default).</summary>
     public string? ModelId { get; set; }
+
+    /// <summary>Opt-in ghost-text Tab inline completions in the code editor (disabled by default for cost control).</summary>
+    public bool AutoCompleteEnabled { get; set; }
+
+    /// <summary>Allow automatic Tab inline completions on remote/SSH files (disabled by default for privacy).</summary>
+    public bool AutoCompleteAllowRemote { get; set; }
+
+    /// <summary>Typing pause delay in milliseconds before firing a background inline completion request.</summary>
+    public int AutoCompleteDebounceMs { get; set; } = DefaultAutoCompleteDebounceMs;
+
+    public static int NormalizeDebounceMs(int value) => value <= 0
+        ? DefaultAutoCompleteDebounceMs
+        : Math.Clamp(value, MinAutoCompleteDebounceMs, MaxAutoCompleteDebounceMs);
 }
 
 /// <summary>Global preferences for isolated branch workspaces (git worktrees).</summary>
@@ -425,6 +463,8 @@ public sealed class WorkbenchLayoutSettings
     public List<string> HiddenProjectMenuItems { get; set; } = [];
     /// <summary>Status bar item ids hidden by the user (built-in or plugin status bar ids).</summary>
     public List<string> HiddenStatusBarItems { get; set; } = [];
+    /// <summary>Height in px of the agent composer's prompt input, set by dragging its top edge; 0 lets it grow with the text.</summary>
+    public double ComposerInputHeight { get; set; }
 }
 
 /// <summary>The panel on the right: files of the project folder and, in a git repository, source control.</summary>

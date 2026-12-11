@@ -37,13 +37,29 @@ public partial class MarkdownViewerView : UserControl, IFileViewerView
         InitializeComponent();
         Preview.Services = MarkdownImageCacheService.TryCurrent?.PreviewServices ?? PreviewServices;
         Preview.AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnPreviewLinkClicked);
+        Preview.AddHandler(TextSegmentView.ImageClickedEvent, OnPreviewImageClicked);
         Source.TextChanged += OnSourceTextChanged;
         Source.SizeChanged += OnSourceSizeChanged;
     }
 
+    private void OnPreviewImageClicked(object? sender, ImageClickedEventArgs e) =>
+        ConversationImageViewer.EnsureOverlayLayer(this);
+
     private void OnPreviewLinkClicked(object? sender, LinkClickedEventArgs e)
     {
-        if (_model?.RemoteCopy is not null) return;
+        if (_model?.RemoteCopy is { } remoteCopy)
+        {
+            if (AgentMarkdownLinks.ResolveRemoteTarget(e.Url, _model.RemoteFolderPath) is not { } remoteTarget) return;
+            e.Handled = true;
+            if (AppHost.Services.GetService(typeof(IItemOpener)) is not IItemOpener remoteOpener) return;
+            _ = remoteOpener.OpenRemoteFileAsync(
+                remoteTarget.Path,
+                remoteTarget.Line,
+                remoteTarget.Column,
+                hostId: remoteCopy.MachineId,
+                preferWebPreviewForHtml: true);
+            return;
+        }
         if (AgentMarkdownLinks.ResolveTarget(e.Url, _model?.FolderPath) is not { } target) return;
         e.Handled = true;
         if (!File.Exists(target.Path)) return;
@@ -95,6 +111,7 @@ public partial class MarkdownViewerView : UserControl, IFileViewerView
             DetachEditor();
             Source.Text = "";
             Source.ClearValue(FontFamilyProperty);
+            Preview.Text = "";
             return;
         }
         ApplySourceFont(_model.MonoFontFamily);

@@ -229,12 +229,25 @@ public partial class BotGroupRoomView : UserControl
             return;
         }
 
-        if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        if (e.Key == Key.Enter)
         {
-            if (e.KeyModifiers == KeyModifiers.None && _model.CanSend)
+            var mode = Octopus.App.AgentGui.ComposerSendShortcut.ResolveMode();
+            var action = Octopus.App.AgentGui.ComposerSendShortcut.ClassifyEnter(
+                e.Key,
+                e.KeyModifiers,
+                mode,
+                supportsSendNow: false);
+            if (action == Octopus.App.AgentGui.ComposerEnterAction.Send)
             {
-                e.Handled = true;
-                _ = _model.SendAsync();
+                if (_model.CanSend)
+                {
+                    e.Handled = true;
+                    _ = _model.SendAsync();
+                }
+                else if (mode == Octopus.Core.Settings.ComposerSendShortcuts.ModEnter)
+                {
+                    e.Handled = true;
+                }
             }
         }
     }

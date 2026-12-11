@@ -312,4 +312,70 @@ public sealed class MarkdownRichHtmlAndClipboardTests
         var num = cfHtml.Substring(idx + label.Length, 10);
         return int.Parse(num, System.Globalization.CultureInfo.InvariantCulture);
     }
+
+    [Fact]
+    public void Rich_copy_plain_text_drops_markdown_markers_while_keeping_readable_structure()
+    {
+        const string markdown = """
+            **Bold** answer with `inline code`, \*\*escaped\*\*, and a [link](https://example.com).
+
+            - first
+            - second
+
+            | Name | Score |
+            | --- | --- |
+            | Alpha | 42 |
+
+            ```csharp
+            var total = 1 + 1;
+            ```
+            """;
+
+        var payload = MarkdownRichHtml.FromMarkdown(markdown);
+        var plain = RichClipboardWriter.PlainTextOf(payload);
+
+        Assert.DoesNotContain("`", plain);
+        Assert.DoesNotContain("](", plain);
+        Assert.Contains("Bold answer with inline code, **escaped**, and a link.", plain);
+        Assert.Contains("- first", plain);
+        Assert.Contains("- second", plain);
+        Assert.Contains("Name\tScore", plain);
+        Assert.Contains("Alpha\t42", plain);
+        Assert.Contains("var total = 1 + 1;", plain);
+    }
+
+    [Fact]
+    public void Rich_copy_plain_text_preserves_leading_middle_and_trailing_code_block_blank_lines()
+    {
+        var middle = MarkdownRichHtml.FromMarkdown("```csharp\nvar a = 1;\n\n\nvar b = 2;\n```");
+        Assert.Equal("var a = 1;\n\n\nvar b = 2;", RichClipboardWriter.PlainTextOf(middle));
+
+        var leadingAndTrailing = MarkdownRichHtml.FromMarkdown("```\n\nfirst\n\n```");
+        Assert.Equal("\nfirst\n", RichClipboardWriter.PlainTextOf(leadingAndTrailing));
+
+        var multipleTrailing = MarkdownRichHtml.FromMarkdown("```csharp\nvar a = 1;\n\n\n```");
+        Assert.Equal("var a = 1;\n\n", RichClipboardWriter.PlainTextOf(multipleTrailing));
+    }
+
+    [Fact]
+    public void Rich_copy_plain_text_preserves_user_blank_lines_including_in_cross_message_combine()
+    {
+        var userPart = MarkdownRichHtml.FromPlainText("first\n\n\n\nsecond **literal**");
+        Assert.Equal("first\n\n\n\nsecond **literal**", RichClipboardWriter.PlainTextOf(userPart));
+
+        var assistantPart = MarkdownRichHtml.FromMarkdown("Hello **world**");
+        var combined = MarkdownRichHtml.Combine([userPart, assistantPart]);
+
+        // Plain text half preserves user blank lines & literal markers while stripping assistant Markdown syntax.
+        Assert.Equal("first\n\n\n\nsecond **literal**\n\nHello world", RichClipboardWriter.PlainTextOf(combined));
+        // Raw source stays intact for "Copy as Markdown".
+        Assert.Equal("first\n\n\n\nsecond **literal**\n\nHello **world**", combined.PlainText);
+    }
+
+    [Fact]
+    public void Clipboard_plain_text_falls_back_when_html_is_empty()
+    {
+        Assert.Equal("plain text", ClipboardPlainText.FromHtml(null, "plain text"));
+        Assert.Equal("plain text", ClipboardPlainText.FromHtml("", "plain text"));
+    }
 }

@@ -177,9 +177,14 @@ public sealed partial class RemoteBotWorkItem : ObservableObject
     [ObservableProperty] public partial IReadOnlyList<string> Options { get; set; } = [];
     [ObservableProperty] public partial string? ChatId { get; set; }
     [ObservableProperty] public partial string? Meta { get; set; }
+    [ObservableProperty] public partial DateTimeOffset? StartAt { get; set; }
+    [ObservableProperty] public partial DateTimeOffset? DueAt { get; set; }
+    [ObservableProperty] public partial int? Progress { get; set; }
 
     public bool IsNeedsYou => string.Equals(Status, "needsYou", StringComparison.OrdinalIgnoreCase);
     public bool IsWorking => string.Equals(Status, "working", StringComparison.OrdinalIgnoreCase);
+    public bool IsClosed => string.Equals(Status, "done", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Status, "canceled", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record CreateRemoteBotRequest(

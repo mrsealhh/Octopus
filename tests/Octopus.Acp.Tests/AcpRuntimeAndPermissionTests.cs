@@ -2639,6 +2639,221 @@ public class AcpRuntimeAndPermissionTests
     }
 
     [Fact]
+    public async Task Mcp_startup_failure_retries_session_new_without_failed_servers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = new AcpDialectRegistry().Resolve("doubao"),
+                McpServers =
+                [
+                    new AcpMcpServerConfig
+                    {
+                        Name = "octopus-collab",
+                        Transport = "auto",
+                        Url = "http://127.0.0.1:51234/mcp",
+                        Command = "C:\\Program Files\\Octopus\\octopus-signal.exe",
+                        Args = ["--mcp"],
+                        Env = new Dictionary<string, string> { ["OCTOPUS_COLLAB_TOKEN"] = "secret" },
+                        Enabled = true,
+                    },
+                    new AcpMcpServerConfig
+                    {
+                        Name = "healthy-tools",
+                        Transport = "stdio",
+                        Command = "/usr/local/bin/node",
+                        Args = ["server.js"],
+                        Enabled = true,
+                    },
+                ],
+            });
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpDiagnosticEvent d) diagnostics.Enqueue(d.Message);
+        };
+
+        var mcpServerCounts = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        var secondServerNames = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+
+            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentCapabilities"] = new JsonObject
+                    {
+                        ["mcpCapabilities"] = new JsonObject { ["http"] = false },
+                    },
+                },
+            });
+
+            using var firstNewDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            var firstServers = firstNewDoc.RootElement.GetProperty("params").GetProperty("mcpServers");
+            mcpServerCounts.Enqueue(firstServers.GetArrayLength());
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = firstNewDoc.RootElement.GetProperty("id").GetInt32(),
+                ["error"] = new JsonObject
+                {
+                    ["code"] = -32603,
+                    ["message"] = "Internal error: MCP server startup failed.",
+                    ["data"] = new JsonObject
+                    {
+                        ["reason"] = "mcp_server_start_failed",
+                        ["servers"] = new JsonArray
+                        {
+                            new JsonObject
+                            {
+                                ["name"] = "octopus-collab",
+                                ["state"] = "FAILED",
+                                ["errorCode"] = "PROCESS_SPAWN_FAILED",
+                            },
+                        },
+                    },
+                },
+            });
+
+            using var secondNewDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            var secondServers = secondNewDoc.RootElement.GetProperty("params").GetProperty("mcpServers");
+            mcpServerCounts.Enqueue(secondServers.GetArrayLength());
+            foreach (var server in secondServers.EnumerateArray())
+            {
+                secondServerNames.Enqueue(server.GetProperty("name").GetString()!);
+            }
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = secondNewDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject { ["sessionId"] = "sess-mcp-fallback" },
+            });
+        }, ct);
+
+        var started = await runtime.StartSessionAsync("C:\\work\\repo", cancellationToken: ct);
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal("sess-mcp-fallback", started.SessionId);
+        Assert.Equal([2, 1], mcpServerCounts.ToArray());
+        Assert.Equal(["healthy-tools"], secondServerNames.ToArray());
+        Assert.Contains(diagnostics, d => d.Contains("retrying session/new", StringComparison.OrdinalIgnoreCase)
+            && d.Contains("octopus-collab", StringComparison.Ordinal)
+            && d.Contains("PROCESS_SPAWN_FAILED", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Mcp_startup_failure_retries_session_load_without_failed_servers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = new AcpDialectRegistry().Resolve("doubao"),
+                McpServers =
+                [
+                    new AcpMcpServerConfig
+                    {
+                        Name = "octopus-collab",
+                        Transport = "stdio",
+                        Command = "C:\\Program Files\\Octopus\\octopus-signal.exe",
+                        Args = ["--mcp"],
+                        Enabled = true,
+                    },
+                ],
+            });
+
+        var methods = new List<string>();
+        var mcpServerCounts = new List<int>();
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+
+            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentCapabilities"] = new JsonObject { ["loadSession"] = true },
+                },
+            });
+
+            using var firstLoadDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            methods.Add(firstLoadDoc.RootElement.GetProperty("method").GetString()!);
+            mcpServerCounts.Add(firstLoadDoc.RootElement.GetProperty("params").GetProperty("mcpServers").GetArrayLength());
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = firstLoadDoc.RootElement.GetProperty("id").GetInt32(),
+                ["error"] = new JsonObject
+                {
+                    ["code"] = -32603,
+                    ["message"] = "Internal error: MCP server startup failed.",
+                    ["data"] = new JsonObject
+                    {
+                        ["reason"] = "mcp_server_start_failed",
+                        ["servers"] = new JsonArray
+                        {
+                            new JsonObject
+                            {
+                                ["name"] = "octopus-collab",
+                                ["state"] = "FAILED",
+                                ["errorCode"] = "STDIO_PROCESS_EXITED",
+                            },
+                        },
+                    },
+                },
+            });
+
+            using var secondLoadDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            methods.Add(secondLoadDoc.RootElement.GetProperty("method").GetString()!);
+            mcpServerCounts.Add(secondLoadDoc.RootElement.GetProperty("params").GetProperty("mcpServers").GetArrayLength());
+            Assert.Equal("existing-sess", secondLoadDoc.RootElement.GetProperty("params").GetProperty("sessionId").GetString());
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = secondLoadDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject { ["sessionId"] = "existing-sess" },
+            });
+        }, ct);
+
+        var started = await runtime.StartSessionAsync("C:\\work\\repo", resumeSessionId: "existing-sess", cancellationToken: ct);
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal("load", started.Kind);
+        Assert.Equal("existing-sess", started.SessionId);
+        Assert.Equal(["session/load", "session/load"], methods);
+        Assert.Equal([1, 0], mcpServerCounts);
+    }
+
+    [Fact]
     public void Wire_log_sanitization_redacts_hyphenated_and_nested_sensitive_values()
     {
         const string raw = "{\"api-key\":\"plain-secret\",\"token\":{\"access_token\":\"nested-secret\"},\"headers\":[{\"name\":\"X-API-Key\",\"value\":\"header-secret\"}]}";

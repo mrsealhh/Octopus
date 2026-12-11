@@ -335,6 +335,18 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         if (bytes.Length == 0) return null;
         try
         {
+            if (Octopus.App.Files.Images.ImageProbe.TryRead(bytes) is { Width: > 0, Height: > 0 } info)
+            {
+                using var stream = new MemoryStream(bytes, writable: false);
+                var longestProbed = Math.Max(info.Width, info.Height);
+                var decoded = longestProbed <= MaxDecodedImageSide
+                    ? new Bitmap(stream)
+                    : info.Width >= info.Height
+                        ? Bitmap.DecodeToWidth(stream, MaxDecodedImageSide, BitmapInterpolationMode.HighQuality)
+                        : Bitmap.DecodeToHeight(stream, MaxDecodedImageSide, BitmapInterpolationMode.HighQuality);
+                return (decoded, info.Width, info.Height);
+            }
+
             using var probe = new MemoryStream(bytes, writable: false);
             var full = new Bitmap(probe);
             var w = full.PixelSize.Width;

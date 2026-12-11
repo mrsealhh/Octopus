@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.VisualTree;
 using Octopus.Core.Projects;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Hosts;
@@ -132,8 +133,9 @@ public sealed class MobileRecentlyCompletedTests
             var hostsVm = (HostsViewModel)hostsPage.DataContext!;
 
             // Verify DevicesRecentActivityCard exists in the visual tree below DevicesAttentionCard.
-            var attentionCard = hostsPage.FindControl<Border>("DevicesAttentionCard");
-            var recentCard = hostsPage.FindControl<Border>("DevicesRecentActivityCard");
+            var activityView = hostsPage.GetVisualDescendants().OfType<ActivityTabView>().Single();
+            var attentionCard = activityView.FindControl<Border>("DevicesAttentionCard");
+            var recentCard = activityView.FindControl<Border>("DevicesRecentActivityCard");
             Assert.NotNull(attentionCard);
             Assert.NotNull(recentCard);
             Assert.True(hostsVm.HasRecentActivityModule);

@@ -888,6 +888,56 @@
         <Setter Property="StrokeThickness" Value="2.0" />
     </Style>
 
+    <Style Selector="arc|GlassTabBar.appleBotDock.labeled">
+        <Setter Property="ShowLabels" Value="True" />
+    </Style>
+    <Style Selector="arc|GlassTabBar.appleBotDock.labeled arc|GlassTab">
+        <Setter Property="Height" Value="54" />
+        <Setter Property="Padding" Value="0,4" />
+    </Style>
+    <Style Selector="arc|GlassTabBar.appleBotDock.labeled arc|GlassTab /template/ arc|ArcGlyph#PART_Icon">
+        <Setter Property="Size" Value="20" />
+    </Style>
+
+    <!-- Primary 4-Tab Liquid Glass Bottom Navigation (Activity / Bots / Devices / Me) with always-visible text labels -->
+    <Style Selector="arc|GlassTabBar.appleMainTabs">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="ShowLabels" Value="True" />
+        <Setter Property="CornerRadius" Value="9999" />
+    </Style>
+    <Style Selector="arc|GlassTabBar.appleMainTabs arc|GlassTab">
+        <Setter Property="MinWidth" Value="64" />
+        <Setter Property="Height" Value="54" />
+        <Setter Property="Padding" Value="0,4" />
+    </Style>
+    <Style Selector="arc|GlassTabBar.appleMainTabs arc|GlassTab /template/ arc|ArcGlyph#PART_Icon">
+        <Setter Property="Size" Value="20" />
+        <Setter Property="StrokeThickness" Value="1.75" />
+    </Style>
+    <Style Selector="arc|GlassTabBar.appleMainTabs arc|GlassTab:selected /template/ arc|ArcGlyph#PART_Icon, arc|GlassTabBar.appleMainTabs arc|GlassTab:under-lens /template/ arc|ArcGlyph#PART_Icon">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        <Setter Property="StrokeThickness" Value="2.0" />
+    </Style>
+
+    <Style Selector="Button.quickDispatchFabBtn">
+        <Setter Property="MinHeight" Value="44" />
+        <Setter Property="Padding" Value="16,10" />
+        <Setter Property="CornerRadius" Value="9999" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Accent}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Padding="{TemplateBinding Padding}">
+                    <ContentPresenter Content="{TemplateBinding Content}"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
     <Style Selector="arc|GlassTabBar.appleControlSeg">
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="ShowLabels" Value="False" />

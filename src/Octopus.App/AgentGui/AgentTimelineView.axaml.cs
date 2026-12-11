@@ -172,6 +172,7 @@ public partial class AgentTimelineView : UserControl
         // opens StreamMark's viewer with the full picture.
         MarkdownServices.SetImageMaxSize(this, ImageGenerationItemViewModel.ThumbnailMaxSize);
         AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnMarkdownLinkClicked);
+        AddHandler(TextSegmentView.ImageClickedEvent, OnMarkdownImageClicked);
         InitializeSelectionBar();
         InitializeBlockCopy();
     }
@@ -1092,9 +1093,15 @@ public partial class AgentTimelineView : UserControl
         PlanPreviewRequested?.Invoke(this, request);
     }
 
+    private void OnMarkdownImageClicked(object? sender, ImageClickedEventArgs e) =>
+        ConversationImageViewer.EnsureOverlayLayer(this);
+
     private void OnMarkdownLinkClicked(object? sender, LinkClickedEventArgs e)
     {
-        if (AgentMarkdownLinks.ResolveTarget(e.Url, WorkingDirectory) is not { } target) return;
+        var resolved = !string.IsNullOrWhiteSpace(RemoteHostId)
+            ? AgentMarkdownLinks.ResolveRemoteTarget(e.Url, WorkingDirectory)
+            : AgentMarkdownLinks.ResolveTarget(e.Url, WorkingDirectory);
+        if (resolved is not { } target) return;
         e.Handled = true;
         LinkTargetOpenRequested?.Invoke(this, target);
         LinkOpenRequested?.Invoke(this, target.Path);
@@ -1196,6 +1203,7 @@ public partial class AgentTimelineView : UserControl
         HideBlockCopyOverlay();
         ClearFocusedStandaloneBlock();
         DisposeEdgeAutoScrollTimer();
+        _searchDebounceTimer?.Stop();
         _activeContextMenu?.Close(returnFocus: false);
         _activeContextMenu = null;
         _selectionPointerDown = false;

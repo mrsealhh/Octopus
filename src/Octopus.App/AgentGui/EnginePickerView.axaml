@@ -1,0 +1,1143 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:common="using:Octopus.App.Common"
+             xmlns:gui="using:Octopus.App.AgentGui"
+             x:Class="Octopus.App.AgentGui.EnginePickerView"
+             x:DataType="gui:EnginePickerViewModel">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="EngineRowHoverBg" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBg" Color="#243558" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBorder" Color="#3C568A" />
+                    <SolidColorBrush x:Key="EngineFooterPillBg" Color="#11FFFFFF" />
+                    <SolidColorBrush x:Key="EngineFooterPillHoverBg" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="EngineFooterPillBorder" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="EngineFastOnBg" Color="#2D2410" />
+                    <SolidColorBrush x:Key="EngineFastOnHoverBg" Color="#3A2E14" />
+                    <SolidColorBrush x:Key="EngineFastOnBorder" Color="#5C4716" />
+                    <SolidColorBrush x:Key="EngineFastOnFg" Color="#F7F0DC" />
+                    <SolidColorBrush x:Key="EngineFastOnIcon" Color="#F5B82E" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="EngineRowHoverBg" Color="#0E0F172A" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBg" Color="#E3EEFF" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBorder" Color="#93B4F5" />
+                    <SolidColorBrush x:Key="EngineFooterPillBg" Color="#0A0F172A" />
+                    <SolidColorBrush x:Key="EngineFooterPillHoverBg" Color="#120F172A" />
+                    <SolidColorBrush x:Key="EngineFooterPillBorder" Color="#180F172A" />
+                    <SolidColorBrush x:Key="EngineFastOnBg" Color="#FEF3C7" />
+                    <SolidColorBrush x:Key="EngineFastOnHoverBg" Color="#FDE68A" />
+                    <SolidColorBrush x:Key="EngineFastOnBorder" Color="#F59E0B" />
+                    <SolidColorBrush x:Key="EngineFastOnFg" Color="#92400E" />
+                    <SolidColorBrush x:Key="EngineFastOnIcon" Color="#D97706" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <StyleInclude Source="/AgentGui/AgentGuiStyles.axaml" />
+
+        <!-- Frameless top search input inside the popover -->
+        <Style Selector="TextBox.engineSearchInput">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0,4" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="CaretBrush" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="SelectionBrush" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="PlaceholderForeground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <ControlTemplate TargetType="TextBox">
+                    <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                        <Panel VerticalAlignment="Center">
+                            <TextBlock Name="PART_Placeholder"
+                                       FontSize="{TemplateBinding FontSize}"
+                                       Foreground="{TemplateBinding PlaceholderForeground}"
+                                       Text="{TemplateBinding PlaceholderText}"
+                                       VerticalAlignment="Center">
+                                <TextBlock.IsVisible>
+                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                        <Binding ElementName="PART_TextPresenter" Path="PreeditText" Converter="{x:Static StringConverters.IsNullOrEmpty}" />
+                                        <Binding RelativeSource="{RelativeSource TemplatedParent}" Path="Text" Converter="{x:Static StringConverters.IsNullOrEmpty}" />
+                                    </MultiBinding>
+                                </TextBlock.IsVisible>
+                            </TextBlock>
+                            <TextPresenter Name="PART_TextPresenter"
+                                           Text="{TemplateBinding Text, Mode=TwoWay}"
+                                           CaretBlinkInterval="{TemplateBinding CaretBlinkInterval}"
+                                           CaretIndex="{TemplateBinding CaretIndex}"
+                                           SelectionStart="{TemplateBinding SelectionStart}"
+                                           SelectionEnd="{TemplateBinding SelectionEnd}"
+                                           SelectionBrush="{TemplateBinding SelectionBrush}"
+                                           SelectionForegroundBrush="{TemplateBinding SelectionForegroundBrush}"
+                                           CaretBrush="{TemplateBinding CaretBrush}"
+                                           VerticalAlignment="Center" />
+                        </Panel>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+
+        <!-- Horizontal category & agent icon tiles -->
+        <Style Selector="Button.engineTabTile">
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Opacity" Value="0.82" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.12" />
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_Tile"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Opacity" Value="1" />
+                <Setter Property="Background" Value="{DynamicResource EngineRowHoverBg}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+            <Style Selector="^.selected">
+                <Setter Property="Opacity" Value="1" />
+                <Setter Property="Background" Value="{DynamicResource EngineTabSelectedBg}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource EngineTabSelectedBorder}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+        </Style>
+
+        <!-- Subtle ghost icon action buttons (+ and Refresh) -->
+        <Style Selector="Button.engineIconAction">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+        </Style>
+
+        <!-- Model row container with unified hover highlight & inline effort/star reveal -->
+        <Style Selector="Border.modelRowContainer">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="4,0,6,0" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.10" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.modelRowContainer:pointerover">
+            <Setter Property="Background" Value="{DynamicResource EngineRowHoverBg}" />
+        </Style>
+        <Style Selector="Border.modelRowContainer.kbFocus">
+            <Setter Property="Background" Value="{DynamicResource EngineRowHoverBg}" />
+        </Style>
+
+        <Style Selector="Button.modelRowMain">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="6,7" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+
+        <!-- Hover-revealed inline effort bars and favorite star -->
+        <Style Selector="common|InlineEffortBars.rowHoverEffort">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.10" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.modelRowContainer:pointerover common|InlineEffortBars.rowHoverEffort, Border.modelRowContainer.kbFocus common|InlineEffortBars.rowHoverEffort">
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="IsHitTestVisible" Value="True" />
+        </Style>
+
+        <Style Selector="Button.modelRowStar">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.10" />
+                </Transitions>
+            </Setter>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Opacity" Value="1" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
+            </Style>
+            <Style Selector="^.pinned">
+                <Setter Property="Opacity" Value="0.92" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
+            </Style>
+        </Style>
+        <Style Selector="Border.modelRowContainer:pointerover Button.modelRowStar, Border.modelRowContainer.kbFocus Button.modelRowStar">
+            <Setter Property="Opacity" Value="0.88" />
+        </Style>
+        <Style Selector="Border.modelRowContainer:pointerover Button.modelRowStar:pointerover">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+
+        <!-- Footer pills: Fast, Mode, Provider, Thinking -->
+        <Style Selector="Button.footerPill">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Background" Value="{DynamicResource EngineFooterPillBg}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource EngineFooterPillBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.12" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}" VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{DynamicResource EngineFooterPillHoverBg}" />
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+            <Style Selector="^.open">
+                <Setter Property="Background" Value="{DynamicResource EngineTabSelectedBg}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource EngineTabSelectedBorder}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+            <Style Selector="^.active">
+                <Setter Property="Background" Value="{DynamicResource EngineTabSelectedBg}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource EngineTabSelectedBorder}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+            <Style Selector="^.fastOn">
+                <Setter Property="Background" Value="{DynamicResource EngineFastOnBg}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource EngineFastOnBorder}" />
+                <Setter Property="Foreground" Value="{DynamicResource EngineFastOnFg}" />
+            </Style>
+            <Style Selector="^.fastOn:pointerover">
+                <Setter Property="Background" Value="{DynamicResource EngineFastOnHoverBg}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource EngineFastOnBorder}" />
+                <Setter Property="Foreground" Value="{DynamicResource EngineFastOnFg}" />
+            </Style>
+        </Style>
+
+        <Style Selector="Button.footerPill.fastOn lucide|LucideIcon.fastIcon">
+            <Setter Property="Foreground" Value="{DynamicResource EngineFastOnIcon}" />
+        </Style>
+
+        <!-- Footer Permissions trigger button -->
+        <Style Selector="Button.footerPermBtn">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}" VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+            <Style Selector="^.open">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+        </Style>
+
+        <!-- Upward chevron rotation for footer dropdowns -->
+        <Style Selector="lucide|LucideIcon.chevronPopUp">
+            <Setter Property="RenderTransform" Value="rotate(0deg)" />
+            <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="lucide|LucideIcon.chevronPopUp.open">
+            <Setter Property="RenderTransform" Value="rotate(180deg)" />
+        </Style>
+
+        <!-- Elevated floating sub-overlay cards (Permissions, Mode, Provider) -->
+        <Style Selector="Border.engineSubOverlay">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="BoxShadow" Value="0 10 28 0 #66000000" />
+        </Style>
+    </UserControl.Styles>
+
+    <!-- One capsule: [agent + model + provider] opens the picker, [effort bars] cycles the reasoning effort in place. -->
+    <Border x:Name="EngineCapsule"
+            Classes="splitModelCapsule"
+            Classes.open="{Binding IsOpen}">
+        <Grid ColumnDefinitions="*,Auto,Auto" VerticalAlignment="Center">
+            <arc:Popover x:Name="EnginePopover"
+                         Grid.Column="0"
+                         VerticalAlignment="Center"
+                         Placement="Top" Alignment="Start" Offset="8"
+                         IsOpen="{Binding IsOpen, Mode=TwoWay}">
+                <arc:Popover.Trigger>
+                    <Button x:Name="EngineTrigger"
+                            Classes="splitCapsulePart"
+                            Classes.open="{Binding IsOpen}"
+                            Classes.active="{Binding HasPendingHandoff}"
+                            AutomationProperties.Name="{l:AppLangResource AgentGuiSwitchAgentLabel}"
+                            arc:Tooltip.Tip="{Binding TriggerTooltip}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Panel Width="14" Height="14" VerticalAlignment="Center" ClipToBounds="False">
+                                <common:AgentIcon AgentId="{Binding AgentId}"
+                                                  AgentName="{Binding AgentName}"
+                                                  Size="13"
+                                                  IsVisible="{Binding !IsSwitching}"
+                                                  HorizontalAlignment="Center"
+                                                  VerticalAlignment="Center" />
+                                <arc:ArcSpinner Width="11" Height="11"
+                                                IsVisible="{Binding IsSwitching}"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center" />
+                                <Border Width="5" Height="5"
+                                        CornerRadius="999"
+                                        Background="{arc:ArcDesignTokenResource AccentStrong}"
+                                        IsVisible="{Binding HasPendingHandoff}"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Top"
+                                        Margin="0,-1,-2,0" />
+                            </Panel>
+                            <TextBlock Text="{Binding Composer.SelectedModelLabel}"
+                                       IsVisible="{Binding Composer.ShowModelSelector}"
+                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                       FontWeight="SemiBold"
+                                       MaxWidth="220"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding AgentName}"
+                                       IsVisible="{Binding !Composer.ShowModelSelector}"
+                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                       FontWeight="SemiBold"
+                                       MaxWidth="150"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                            <Border IsVisible="{Binding HasRunningBackend}"
+                                    Padding="5,0" CornerRadius="999"
+                                    Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding RunningBackendLabel}"
+                                           FontSize="9.5" FontWeight="SemiBold"
+                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                           MaxWidth="90" TextTrimming="CharacterEllipsis" />
+                            </Border>
+                            <lucide:LucideIcon Kind="Zap"
+                                               Size="11"
+                                               Foreground="{DynamicResource EngineFastOnIcon}"
+                                               IsVisible="{Binding Composer.FastMode}"
+                                               VerticalAlignment="Center" />
+                            <lucide:LucideIcon Kind="{Binding Composer.PermissionIcon}"
+                                               Size="11"
+                                               Foreground="{Binding Composer.PermissionAccentBrush}"
+                                               IsVisible="{Binding Composer.IsPermissionDanger}"
+                                               VerticalAlignment="Center" />
+                            <lucide:LucideIcon Classes="chevronPop"
+                                               Classes.open="{Binding IsOpen}"
+                                               Kind="ChevronDown" Size="11" Opacity="0.65"
+                                               VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </arc:Popover.Trigger>
+
+                <!-- Adaptive popover root (StackPanel with MinWidth/MaxWidth preserved for layout tests) -->
+                <StackPanel MinWidth="388" MaxWidth="520" Spacing="0">
+                    <!-- Section 1: Frameless top search bar -->
+                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="0,0,0,1"
+                            Padding="10,6,6,8">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                            <lucide:LucideIcon Grid.Column="0"
+                                               Kind="Search"
+                                               Size="15"
+                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                               VerticalAlignment="Center" />
+                            <TextBox x:Name="EngineSearchBox"
+                                     Grid.Column="1"
+                                     Classes="engineSearchInput"
+                                     PlaceholderText="{l:AppLangResource EnginePickerSearch}"
+                                     AutomationProperties.Name="{l:AppLangResource EnginePickerSearch}"
+                                     Text="{Binding SearchQuery, Mode=TwoWay}" />
+                            <Button Grid.Column="2"
+                                    Classes="engineIconAction"
+                                    Command="{Binding RefreshCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource EnginePickerRefresh}"
+                                    arc:Tooltip.Tip="{l:AppLangResource EnginePickerRefresh}">
+                                <Panel>
+                                    <lucide:LucideIcon Kind="RefreshCw" Size="13" IsVisible="{Binding !IsRefreshing}" />
+                                    <arc:ArcSpinner Width="12" Height="12" IsVisible="{Binding IsRefreshing}" />
+                                </Panel>
+                            </Button>
+                        </Grid>
+                    </Border>
+
+                    <common:DeferredContent IsRealized="{Binding #EnginePopover.IsOpen}">
+                        <DataTemplate x:DataType="gui:EnginePickerViewModel">
+                            <Panel x:Name="PickerContentRoot" ClipToBounds="False">
+                                <!-- Layer 0: Main vertical layout -->
+                                <StackPanel Spacing="0">
+                                    <!-- Section 2: Horizontal category & agent icon bar (★ | Agent Icons... | +) -->
+                                    <Grid ColumnDefinitions="Auto,*,Auto"
+                                          ColumnSpacing="4"
+                                          Margin="8,8,6,6">
+                                        <Button Grid.Column="0"
+                                                Classes="engineTabTile"
+                                                Classes.selected="{Binding IsFavoritesMode}"
+                                                Command="{Binding ToggleFavoritesCommand}"
+                                                AutomationProperties.Name="{l:AppLangResource EnginePickerFavorites}"
+                                                arc:Tooltip.Tip="{l:AppLangResource EnginePickerFavorites}">
+                                            <lucide:LucideIcon Kind="Star" Size="16" />
+                                        </Button>
+
+                                        <ScrollViewer Grid.Column="1"
+                                                      HorizontalScrollBarVisibility="Hidden"
+                                                      VerticalScrollBarVisibility="Disabled">
+                                            <ItemsControl ItemsSource="{Binding Agents}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <StackPanel Orientation="Horizontal" Spacing="4" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="gui:EnginePickerAgentItem">
+                                                        <Button Classes="engineTabTile"
+                                                                Classes.selected="{Binding IsPreview}"
+                                                                Command="{Binding SelectCommand}"
+                                                                AutomationProperties.Name="{Binding Name}"
+                                                                arc:Tooltip.Tip="{Binding Tooltip}">
+                                                            <Panel Width="20" Height="20">
+                                                                <common:AgentIcon AgentId="{Binding Id}"
+                                                                                  AgentName="{Binding Name}"
+                                                                                  Size="18"
+                                                                                  HorizontalAlignment="Center"
+                                                                                  VerticalAlignment="Center" />
+                                                                <Border Width="6" Height="6"
+                                                                        CornerRadius="999"
+                                                                        Background="{arc:ArcDesignTokenResource Success}"
+                                                                        BorderBrush="{arc:ArcDesignTokenResource Surface}"
+                                                                        BorderThickness="1"
+                                                                        IsVisible="{Binding IsRunning}"
+                                                                        HorizontalAlignment="Right"
+                                                                        VerticalAlignment="Bottom"
+                                                                        Margin="0,0,-3,-3" />
+                                                            </Panel>
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+
+                                        <Button Grid.Column="2"
+                                                Classes="engineIconAction"
+                                                Command="{Binding OpenProviderSettingsCommand}"
+                                                AutomationProperties.Name="{l:AppLangResource EnginePickerAddProvider}"
+                                                arc:Tooltip.Tip="{l:AppLangResource EnginePickerAddProvider}">
+                                            <lucide:LucideIcon Kind="Plus" Size="16" />
+                                        </Button>
+                                    </Grid>
+
+                                    <!-- Conditional preview agent banner when browsing another agent -->
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="6"
+                                                Margin="12,0,12,4"
+                                                IsVisible="{Binding ShowPreviewHeader}">
+                                        <TextBlock Text="{Binding PreviewAgentName}"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                   VerticalAlignment="Center" />
+                                        <Border Padding="5,1"
+                                                CornerRadius="999"
+                                                Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{l:AppLangResource EnginePickerWillSwitch}"
+                                                       FontSize="9.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                        </Border>
+                                    </StackPanel>
+
+                                    <!-- Active-run guard when previewing another engine during a live turn -->
+                                    <Border IsVisible="{Binding ShowActiveRunGuard}"
+                                            Margin="10,2,10,6"
+                                            Padding="8,5"
+                                            CornerRadius="8"
+                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                            BorderBrush="{arc:ArcDesignTokenResource Warning}"
+                                            BorderThickness="1">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                            <TextBlock FontSize="11"
+                                                       Foreground="{arc:ArcDesignTokenResource Warning}"
+                                                       Text="{l:AppLangResource AgentGuiSwitchActiveTurnBlocked}"
+                                                       TextWrapping="Wrap"
+                                                       VerticalAlignment="Center" />
+                                            <arc:Button Grid.Column="1" Size="Small" Variant="Secondary"
+                                                        Content="{l:AppLangResource AgentGuiStop}"
+                                                        Command="{Binding StopTurnCommand}" />
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Section 3: Model list with hover inline effort bars & favorite star -->
+                                    <arc:ScrollArea MaxHeight="250"
+                                                    Margin="6,0,6,8"
+                                                    Orientation="Vertical"
+                                                    FadeLength="0">
+                                        <StackPanel Spacing="1">
+                                            <TextBlock Classes="hint"
+                                                       Margin="12,18"
+                                                       HorizontalAlignment="Center"
+                                                       TextAlignment="Center"
+                                                       TextWrapping="Wrap"
+                                                       IsVisible="{Binding ShowNoModels}"
+                                                       Text="{Binding NoModelsText}" />
+
+                                            <ItemsControl ItemsSource="{Binding VisibleModels}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <StackPanel Spacing="1" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="gui:ComposerChoiceItem">
+                                                        <Border Classes="modelRowContainer"
+                                                                Classes.selected="{Binding IsSelected}"
+                                                                Classes.kbFocus="{Binding IsKeyboardFocused}"
+                                                                common:ScrollIntoView.When="{Binding IsKeyboardFocused}">
+                                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                                                                <Button Grid.Column="0"
+                                                                        Classes="modelRowMain"
+                                                                        Command="{Binding SelectCommand}"
+                                                                        AutomationProperties.Name="{Binding Label}"
+                                                                        arc:Tooltip.Tip="{Binding Label}">
+                                                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="9">
+                                                                        <common:ModelIconView Grid.Column="0"
+                                                                                              IconKey="{Binding ModelIconKey}"
+                                                                                              Size="16"
+                                                                                              VerticalAlignment="Center" />
+                                                                        <StackPanel Grid.Column="1"
+                                                                                    Orientation="Horizontal"
+                                                                                    Spacing="7"
+                                                                                    VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding Label}"
+                                                                                       FontSize="13"
+                                                                                       FontWeight="Medium"
+                                                                                       MaxWidth="215"
+                                                                                       TextTrimming="CharacterEllipsis"
+                                                                                       VerticalAlignment="Center" />
+                                                                            <lucide:LucideIcon Kind="Check"
+                                                                                               Size="13.5"
+                                                                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                                               IsVisible="{Binding IsSelected}"
+                                                                                               VerticalAlignment="Center" />
+                                                                        </StackPanel>
+                                                                        <Border Grid.Column="3"
+                                                                                IsVisible="{Binding HasMeta}"
+                                                                                Padding="5,1"
+                                                                                CornerRadius="999"
+                                                                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                                                VerticalAlignment="Center">
+                                                                            <TextBlock Classes="hint"
+                                                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                                       FontSize="10"
+                                                                                       Text="{Binding Meta}"
+                                                                                       MaxWidth="96"
+                                                                                       TextTrimming="CharacterEllipsis"
+                                                                                       VerticalAlignment="Center" />
+                                                                        </Border>
+                                                                    </Grid>
+                                                                </Button>
+
+                                                                <!-- Inline hover effort signal bars -->
+                                                                <common:InlineEffortBars Grid.Column="1"
+                                                                                         Classes="rowHoverEffort"
+                                                                                         VerticalAlignment="Center"
+                                                                                         Margin="0,0,2,0"
+                                                                                         EffortPicked="OnInlineEffortPicked"
+                                                                                         IsVisible="{Binding #PickerContentRoot.((gui:EnginePickerViewModel)DataContext).ShowInlineRowEffort}"
+                                                                                         Labels="{Binding #PickerContentRoot.((gui:EnginePickerViewModel)DataContext).EffortLabels}"
+                                                                                         SelectedIndex="{Binding #PickerContentRoot.((gui:EnginePickerViewModel)DataContext).EffortIndex}"
+                                                                                         ModelId="{Binding Id}" />
+
+                                                                <!-- Inline hover / pinned favorite star -->
+                                                                <Button Grid.Column="2"
+                                                                        Classes="modelRowStar"
+                                                                        Classes.pinned="{Binding IsPinned}"
+                                                                        IsVisible="{Binding CanPin}"
+                                                                        VerticalAlignment="Center"
+                                                                        Command="{Binding TogglePinCommand}"
+                                                                        AutomationProperties.Name="{l:AppLangResource CommonTogglePin}"
+                                                                        arc:Tooltip.Tip="{l:AppLangResource CommonTogglePin}">
+                                                                    <lucide:LucideIcon Kind="Star" Size="13" />
+                                                                </Button>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <Button Classes="row" Padding="8,6"
+                                                    IsVisible="{Binding Composer.CanUseCustomModelQuery}"
+                                                    Command="{Binding Composer.UseCustomModelQueryCommand}"
+                                                    AutomationProperties.Name="{Binding Composer.CustomModelOptionLabel}">
+                                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                                    <lucide:LucideIcon Kind="Plus" Size="12"
+                                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                       VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1" Classes="body"
+                                                               FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                               Text="{Binding Composer.CustomModelOptionLabel}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" />
+                                                </Grid>
+                                            </Button>
+
+                                            <!-- Cross-engine search hits -->
+                                            <StackPanel IsVisible="{Binding HasHits}" Spacing="1" Margin="0,6,0,0">
+                                                <Border Height="1" Margin="6,0" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                                                <TextBlock Classes="hint" Margin="10,5,8,3"
+                                                           Text="{l:AppLangResource EnginePickerOtherEngines}" />
+                                                <ItemsControl ItemsSource="{Binding Hits}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="gui:EnginePickerHitItem">
+                                                            <Button Classes="row" Padding="8,6"
+                                                                    Command="{Binding SelectCommand}"
+                                                                    AutomationProperties.Name="{Binding ModelLabel}">
+                                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                                                    <common:ModelIconView Grid.Column="0" IconKey="{Binding IconKey}" Size="15" VerticalAlignment="Center" />
+                                                                    <TextBlock Grid.Column="1" Classes="body"
+                                                                               FontSize="12.5"
+                                                                               Text="{Binding ModelLabel}"
+                                                                               TextTrimming="CharacterEllipsis"
+                                                                               VerticalAlignment="Center" />
+                                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                        <common:AgentIcon AgentId="{Binding AgentId}" AgentName="{Binding AgentName}" Size="12" VerticalAlignment="Center" />
+                                                                        <TextBlock Classes="hint" Text="{Binding AgentName}"
+                                                                                   MaxWidth="100" TextTrimming="CharacterEllipsis"
+                                                                                   VerticalAlignment="Center" />
+                                                                        <Border IsVisible="{Binding HasBackendLabel}"
+                                                                                Padding="5,0" CornerRadius="999"
+                                                                                Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                                                VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding BackendLabel}"
+                                                                                       FontSize="9.5" FontWeight="SemiBold"
+                                                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                                       MaxWidth="80" TextTrimming="CharacterEllipsis" />
+                                                                        </Border>
+                                                                    </StackPanel>
+                                                                </Grid>
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </arc:ScrollArea>
+
+                                    <!-- Apply previewed agent / provider without picking a specific model -->
+                                    <arc:Button IsVisible="{Binding ShowApplyBar}"
+                                                Margin="10,0,10,8"
+                                                Size="Small" Variant="Secondary"
+                                                IsEnabled="{Binding CanCommit}"
+                                                Content="{Binding ApplyLabel}"
+                                                Command="{Binding ApplyPreviewCommand}" />
+
+                                    <!-- Context handoff toggle when switching engines mid-conversation -->
+                                    <Border IsVisible="{Binding ShowCarryContext}"
+                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                            BorderThickness="0,1,0,0"
+                                            Padding="12,8">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBlock Classes="body" FontSize="12" FontWeight="Medium"
+                                                       VerticalAlignment="Center"
+                                                       Text="{l:AppLangResource AgentGuiSwitchCarryContext}" />
+                                            <arc:Switch Grid.Column="1" VerticalAlignment="Center"
+                                                        IsChecked="{Binding CarryContext, Mode=TwoWay}" />
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Section 4: Selected model reasoning-effort slider -->
+                                    <Border IsVisible="{Binding ShowEffort}"
+                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                            BorderThickness="0,1,0,0"
+                                            Padding="12,11,12,9">
+                                        <StackPanel Spacing="9">
+                                            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                                <common:ModelIconView IconKey="{Binding EffortHeaderIconKey}"
+                                                                      Size="15"
+                                                                      Opacity="0.8"
+                                                                      VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding EffortHeaderModelLabel}"
+                                                           FontSize="12.5"
+                                                           FontWeight="Medium"
+                                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                           MaxWidth="320"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <common:SteppedPillSlider SleekStyle="True"
+                                                                      Labels="{Binding EffortLabels}"
+                                                                      SelectedIndex="{Binding EffortIndex, Mode=TwoWay}" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Section 5: Bottom footer bar (Provider / Fast / Thinking / Mode / Options | Permissions) -->
+                                    <Border IsVisible="{Binding ShowFooterBar}"
+                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                            BorderThickness="0,1,0,0"
+                                            Padding="10,8">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <WrapPanel Grid.Column="0"
+                                                       Orientation="Horizontal"
+                                                       VerticalAlignment="Center"
+                                                       ItemSpacing="6"
+                                                       LineSpacing="4">
+                                                <!-- Fast toggle pill -->
+                                                <Button Classes="footerPill"
+                                                        Classes.fastOn="{Binding Composer.FastMode}"
+                                                        IsVisible="{Binding Composer.ShowFastToggle}"
+                                                        Command="{Binding Composer.ToggleFastCommand}"
+                                                        AutomationProperties.Name="{l:AppLangResource AgentGuiFastLabel}"
+                                                        arc:Tooltip.Tip="{l:AppLangResource AgentGuiFastLabel}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <lucide:LucideIcon Classes="fastIcon" Kind="Zap" Size="12.5" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{l:AppLangResource AgentGuiFastLabel}"
+                                                                   FontSize="12"
+                                                                   FontWeight="Medium"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+
+                                                <!-- Account / provider channel switcher pill -->
+                                                <Button Classes="footerPill"
+                                                        Classes.open="{Binding IsProviderListOpen}"
+                                                        Classes.active="{Binding HasCustomBackend}"
+                                                        IsVisible="{Binding ShowProviderBar}"
+                                                        Command="{Binding ToggleProviderListCommand}"
+                                                        AutomationProperties.Name="{Binding BackendSectionLabel}"
+                                                        arc:Tooltip.Tip="{Binding BackendSectionLabel}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <lucide:LucideIcon Kind="{Binding PreviewBackendIcon}" Size="12" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding PreviewBackendDisplay}"
+                                                                   FontSize="12"
+                                                                   FontWeight="Medium"
+                                                                   MaxWidth="130"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center" />
+                                                        <lucide:LucideIcon Classes="chevronPopUp"
+                                                                           Classes.open="{Binding IsProviderListOpen}"
+                                                                           Kind="ChevronUp" Size="11" Opacity="0.7"
+                                                                           VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+
+                                                <!-- Team-locked provider indicator -->
+                                                <Border IsVisible="{Binding ShowProviderLock}"
+                                                        Height="30"
+                                                        Padding="9,0"
+                                                        CornerRadius="8"
+                                                        Background="{DynamicResource EngineFooterPillBg}"
+                                                        BorderBrush="{DynamicResource EngineFooterPillBorder}"
+                                                        BorderThickness="1"
+                                                        VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <lucide:LucideIcon Kind="Lock" Size="11.5" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding PreviewBackendLabel}"
+                                                                   FontSize="11.5"
+                                                                   MaxWidth="140"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- Mode selector pill (only shown when the agent exposes distinct work modes such as Build/Plan) -->
+                                                <Button Classes="footerPill"
+                                                        Classes.open="{Binding IsModeListOpen}"
+                                                        IsVisible="{Binding Composer.ShowModeSelector}"
+                                                        Command="{Binding ToggleModeListCommand}"
+                                                        AutomationProperties.Name="{l:AppLangResource AgentGuiModeLabel}"
+                                                        arc:Tooltip.Tip="{l:AppLangResource AgentGuiModeLabel}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <lucide:LucideIcon Kind="Layers" Size="12" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding Composer.SelectedModeLabel}"
+                                                                   FontSize="12"
+                                                                   FontWeight="Medium"
+                                                                   MaxWidth="110"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center" />
+                                                        <lucide:LucideIcon Classes="chevronPopUp"
+                                                                           Classes.open="{Binding IsModeListOpen}"
+                                                                           Kind="ChevronUp" Size="11" Opacity="0.7"
+                                                                           VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+
+                                                <!-- Thinking toggle pill -->
+                                                <Button Classes="footerPill"
+                                                        Classes.active="{Binding Composer.ThinkingEnabled}"
+                                                        IsVisible="{Binding Composer.ShowThinkingToggle}"
+                                                        Command="{Binding Composer.ToggleThinkingCommand}"
+                                                        AutomationProperties.Name="{l:AppLangResource AgentGuiThinkingLabel}"
+                                                        arc:Tooltip.Tip="{l:AppLangResource AgentGuiThinkingLabel}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <lucide:LucideIcon Kind="Brain" Size="12.5" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{l:AppLangResource AgentGuiThinkingLabel}"
+                                                                   FontSize="12"
+                                                                   FontWeight="Medium"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+
+                                                <!-- Custom ACP config options pill -->
+                                                <Button Classes="footerPill"
+                                                        Classes.open="{Binding IsCustomOptionsOpen}"
+                                                        IsVisible="{Binding Composer.ShowCustomOptionsButton}"
+                                                        Command="{Binding ToggleCustomOptionsCommand}"
+                                                        AutomationProperties.Name="{l:AppLangResource AgentGuiCustomOptionsLabel}"
+                                                        arc:Tooltip.Tip="{l:AppLangResource AgentGuiCustomOptionsLabel}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                        <lucide:LucideIcon Kind="SlidersHorizontal" Size="12" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{l:AppLangResource AgentGuiCustomOptionsLabel}"
+                                                                   FontSize="12"
+                                                                   FontWeight="Medium"
+                                                                   VerticalAlignment="Center" />
+                                                        <lucide:LucideIcon Classes="chevronPopUp"
+                                                                           Classes.open="{Binding IsCustomOptionsOpen}"
+                                                                           Kind="ChevronUp" Size="11" Opacity="0.7"
+                                                                           VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </WrapPanel>
+
+                                            <!-- Right-aligned Permissions trigger button -->
+                                            <Button Grid.Column="1"
+                                                    x:Name="FooterPermissionsButton"
+                                                    Classes="footerPermBtn"
+                                                    Classes.open="{Binding IsPermissionsPopupOpen}"
+                                                    IsVisible="{Binding Composer.ShowPermissionSelector}"
+                                                    Command="{Binding TogglePermissionsPopupCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource AgentGuiPermissionLabel}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiPermissionLabel}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <lucide:LucideIcon Kind="{Binding Composer.PermissionIcon}"
+                                                                       Size="14"
+                                                                       Foreground="{Binding Composer.PermissionAccentBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding Composer.SelectedPermissionLabel}"
+                                                               FontSize="12.5"
+                                                               FontWeight="Medium"
+                                                               MaxWidth="130"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon Classes="chevronPopUp"
+                                                                       Classes.open="{Binding IsPermissionsPopupOpen}"
+                                                                       Kind="ChevronUp" Size="11" Opacity="0.7"
+                                                                       VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- Layer 1: Click-away scrim for sub-overlays (never dismisses outer EnginePopover) -->
+                                <Border IsVisible="{Binding HasOpenSubOverlay}"
+                                        Background="#01000000"
+                                        PointerPressed="OnOverlayScrimPressed" />
+
+                                <!-- Layer 2a: Floating Permissions segmented-icon card (Image 4) -->
+                                <Border Classes="engineSubOverlay"
+                                        IsVisible="{Binding IsPermissionsPopupOpen}"
+                                        HorizontalAlignment="Right"
+                                        VerticalAlignment="Bottom"
+                                        Margin="10,0,10,48"
+                                        Width="300"
+                                        Padding="14,12,14,14">
+                                    <gui:PermissionSegmentedPanel DataContext="{Binding Composer}"
+                                                                  PermissionPicked="OnOverlayPermissionPicked" />
+                                </Border>
+
+                                <!-- Layer 2b: Floating Mode chooser card -->
+                                <Border Classes="engineSubOverlay"
+                                        IsVisible="{Binding IsModeListOpen}"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Bottom"
+                                        Margin="10,0,10,48"
+                                        MinWidth="210"
+                                        MaxWidth="300"
+                                        Padding="4,6">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Classes="hint" Margin="8,2,8,4" Text="{l:AppLangResource AgentGuiModeLabel}" />
+                                        <arc:ScrollArea MaxHeight="200" Orientation="Vertical" FadeLength="0">
+                                            <ItemsControl ItemsSource="{Binding Composer.ModeChoices}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="gui:ComposerChoiceItem">
+                                                        <Button Classes="row" Classes.selected="{Binding IsSelected}" Padding="8,6"
+                                                                Click="OnOverlayModeClicked"
+                                                                AutomationProperties.Name="{Binding Label}">
+                                                            <Grid ColumnDefinitions="*,18" ColumnSpacing="8">
+                                                                <StackPanel Spacing="1">
+                                                                    <TextBlock Classes="body" FontSize="12" FontWeight="Medium" Text="{Binding Label}" />
+                                                                    <TextBlock Classes="hint" Text="{Binding Description}" IsVisible="{Binding HasDescription}" TextWrapping="Wrap" />
+                                                                </StackPanel>
+                                                                <lucide:LucideIcon Grid.Column="1" Kind="Check" Size="13"
+                                                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                                   IsVisible="{Binding IsSelected}"
+                                                                                   HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                            </Grid>
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </arc:ScrollArea>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Layer 2c: Floating Account / Provider chooser card -->
+                                <Border Classes="engineSubOverlay"
+                                        IsVisible="{Binding IsProviderListOpen}"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Bottom"
+                                        Margin="10,0,10,48"
+                                        MinWidth="240"
+                                        MaxWidth="340"
+                                        Padding="4,6">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Classes="hint" Margin="8,2,8,4" Text="{Binding BackendSectionLabel}" />
+                                        <arc:ScrollArea MaxHeight="220" Orientation="Vertical" FadeLength="0">
+                                            <ItemsControl ItemsSource="{Binding Backends}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="gui:EnginePickerBackendItem">
+                                                        <Button Classes="row" Classes.selected="{Binding IsSelected}" Padding="8,6"
+                                                                Command="{Binding SelectCommand}"
+                                                                AutomationProperties.Name="{Binding Label}">
+                                                            <Grid ColumnDefinitions="Auto,*,Auto,18" ColumnSpacing="8">
+                                                                <lucide:LucideIcon Grid.Column="0"
+                                                                                   Kind="{Binding Icon}"
+                                                                                   Size="13"
+                                                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                                   VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Column="1" Classes="body"
+                                                                           FontSize="12"
+                                                                           Text="{Binding Label}"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Column="2" Classes="hint"
+                                                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                           Text="{Binding Meta}"
+                                                                           IsVisible="{Binding HasMeta}"
+                                                                           MaxWidth="120" TextTrimming="CharacterEllipsis"
+                                                                           VerticalAlignment="Center" />
+                                                                <lucide:LucideIcon Grid.Column="3" Kind="Check" Size="13"
+                                                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                                   IsVisible="{Binding IsSelected}"
+                                                                                   HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                                            </Grid>
+                                                        </Button>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </arc:ScrollArea>
+                                    </StackPanel>
+                                </Border>
+                                <!-- Layer 2d: Floating Custom ACP ConfigOptions card -->
+                                <Border Classes="engineSubOverlay"
+                                        IsVisible="{Binding IsCustomOptionsOpen}"
+                                        HorizontalAlignment="Left"
+                                        VerticalAlignment="Bottom"
+                                        Margin="10,0,10,48"
+                                        Width="280"
+                                        Padding="10,8">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Classes="hint" Margin="2,0" Text="{l:AppLangResource AgentGuiCustomOptionsLabel}" />
+                                        <arc:ScrollArea MaxHeight="220" Orientation="Vertical" FadeLength="0">
+                                            <ItemsControl ItemsSource="{Binding Composer.CustomConfigOptions}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="gui:CustomConfigOptionViewModel">
+                                                        <Border Padding="2,6" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1">
+                                                            <StackPanel Spacing="5">
+                                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                                                        <TextBlock Classes="body" FontSize="12" FontWeight="Medium" Text="{Binding Name}" />
+                                                                        <TextBlock Classes="hint" Text="{Binding Description}" IsVisible="{Binding HasDescription}" TextWrapping="Wrap" />
+                                                                    </StackPanel>
+                                                                    <arc:Switch Grid.Column="1" VerticalAlignment="Center"
+                                                                                IsVisible="{Binding IsBoolean}"
+                                                                                IsChecked="{Binding BoolValue, Mode=TwoWay}" />
+                                                                </Grid>
+                                                                <ItemsControl ItemsSource="{Binding Choices}" IsVisible="{Binding IsSelect}">
+                                                                    <ItemsControl.ItemsPanel>
+                                                                        <ItemsPanelTemplate>
+                                                                            <WrapPanel Orientation="Horizontal" />
+                                                                        </ItemsPanelTemplate>
+                                                                    </ItemsControl.ItemsPanel>
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate x:DataType="gui:ComposerChoiceItem">
+                                                                            <Button Classes="chipChoice" Classes.selected="{Binding IsSelected}"
+                                                                                    Margin="0,0,4,4" Padding="7,2"
+                                                                                    Command="{Binding SelectCommand}">
+                                                                                <TextBlock Classes="body" FontSize="11" Text="{Binding Label}" />
+                                                                            </Button>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </arc:ScrollArea>
+                                    </StackPanel>
+                                </Border>
+                            </Panel>
+                        </DataTemplate>
+                    </common:DeferredContent>
+                </StackPanel>
+            </arc:Popover>
+
+            <!-- One-click effort cycle, kept on the capsule so the level can change without opening the picker -->
+            <Border Grid.Column="1" Width="1" Height="13" Margin="1,0"
+                    Background="{arc:ArcDesignTokenResource Border}"
+                    IsVisible="{Binding Composer.ShowSplitEffortInCapsule}"
+                    VerticalAlignment="Center" />
+            <Button x:Name="EffortCycleButton"
+                    Grid.Column="2"
+                    Classes="splitCapsulePart"
+                    IsVisible="{Binding Composer.ShowSplitEffortInCapsule}"
+                    Command="{Binding Composer.CycleEffortCommand}"
+                    AutomationProperties.Name="{Binding Composer.EffortCycleTip}"
+                    arc:Tooltip.Tip="{Binding Composer.EffortCycleTip}">
+                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="2" Height="10" VerticalAlignment="Center">
+                        <Border Classes="effortBar" Classes.on="{Binding Composer.IsEffortBar1On}" Height="4" />
+                        <Border Classes="effortBar" Classes.on="{Binding Composer.IsEffortBar2On}" Height="6" />
+                        <Border Classes="effortBar" Classes.on="{Binding Composer.IsEffortBar3On}" Height="8" />
+                        <Border Classes="effortBar" Classes.on="{Binding Composer.IsEffortBar4On}" Height="10" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding Composer.SelectedEffortLabel}"
+                               FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                               FontWeight="SemiBold"
+                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                               MaxWidth="90"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+        </Grid>
+    </Border>
+</UserControl>

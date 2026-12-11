@@ -64,8 +64,8 @@ internal static class MultiAgentTimelineStore
                             CommandText = t.CommandText,
                             InputSummary = t.InputSummary,
                             ExitCode = t.ExitCode,
-                            OutputText = Truncate(t.ReadFullOutput(), MaxToolOutputChars),
-                            DiffText = Truncate(t.ReadFullDiff(), MaxToolOutputChars),
+                            OutputText = t.ReadBoundedOutputPreview(MaxToolOutputChars),
+                            DiffText = t.ReadBoundedDiffPreview(MaxToolOutputChars),
                         }).ToList()
                         : null;
                     doc.Entries.Add(new SavedTimelineEntry
@@ -73,6 +73,7 @@ internal static class MultiAgentTimelineStore
                         Kind = "assistant",
                         AgentId = assistant.AgentId,
                         AgentName = assistant.AgentName,
+                        BackendRef = assistant.BackendRef,
                         Text = assistant.CopyReplyValue ?? assistant.MarkdownText,
                         Thought = Truncate(assistant.ThoughtText, MaxThoughtChars),
                         ErrorText = assistant.HasError ? assistant.ErrorText : null,
@@ -204,6 +205,7 @@ internal sealed class SavedTimelineEntry
     public string? Thought { get; set; }
     public string? AgentId { get; set; }
     public string? AgentName { get; set; }
+    public string? BackendRef { get; set; }
     public string? ErrorText { get; set; }
     public string? StopReason { get; set; }
     public string? StopKind { get; set; }

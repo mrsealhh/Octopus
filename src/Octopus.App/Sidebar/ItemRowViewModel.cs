@@ -24,6 +24,8 @@ public sealed partial class ItemRowViewModel : ObservableObject
     private readonly Func<Task>? _fetchBackWorkspace;
     private readonly Func<Task>? _removeWorkspace;
     private readonly Action<ItemRowViewModel>? _openInNewWindow;
+    private readonly Action<string>? _revealDirectory;
+    private readonly Action<string>? _copyText;
 
     public ItemRowViewModel(
         ProjectItem item,
@@ -41,7 +43,9 @@ public sealed partial class ItemRowViewModel : ObservableObject
         Action? resetAutoOrder = null,
         Func<Task>? fetchBackWorkspace = null,
         Func<Task>? removeWorkspace = null,
-        Action<ItemRowViewModel>? openInNewWindow = null)
+        Action<ItemRowViewModel>? openInNewWindow = null,
+        Action<string>? revealDirectory = null,
+        Action<string>? copyText = null)
     {
         Item = item;
         ModelName = modelName;
@@ -59,6 +63,8 @@ public sealed partial class ItemRowViewModel : ObservableObject
         _fetchBackWorkspace = fetchBackWorkspace;
         _removeWorkspace = removeWorkspace;
         _openInNewWindow = openInNewWindow;
+        _revealDirectory = revealDirectory;
+        _copyText = copyText;
     }
 
     public ProjectItem Item { get; }
@@ -73,6 +79,33 @@ public sealed partial class ItemRowViewModel : ObservableObject
     public bool CanRestart => Item.Kind != ProjectItemKind.File;
     public string? ModelName { get; }
     public bool HasModel => !string.IsNullOrEmpty(ModelName);
+
+    /// <summary>
+    /// The directory this session runs in (its own, its workspace's or the project's), resolved when the row was built.
+    /// Null when nothing is known; may point at another computer when <see cref="IsWorkingDirectoryLocal"/> is false.
+    /// </summary>
+    public string? WorkingDirectoryPath { get; set; }
+    /// <summary>False when the directory is inside a sandbox or on another computer: it cannot be revealed or copied usefully here.</summary>
+    public bool IsWorkingDirectoryLocal { get; set; }
+    public bool HasWorkingDirectory => IsWorkingDirectoryLocal && !string.IsNullOrWhiteSpace(WorkingDirectoryPath)
+        && Item.Kind is ProjectItemKind.Terminal or ProjectItemKind.Agent;
+    public bool CanRevealWorkingDirectory => HasWorkingDirectory && _revealDirectory is not null;
+    public bool CanCopyWorkingDirectory => HasWorkingDirectory && _copyText is not null;
+
+    /// <summary>The full row title for the hover tip; agent and terminal rows add their model and working directory.</summary>
+    public string TitleTip
+    {
+        get
+        {
+            var tip = Title;
+            if (Item.Kind is ProjectItemKind.Agent or ProjectItemKind.Terminal)
+            {
+                if (HasModel) tip += "\n" + ModelName;
+                if (!string.IsNullOrWhiteSpace(WorkingDirectoryPath)) tip += "\n" + WorkingDirectoryPath;
+            }
+            return tip;
+        }
+    }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsFocusedWorking), nameof(IsBackgroundWorking))]
@@ -273,7 +306,11 @@ public sealed partial class ItemRowViewModel : ObservableObject
         return null;
     }
 
-    public void RefreshTitle() => OnPropertyChanged(nameof(Title));
+    public void RefreshTitle()
+    {
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(TitleTip));
+    }
 
     public void Show(Activity.ItemActivity activity)
     {
@@ -294,6 +331,17 @@ public sealed partial class ItemRowViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanMoveToBottom))] private void MoveToBottom() => _moveToBottom?.Invoke(this);
     [RelayCommand(CanExecute = nameof(CanResetAutoOrder))] private void ResetAutoOrder() => _resetAutoOrder?.Invoke();
     [RelayCommand] private Task CloseAsync() => _close(this);
+    [RelayCommand(CanExecute = nameof(CanRevealWorkingDirectory))]
+    private void RevealWorkingDirectory()
+    {
+        if (WorkingDirectoryPath is { Length: > 0 } path) _revealDirectory?.Invoke(path);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCopyWorkingDirectory))]
+    private void CopyWorkingDirectoryPath()
+    {
+        if (WorkingDirectoryPath is { Length: > 0 } path) _copyText?.Invoke(path);
+    }
     [RelayCommand] private Task FetchBackWorkspaceAsync() => _fetchBackWorkspace is null ? Task.CompletedTask : _fetchBackWorkspace();
     [RelayCommand] private Task RemoveWorkspaceAsync() => _removeWorkspace is null ? Task.CompletedTask : _removeWorkspace();
     [RelayCommand]

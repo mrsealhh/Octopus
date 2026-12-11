@@ -534,7 +534,7 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
     private const int MaxLogLines = 300;
 
     private readonly Action<BackgroundBashViewModel>? _onSelect;
-    private readonly Action<BackgroundBashViewModel>? _onStop;
+    private readonly Action<BackgroundBashViewModel>? _onDismiss;
     private readonly Action<BackgroundBashViewModel>? _onOpenTerminal;
 
     public BackgroundBashViewModel(
@@ -544,7 +544,7 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
         string? description,
         DateTimeOffset startedAt,
         Action<BackgroundBashViewModel>? onSelect = null,
-        Action<BackgroundBashViewModel>? onStop = null,
+        Action<BackgroundBashViewModel>? onDismiss = null,
         Action<BackgroundBashViewModel>? onOpenTerminal = null)
     {
         Id = id;
@@ -553,7 +553,7 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
         Description = description ?? "";
         StartedAt = startedAt;
         _onSelect = onSelect;
-        _onStop = onStop;
+        _onDismiss = onDismiss;
         _onOpenTerminal = onOpenTerminal;
         Tick(startedAt);
     }
@@ -581,7 +581,8 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
     public bool HasPort => !string.IsNullOrWhiteSpace(DetectedPort);
     public bool IsRunning => Status == "running";
     public bool IsFailed => Status == "failed";
-    public bool IsCompleted => Status is "completed" or "stopped";
+    public bool IsStatusUnknown => Status == "ended";
+    public bool IsCompleted => Status is "completed" or "stopped" or "session_ended";
     public bool HasUnread => UnreadCount > 0;
     public string UnreadBadgeText => UnreadCount > 0 ? $"+{UnreadCount}" : "";
     public string LastLogLine => Logs.Count > 0 ? Logs[^1].Text : "";
@@ -594,6 +595,11 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
     {
         "running" => AppLangResources.Get(AppLangResourceKind.AgentGuiBgBashRunning),
         "failed" => AppLangResources.Format(AppLangResourceKind.AgentGuiBgBashFailed, ExitCode ?? 1),
+        "stopped" => ExitCode.HasValue
+            ? AppLangResources.Format(AppLangResourceKind.AgentGuiBgBashExited, ExitCode.Value)
+            : AppLangResources.Get(AppLangResourceKind.AgentGuiBgBashStopped),
+        "ended" => AppLangResources.Get(AppLangResourceKind.AgentGuiBgBashTurnEnded),
+        "session_ended" => AppLangResources.Get(AppLangResourceKind.AgentGuiBgBashSessionEnded),
         _ => AppLangResources.Format(AppLangResourceKind.AgentGuiBgBashExited, ExitCode ?? 0),
     };
 
@@ -622,10 +628,7 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
     private void ToggleLogs() => _onSelect?.Invoke(this);
 
     [RelayCommand]
-    private void Stop()
-    {
-        if (IsRunning) _onStop?.Invoke(this);
-    }
+    private void Dismiss() => _onDismiss?.Invoke(this);
 
     [RelayCommand]
     private void OpenInTerminal() => _onOpenTerminal?.Invoke(this);
@@ -670,18 +673,51 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
     {
         ExitCode = exitCode;
         Status = failed || exitCode is not null and not 0 ? "failed" : "completed";
-        EndedAt ??= now;
+        EndedAt = now;
         Tick(now);
         NotifyStatus();
     }
 
     public void MarkStopped(DateTimeOffset now)
     {
-        if (!IsRunning) return;
+        if (Status is not ("running" or "ended")) return;
         Status = "stopped";
-        ExitCode ??= 143;
+        EndedAt = now;
+        Tick(now);
+        NotifyStatus();
+    }
+
+    /// <summary>
+    /// Settles an observed background shell whose agent turn ended without an explicit exit notification.
+    /// Freezes the elapsed timer and reports an honest unknown status rather than claiming it is still running.
+    /// </summary>
+    public void MarkTurnEnded(DateTimeOffset now)
+    {
+        if (!IsRunning) return;
+        Status = "ended";
         EndedAt ??= now;
-        AppendOutput(null, "Process stopped.", markUnread: false);
+        Tick(now);
+        NotifyStatus();
+    }
+
+    /// <summary>
+    /// Settles a background shell when the ACP session closes or disconnects (its process group is terminated with the adapter).
+    /// </summary>
+    public void MarkSessionEnded(DateTimeOffset now)
+    {
+        if (Status is not ("running" or "ended")) return;
+        Status = "session_ended";
+        EndedAt ??= now;
+        Tick(now);
+        NotifyStatus();
+    }
+
+    /// <summary>Resumes live tracking if the agent actively polls this shell again in a later turn without reporting exit.</summary>
+    public void MarkRunning(DateTimeOffset now)
+    {
+        if (!IsStatusUnknown) return;
+        Status = "running";
+        EndedAt = null;
         Tick(now);
         NotifyStatus();
     }
@@ -749,6 +785,7 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(IsFailed));
+        OnPropertyChanged(nameof(IsStatusUnknown));
         OnPropertyChanged(nameof(IsCompleted));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(StatusElapsedText));

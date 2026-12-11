@@ -102,13 +102,13 @@ internal sealed class Computer : IAsyncDisposable
 internal sealed class RealPhone : IDisposable
 {
     /// <param name="relay">The official service of this phone's build; null for a build that has none.</param>
-    public RealPhone(FakeRelay? relay, string? folder = null, bool useBotHomeRoot = false)
+    public RealPhone(FakeRelay? relay, string? folder = null, bool useBotHomeRoot = false, bool useMainTabsRoot = false)
     {
         Folder = folder ?? Directory.CreateTempSubdirectory("octopus-phone-").FullName;
         Remote = new MobileRemote(new FileMobileStore(Folder), "Ada 的 iPhone", relay?.Url ?? "");
         Remote.Session.PollInterval = TimeSpan.FromMilliseconds(30);
         Remote.Load();
-        Shell = new MobileShell(Remote.Workspace, Remote.Account, uri => Opened = uri, useBotHomeRoot: useBotHomeRoot);
+        Shell = new MobileShell(Remote.Workspace, Remote.Account, uri => Opened = uri, useBotHomeRoot: useBotHomeRoot, useMainTabsRoot: useMainTabsRoot);
         Window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = Shell };
         Window.Show();
         Phone.Pump();

@@ -72,8 +72,8 @@ public abstract partial class FileViewerModel(FileViewerContext context) : Obser
     /// <summary>The file changed on disk: by default it is simply read again.</summary>
     public virtual Task OnFileChangedAsync() => LoadAsync();
 
-    /// <summary>Scrolls and places the caret at a 1-based line (and optional column) when supported by the viewer.</summary>
-    public virtual void NavigateToLine(int line, int? column = null) { }
+    /// <summary>Scrolls and places the caret at a 1-based line (and optional column/length) when supported by the viewer.</summary>
+    public virtual void NavigateToLine(int line, int? column = null, int? length = null) { }
 
     protected bool Disposed { get; private set; }
 

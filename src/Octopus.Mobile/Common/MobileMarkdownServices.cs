@@ -259,6 +259,9 @@ public sealed class MobileMarkdownImagePipeline : IDisposable
         await TrimDiskToLimitAsync(nextBytes, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>Clears only the L1 decoded bitmap RAM cache while preserving L2 disk entries.</summary>
+    public void ClearMemoryCache() => Images.Memory.Clear();
+
     /// <summary>Clears both L1 decoded memory cache and L2 disk cache.</summary>
     public async Task ClearCacheAsync()
     {
@@ -279,13 +282,29 @@ public sealed class MobileMarkdownImagePipeline : IDisposable
 
     public void Dispose() => Images.Dispose();
 
-    private Task EnforceDiskLimitIfNeededAsync()
+    private long _lastDiskTrimTick;
+    private int _diskTrimRunning;
+    private const long DiskTrimCooldownMs = 30_000;
+
+    private async Task EnforceDiskLimitIfNeededAsync()
     {
-        if (_diskCacheDirectory is null || Images.Disk is null) return Task.CompletedTask;
+        if (_diskCacheDirectory is null || Images.Disk is null) return;
         var limit = MaxDiskBytes;
-        return limit < Images.Disk.MaxBytes
-            ? TrimDiskToLimitAsync(limit, CancellationToken.None)
-            : Task.CompletedTask;
+        if (limit >= Images.Disk.MaxBytes) return;
+
+        var now = Environment.TickCount64;
+        var last = Volatile.Read(ref _lastDiskTrimTick);
+        if (last != 0 && now - last < DiskTrimCooldownMs) return;
+        if (Interlocked.Exchange(ref _diskTrimRunning, 1) != 0) return;
+        try
+        {
+            Volatile.Write(ref _lastDiskTrimTick, now);
+            await TrimDiskToLimitAsync(limit, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            Volatile.Write(ref _diskTrimRunning, 0);
+        }
     }
 
     private async Task TrimDiskToLimitAsync(long limitBytes, CancellationToken cancellationToken)

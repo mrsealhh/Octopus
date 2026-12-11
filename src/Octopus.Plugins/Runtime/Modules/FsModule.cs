@@ -208,29 +208,36 @@ public sealed class FsModule : IPluginApiModule
             var sinceMs = call.Long("sinceMs") ?? 0;
             var limit = (int)Math.Clamp(call.Long("limit") ?? Agents.Sessions.AgentUsageDbScanner.DefaultLimit, 1, Agents.Sessions.AgentUsageDbScanner.MaxLimit);
             var page = Agents.Sessions.AgentUsageDbScanner.Scan(realPath, kind, afterCursor, sinceMs, limit, afterId, ct);
-            var rows = new JsonArray();
-            foreach (var r in page.Rows)
+            var buffer = new System.Buffers.ArrayBufferWriter<byte>(Math.Max(256, page.Rows.Count * 96));
+            using (var writer = new System.Text.Json.Utf8JsonWriter(buffer))
             {
-                rows.Add((JsonNode)new JsonArray
+                writer.WriteStartObject();
+                writer.WritePropertyName("rows");
+                writer.WriteStartArray();
+                foreach (var r in page.Rows)
                 {
-                    (JsonNode)JsonValue.Create(r.Id)!,
-                    (JsonNode)JsonValue.Create(r.TimestampMs)!,
-                    (JsonNode)JsonValue.Create(r.Model)!,
-                    r.Cwd is not null ? (JsonNode)JsonValue.Create(r.Cwd)! : null,
-                    (JsonNode)JsonValue.Create(r.InputTokens)!,
-                    (JsonNode)JsonValue.Create(r.OutputTokens)!,
-                    (JsonNode)JsonValue.Create(r.CacheReadTokens)!,
-                    (JsonNode)JsonValue.Create(r.CacheWriteTokens)!,
-                    r.DirectCostUsd is { } cost ? (JsonNode)JsonValue.Create(cost)! : null,
-                });
+                    writer.WriteStartArray();
+                    writer.WriteStringValue(r.Id);
+                    writer.WriteNumberValue(r.TimestampMs);
+                    writer.WriteStringValue(r.Model);
+                    if (r.Cwd is not null) writer.WriteStringValue(r.Cwd);
+                    else writer.WriteNullValue();
+                    writer.WriteNumberValue(r.InputTokens);
+                    writer.WriteNumberValue(r.OutputTokens);
+                    writer.WriteNumberValue(r.CacheReadTokens);
+                    writer.WriteNumberValue(r.CacheWriteTokens);
+                    if (r.DirectCostUsd is { } cost) writer.WriteNumberValue(cost);
+                    else writer.WriteNullValue();
+                    writer.WriteEndArray();
+                }
+                writer.WriteEndArray();
+                writer.WriteNumber("nextCursor", page.NextCursor);
+                if (page.NextId is not null) writer.WriteString("nextId", page.NextId);
+                else writer.WriteNull("nextId");
+                writer.WriteBoolean("done", page.Done);
+                writer.WriteEndObject();
             }
-            return PluginReply.Of(new JsonObject
-            {
-                ["rows"] = rows,
-                ["nextCursor"] = page.NextCursor,
-                ["nextId"] = page.NextId,
-                ["done"] = page.Done,
-            });
+            return new PluginReply(System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan));
         }));
         router.Request("fs.statMany", (call, ct) => Run(call, () =>
         {
@@ -403,6 +410,7 @@ public sealed class FsModule : IPluginApiModule
         var watcher = new FileSystemWatcher(decision.RealPath!) { IncludeSubdirectories = recursive, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size };
         void Report(string type, string changed)
         {
+            if (recursive && IsNoisyWatchPath(changed, decision.RealPath!)) return;
             var now = Environment.TickCount64;
             if (last.TryGetValue(changed, out var before) && now - before < 200 && type == "changed") return;
             last[changed] = now;
@@ -435,6 +443,31 @@ public sealed class FsModule : IPluginApiModule
     public void Unsubscribed(PluginHost plugin, PluginSubscription subscription)
     {
         if (_watchers.TryRemove((plugin.Id, subscription.Key), out var watcher)) watcher.Dispose();
+    }
+
+    private static bool IsNoisyWatchPath(string fullPath, string watchRoot)
+    {
+        var start = fullPath.StartsWith(watchRoot, StringComparison.OrdinalIgnoreCase)
+            ? watchRoot.Length
+            : 0;
+        var span = fullPath.AsSpan(start);
+        while (!span.IsEmpty)
+        {
+            while (!span.IsEmpty && span[0] is '/' or '\\') span = span[1..];
+            if (span.IsEmpty) break;
+            var sep = span.IndexOfAny('/', '\\');
+            var segment = sep < 0 ? span : span[..sep];
+            if (segment.Equals(".git", StringComparison.OrdinalIgnoreCase)
+                || segment.Equals("node_modules", StringComparison.OrdinalIgnoreCase)
+                || segment.Equals("bin", StringComparison.OrdinalIgnoreCase)
+                || segment.Equals("obj", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (sep < 0) break;
+            span = span[(sep + 1)..];
+        }
+        return false;
     }
 
     // ---------------------------------------------------------------- policy

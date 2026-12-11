@@ -810,6 +810,26 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         return false;
     }
 
+    /// <summary>
+    /// The file a pane shows, when that pane is a file tab: what to reveal in the file manager and what to copy. Null for
+    /// other pane kinds. <see cref="IsRemoteCopy"/> marks a copy of a file on an SSH host, which exists only here.
+    /// </summary>
+    public PaneFileTarget? GetPaneFile(string paneId)
+    {
+        if (IsBotMode || string.IsNullOrWhiteSpace(paneId) || _projects.Current is not { } project)
+        {
+            return null;
+        }
+        if (project.Items.FirstOrDefault(i => string.Equals(i.Id, paneId, StringComparison.Ordinal)) is not { Kind: ProjectItemKind.File } item
+            || string.IsNullOrWhiteSpace(item.FilePath))
+        {
+            return null;
+        }
+        return item.RemotePath is { Length: > 0 } remote
+            ? new PaneFileTarget(item.FilePath, remote, IsRemoteCopy: true)
+            : new PaneFileTarget(item.FilePath, item.FilePath, IsRemoteCopy: false);
+    }
+
     /// <summary>Returns the editable title of a renameable pane (without transient workspace branch prefixes).</summary>
     public string? GetPaneRenameInitialTitle(string paneId)
     {
@@ -852,3 +872,10 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         return false;
     }
 }
+
+/// <summary>A file tab's target for the tab context menu: the local file to reveal, and the address to copy.</summary>
+/// <param name="LocalPath">The file on this computer (for an SSH copy, the read-only local copy).</param>
+/// <param name="Address">What "copy path" puts on the clipboard: the remote path when the file lives on an SSH host.</param>
+/// <param name="IsRemoteCopy">True for a copy of a file on an SSH host: it cannot be revealed in this computer's file manager.</param>
+public sealed record PaneFileTarget(string LocalPath, string Address, bool IsRemoteCopy);
+

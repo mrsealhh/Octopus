@@ -291,6 +291,9 @@ public sealed class RemoteProjects : IDisposable
             tunnelProvider = TunnelProviderFor(hostId, client, effectiveRef);
         }
 
+        var hostBackendRef = tunnelProvider is null
+            ? Octopus.Runtime.Remote.HostProviderSettingsHelper.NormalizeHostBackendRef(effectiveRef)
+            : null;
         var created = await client.CreateItemAsync(new CreateItemMessage
         {
             ProjectId = remoteId,
@@ -303,11 +306,12 @@ public sealed class RemoteProjects : IDisposable
             Prompt = launch?.Prompt,
             Surface = requestedSurface,
             TunnelProvider = tunnelProvider,
+            BackendRef = hostBackendRef,
         });
         if (target.IsDeviceWorkspace) await SyncDeviceWorkspacesAsync(hostId, client);
         else await SyncAsync(project);
         if (_projects.FindItem(created.Id) is not { } item) return null;
-        if (tunnelProvider is not null)
+        if (tunnelProvider is not null || hostBackendRef is not null)
         {
             _projects.SetItemBackendRef(item.Id, effectiveRef);
         }

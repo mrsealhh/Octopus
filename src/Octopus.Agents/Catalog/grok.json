@@ -48,7 +48,7 @@
       }
     },
     "prompt": { "mode": "positional" },
-    "resume": { "continueLatest": ["--continue"] },
+    "resume": { "continueLatest": ["--continue"], "byId": ["--resume", "{id}"] },
     "extraArgs": true,
     "features": [
       { "id": "agent", "type": "string", "label": "Agent", "args": ["--agent", "{value}"], "localized": { "zh-CN": { "label": "智能体" } } },

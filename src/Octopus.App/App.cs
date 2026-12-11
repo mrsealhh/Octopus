@@ -261,6 +261,7 @@ public class App : Application
                 AppHost.Get<Octopus.Storage.IBotStore>().Flush();
                 AppHost.Get<Octopus.Storage.IBotGroupStore>().Flush();
                 AppHost.Get<Octopus.Storage.IBotChannelStore>().Flush();
+                AppHost.Get<Octopus.Storage.IProjectScheduleStore>().Flush();
                 Updates.UpdateLifecycle.InstallOnExit();
                 AppHost.Reset();
             };
@@ -285,6 +286,7 @@ public class App : Application
         try
         {
             AppHost.Get<Bots.BotScheduler>().Start();
+            AppHost.Get<Services.IProjectScheduler>().Start();
             var botGroups = AppHost.Get<Bots.Groups.IBotGroupService>();
             botGroups.Load();
             _ = botGroups.ResumePendingDeliveriesAsync();

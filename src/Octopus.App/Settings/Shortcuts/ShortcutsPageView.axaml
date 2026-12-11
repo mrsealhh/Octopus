@@ -66,6 +66,19 @@
             </arc:Button>
         </Grid>
 
+        <arc:SettingsGroup Appearance="Plain">
+            <arc:SettingsRow Header="{l:AppLangResource SettingsComposerSendShortcut}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsComposerSendShortcutHint}">
+                <arc:Select x:Name="ComposerSendShortcutSelect"
+                            AutoScrollToSelectedItem="False"
+                            Size="Small"
+                            Width="280"
+                            AutomationProperties.Name="{l:AppLangResource SettingsComposerSendShortcut}"
+                            ItemsSource="{Binding ComposerSendShortcutOptions}"
+                            SelectedValue="{Binding ComposerSendShortcutMode, Mode=TwoWay}" />
+            </arc:SettingsRow>
+        </arc:SettingsGroup>
+
         <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                 BorderThickness="1"
                 Background="{arc:ArcDesignTokenResource Surface}"

@@ -3,6 +3,7 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
@@ -166,7 +167,7 @@ public partial class WorkspaceView : UserControl
             || e.Source is not Visual source
             || FindDockTab(source) is not { } tab
             || PaneOf(tab) is not { } pane
-            || _model?.CanRenamePane(pane.Id) != true
+            || _model is null
             || CurrentLayoutOrNull() is not { } layout)
         {
             return;
@@ -197,11 +198,31 @@ public partial class WorkspaceView : UserControl
         var locked = layout.IsLocked;
         var group = pane.Group;
 
-        _tabContextMenu.Items.Add(TabMenuRow(
-            AppLangResources.Get(AppLangResourceKind.Rename),
-            enabled: true,
-            () => BeginTabRename(tab, pane),
-            ArcIcons.Pencil));
+        if (_model?.CanRenamePane(pane.Id) == true)
+        {
+            _tabContextMenu.Items.Add(TabMenuRow(
+                AppLangResources.Get(AppLangResourceKind.Rename),
+                enabled: true,
+                () => BeginTabRename(tab, pane),
+                ArcIcons.Pencil));
+        }
+
+        // A file tab names its own folder here: reveal it in the file manager, or copy the path to hand to someone else.
+        if (_model?.GetPaneFile(pane.Id) is { } file)
+        {
+            var revealRow = TabMenuRow(
+                AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
+                enabled: !file.IsRemoteCopy,
+                () => AppHost.Get<Octopus.Platform.IFileOpener>().Reveal(file.LocalPath),
+                ArcIcons.FolderOpen);
+            revealRow.HasSeparatorBefore = _tabContextMenu.Items.Count > 0;
+            _tabContextMenu.Items.Add(revealRow);
+            _tabContextMenu.Items.Add(TabMenuRow(
+                AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath),
+                enabled: true,
+                () => CopyToClipboard(file.Address),
+                ArcIcons.Copy));
+        }
 
         var closeRow = TabMenuRow(
             AppLangResources.Get(AppLangResourceKind.CloseItem),
@@ -275,6 +296,11 @@ public partial class WorkspaceView : UserControl
         var row = new MenuEntry { Header = header, IsEnabled = enabled, Icon = icon };
         row.Click += (_, _) => action();
         return row;
+    }
+
+    private void CopyToClipboard(string text)
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(text);
     }
 
     internal void BeginTabRename(Control tab, DockPane pane)

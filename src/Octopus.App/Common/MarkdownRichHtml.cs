@@ -9,10 +9,12 @@ using StreamMark.Core.Streaming;
 namespace Octopus.App.Common;
 
 /// <summary>
-/// Dual-format clipboard payload for rich copy (#206): plain text (Markdown or plain text) for terminals and editors,
-/// alongside a clean semantic HTML fragment (without Octopus theme colors) for Notes, Word, Docs, and Mail.
+/// Dual-format clipboard payload for rich copy (#206, #303): <see cref="PlainText"/> preserves the raw Markdown or
+/// plain source (used by "Copy as Markdown"), <see cref="HtmlFragment"/> carries clean semantic HTML, and
+/// <see cref="ReadableText"/> overrides the plain-text slot for rich copy when already known (such as plain user
+/// messages or standalone code blocks whose blank lines and literal punctuation must stay verbatim).
 /// </summary>
-public sealed record RichTextPayload(string PlainText, string HtmlFragment, bool IsBlockHtml = true);
+public sealed record RichTextPayload(string PlainText, string HtmlFragment, bool IsBlockHtml = true, string? ReadableText = null);
 
 /// <summary>
 /// Converts Markdown documents, partial StreamMark selections, and plain user messages into clean semantic HTML
@@ -70,7 +72,7 @@ public static class MarkdownRichHtml
         if (string.IsNullOrEmpty(text)) return new RichTextPayload("", "", IsBlockHtml: !inlineIfSingleParagraph);
         var normalized = NormalizeNewlines(text);
         var isInline = inlineIfSingleParagraph && !normalized.Contains("\n\n", StringComparison.Ordinal);
-        return new RichTextPayload(text, PlainTextToHtml(text, inlineIfSingleParagraph), IsBlockHtml: !isInline);
+        return new RichTextPayload(text, PlainTextToHtml(text, inlineIfSingleParagraph), IsBlockHtml: !isInline, ReadableText: text);
     }
 
     /// <summary>
@@ -162,6 +164,7 @@ public static class MarkdownRichHtml
         if (nonEmpty.Count == 1) return nonEmpty[0];
 
         var plain = new StringBuilder();
+        var readable = new StringBuilder();
         var html = new StringBuilder();
         for (var i = 0; i < nonEmpty.Count; i++)
         {
@@ -170,6 +173,12 @@ public static class MarkdownRichHtml
             {
                 if (plain.Length > 0) plain.Append("\n\n");
                 plain.Append(part.PlainText);
+            }
+            var partReadable = RichClipboardWriter.PlainTextOf(part);
+            if (!string.IsNullOrEmpty(partReadable))
+            {
+                if (readable.Length > 0) readable.Append("\n\n");
+                readable.Append(partReadable);
             }
             if (!string.IsNullOrEmpty(part.HtmlFragment))
             {
@@ -183,7 +192,7 @@ public static class MarkdownRichHtml
                 }
             }
         }
-        return new RichTextPayload(plain.ToString(), html.ToString(), IsBlockHtml: true);
+        return new RichTextPayload(plain.ToString(), html.ToString(), IsBlockHtml: true, ReadableText: readable.ToString());
     }
 
     internal static string BlocksToHtml(ImmutableArray<MarkdownBlock> blocks)

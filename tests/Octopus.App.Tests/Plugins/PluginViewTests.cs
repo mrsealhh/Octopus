@@ -1189,9 +1189,9 @@ public sealed class PluginViewTests
         window.Show();
         Frames.Pump();
 
-        // Top segmented control has only Installed & Marketplace (Authoring Skill is now a standalone modal button).
+        // Top segmented control has Installed, Marketplace & Performance (Authoring Skill remains a standalone modal button).
         var tabControl = page.GetLogicalDescendants().OfType<SegmentedControl>().First();
-        Assert.Equal(2, tabControl.Items.Count);
+        Assert.Equal(3, tabControl.Items.Count);
 
         vm.ActiveTab = "marketplace";
         await vm.RefreshMarketplaceCommand.ExecuteAsync(null);

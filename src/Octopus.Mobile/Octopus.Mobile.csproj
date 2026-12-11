@@ -45,6 +45,8 @@
         <Compile Include="../Octopus.App/Common/Mentions/SlashCommandText.cs" Link="Common/Mentions/SlashCommandText.cs" />
         <Compile Include="../Octopus.App/Common/Mentions/MentionEditing.cs" Link="Common/Mentions/MentionEditing.cs" />
         <Compile Include="../Octopus.App/Common/Mentions/QuoteText.cs" Link="Common/Mentions/QuoteText.cs" />
+        <!-- Header-only image dimension probe so FileViewer and UploadImages decode scaled directly without full-res spikes. -->
+        <Compile Include="../Octopus.App/Files/Images/ImageProbe.cs" Link="Files/ImageProbe.cs" />
     </ItemGroup>
 
     <ItemGroup>

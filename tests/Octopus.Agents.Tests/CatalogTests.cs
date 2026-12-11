@@ -11,7 +11,7 @@ public class CatalogTests
          "cline", "kilo", "auggie", "codebuddy", "qoder", "qoder-cn", "vibe", "pi", "openhands",
          "continue", "junie", "letta", "codebuff", "nanocoder", "jules", "omp",
          "devin", "hermes", "autohand", "mimo", "vtcode", "bob", "stakpak", "minimax",
-         "glm", "comate", "trae", "dimcode", "cortex", "poolside", "deepagents", "fast-agent",
+         "glm", "comate", "trae", "doubao", "dimcode", "cortex", "poolside", "deepagents", "fast-agent",
          "dirac", "sigit", "nova", "kimchi", "harn", "crow", "corust", "minion",
          "agoragentic", "oz", "forge", "openclaw"];
 
@@ -399,7 +399,7 @@ public class CatalogTests
         var acpAgents = Builtins.All.Definitions.Where(d => d.SupportsAcp).ToList();
         var terminalOnly = Builtins.All.Definitions.Where(d => !d.SupportsAcp).Select(d => d.Id).Order().ToList();
 
-        Assert.Equal(49, acpAgents.Count);
+        Assert.Equal(50, acpAgents.Count);
         Assert.Equal(
             ["aider", "codebuff", "comate", "continue", "crush", "forge", "jules", "letta", "nanocoder", "openclaw", "oz", "trae"],
             terminalOnly);
@@ -631,5 +631,35 @@ public class CatalogTests
 
         Assert.Equal("permissionMode", acp.PermissionConfigId);
         Assert.Equal("bypassPermissions", acp.PermissionModes!["full"]);
+    }
+
+    [Fact]
+    public void Doubao_definition_declares_cli_and_native_acp_capabilities()
+    {
+        var def = Builtins.Get("doubao");
+
+        Assert.Equal("Doubao CLI", def.Name);
+        Assert.Equal("bytedance", def.ModelVendor);
+        Assert.Equal(["doubao"], def.Detect.Executables);
+        Assert.Contains(def.Detect.InstallHints, h => h.Kind == "npm" && h.Command.Contains("@bytedance/doubao-cli", StringComparison.Ordinal));
+
+        Assert.Equal(["--model", "{value}"], def.Capabilities.Model!.Args);
+        Assert.Equal(["--effort", "{value}"], def.Capabilities.Effort!.Args);
+        Assert.Equal(["-p", "{value}"], def.Capabilities.Prompt!.Args);
+        Assert.Equal(["-c"], def.Capabilities.Resume!.ContinueLatest);
+        Assert.Equal(["--resume", "{id}"], def.Capabilities.Resume.ById);
+        Assert.Equal(["--dangerously-bypass-approvals-and-sandbox"], def.Capabilities.Permission!.Modes[PermissionModes.Full].Args);
+
+        Assert.True(def.SupportsAcp);
+        Assert.NotNull(def.Acp);
+        Assert.Equal("native", def.Acp!.Mode);
+        Assert.Equal(["acp", "serve"], def.Acp.Args);
+        Assert.Equal(["--yolo"], def.Acp.FullAccessArgs);
+        Assert.Equal("doubao", def.Acp.Dialect);
+        Assert.Equal(AcpPermissionStrategy.AgentMode, def.Acp.PermissionStrategy);
+        Assert.Equal("default", def.Acp.PermissionModes![PermissionModes.Default]);
+        Assert.Equal("auto", def.Acp.PermissionModes[PermissionModes.Auto]);
+        Assert.Equal("plan", def.Acp.PermissionModes[PermissionModes.Plan]);
+        Assert.Equal("bypass_permissions", def.Acp.PermissionModes[PermissionModes.Full]);
     }
 }

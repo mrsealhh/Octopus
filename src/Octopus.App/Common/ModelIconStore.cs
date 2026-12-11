@@ -33,7 +33,8 @@ internal sealed partial class ModelIconStore
 {
     public static ModelIconStore Instance { get; } = new();
 
-    private readonly Dictionary<string, RawIcon> _rawIcons = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _knownIconIds = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, RawIcon> _rawIcons = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ModelIconGraphic?> _graphics = new(StringComparer.Ordinal);
 
     private ModelIconStore()
@@ -48,6 +49,7 @@ internal sealed partial class ModelIconStore
             if (bundle?.Icons is null) return;
             foreach (var (k, v) in bundle.Icons)
             {
+                _knownIconIds.Add(k);
                 _rawIcons[k] = v;
             }
         }
@@ -57,9 +59,9 @@ internal sealed partial class ModelIconStore
         }
     }
 
-    internal IEnumerable<string> AllIconIds => _rawIcons.Keys;
+    internal IEnumerable<string> AllIconIds => _knownIconIds;
 
-    public bool Contains(string? key) => !string.IsNullOrEmpty(key) && _rawIcons.ContainsKey(key);
+    public bool Contains(string? key) => !string.IsNullOrEmpty(key) && _knownIconIds.Contains(key);
 
     public ModelIconGraphic? Get(string? key)
     {
@@ -68,7 +70,7 @@ internal sealed partial class ModelIconStore
     }
 
     private ModelIconGraphic? ParseGraphic(string id) =>
-        _rawIcons.TryGetValue(id, out var raw) ? ParseRawGraphic(raw) : null;
+        _rawIcons.TryRemove(id, out var raw) ? ParseRawGraphic(raw) : null;
 
     internal static ModelIconGraphic? ParseRawGraphic(RawIcon raw)
     {

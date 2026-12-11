@@ -201,18 +201,21 @@ public class ItemOrderTests
         Dispatcher.UIThread.RunJobs();
         ItemRowViewModel Top(string id) => panel.Items.Single(r => r.Id == id);
 
-        // Child row context menu has no top-level reorder actions.
+        // Child row context menu has no reorder actions, not even folded into the Sort submenu.
         var childMenuHeaders = ItemRowView.MenuOf(Top(a.Id).SpawnedChildren.Single()).Select(e => e.Header).ToList();
         Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.PinItem), childMenuHeaders);
         Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.MoveItemToTop), childMenuHeaders);
         Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.ResetAutoOrder), childMenuHeaders);
+        Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.SortSubmenu), childMenuHeaders);
 
-        // Top-level row context menu exposes Pin, Move to top, Move to bottom, and Reset to auto sort.
-        var gammaMenu = ItemRowView.MenuOf(Top(c.Id)).Select(e => e.Header).ToList();
-        Assert.Contains(AppLangResources.Get(AppLangResourceKind.PinItem), gammaMenu);
-        Assert.Contains(AppLangResources.Get(AppLangResourceKind.MoveItemToTop), gammaMenu);
-        Assert.Contains(AppLangResources.Get(AppLangResourceKind.MoveItemToBottom), gammaMenu);
-        Assert.Contains(AppLangResources.Get(AppLangResourceKind.ResetAutoOrder), gammaMenu);
+        // Top-level row context menu folds Pin, Move to top, Move to bottom, and Reset to auto sort into the Sort submenu.
+        var gammaSortChildren = ItemRowView.MenuOf(Top(c.Id))
+            .Single(e => e.Header == AppLangResources.Get(AppLangResourceKind.SortSubmenu)).Children?.Select(e => e.Header).ToList();
+        Assert.NotNull(gammaSortChildren);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.PinItem), gammaSortChildren);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.MoveItemToTop), gammaSortChildren);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.MoveItemToBottom), gammaSortChildren);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.ResetAutoOrder), gammaSortChildren);
         Assert.False(Top(c.Id).ResetAutoOrderCommand.CanExecute(null));
 
         // Move Gamma to top via context menu command -> switches to Manual mode.
@@ -233,7 +236,8 @@ public class ItemOrderTests
         Dispatcher.UIThread.RunJobs();
         Assert.Equal([b.Id, a.Id, c.Id], panel.Items.Select(r => r.Id).ToArray());
         Assert.True(Top(b.Id).IsPinned);
-        Assert.Contains(AppLangResources.Get(AppLangResourceKind.UnpinItem), ItemRowView.MenuOf(Top(b.Id)).Select(e => e.Header));
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.UnpinItem),
+            ItemRowView.MenuOf(Top(b.Id)).Single(e => e.Header == AppLangResources.Get(AppLangResourceKind.SortSubmenu)).Children?.Select(e => e.Header) ?? []);
 
         // Move Gamma to top -> goes to top of unpinned section (right below pinned Beta).
         Top(c.Id).MoveToTopCommand.Execute(null);
@@ -752,7 +756,8 @@ public class ItemOrderTests
             var rowModel = Assert.IsType<ItemRowViewModel>(rowView.DataContext);
 
             var menuEntries = ItemRowView.MenuOf(rowModel);
-            var closeSpec = menuEntries.Last();
+            var closeSpec = menuEntries[1];
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.Rename), menuEntries[0].Header);
             Assert.Equal(AppLangResources.Get(AppLangResourceKind.CloseItem), closeSpec.Header);
             Assert.True(closeSpec.IsDestructive);
 
@@ -763,8 +768,7 @@ public class ItemOrderTests
             menu.OpenAt(rowButton, new Point(12, 12), MenuOpenFocus.Surface);
             Frames.Pump();
 
-            var closeEntry = menu.Items.OfType<MenuEntry>().Last();
-            Assert.True(closeEntry.IsDestructive);
+            var closeEntry = menu.Items.OfType<MenuEntry>().Single(e => e.IsDestructive);
             Assert.Contains(":destructive", closeEntry.Classes);
 
             var scrollViewer = menu.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();

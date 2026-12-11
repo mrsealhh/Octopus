@@ -30,6 +30,12 @@ public sealed partial class SearchRowViewModel : ObservableObject
     /// <summary>1-based line number of a match; 0 for the other kinds.</summary>
     public int Line { get; private init; }
 
+    /// <summary>1-based column of the match in the original untrimmed line; 0 for the other kinds.</summary>
+    public int Column { get; private init; }
+
+    /// <summary>Original match length in characters (untruncated by preview line clipping); 0 for the other kinds.</summary>
+    public int MatchLength { get; private init; }
+
     /// <summary>Where the match starts in <see cref="Title"/> and how long it is (a content hit only).</summary>
     public int HighlightStart { get; private init; }
     public int HighlightLength { get; private init; }
@@ -75,6 +81,8 @@ public sealed partial class SearchRowViewModel : ObservableObject
         return new SearchRowViewModel(SearchRowKind.Match, path, trimmed)
         {
             Line = line,
+            Column = Math.Max(0, column) + 1,
+            MatchLength = Math.Max(0, length),
             HighlightStart = start,
             HighlightLength = Math.Min(length, Math.Max(0, trimmed.Length - start)),
         };

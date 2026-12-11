@@ -58,6 +58,7 @@ try
         "attach" => await RemoteCommands.RunAttachAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "exec" => await RemoteCommands.RunExecAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "projects" => await WorkspaceCommands.RunProjectsAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
+        "schedule" or "schedules" => await ScheduleCommands.RunAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "agents" => await WorkspaceCommands.RunAgentsAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "update" => await MaintenanceCommands.RunUpdateAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "doctor" => await MaintenanceCommands.RunDoctorAsync(ctx, cts.Token).ConfigureAwait(false),
@@ -137,6 +138,8 @@ static void PrintHelp()
 
         LOCAL WORKSPACE & MAINTENANCE
           projects list|add <path>|remove <id>            Manage local projects
+          schedule list|create|update|pause|resume|delete|runs|run
+                                                          Manage project-level scheduled agent tasks
           agents list [--all]                             Detect installed coding agents
           update [--check|--now|--preview]                Check or apply ECDSA-signed CLI updates
           doctor                                          Diagnose environment, service, and auth

@@ -60,6 +60,7 @@
         <ProjectReference Include="../Octopus.Remote/Octopus.Remote.csproj" />
         <ProjectReference Include="../Octopus.Remote.Host/Octopus.Remote.Host.csproj" />
         <ProjectReference Include="../Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
+        <ProjectReference Include="../Octopus.Runtime/Octopus.Runtime.csproj" />
         <ProjectReference Include="../Octopus.Updates/Octopus.Updates.csproj" />
     </ItemGroup>
 

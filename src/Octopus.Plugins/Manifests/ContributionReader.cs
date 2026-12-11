@@ -18,6 +18,7 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
         "commands", "views", "editors", "panels", "sidebarSections", "sidebarLayouts", "statusBar", "indicators",
         "usageProviders", "taskProviders", "statusProviders",
         "mcpTools", "mcpServers", "contextProviders", "launchContributors", "approvalHooks", "channels",
+        "composerActions", "slashCommands", "timelineActions", "timelineCards",
     ];
 
     /// <summary>Menu locations (design/plugins/08-扩展点总览.md §2).</summary>
@@ -87,8 +88,75 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
             LaunchContributors = Named(c, "launchContributors"),
             ApprovalHooks = Named(c, "approvalHooks"),
             Channels = ReadChannels(c),
+            ComposerActions = Each(c, "composerActions", ReadComposerAction, "id", "title", "icon", "tooltip", "order", "localized"),
+            SlashCommands = Each(c, "slashCommands", ReadSlashCommand, "id", "name", "title", "description", "icon", "localized"),
+            TimelineActions = Each(c, "timelineActions", ReadTimelineAction, "id", "title", "icon", "tooltip", "role", "order", "localized"),
+            TimelineCards = Each(c, "timelineCards", ReadTimelineCard, "id", "title", "icon", "role", "order", "localized"),
         };
         return result;
+    }
+
+    private static TimelineActionContribution ReadTimelineAction(ManifestObject item) =>
+        new(
+            item.String("id", true)!,
+            item.String("title", true)!,
+            item.String("icon"),
+            item.String("tooltip"),
+            ReadTimelineRole(item),
+            (int)(item.Integer("order") ?? 100),
+            item.Localized());
+
+    private static TimelineCardContribution ReadTimelineCard(ManifestObject item) =>
+        new(
+            item.String("id", true)!,
+            item.String("title", true)!,
+            item.String("icon"),
+            ReadTimelineRole(item),
+            (int)(item.Integer("order") ?? 100),
+            item.Localized());
+
+    private static TimelineActionRole ReadTimelineRole(ManifestObject item)
+    {
+        var raw = item.String("role")?.Trim().ToLowerInvariant();
+        return raw switch
+        {
+            null or "" or "assistant" => TimelineActionRole.Assistant,
+            "user" => TimelineActionRole.User,
+            "any" or "all" => TimelineActionRole.Any,
+            _ => InvalidTimelineRole(item, raw),
+        };
+    }
+
+    private static TimelineActionRole InvalidTimelineRole(ManifestObject item, string raw)
+    {
+        item.Log.Error(item.At("role"), $"\"{raw}\" must be \"assistant\", \"user\", or \"any\"");
+        return TimelineActionRole.Assistant;
+    }
+
+    private static ComposerActionContribution ReadComposerAction(ManifestObject item) =>
+        new(
+            item.String("id", true)!,
+            item.String("title", true)!,
+            item.String("icon"),
+            item.String("tooltip"),
+            (int)(item.Integer("order") ?? 100),
+            item.Localized());
+
+    private static SlashCommandContribution ReadSlashCommand(ManifestObject item)
+    {
+        var id = item.String("id", true)!;
+        var rawName = (item.String("name", true) ?? "").Trim().TrimStart('/');
+        if (string.IsNullOrWhiteSpace(rawName) || rawName.Any(ch => !char.IsLetterOrDigit(ch) && ch is not ('-' or '_' or ':')))
+        {
+            item.Log.Error(item.At("name"), "must be a slash command name of letters, digits, '-', '_' or ':'");
+        }
+        return new SlashCommandContribution(
+            id,
+            rawName,
+            item.String("title", true)!,
+            item.String("description"),
+            item.String("icon"),
+            item.Localized());
     }
 
     /// <summary>Warns when a keybinding or menu entry names a command this plugin does not declare (it may belong to another plugin).</summary>

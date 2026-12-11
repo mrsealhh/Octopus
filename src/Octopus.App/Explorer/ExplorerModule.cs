@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Octopus.App.Explorer.Collab;
 using Octopus.App.Explorer.Files;
 using Octopus.App.Explorer.Git;
+using Octopus.App.Explorer.Schedules;
 using Octopus.App.Explorer.Search;
 using Octopus.App.Explorer.Sessions;
 using Octopus.App.Explorer.Subagent;
@@ -41,6 +42,16 @@ internal static class ExplorerModule
         services.AddTransient<CollabDiagnosticsViewModel>();
         services.AddTransient<Octopus.App.Debug.DebugPanelViewModel>();
         services.AddTransient<SubagentPanelViewModel>();
+        services.AddSingleton<ProjectScheduler>(sp => new ProjectScheduler(
+            sp.GetRequiredService<Octopus.Storage.IProjectScheduleStore>(),
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetRequiredService<Octopus.Agents.IAgentCatalog>(),
+            sp.GetRequiredService<IItemOpener>(),
+            () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>(),
+            sp.GetService<Octopus.App.Bots.IBotService>(),
+            sp.GetService<Octopus.App.Windows.IDetachedWindowService>()));
+        services.AddSingleton<IProjectScheduler>(sp => sp.GetRequiredService<ProjectScheduler>());
+        services.AddTransient<SchedulesPanelViewModel>();
         services.AddTransient<ExplorerPanelViewModel>();
     }
 }

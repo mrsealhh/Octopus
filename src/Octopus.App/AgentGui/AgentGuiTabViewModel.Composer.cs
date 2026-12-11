@@ -7,7 +7,7 @@ using Octopus.Core.Projects;
 
 namespace Octopus.App.AgentGui;
 
-public sealed partial class AgentGuiTabViewModel : IAgentConversationContext, IAgentQueuedPromptsContext
+public sealed partial class AgentGuiTabViewModel : IAgentConversationContext, IAgentQueuedPromptsContext, IEngineSessionHost
 {
     bool IAgentComposerContext.IsInputEnabled => true;
     ICommand IAgentComposerContext.ToggleCommandPopupCommand => new RelayCommand(() => IsCommandPopupOpen = !IsCommandPopupOpen);

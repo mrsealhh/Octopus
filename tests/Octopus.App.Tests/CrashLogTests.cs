@@ -1,3 +1,6 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
 using Octopus.App.Services;
 using Xunit;
 
@@ -200,5 +203,58 @@ public sealed class CrashLogTests : IDisposable
         var content = File.ReadAllText(file);
         Assert.Contains("IsTerminating: True", content);
         Assert.Contains("corrupted heap", content);
+    }
+
+    private sealed class ThrowOnceArrangeControl : Control
+    {
+        public bool ShouldThrow { get; set; } = true;
+        public int ArrangeCount { get; private set; }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            ArrangeCount++;
+            if (ShouldThrow)
+            {
+                ShouldThrow = false;
+                throw new InvalidOperationException("simulated arrange failure");
+            }
+            return base.ArrangeOverride(finalSize);
+        }
+    }
+
+    [AvaloniaFact]
+    public void TryUnstickLayoutManager_ResumesLayoutAfterArrangeException()
+    {
+        var control = new ThrowOnceArrangeControl { ShouldThrow = false };
+        var sibling1 = new Border { Width = 100, Height = 20 };
+        var sibling2 = new Border { Width = 100, Height = 20 };
+        var panel = new StackPanel { Children = { sibling1, sibling2, control } };
+        var window = new Window { Width = 400, Height = 300, Content = panel };
+        window.Show();
+        Frames.Pump();
+        var baseline = control.ArrangeCount;
+        Assert.True(baseline >= 1);
+
+        // Trigger a layout pass that throws inside ArrangeOverride, leaving LayoutManager._queued stuck true.
+        control.ShouldThrow = true;
+        control.InvalidateArrange();
+        Assert.Throws<InvalidOperationException>(Frames.Pump);
+        Assert.Equal(baseline + 1, control.ArrangeCount);
+
+        // Before unsticking, Avalonia's LayoutManager drops invalidations even from unrelated healthy controls
+        // because _queued stayed true when the exception bypassed the end of ExecuteLayoutPass().
+        sibling1.Width = 140;
+        Frames.Pump();
+        Assert.Equal(100, sibling1.Bounds.Width);
+
+        // After unsticking, subsequent invalidations schedule and execute layout passes again (draining sibling1 too).
+        Assert.True(CrashLog.TryUnstickLayoutManager(window));
+        sibling2.Width = 180;
+        sibling2.Height = 40;
+        Frames.Pump();
+        Assert.Equal(140, sibling1.Bounds.Width);
+        Assert.Equal(180, sibling2.Bounds.Width);
+        Assert.True(control.ArrangeCount > baseline + 1);
+        window.Close();
     }
 }

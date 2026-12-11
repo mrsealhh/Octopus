@@ -2537,6 +2537,14 @@
                         </Border>
                         <!-- Primary circular action: Stop when active & empty; Send (queue when active) otherwise. -->
                         <Panel Grid.Column="3" VerticalAlignment="Center">
+                            <!-- One-tap reconnect at the composer: the conversation-level banner sits above the timeline,
+                                 which a long thread scrolls out of sight (#316). -->
+                            <arcm:IconButton Name="ComposerReconnectButton"
+                                             Variant="Tinted"
+                                             Icon="{x:Static arc:ArcIcons.RefreshCw}"
+                                             Command="{Binding ReloadCommand}"
+                                             IsVisible="{Binding ShowComposerReconnect}"
+                                             AutomationProperties.Name="{l:MobileLangResource ConversationReconnect}" />
                             <arcm:IconButton Name="StopButton"
                                              Variant="Tinted"
                                              Icon="{x:Static arc:ArcIcons.Square}"

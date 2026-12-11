@@ -255,6 +255,10 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsAcpSwitchAgent =>
         SupportsAcpGui && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpSwitchAgent);
 
+    /// <summary>Both sides can also switch the account / provider of an agent, with the model and effort, in one request.</summary>
+    public bool SupportsAcpSwitchBackend =>
+        SupportsAcpSwitchAgent && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpSwitchBackend);
+
     /// <summary>The host supports branch workspaces (<see cref="RemoteMethods.WorkspaceOptions"/> and <see cref="RemoteMethods.WorkspaceCreate"/>).</summary>
     public bool SupportsWorkspaces =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityWorkspaces);
@@ -746,7 +750,11 @@ public sealed class RemoteHostClient : IAsyncDisposable
         string? targetAgentId,
         bool carryContext = true,
         string action = AcpSwitchAgentActions.Switch,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        bool applyBackend = false,
+        string? targetBackendRef = null,
+        string? targetModelId = null,
+        string? targetEffortId = null) =>
         CallAsync(
             RemoteMethods.AcpSwitchAgent,
             new AcpSwitchAgentMessage
@@ -755,6 +763,10 @@ public sealed class RemoteHostClient : IAsyncDisposable
                 Action = action,
                 TargetAgentId = targetAgentId,
                 CarryContext = carryContext,
+                ApplyBackend = applyBackend,
+                TargetBackendRef = targetBackendRef,
+                TargetModelId = targetModelId,
+                TargetEffortId = targetEffortId,
             },
             RemoteJsonContext.Default.AcpSwitchAgentMessage,
             RemoteJsonContext.Default.Nothing,

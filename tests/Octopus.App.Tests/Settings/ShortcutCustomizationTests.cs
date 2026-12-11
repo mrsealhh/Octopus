@@ -3,8 +3,10 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Octopus.App.AgentGui;
 using Octopus.App.Settings.Shortcuts;
 using Octopus.App.Shell.Keymap;
+using Octopus.Core.Settings;
 using Octopus.Platform;
 using Octopus.Storage;
 using Xunit;
@@ -247,6 +249,54 @@ public sealed class ShortcutCustomizationTests
         {
             window.Close();
         }
+    }
+
+    [Fact]
+    public void Composer_send_shortcut_classifies_enter_newline_and_send_now_across_platforms()
+    {
+        // Default mode (Enter sends, Shift+Enter newline, Ctrl/Cmd+Enter sends immediately).
+        Assert.Equal(ComposerEnterAction.Send, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.None, ComposerSendShortcuts.Enter, isMacOs: false));
+        Assert.Equal(ComposerEnterAction.None, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.Shift, ComposerSendShortcuts.Enter, isMacOs: false));
+        Assert.Equal(ComposerEnterAction.SendNow, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.Control, ComposerSendShortcuts.Enter, isMacOs: false));
+        Assert.Equal(ComposerEnterAction.SendNow, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.Meta, ComposerSendShortcuts.Enter, isMacOs: true));
+        Assert.Equal(ComposerEnterAction.None, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.Alt, ComposerSendShortcuts.Enter, isMacOs: false));
+
+        // ModEnter mode (Ctrl/Cmd+Enter sends, Enter & Shift+Enter newline, Shift+Ctrl/Cmd+Enter sends immediately).
+        Assert.Equal(ComposerEnterAction.None, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.None, ComposerSendShortcuts.ModEnter, isMacOs: false));
+        Assert.Equal(ComposerEnterAction.None, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.Shift, ComposerSendShortcuts.ModEnter, isMacOs: false));
+        Assert.Equal(ComposerEnterAction.Send, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.Control, ComposerSendShortcuts.ModEnter, isMacOs: false));
+        Assert.Equal(ComposerEnterAction.SendNow, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.Control | KeyModifiers.Shift, ComposerSendShortcuts.ModEnter, isMacOs: false));
+        Assert.Equal(ComposerEnterAction.None, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.Control | KeyModifiers.Shift, ComposerSendShortcuts.ModEnter, isMacOs: false, supportsSendNow: false));
+
+        // On macOS, ModEnter accepts both Cmd+Enter and Ctrl+Enter.
+        Assert.Equal(ComposerEnterAction.Send, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.Meta, ComposerSendShortcuts.ModEnter, isMacOs: true));
+        Assert.Equal(ComposerEnterAction.Send, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.Control, ComposerSendShortcuts.ModEnter, isMacOs: true));
+        Assert.Equal(ComposerEnterAction.SendNow, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.Meta | KeyModifiers.Shift, ComposerSendShortcuts.ModEnter, isMacOs: true));
+        Assert.Equal(ComposerEnterAction.None, ComposerSendShortcut.ClassifyEnter(Key.Enter, KeyModifiers.None, ComposerSendShortcuts.ModEnter, isMacOs: true));
+    }
+
+    [Fact]
+    public void ShortcutsViewModel_persists_and_resets_composer_send_shortcut()
+    {
+        var settings = new InMemorySettingsStore();
+        using var keymap = new DefaultAppKeymap(settings);
+        using var vm = new ShortcutsViewModel(keymap, settings);
+
+        Assert.Equal(ComposerSendShortcuts.Enter, vm.ComposerSendShortcutMode);
+        Assert.False(vm.HasAnyOverride);
+        Assert.Equal(2, vm.ComposerSendShortcutOptions.Count);
+
+        vm.ComposerSendShortcutMode = ComposerSendShortcuts.ModEnter;
+
+        Assert.Equal(ComposerSendShortcuts.ModEnter, settings.Current.ComposerSendShortcut);
+        Assert.Equal(ComposerSendShortcuts.ModEnter, vm.ComposerSendShortcutMode);
+        Assert.True(vm.HasAnyOverride);
+
+        vm.ResetAllShortcuts();
+
+        Assert.Equal(ComposerSendShortcuts.Enter, settings.Current.ComposerSendShortcut);
+        Assert.Equal(ComposerSendShortcuts.Enter, vm.ComposerSendShortcutMode);
+        Assert.False(vm.HasAnyOverride);
     }
 
     private static KeyEventArgs KeyDown(Key key, KeyModifiers modifiers) =>

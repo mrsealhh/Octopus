@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Acp.Dialects;
@@ -22,7 +23,8 @@ public sealed partial class SlashCommandSuggestion(
     string? inputHint,
     bool isSkill,
     char tokenPrefix = '/',
-    string? skillPath = null) : ObservableObject
+    string? skillPath = null,
+    string? pluginCommandId = null) : ObservableObject
 {
     public string Name { get; } = name;
     public string Description { get; } = description;
@@ -30,6 +32,7 @@ public sealed partial class SlashCommandSuggestion(
     public bool IsSkill { get; } = isSkill;
     public char TokenPrefix { get; } = tokenPrefix;
     public string? SkillPath { get; } = skillPath;
+    public string? PluginCommandId { get; } = pluginCommandId;
     public string InsertToken => $"{TokenPrefix}{Name}";
     public string DisplayName => InsertToken;
 
@@ -125,7 +128,8 @@ public sealed partial class ComposerChoiceItem : ObservableObject
         bool isDanger = false,
         string? modelIconKey = null,
         string? providerTag = null,
-        Action<string>? togglePin = null)
+        Action<string>? togglePin = null,
+        IBrush? accentBrush = null)
     {
         Id = id;
         Label = label;
@@ -135,6 +139,7 @@ public sealed partial class ComposerChoiceItem : ObservableObject
         IsDanger = isDanger;
         ModelIconKey = modelIconKey;
         ProviderTag = providerTag;
+        AccentBrush = accentBrush;
         _select = select;
         _togglePin = togglePin;
     }
@@ -146,6 +151,7 @@ public sealed partial class ComposerChoiceItem : ObservableObject
     public LucideIconKind? Icon { get; }
     public string? ModelIconKey { get; }
     public string? ProviderTag { get; }
+    public IBrush? AccentBrush { get; }
     public bool HasIcon => Icon.HasValue;
     public LucideIconKind DisplayIcon => Icon ?? LucideIconKind.Circle;
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
@@ -298,6 +304,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     private List<(string Id, string Label, string? Description, string? Meta)> _discoveredModelItems = [];
     private readonly List<(string Id, string Label, string? Description, string? Meta)> _customModelItems = [];
     private Dictionary<string, IReadOnlyList<string>>? _managedModelEfforts;
+    private HashSet<string>? _disabledProviderModelIds;
     private ProviderProtocol? _managedProviderProtocol;
     private string? _managedModelPrefix;
 
@@ -375,6 +382,9 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     [ObservableProperty] public partial bool IsCustomOptionsPickerOpen { get; set; }
     [ObservableProperty] public partial string ModelSearchQuery { get; set; } = "";
     [ObservableProperty] public partial string? SelectedModelProviderTag { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayedPermissionLabel), nameof(DisplayedPermissionDescription))]
+    public partial string? HoveredPermissionId { get; set; }
 
     // Selected values
     [ObservableProperty] public partial string? SelectedModeId { get; set; }
@@ -416,9 +426,27 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         PermissionChoices.FirstOrDefault(c => c.Id == SelectedPermissionId)?.Label
         ?? AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionLabel);
 
+    public string SelectedPermissionDescription =>
+        PermissionChoices.FirstOrDefault(c => c.Id == SelectedPermissionId)?.Description
+        ?? PermissionDescriptionFor(SelectedPermissionId);
+
+    public string DisplayedPermissionLabel =>
+        (!string.IsNullOrEmpty(HoveredPermissionId)
+            ? PermissionChoices.FirstOrDefault(c => c.Id == HoveredPermissionId)?.Label
+            : null)
+        ?? SelectedPermissionLabel;
+
+    public string DisplayedPermissionDescription =>
+        (!string.IsNullOrEmpty(HoveredPermissionId)
+            ? PermissionChoices.FirstOrDefault(c => c.Id == HoveredPermissionId)?.Description
+            : null)
+        ?? SelectedPermissionDescription;
+
     public bool IsPermissionDanger => string.Equals(SelectedPermissionId, PermissionModes.Full, StringComparison.OrdinalIgnoreCase);
 
     public LucideIconKind PermissionIcon => PermissionIconFor(SelectedPermissionId);
+
+    public IBrush PermissionAccentBrush => PermissionAccentBrushFor(SelectedPermissionId);
 
     public string SelectedModelLabel =>
         ModelChoices.FirstOrDefault(c => c.Id == SelectedModelId)?.Label
@@ -721,6 +749,48 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
     }
 
+    /// <summary>Ensures an env-backed custom default model exists in the picker without firing outbound callbacks.</summary>
+    public void EnsureCustomModelChoiceSilently(string modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId)) return;
+        var id = modelId.Trim();
+        if (ModelChoices.Any(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase))) return;
+        _syncing = true;
+        try
+        {
+            if (_customModelItems.All(c => !string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase))
+                && _sessionModelItems.All(c => !string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase))
+                && _discoveredModelItems.All(c => !string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase)))
+            {
+                _customModelItems.Insert(0, (id, id, null, null));
+            }
+            if (_sessionInitialized)
+            {
+                RebuildEffectiveSessionModels();
+            }
+            else
+            {
+                var iconKey = ModelIcons.KeyFor(id, id, null, _definition.Id);
+                var tag = ResolveModelProviderTag(id, id, null, null, iconKey);
+                ModelChoices.Insert(0, new ComposerChoiceItem(id, id, SelectModel, modelIconKey: iconKey, providerTag: tag, togglePin: TogglePinModel)
+                {
+                    IsPinned = IsModelPinned(id),
+                });
+                ModelOptions = [.. ModelChoices.Select(c => new SelectOption(c.Id, c.Label))];
+                ShowModelSelector = true;
+                RebuildModelProviderTags();
+                RebuildPinnedModelChoices();
+                ApplyModelFilter();
+                OnPropertyChanged(nameof(ShowModelSearch));
+            }
+            SyncAllSelectionStates();
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
     public void SyncPermissionSelectionSilently(string? permissionId)
     {
         _syncing = true;
@@ -882,29 +952,59 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         if (provider is null)
         {
             _managedModelEfforts = null;
+            _disabledProviderModelIds = null;
             _managedProviderProtocol = null;
             _managedModelPrefix = null;
         }
         else
         {
             Dictionary<string, IReadOnlyList<string>> map = [with(StringComparer.OrdinalIgnoreCase)];
+            HashSet<string>? disabled = null;
             foreach (var model in provider.Models)
             {
-                if (!model.Enabled || string.IsNullOrWhiteSpace(model.Id)) continue;
+                if (string.IsNullOrWhiteSpace(model.Id)) continue;
+                var rawId = model.Id.Trim();
+                if (!model.Enabled)
+                {
+                    disabled ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    disabled.Add(rawId);
+                    if (!string.IsNullOrWhiteSpace(modelPrefix)
+                        && !rawId.StartsWith(modelPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        disabled.Add(modelPrefix + rawId);
+                    }
+                    continue;
+                }
                 var effective = Octopus.Agents.Providers.ModelEffortInference.ResolveEffectiveEfforts(
-                    model.Id,
+                    rawId,
                     model.SupportedEfforts,
                     provider.Protocol);
-                map[model.Id] = effective;
+                map[rawId] = effective;
                 if (!string.IsNullOrWhiteSpace(modelPrefix)
-                    && !model.Id.StartsWith(modelPrefix, StringComparison.OrdinalIgnoreCase))
+                    && !rawId.StartsWith(modelPrefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    map[modelPrefix + model.Id] = effective;
+                    map[modelPrefix + rawId] = effective;
                 }
             }
             _managedModelEfforts = map;
+            _disabledProviderModelIds = disabled;
             _managedProviderProtocol = provider.Protocol;
             _managedModelPrefix = string.IsNullOrWhiteSpace(modelPrefix) ? null : modelPrefix;
+        }
+
+        if (_sessionInitialized && _disabledProviderModelIds is { Count: > 0 })
+        {
+            _syncing = true;
+            try
+            {
+                RebuildEffectiveSessionModels();
+                SyncAllSelectionStates();
+                RebuildCapabilityBadges();
+            }
+            finally
+            {
+                _syncing = false;
+            }
         }
 
         if (!_hasLiveEffort)
@@ -1055,7 +1155,8 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         AcpSessionModelState? models,
         IReadOnlyList<AcpSessionConfigOption> configOptions,
         IReadOnlyList<AcpAvailableCommand> commands,
-        bool preserveConfiguredPermission = false)
+        bool preserveConfiguredPermission = false,
+        string? preserveModelId = null)
     {
         _syncing = true;
         try
@@ -1130,11 +1231,23 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             }
 
             var permValues = _definition.Acp?.PermissionModes?.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var effortValues = effortOpt is { Options.Count: > 0 }
+                ? effortOpt.Options.Select(o => o.Value).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : null;
+            var effortNames = effortOpt is { Options.Count: > 0 }
+                ? effortOpt.Options.Select(o => o.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : null;
+
+            bool IsEffortDuplicate(string id, string? name) =>
+                (effortValues is { Count: > 0 } && effortValues.Contains(id))
+                || (effortNames is { Count: > 0 } && !string.IsNullOrWhiteSpace(name) && effortNames.Contains(name));
 
             if (modeOpt is { Options.Count: > 0 })
             {
                 var allModesArePermission = permValues is { Count: > 0 }
                     && modeOpt.Options.All(m => permValues.Contains(m.Value));
+                var allModesAreEffort = effortValues is { Count: > 0 }
+                    && modeOpt.Options.All(m => IsEffortDuplicate(m.Value, m.Name));
                 if (allModesArePermission)
                 {
                     ShowModeSelector = false;
@@ -1146,6 +1259,13 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                             .FirstOrDefault(kv => string.Equals(kv.Value, modeOpt.CurrentValue, StringComparison.OrdinalIgnoreCase)).Key;
                         if (!string.IsNullOrEmpty(matched)) SelectedPermissionId = matched;
                     }
+                }
+                else if (allModesAreEffort)
+                {
+                    // Adapter mirrored thinking/effort levels into modes for legacy clients (e.g. pi-acp); keep only the Effort slot.
+                    ShowModeSelector = false;
+                    ModeOptions = [];
+                    ModeChoices.Clear();
                 }
                 else if (modeOpt.Options.Count > 1)
                 {
@@ -1166,6 +1286,8 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             {
                 var allModesArePermission = permValues is { Count: > 0 }
                     && modes.AvailableModes.All(m => permValues.Contains(m.Id));
+                var allModesAreEffort = effortValues is { Count: > 0 }
+                    && modes.AvailableModes.All(m => IsEffortDuplicate(m.Id, m.Name));
                 if (allModesArePermission)
                 {
                     ShowModeSelector = false;
@@ -1177,6 +1299,12 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                             .FirstOrDefault(kv => string.Equals(kv.Value, modes.CurrentModeId, StringComparison.OrdinalIgnoreCase)).Key;
                         if (!string.IsNullOrEmpty(matched)) SelectedPermissionId = matched;
                     }
+                }
+                else if (allModesAreEffort)
+                {
+                    ShowModeSelector = false;
+                    ModeOptions = [];
+                    ModeChoices.Clear();
                 }
                 else if (modes.AvailableModes.Count > 1)
                 {
@@ -1205,21 +1333,27 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                 _sessionModelConfigOptions = modelOpt.Options;
                 _hasSessionModels = true;
                 _sessionModelItems = modelOpt.Options.Select(o => (o.Value, o.Name, o.Description, o.GroupName)).ToList();
-                SelectedModelId = modelOpt.CurrentValue ?? modelOpt.Options[0].Value;
+                var sessionModelId = modelOpt.CurrentValue ?? modelOpt.Options[0].Value;
                 RebuildEffectiveSessionModels();
+                SelectedModelId = ResolvePreservedModelId(preserveModelId) ?? sessionModelId;
             }
             else if (models is { AvailableModels.Count: > 0 })
             {
                 _hasSessionModels = true;
                 _sessionModelItems = models.AvailableModels.Select(m => (m.ModelId, m.Name, m.Description, (string?)null)).ToList();
-                SelectedModelId = string.IsNullOrEmpty(models.CurrentModelId) ? models.AvailableModels[0].ModelId : models.CurrentModelId;
+                var sessionModelId = string.IsNullOrEmpty(models.CurrentModelId) ? models.AvailableModels[0].ModelId : models.CurrentModelId;
                 RebuildEffectiveSessionModels();
+                SelectedModelId = ResolvePreservedModelId(preserveModelId) ?? sessionModelId;
             }
             else if (initialized is not null)
             {
                 _hasSessionModels = false;
                 _sessionModelItems = [];
                 RebuildEffectiveSessionModels();
+                if (ResolvePreservedModelId(preserveModelId) is { } preservedModelId)
+                {
+                    SelectedModelId = preservedModelId;
+                }
             }
 
             if (effortOpt is not null)
@@ -1357,6 +1491,17 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                 && composer.Modes.Count > 1
                 && composer.Modes.All(o => PermissionModes.All.Contains(o.Id, StringComparer.OrdinalIgnoreCase));
 
+            var remoteEffortIds = composer.Efforts.Count > 0
+                ? composer.Efforts.Select(e => e.Id).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : null;
+            var remoteEffortLabels = composer.Efforts.Count > 0
+                ? composer.Efforts.Select(e => e.Label).Where(l => !string.IsNullOrWhiteSpace(l)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : null;
+            var modesDuplicateEfforts = remoteEffortIds is { Count: > 0 }
+                && composer.Modes.Count > 0
+                && composer.Modes.All(m => remoteEffortIds.Contains(m.Id)
+                    || (remoteEffortLabels is { Count: > 0 } && !string.IsNullOrWhiteSpace(m.Label) && remoteEffortLabels.Contains(m.Label)));
+
             if (hasDedicatedPermissions)
             {
                 _remotePermissionViaMode = false;
@@ -1366,11 +1511,11 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                 ShowPermissionSelector = perms.Count > 1;
                 RebuildPermissionChoices(perms.Select(o => (o.Id, o.Label)));
 
-                // Avoid showing duplicate Mode + Permission chips when the host mirrored permissions into Modes
-                // for older clients that do not understand the Permissions field.
+                // Avoid showing duplicate Mode + Permission / Effort chips when the host mirrored permissions or
+                // thinking levels into Modes for older clients.
                 var modesDuplicatePermissions = composer.Modes.Count == perms.Count
                     && composer.Modes.Select(m => m.Id).SequenceEqual(perms.Select(p => p.Id), StringComparer.Ordinal);
-                if (modesDuplicatePermissions)
+                if (modesDuplicatePermissions || modesDuplicateEfforts)
                 {
                     ModeOptions = [];
                     SelectedModeId = null;
@@ -1403,10 +1548,20 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                 PermissionOptions = [];
                 PermissionChoices.Clear();
                 ShowPermissionSelector = false;
-                ModeOptions = composer.Modes.Select(o => new SelectOption(o.Id, o.Label)).ToList();
-                SelectedModeId = composer.Mode;
-                ShowModeSelector = composer.Modes.Count > 1;
-                RebuildModeChoices(composer.Modes.Select(o => (o.Id, o.Label, o.Detail)));
+                if (modesDuplicateEfforts)
+                {
+                    ModeOptions = [];
+                    SelectedModeId = null;
+                    ShowModeSelector = false;
+                    ModeChoices.Clear();
+                }
+                else
+                {
+                    ModeOptions = composer.Modes.Select(o => new SelectOption(o.Id, o.Label)).ToList();
+                    SelectedModeId = composer.Mode;
+                    ShowModeSelector = composer.Modes.Count > 1;
+                    RebuildModeChoices(composer.Modes.Select(o => (o.Id, o.Label, o.Detail)));
+                }
             }
 
             _hasSessionModels = composer.Models.Count > 0;
@@ -1459,6 +1614,11 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
         finally { _syncing = false; }
     }
+
+    private string? ResolvePreservedModelId(string? preserveModelId) =>
+        string.IsNullOrWhiteSpace(preserveModelId)
+            ? null
+            : ModelChoices.FirstOrDefault(c => string.Equals(c.Id, preserveModelId, StringComparison.OrdinalIgnoreCase))?.Id;
 
     internal static bool IsEffortOption(AcpSessionConfigOption opt) =>
         string.Equals(opt.Category, "thought_level", StringComparison.OrdinalIgnoreCase)
@@ -1526,14 +1686,23 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             foreach (var (id, label) in list)
             {
                 var danger = string.Equals(id, PermissionModes.Full, StringComparison.OrdinalIgnoreCase);
-                PermissionChoices.Add(new ComposerChoiceItem(id, label, SelectPermission, icon: PermissionIconFor(id), isDanger: danger)
+                PermissionChoices.Add(new ComposerChoiceItem(
+                    id,
+                    label,
+                    SelectPermission,
+                    description: PermissionDescriptionFor(id),
+                    icon: PermissionIconFor(id),
+                    isDanger: danger,
+                    accentBrush: PermissionAccentBrushFor(id))
                 {
                     IsSelected = id == SelectedPermissionId,
                 });
             }
         }
         OnPropertyChanged(nameof(SelectedPermissionLabel));
+        OnPropertyChanged(nameof(SelectedPermissionDescription));
         OnPropertyChanged(nameof(PermissionIcon));
+        OnPropertyChanged(nameof(PermissionAccentBrush));
         OnPropertyChanged(nameof(IsPermissionDanger));
     }
 
@@ -1597,6 +1766,10 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
         foreach (var item in _sessionModelItems)
         {
+            if (_disabledProviderModelIds is { Count: > 0 } && _disabledProviderModelIds.Contains(item.Id))
+            {
+                continue;
+            }
             if (seen.Add(item.Id))
             {
                 combined.Add(item);
@@ -1965,7 +2138,9 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         foreach (var c in EffortChoices) c.IsSelected = c.Id == SelectedEffortId;
         OnPropertyChanged(nameof(SelectedModeLabel));
         OnPropertyChanged(nameof(SelectedPermissionLabel));
+        OnPropertyChanged(nameof(SelectedPermissionDescription));
         OnPropertyChanged(nameof(PermissionIcon));
+        OnPropertyChanged(nameof(PermissionAccentBrush));
         OnPropertyChanged(nameof(IsPermissionDanger));
         OnPropertyChanged(nameof(SelectedModelLabel));
         OnPropertyChanged(nameof(SelectedModelIconKey));
@@ -1992,17 +2167,62 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         IsModelPickerOpen = false;
     }
 
+    /// <summary>Selects a model and its reasoning-effort step in a single interaction (inline hover effort bars).</summary>
+    public void SelectModelWithEffort(string modelId, int effortIndex)
+    {
+        if (!string.IsNullOrWhiteSpace(modelId))
+        {
+            SelectedModelId = modelId;
+        }
+        if (EffortChoices.Count > 0)
+        {
+            SelectedEffortIndex = Math.Clamp(effortIndex, 0, EffortChoices.Count - 1);
+        }
+        IsModelPickerOpen = false;
+    }
+
     private void SelectEffort(string id)
     {
         SelectedEffortId = id;
         IsEffortPickerOpen = false;
     }
 
+    private static readonly SolidColorBrush PermDefaultBrush = new(Color.Parse("#10B981"));
+    private static readonly SolidColorBrush PermAcceptEditsBrush = new(Color.Parse("#3B82F6"));
+    private static readonly SolidColorBrush PermPlanBrush = new(Color.Parse("#06B6D4"));
+    private static readonly SolidColorBrush PermAutoBrush = new(Color.Parse("#8B5CF6"));
+    private static readonly SolidColorBrush PermDontAskBrush = new(Color.Parse("#F59E0B"));
+    private static readonly SolidColorBrush PermFullBrush = new(Color.Parse("#EF4444"));
+
     private static LucideIconKind PermissionIconFor(string? id) => id switch
     {
-        PermissionModes.Full => LucideIconKind.ShieldAlert,
-        PermissionModes.AcceptEdits or PermissionModes.Auto or PermissionModes.DontAsk => LucideIconKind.ShieldCheck,
-        _ => LucideIconKind.Shield,
+        PermissionModes.Default => LucideIconKind.Lock,
+        PermissionModes.AcceptEdits => LucideIconKind.Pencil,
+        PermissionModes.Plan => LucideIconKind.FileText,
+        PermissionModes.Auto => LucideIconKind.ShieldCheck,
+        PermissionModes.DontAsk => LucideIconKind.Shield,
+        PermissionModes.Full => LucideIconKind.EyeOff,
+        _ => LucideIconKind.Lock,
+    };
+
+    internal static IBrush PermissionAccentBrushFor(string? id) => id switch
+    {
+        PermissionModes.AcceptEdits => PermAcceptEditsBrush,
+        PermissionModes.Plan => PermPlanBrush,
+        PermissionModes.Auto => PermAutoBrush,
+        PermissionModes.DontAsk => PermDontAskBrush,
+        PermissionModes.Full => PermFullBrush,
+        _ => PermDefaultBrush,
+    };
+
+    internal static string PermissionDescriptionFor(string? id) => id switch
+    {
+        PermissionModes.AcceptEdits => AppLangResources.Get(AppLangResourceKind.PermissionAcceptEditsDesc),
+        PermissionModes.Plan => AppLangResources.Get(AppLangResourceKind.PermissionPlanDesc),
+        PermissionModes.Auto => AppLangResources.Get(AppLangResourceKind.PermissionAutoDesc),
+        PermissionModes.DontAsk => AppLangResources.Get(AppLangResourceKind.PermissionDontAskDesc),
+        PermissionModes.Full => AppLangResources.Get(AppLangResourceKind.PermissionFullDesc),
+        _ => AppLangResources.Get(AppLangResourceKind.PermissionDefaultDesc),
     };
 
     private void RebuildCapabilityBadges()
@@ -2070,7 +2290,11 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
     partial void OnIsPermissionPickerOpenChanged(bool value)
     {
-        if (!value) return;
+        if (!value)
+        {
+            HoveredPermissionId = null;
+            return;
+        }
         IsModePickerOpen = false;
         IsModelPickerOpen = false;
         IsEffortPickerOpen = false;
@@ -2114,7 +2338,11 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     {
         foreach (var c in PermissionChoices) c.IsSelected = c.Id == value;
         OnPropertyChanged(nameof(SelectedPermissionLabel));
+        OnPropertyChanged(nameof(SelectedPermissionDescription));
+        OnPropertyChanged(nameof(DisplayedPermissionLabel));
+        OnPropertyChanged(nameof(DisplayedPermissionDescription));
         OnPropertyChanged(nameof(PermissionIcon));
+        OnPropertyChanged(nameof(PermissionAccentBrush));
         OnPropertyChanged(nameof(IsPermissionDanger));
         if (_syncing || string.IsNullOrEmpty(value)) return;
         if (_remotePermissionViaMode && _onModeChanged is not null)

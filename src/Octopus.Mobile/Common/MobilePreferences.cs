@@ -35,6 +35,17 @@ public enum MobileSessionSortOrder
     OldestFirst = 1,
 }
 
+/// <summary>Three-tier background notification preset controlling OS interrupt intensity.</summary>
+public enum MobileNotificationTier
+{
+    /// <summary>Honors individual category toggles (Approvals, Completed, Failed).</summary>
+    All = 0,
+    /// <summary>Interrupts only for actionable items (Approvals &amp; Failed); suppresses Completed banners.</summary>
+    ActionRequiredOnly = 1,
+    /// <summary>Suppresses all local OS background banners while keeping Activity badges updated.</summary>
+    Silent = 2,
+}
+
 /// <summary>
 /// Persisted mobile app preferences (appearance, background anti-freeze stream protection, terminal defaults).
 /// Uses source-generated JSON serialization so it stays 100% NativeAOT-safe.
@@ -59,6 +70,10 @@ public sealed class MobilePreferences
     private bool _notifyApprovals = true;
     private bool _notifyCompleted = true;
     private bool _notifyFailed = true;
+    private MobileNotificationTier _notificationTier = MobileNotificationTier.All;
+    private bool _quietHoursEnabled;
+    private int _quietHoursStartHour = DefaultQuietHoursStartHour;
+    private int _quietHoursEndHour = DefaultQuietHoursEndHour;
     private int _updateDeferDays = UpdateSettingValues.DeferImmediate;
     private DateTimeOffset? _updateCooldownBaselineAt;
     private DateTimeOffset? _updateDeferredUntil;
@@ -67,6 +82,8 @@ public sealed class MobilePreferences
     public const int DefaultImageCacheMaxMb = 128;
     public const int MinImageCacheMaxMb = 32;
     public const int MaxImageCacheMaxMb = 1024;
+    public const int DefaultQuietHoursStartHour = 23;
+    public const int DefaultQuietHoursEndHour = 8;
 
     public static MobilePreferences Current { get; } = new();
 
@@ -243,6 +260,75 @@ public sealed class MobilePreferences
         }
     }
 
+    /// <summary>Three-tier background notification preset (All / ActionRequiredOnly / Silent).</summary>
+    public MobileNotificationTier NotificationTier
+    {
+        get => _notificationTier;
+        set
+        {
+            if (_notificationTier == value) return;
+            _notificationTier = value;
+            SaveAndNotify();
+        }
+    }
+
+    /// <summary>When true, suppresses local OS background notification banners during the configured quiet-hours window.</summary>
+    public bool QuietHoursEnabled
+    {
+        get => _quietHoursEnabled;
+        set
+        {
+            if (_quietHoursEnabled == value) return;
+            _quietHoursEnabled = value;
+            SaveAndNotify();
+        }
+    }
+
+    /// <summary>Local start hour (0–23) for quiet hours (inclusive). Defaults to 23:00.</summary>
+    public int QuietHoursStartHour
+    {
+        get => _quietHoursStartHour;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 23);
+            if (_quietHoursStartHour == clamped) return;
+            _quietHoursStartHour = clamped;
+            SaveAndNotify();
+        }
+    }
+
+    /// <summary>Local end hour (0–23) for quiet hours (exclusive). Defaults to 08:00.</summary>
+    public int QuietHoursEndHour
+    {
+        get => _quietHoursEndHour;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 23);
+            if (_quietHoursEndHour == clamped) return;
+            _quietHoursEndHour = clamped;
+            SaveAndNotify();
+        }
+    }
+
+    /// <summary>Returns true when quiet hours are enabled and <paramref name="localNow"/> falls inside the window.</summary>
+    public bool IsInQuietHours(DateTimeOffset localNow)
+    {
+        bool enabled;
+        int start;
+        int end;
+        lock (_gate)
+        {
+            enabled = _quietHoursEnabled;
+            start = _quietHoursStartHour;
+            end = _quietHoursEndHour;
+        }
+        if (!enabled || start == end) return false;
+        var hour = localNow.Hour;
+        return start < end
+            ? hour >= start && hour < end
+            : hour >= start || hour < end;
+    }
+
     /// <summary>Minimum days between quiet startup update checks on mobile: 0 (immediate), 3, 7, 14, or 30.</summary>
     public int UpdateDeferDays
     {
@@ -328,6 +414,10 @@ public sealed class MobilePreferences
                         _notifyApprovals = data.NotifyApprovals;
                         _notifyCompleted = data.NotifyCompleted;
                         _notifyFailed = data.NotifyFailed;
+                        _notificationTier = Enum.IsDefined(data.NotificationTier) ? data.NotificationTier : MobileNotificationTier.All;
+                        _quietHoursEnabled = data.QuietHoursEnabled;
+                        _quietHoursStartHour = Math.Clamp(data.QuietHoursStartHour, 0, 23);
+                        _quietHoursEndHour = Math.Clamp(data.QuietHoursEndHour, 0, 23);
                         _updateDeferDays = UpdateSettingValues.NormalizeDeferDays(data.UpdateDeferDays);
                         _updateCooldownBaselineAt = data.UpdateCooldownBaselineAt;
                         _updateDeferredUntil = data.UpdateDeferredUntil;
@@ -403,6 +493,10 @@ public sealed class MobilePreferences
             _notifyApprovals = true;
             _notifyCompleted = true;
             _notifyFailed = true;
+            _notificationTier = MobileNotificationTier.All;
+            _quietHoursEnabled = false;
+            _quietHoursStartHour = DefaultQuietHoursStartHour;
+            _quietHoursEndHour = DefaultQuietHoursEndHour;
             _updateDeferDays = UpdateSettingValues.DeferImmediate;
             _updateCooldownBaselineAt = null;
             _updateDeferredUntil = null;
@@ -437,6 +531,10 @@ public sealed class MobilePreferences
                 NotifyApprovals = _notifyApprovals,
                 NotifyCompleted = _notifyCompleted,
                 NotifyFailed = _notifyFailed,
+                NotificationTier = _notificationTier,
+                QuietHoursEnabled = _quietHoursEnabled,
+                QuietHoursStartHour = _quietHoursStartHour,
+                QuietHoursEndHour = _quietHoursEndHour,
                 UpdateDeferDays = _updateDeferDays,
                 UpdateCooldownBaselineAt = _updateCooldownBaselineAt,
                 UpdateDeferredUntil = _updateDeferredUntil,
@@ -571,6 +669,10 @@ internal sealed class MobilePreferencesData
     public bool NotifyApprovals { get; set; } = true;
     public bool NotifyCompleted { get; set; } = true;
     public bool NotifyFailed { get; set; } = true;
+    public MobileNotificationTier NotificationTier { get; set; } = MobileNotificationTier.All;
+    public bool QuietHoursEnabled { get; set; }
+    public int QuietHoursStartHour { get; set; } = MobilePreferences.DefaultQuietHoursStartHour;
+    public int QuietHoursEndHour { get; set; } = MobilePreferences.DefaultQuietHoursEndHour;
     public int UpdateDeferDays { get; set; } = UpdateSettingValues.DeferImmediate;
     public DateTimeOffset? UpdateCooldownBaselineAt { get; set; }
     public DateTimeOffset? UpdateDeferredUntil { get; set; }

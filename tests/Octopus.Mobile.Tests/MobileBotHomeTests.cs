@@ -7,6 +7,7 @@ using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
 using Octopus.Mobile.Demo;
 using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
@@ -32,7 +33,7 @@ public sealed class MobileBotHomeTests
     {
         var workspace = new DemoWorkspace();
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -61,7 +62,7 @@ public sealed class MobileBotHomeTests
     {
         var workspace = new AutoCloudTestWorkspace { IsCloudEnabled = true };
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -98,12 +99,43 @@ public sealed class MobileBotHomeTests
     }
 
     [AvaloniaFact]
+    public async Task SetupHero_reports_retryable_error_when_cloud_host_never_comes_online_and_recovers_after_retry()
+    {
+        var workspace = new AutoCloudTestWorkspace { IsCloudEnabled = true };
+        workspace.SeedRunningCloudWithOfflineHost();
+        var account = new DemoAccount();
+
+        // Built directly (not through a shown shell) so the short timeout is in place before the first bootstrap pass arms it.
+        using var vm = new BotHomeViewModel(workspace, account, new MobileShell(workspace, account, useBotHomeRoot: true))
+        {
+            ConnectTimeout = TimeSpan.FromMilliseconds(200),
+        };
+        await vm.StartAsync();
+        Phone.Pump();
+
+        // The server says the machine is running, but the relay never reports the host online: the hero must stay on
+        // the connect step without an error until the timeout, then surface a retryable error instead of spinning.
+        Assert.True(vm.ShowSetupHero);
+        Assert.True(vm.StepConnectActive);
+        Assert.False(vm.HasActiveSession);
+        Assert.True(Phone.Until(() => vm.HasSetupError), "connect step must time out into a retryable error");
+        Assert.False(vm.StepConnectActive);
+        Assert.True(vm.ShowSetupHero);
+        Assert.Equal(MobileLangResources.Get(MobileLangResourceKind.BotHomeSetupConnectTimeout), vm.SetupErrorText);
+
+        // The host recovers; Retry re-runs the bootstrap and finishes the setup.
+        workspace.BringCloudHostOnline();
+        vm.RetrySetupCommand.Execute(null);
+        Assert.True(Phone.Until(() => vm.HasActiveSession && !vm.HasSetupError), "retry must complete setup once the host is online");
+    }
+
+    [AvaloniaFact]
     public async Task FirstSignIn_with_hibernated_cloud_auto_wakes_and_creates_default_Octopus_bot()
     {
         var workspace = new AutoCloudTestWorkspace { IsCloudEnabled = true };
         workspace.SeedHibernatedCloud();
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -155,7 +187,7 @@ public sealed class MobileBotHomeTests
         };
 
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -189,7 +221,7 @@ public sealed class MobileBotHomeTests
         workspace.SeedOnlineCloudWithoutLoadedBots();
 
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -218,7 +250,7 @@ public sealed class MobileBotHomeTests
             FailNextProvisionMessage = "Please bind your CoWork account first.",
         };
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -319,7 +351,7 @@ public sealed class MobileBotHomeTests
         var workspace = new AutoCloudTestWorkspace { IsCloudEnabled = true };
         var cloudHost = workspace.SeedOnlineCloudWithTerminalOctopusBot();
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -400,7 +432,7 @@ public sealed class MobileBotHomeTests
         var workspace = new AutoCloudTestWorkspace { IsCloudEnabled = true };
         workspace.SeedOnlineCloudWithTerminalOctopusBot();
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -446,7 +478,7 @@ public sealed class MobileBotHomeTests
             RefreshGate = refreshGate.Task,
         };
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -490,7 +522,7 @@ public sealed class MobileBotHomeTests
         workspace.WakeGate = wakeGate.Task;
 
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -1004,6 +1036,33 @@ public sealed class MobileBotHomeTests
             bot.Chats.Add(chat);
             return Task.FromResult(chat);
         }
+
+        public void SeedRunningCloudWithOfflineHost()
+        {
+            _machine = new MobileCloudMachine(
+                Id: "cm-1", Name: "Octopus Cloud", DeviceId: "cloud-dev-1", State: "running", Stage: "",
+                Online: false, Throttled: false, CpuMilli: 2000, MemoryMb: 4096, DiskGb: 10, TrafficGb: 10,
+                TotalTrafficBytes: 0, TrafficLimitBytes: 10_000_000_000, DiskPeakBytes: 0, DiskLimitBytes: 10_000_000_000, LastError: null);
+            Hosts.Add(new RemoteHost("cloud-dev-1", "Octopus Cloud", HostLink.Offline, isPaired: true)
+            {
+                IsCloud = true,
+                CloudMachineId = "cm-1",
+                CloudState = "running",
+                Agents = [new AgentOption("claude", "Claude", "C", "#D97757", ["Sonnet 4.6"], ["high"], SupportsAcp: true)],
+            });
+        }
+
+        public void BringCloudHostOnline()
+        {
+            var host = Hosts.First(h => h.IsCloud);
+            host.Link = HostLink.Relay;
+            if (_machine is not null) _machine = _machine with { Online = true };
+            CloudChanged?.Invoke();
+        }
+
+        // Reconnecting returns the host unchanged: the relay link stays down until the test brings it online.
+        public Task<RemoteHost?> ConnectCloudHostAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+            Task.FromResult<RemoteHost?>(host);
 
         public void SeedHibernatedCloud()
         {

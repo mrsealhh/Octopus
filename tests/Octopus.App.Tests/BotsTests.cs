@@ -185,6 +185,39 @@ public sealed class BotsTests
     }
 
     [AvaloniaFact]
+    public void BotPanel_NestsDelegatedChatsUnderTheChatThatStartedThem()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var panel = AppHost.Get<BotPanelViewModel>();
+        var caller = bots.CreateBot(new NewBotRequest("Dispatcher", "claude", "#000000", null, null));
+        var worker = bots.CreateBot(new NewBotRequest("Worker", "claude", "#000000", null, null));
+        var active = bots.CurrentBot?.Id;
+        var root = bots.CreateChat(caller.Id, title: "release plan", activate: false)!;
+        var delegated = bots.CreateDelegatedChat(worker.Id, "release notes", root.Id, null, null)!;
+
+        Assert.Equal(active, bots.CurrentBot?.Id);
+        panel.Rebuild();
+
+        var callerNode = panel.BotNodes.Single(n => n.BotId == caller.Id);
+        Assert.Equal(0, callerNode.Chats.Single(c => c.ChatId == root.Id).Depth);
+        var nested = callerNode.Chats.Single(c => c.ChatId == delegated.Id);
+        Assert.Equal(1, nested.Depth);
+        Assert.True(nested.IsDelegated);
+        Assert.True(nested.IndentMargin.Left > 0);
+        Assert.Equal("Worker", nested.RunsInBotName);
+        // The default UI language is Chinese, so assert on the Bot name rather than the localized prefix.
+        Assert.Contains("Worker", nested.Subtitle, StringComparison.Ordinal);
+
+        // The delegated chat is shown once, under its caller, not again at the executing Bot's root.
+        Assert.DoesNotContain(panel.BotNodes.Single(n => n.BotId == worker.Id).Chats, c => c.ChatId == delegated.Id);
+
+        // Search flattens the tree so a matching row is never buried behind a collapsed parent.
+        panel.SearchQuery = "release notes";
+        Assert.Contains(panel.BotNodes.SelectMany(n => n.Chats), c => c.ChatId == delegated.Id && c.Depth == 0);
+    }
+
+
+    [AvaloniaFact]
     public void BotRightPanel_AndConnectorCatalog_WorkAcrossAllFourTabs()
     {
         var bots = AppHost.Get<IBotService>();
@@ -1340,6 +1373,36 @@ public sealed class BotsTests
 
         Assert.Equal(1, raised);
         Assert.True(model.CanConfirm);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void BotService_Load_SurvivesInaccessibleBotHomeDirectory()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var bot = bots.CreateBot(new NewBotRequest("Permission Guard", "claude", "#2f9e63", "blank", null));
+
+        // Remove the generated bots directory and replace .octopus/bots with a blocking file
+        // (or read-only parent on Unix) so BotHomeManager.EnsureHome throws IOException/UnauthorizedAccessException.
+        var botsRoot = bots.Home.BotsRootDirectory;
+        if (Directory.Exists(botsRoot))
+        {
+            Directory.Delete(botsRoot, recursive: true);
+        }
+
+        File.WriteAllText(botsRoot, "blocking-file");
+        try
+        {
+            bots.Load();
+            Assert.Contains(bots.Bots, b => b.Id == bot.Id);
+            Assert.NotNull(bots.GetBackingProject(bot));
+        }
+        finally
+        {
+            if (File.Exists(botsRoot))
+            {
+                File.Delete(botsRoot);
+            }
+        }
     }
 
 }

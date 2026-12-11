@@ -10,8 +10,17 @@ public sealed partial class SharedBotsViewModel
 {
     private readonly SemaphoreSlim _panelWrites = new(1, 1);
 
-    internal IReadOnlyList<SelectOption> ModelOptionsFor(string hostId, string? agentId, string? currentModel) =>
-        NewBotDialogViewModel.BuildRemoteModelSelectOptions(_runtime.AgentsOf(hostId).FirstOrDefault(agent => agent.Id == agentId), currentModel, includeCustom: false);
+    internal IReadOnlyList<SelectOption> ModelOptionsFor(string hostId, string? agentId, string? currentModel, string? backendRef = null) =>
+        NewBotDialogViewModel.BuildRemoteModelSelectOptions(
+            _runtime.AgentsOf(hostId).FirstOrDefault(agent => agent.Id == agentId),
+            currentModel,
+            includeCustom: false,
+            backendRef: backendRef);
+
+    internal IReadOnlyList<SelectOption> ProviderOptionsFor(string hostId, string? agentId, string? currentBackendRef) =>
+        NewBotDialogViewModel.BuildRemoteProviderSelectOptions(
+            _runtime.AgentsOf(hostId).FirstOrDefault(agent => agent.Id == agentId),
+            currentBackendRef);
 
     [RelayCommand]
     private void ShowSettings() => IsSettingsOpen = true;
@@ -25,6 +34,7 @@ public sealed partial class SharedBotsViewModel
             Name = draft.Name,
             AgentId = draft.AgentId,
             Model = draft.Model,
+            BackendRef = draft.BackendRef,
             IsPaused = draft.IsPaused,
             PermissionMode = draft.PermissionMode,
             WhoCanAsk = draft.WhoCanAsk,

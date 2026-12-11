@@ -64,6 +64,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     private readonly List<string> _createdImages = [];
     private readonly bool _initialized;
     private bool _rebuildingAgents;
+    private bool _rebuildingProviders;
     private bool _disposed;
     private CancellationTokenSource? _modelDiscoveryCts;
     private BotTemplateDefinition _selectedTemplate;
@@ -175,6 +176,15 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     public bool HasAgents => AgentOptions.Count > 0;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasProviderOptions))]
+    public partial IReadOnlyList<SelectOption> ProviderOptions { get; private set; } = [];
+
+    public bool HasProviderOptions => ProviderOptions.Count > 1;
+
+    [ObservableProperty]
+    public partial string SelectedBackendRef { get; set; } = "";
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasModelOptions))]
     public partial IReadOnlyList<SelectOption> ModelOptions { get; private set; } = [];
 
@@ -261,7 +271,15 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     {
         if (_initialized && !_rebuildingAgents)
         {
-            RebuildModelOptions(resetSelection: true, triggerDiscovery: true);
+            RebuildProviderAndModelOptions(resetSelection: true, triggerDiscovery: true);
+        }
+    }
+
+    partial void OnSelectedBackendRefChanged(string value)
+    {
+        if (_initialized && !_rebuildingAgents && !_rebuildingProviders)
+        {
+            RebuildModelOptions(resetSelection: false, triggerDiscovery: false);
         }
     }
 
@@ -319,7 +337,41 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         }
 
         var agentChanged = !string.Equals(prevAgentId, SelectedAgentId, StringComparison.OrdinalIgnoreCase);
-        RebuildModelOptions(resetSelection: agentChanged, triggerDiscovery: true);
+        RebuildProviderAndModelOptions(resetSelection: agentChanged, triggerDiscovery: true);
+    }
+
+    private void RebuildProviderAndModelOptions(bool resetSelection, bool triggerDiscovery)
+    {
+        _rebuildingProviders = true;
+        try
+        {
+            var currentBackend = resetSelection ? "" : SelectedBackendRef;
+            if (IsPairedHost)
+            {
+                var agent = _remoteHosts?.AgentsOf(SelectedHostKey["remote:".Length..]).FirstOrDefault(a => a.Id == SelectedAgentId);
+                ProviderOptions = BuildRemoteProviderSelectOptions(agent, currentBackend);
+            }
+            else if (IsLocalHostKey(SelectedHostKey))
+            {
+                var definition = string.IsNullOrWhiteSpace(SelectedAgentId) ? null : _catalog.Find(SelectedAgentId);
+                var compatibleProviders = definition is not null && _providers is not null && definition.SupportsManagedProviders
+                    ? _providers.ListCompatibleProviders(definition)
+                    : null;
+                ProviderOptions = BuildLocalProviderSelectOptions(compatibleProviders, currentBackend);
+            }
+            else
+            {
+                ProviderOptions = [];
+            }
+
+            SelectedBackendRef = ProviderOptions.Any(o => Equals(o.Value, currentBackend)) ? currentBackend : "";
+        }
+        finally
+        {
+            _rebuildingProviders = false;
+        }
+
+        RebuildModelOptions(resetSelection, triggerDiscovery);
     }
 
     private void RebuildModelOptions(bool resetSelection, bool triggerDiscovery)
@@ -329,11 +381,11 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
             _modelDiscoveryCts?.Cancel();
             var agent = _remoteHosts?.AgentsOf(SelectedHostKey["remote:".Length..]).FirstOrDefault(a => a.Id == SelectedAgentId);
             var remoteCurrentModel = resetSelection ? "" : SelectedModelId;
-            var remoteOptions = BuildRemoteModelSelectOptions(agent);
+            var remoteOptions = BuildRemoteModelSelectOptions(agent, remoteCurrentModel, includeCustom: true, backendRef: SelectedBackendRef);
             ModelOptions = remoteOptions;
             SelectedModelId = remoteOptions.Any(o => Equals(o.Value, remoteCurrentModel)) ? remoteCurrentModel : "";
             if (resetSelection) CustomModelId = "";
-            RemoteModelHint = agent is null ? "" : agent.Models.Count == 0 && string.IsNullOrWhiteSpace(agent.DefaultModel)
+            RemoteModelHint = agent is null ? "" : agent.Models.Count == 0 && agent.Providers.Count == 0 && string.IsNullOrWhiteSpace(agent.DefaultModel)
                 ? IsChinese() ? "主机未提供模型列表。可跟随主机默认模型" + (agent.AllowCustomModel ? "，或填写该主机支持的模型 ID。" : "。")
                     : "The host did not provide a model list. Follow its default" + (agent.AllowCustomModel ? ", or enter a model ID supported by that host." : ".")
                 : "";
@@ -352,7 +404,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
             : null;
         var currentModel = resetSelection ? null : SelectedModelId;
 
-        var options = BuildModelSelectOptions(definition, profile, discovered, currentModel, compatibleProviders);
+        var options = BuildModelSelectOptions(definition, profile, discovered, currentModel, compatibleProviders, SelectedBackendRef);
         ModelOptions = options;
         if (options.Count == 0 || resetSelection)
         {
@@ -461,19 +513,139 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         }
     }
 
-    internal static IReadOnlyList<SelectOption> BuildRemoteModelSelectOptions(AgentMessage? agent, string? currentModel = null, bool includeCustom = true)
+    internal static IReadOnlyList<SelectOption> BuildRemoteProviderSelectOptions(AgentMessage? agent, string? currentBackendRef = null)
+    {
+        var providers = agent?.Providers ?? [];
+        var normalizedCurrent = Octopus.Runtime.Remote.HostProviderSettingsHelper.NormalizeHostBackendRef(currentBackendRef);
+        if (providers.Count == 0 && normalizedCurrent is null) return [];
+
+        var followLabel = AppLangResources.Get(AppLangResourceKind.BotSettingsProviderFollowAgent);
+        if (!string.IsNullOrWhiteSpace(agent?.DefaultBackend)
+            && AgentBackendRefs.TryParseProvider(agent.DefaultBackend, out var defaultProviderId)
+            && providers.FirstOrDefault(p => string.Equals(p.Id, defaultProviderId, StringComparison.Ordinal)) is { } defaultProvider)
+        {
+            followLabel += $" ({defaultProvider.Name})";
+        }
+
+        var result = new List<SelectOption> { new("", followLabel) };
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
+        foreach (var provider in providers)
+        {
+            if (string.IsNullOrWhiteSpace(provider.Id)) continue;
+            var backendRef = AgentBackendRefs.Provider(provider.Id);
+            if (!seen.Add(backendRef)) continue;
+            var protocol = Octopus.Runtime.Remote.HostProviderSettingsHelper.ParseProviderProtocol(provider.Protocol);
+            result.Add(new SelectOption(backendRef, provider.Name)
+            {
+                Meta = ProviderProtocolNames.DisplayLabel(protocol),
+            });
+        }
+        if (normalizedCurrent is not null && seen.Add(normalizedCurrent))
+        {
+            var label = AgentBackendRefs.TryParseProvider(normalizedCurrent, out var pid) ? pid : normalizedCurrent;
+            result.Add(new SelectOption(normalizedCurrent, label));
+        }
+        return result;
+    }
+
+    internal static IReadOnlyList<SelectOption> BuildLocalProviderSelectOptions(
+        IReadOnlyList<ModelProviderRecord>? compatibleProviders,
+        string? currentBackendRef = null)
+    {
+        var enabled = compatibleProviders?.Where(static p => p.Enabled && !string.IsNullOrWhiteSpace(p.Id)).ToList() ?? [];
+        var normalizedCurrent = Octopus.Runtime.Remote.HostProviderSettingsHelper.NormalizeHostBackendRef(currentBackendRef);
+        if (enabled.Count == 0 && normalizedCurrent is null) return [];
+
+        var result = new List<SelectOption>
+        {
+            new("", AppLangResources.Get(AppLangResourceKind.BotSettingsProviderFollowAgent)),
+        };
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
+        foreach (var provider in enabled)
+        {
+            var backendRef = AgentBackendRefs.Provider(provider.Id);
+            if (!seen.Add(backendRef)) continue;
+            result.Add(new SelectOption(backendRef, provider.Name)
+            {
+                Meta = ProviderProtocolNames.DisplayLabel(provider.Protocol),
+            });
+        }
+        if (normalizedCurrent is not null && seen.Add(normalizedCurrent))
+        {
+            var label = AgentBackendRefs.TryParseProvider(normalizedCurrent, out var pid) ? pid : normalizedCurrent;
+            result.Add(new SelectOption(normalizedCurrent, label));
+        }
+        return result;
+    }
+
+    internal static IReadOnlyList<SelectOption> BuildRemoteModelSelectOptions(
+        AgentMessage? agent,
+        string? currentModel = null,
+        bool includeCustom = true,
+        string? backendRef = null)
     {
         if (agent is null && string.IsNullOrWhiteSpace(currentModel)) return [];
         var follow = AppLangResources.Get(AppLangResourceKind.BotSettingsModelFollowAgent);
-        if (!string.IsNullOrWhiteSpace(agent?.DefaultModel)) follow += " (" + agent.DefaultModel + ")";
+        if (!string.IsNullOrWhiteSpace(agent?.DefaultModel) && string.IsNullOrWhiteSpace(backendRef)) follow += " (" + agent.DefaultModel + ")";
         var result = new List<SelectOption> { new("", follow) };
         HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
-        foreach (var model in agent?.Models ?? [])
+
+        AgentProviderChoiceMessage? selectedProvider = null;
+        if (!string.IsNullOrWhiteSpace(backendRef)
+            && AgentBackendRefs.TryParseProvider(backendRef, out var selectedProviderId))
         {
-            if (!string.IsNullOrWhiteSpace(model.Id) && seen.Add(model.Id))
-                result.Add(new SelectOption(model.Id, string.IsNullOrWhiteSpace(model.Label) ? model.Id : model.Label));
+            selectedProvider = agent?.Providers.FirstOrDefault(p => string.Equals(p.Id, selectedProviderId, StringComparison.Ordinal));
         }
-        if (!string.IsNullOrWhiteSpace(agent?.DefaultModel) && seen.Add(agent.DefaultModel)) result.Add(new SelectOption(agent.DefaultModel, agent.DefaultModel));
+
+        if (selectedProvider is not null)
+        {
+            foreach (var model in selectedProvider.Models)
+            {
+                if (!string.IsNullOrWhiteSpace(model.Id) && seen.Add(model.Id))
+                {
+                    var label = string.IsNullOrWhiteSpace(model.Label) ? model.Id : model.Label;
+                    result.Add(new SelectOption(model.Id, label)
+                    {
+                        Group = selectedProvider.Name,
+                        Meta = !string.IsNullOrWhiteSpace(model.Tier) ? model.Tier
+                            : (!string.Equals(label, model.Id, StringComparison.OrdinalIgnoreCase) ? model.Id : null),
+                        Keywords = $"{selectedProvider.Name} {model.Id} {label}",
+                    });
+                }
+            }
+        }
+        else
+        {
+            foreach (var provider in agent?.Providers ?? [])
+            {
+                foreach (var model in provider.Models)
+                {
+                    if (!string.IsNullOrWhiteSpace(model.Id) && seen.Add(model.Id))
+                    {
+                        var label = string.IsNullOrWhiteSpace(model.Label) ? model.Id : model.Label;
+                        result.Add(new SelectOption(model.Id, label)
+                        {
+                            Group = provider.Name,
+                            Meta = !string.IsNullOrWhiteSpace(model.Tier) ? model.Tier
+                                : (!string.Equals(label, model.Id, StringComparison.OrdinalIgnoreCase) ? model.Id : null),
+                            Keywords = $"{provider.Name} {model.Id} {label}",
+                        });
+                    }
+                }
+            }
+            foreach (var model in agent?.Models ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(model.Id) && seen.Add(model.Id))
+                {
+                    result.Add(new SelectOption(model.Id, string.IsNullOrWhiteSpace(model.Label) ? model.Id : model.Label));
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(agent?.DefaultModel) && seen.Add(agent.DefaultModel))
+            {
+                result.Add(new SelectOption(agent.DefaultModel, agent.DefaultModel));
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(currentModel) && seen.Add(currentModel)) result.Add(new SelectOption(currentModel, currentModel));
         if (includeCustom && agent?.AllowCustomModel == true) result.Add(new SelectOption(CustomModelOption, IsChinese() ? "自定义模型…" : "Custom model…"));
         return result;
@@ -484,7 +656,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         AgentProfile? profile,
         IReadOnlyList<AgentOption>? discovered,
         string? currentModel,
-        IReadOnlyList<ModelProviderRecord>? compatibleProviders = null)
+        IReadOnlyList<ModelProviderRecord>? compatibleProviders = null,
+        string? backendRef = null)
     {
         if (definition?.Capabilities.Model is not { } modelCap)
         {
@@ -522,44 +695,64 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
             }));
         }
 
-        // ACP model IDs are opaque to the client. Provider entries may not be valid ACP choices.
-        if (compatibleProviders is not null && !string.Equals(modelCap.Discover?.Kind, "acp", StringComparison.OrdinalIgnoreCase))
+        ModelProviderRecord? selectedProvider = null;
+        if (!string.IsNullOrWhiteSpace(backendRef)
+            && AgentBackendRefs.TryParseProvider(backendRef, out var selectedProviderId)
+            && compatibleProviders is not null)
         {
-            foreach (var provider in compatibleProviders)
-            {
-                if (!provider.Enabled) continue;
-                foreach (var spec in provider.Models)
-                {
-                    if (!spec.Enabled || string.IsNullOrWhiteSpace(spec.Id)) continue;
-                    var tierMeta = spec.Tier != ModelSlotTier.None ? spec.Tier.ToString() : null;
-                    AddModel(spec.Id, spec.EffectiveLabel, provider.Name, tierMeta);
-                }
-            }
+            selectedProvider = compatibleProviders.FirstOrDefault(p => p.Enabled && string.Equals(p.Id, selectedProviderId, StringComparison.Ordinal));
         }
 
-        if (discovered is not null)
+        if (selectedProvider is not null)
         {
-            foreach (var opt in discovered)
+            foreach (var spec in selectedProvider.Models)
+            {
+                if (!spec.Enabled || string.IsNullOrWhiteSpace(spec.Id)) continue;
+                var tierMeta = spec.Tier != ModelSlotTier.None ? spec.Tier.ToString() : null;
+                AddModel(spec.Id, spec.EffectiveLabel, selectedProvider.Name, tierMeta);
+            }
+        }
+        else
+        {
+            // ACP model IDs are opaque to the client. Provider entries may not be valid ACP choices.
+            if (compatibleProviders is not null && !string.Equals(modelCap.Discover?.Kind, "acp", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var provider in compatibleProviders)
+                {
+                    if (!provider.Enabled) continue;
+                    foreach (var spec in provider.Models)
+                    {
+                        if (!spec.Enabled || string.IsNullOrWhiteSpace(spec.Id)) continue;
+                        var tierMeta = spec.Tier != ModelSlotTier.None ? spec.Tier.ToString() : null;
+                        AddModel(spec.Id, spec.EffectiveLabel, provider.Name, tierMeta);
+                    }
+                }
+            }
+
+            if (discovered is not null)
+            {
+                foreach (var opt in discovered)
+                {
+                    if (!string.IsNullOrWhiteSpace(opt.Id))
+                    {
+                        AddModel(opt.Id, opt.LabelFor(language), null, opt.NoteFor(language));
+                    }
+                }
+            }
+
+            foreach (var opt in modelCap.Options)
             {
                 if (!string.IsNullOrWhiteSpace(opt.Id))
                 {
                     AddModel(opt.Id, opt.LabelFor(language), null, opt.NoteFor(language));
                 }
             }
-        }
 
-        foreach (var opt in modelCap.Options)
-        {
-            if (!string.IsNullOrWhiteSpace(opt.Id))
+            if (!string.IsNullOrWhiteSpace(profile?.Model))
             {
-                AddModel(opt.Id, opt.LabelFor(language), null, opt.NoteFor(language));
+                var profileModel = profile.Model.Trim();
+                AddModel(profileModel, profileModel, null);
             }
-        }
-
-        if (!string.IsNullOrWhiteSpace(profile?.Model))
-        {
-            var profileModel = profile.Model.Trim();
-            AddModel(profileModel, profileModel, null);
         }
 
         if (!string.IsNullOrWhiteSpace(currentModel))
@@ -636,41 +829,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         return true;
     }
 
-    internal static Dictionary<string, string> BuildDiscoveryEnvironmentOverrides(AgentDefinition definition, AgentProfile? profile)
-    {
-        Dictionary<string, string> env = [
-            with(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)];
-        if (profile is null)
-        {
-            return env;
-        }
-        foreach (var feature in definition.Capabilities.Features)
-        {
-            if (string.IsNullOrEmpty(feature.Env)) continue;
-            if (!profile.Features.TryGetValue(feature.Id, out var raw) || string.IsNullOrWhiteSpace(raw)) continue;
-            if (feature.Type == "bool")
-            {
-                if (string.Equals(raw.Trim(), "true", StringComparison.OrdinalIgnoreCase))
-                {
-                    env[feature.Env] = string.IsNullOrEmpty(feature.EnvValue) ? "true" : feature.EnvValue;
-                }
-            }
-            else if (feature.Type == "list")
-            {
-                var items = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                if (items.Length > 0) env[feature.Env] = string.Join(',', items);
-            }
-            else
-            {
-                env[feature.Env] = raw;
-            }
-        }
-        foreach (var (k, v) in profile.Env)
-        {
-            env[k] = v;
-        }
-        return env;
-    }
+    internal static Dictionary<string, string> BuildDiscoveryEnvironmentOverrides(AgentDefinition definition, AgentProfile? profile) =>
+        Octopus.App.Remote.AgentDiscoveryEnvironment.BuildOverrides(definition, profile);
 
     private static string PickSelectedAgentId(IReadOnlyList<SelectOption> options, string? currentId, string? preferredDefault)
     {
@@ -714,7 +874,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         HasAvatarImage ? SelectedImage : null,
         IsCustomModelSelected ? CustomModelId.Trim()
             : HasModelOptions && !string.IsNullOrWhiteSpace(SelectedModelId) ? SelectedModelId.Trim() : null,
-        Group: !CanSelectLocalGroup || string.IsNullOrWhiteSpace(SelectedGroupId) ? null : SelectedGroupId.Trim());
+        Group: !CanSelectLocalGroup || string.IsNullOrWhiteSpace(SelectedGroupId) ? null : SelectedGroupId.Trim(),
+        BackendRef: HasProviderOptions && !string.IsNullOrWhiteSpace(SelectedBackendRef) ? SelectedBackendRef.Trim() : null);
 
     [RelayCommand]
     private async Task PickImageAsync()

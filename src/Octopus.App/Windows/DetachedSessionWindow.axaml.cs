@@ -28,6 +28,9 @@ public partial class DetachedSessionWindow : ArcWindow
     private const double CapsuleHeight = 52;
     private const double NormalMinWidth = 460;
     private const double NormalMinHeight = 340;
+    internal const double RightDrawerDefaultWidth = 320;
+    internal const double RightDrawerMinWidth = 240;
+    internal const double RightDrawerMaxWidth = 520;
 
     private static readonly WindowTransparencyLevel[] OpaqueHint = [WindowTransparencyLevel.None];
     private static readonly WindowTransparencyLevel[] VibrancyHint = [WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Blur, WindowTransparencyLevel.None];
@@ -41,6 +44,8 @@ public partial class DetachedSessionWindow : ArcWindow
     private readonly Action<DetachedSessionWindow, bool>? _onClosed;
     private Control? _hostedContent;
     private Control? _realizedRightDrawer;
+    // Width the drawer reopens at; updated from the column whenever the drawer closes so a drag survives a toggle.
+    private double _rightDrawerWidth = RightDrawerDefaultWidth;
     private bool _reattachOnClose = true;
     private bool _closingHandled;
     private bool _updatingGlass;
@@ -94,6 +99,7 @@ public partial class DetachedSessionWindow : ArcWindow
         Model.PinChanged += OnPinChanged;
         Model.MiniCapsuleChanged += OnMiniCapsuleChanged;
         Model.RightPanelChanged += OnRightPanelChanged;
+        ApplyRightDrawerColumn(Model.IsRightPanelOpen);
         Model.PropertyChanged += OnModelPropertyChanged;
 
         _theme.DensityChanged += OnDensityChanged;
@@ -228,6 +234,25 @@ public partial class DetachedSessionWindow : ArcWindow
             _realizedRightDrawer = _rightDrawerFactory();
             RightDrawerHost.Content = _realizedRightDrawer;
         }
+        ApplyRightDrawerColumn(open);
+    }
+
+    // The splitter resizes the grid column and honours the column's Min/MaxWidth, so the limits live there. A closed
+    // drawer collapses its column to 0; a fixed width would otherwise keep reserving space for a hidden panel.
+    private void ApplyRightDrawerColumn(bool open)
+    {
+        var column = BodyGrid.ColumnDefinitions[2];
+        if (open)
+        {
+            column.MinWidth = RightDrawerMinWidth;
+            column.MaxWidth = RightDrawerMaxWidth;
+            column.Width = new GridLength(Math.Clamp(_rightDrawerWidth, RightDrawerMinWidth, RightDrawerMaxWidth));
+            return;
+        }
+        if (column.Width.IsAbsolute && column.Width.Value > 0) _rightDrawerWidth = column.Width.Value;
+        column.MinWidth = 0;
+        column.MaxWidth = double.PositiveInfinity;
+        column.Width = new GridLength(0);
     }
 
     private void OnModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

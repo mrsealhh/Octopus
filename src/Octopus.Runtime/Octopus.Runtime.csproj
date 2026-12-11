@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- Headless runtime core shared by Octopus.App, Octopus.Host (cloud sandboxes), and Octopus.Cli.
+         Pure .NET 11 with zero Avalonia, SkiaSharp, TKCode.Arc, libghostty-vt, or Jaunt dependencies. -->
+    <PropertyGroup>
+        <RootNamespace>Octopus.Runtime</RootNamespace>
+        <IsAotCompatible>true</IsAotCompatible>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../Octopus.Core/Octopus.Core.csproj" />
+        <ProjectReference Include="../Octopus.Platform/Octopus.Platform.csproj" />
+        <ProjectReference Include="../Octopus.Storage/Octopus.Storage.csproj" />
+        <ProjectReference Include="../Octopus.Agents/Octopus.Agents.csproj" />
+        <ProjectReference Include="../Octopus.Acp/Octopus.Acp.csproj" />
+        <ProjectReference Include="../Octopus.Terminal/Octopus.Terminal.csproj" />
+        <ProjectReference Include="../Octopus.Terminal.MiniPty/Octopus.Terminal.MiniPty.csproj" />
+        <ProjectReference Include="../Octopus.FileSystem/Octopus.FileSystem.csproj" />
+        <ProjectReference Include="../Octopus.Git/Octopus.Git.csproj" />
+        <ProjectReference Include="../Octopus.Ssh/Octopus.Ssh.csproj" />
+        <ProjectReference Include="../Octopus.Sandbox/Octopus.Sandbox.csproj" />
+        <ProjectReference Include="../Octopus.Plugins/Octopus.Plugins.csproj" />
+        <ProjectReference Include="../Octopus.Remote/Octopus.Remote.csproj" />
+        <ProjectReference Include="../Octopus.Remote.Host/Octopus.Remote.Host.csproj" />
+        <ProjectReference Include="../Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Octopus" />
+        <InternalsVisibleTo Include="octopus-host" />
+        <InternalsVisibleTo Include="octopus" />
+        <InternalsVisibleTo Include="Octopus.App.Tests" />
+        <InternalsVisibleTo Include="Octopus.Cli.Tests" />
+    </ItemGroup>
+</Project>

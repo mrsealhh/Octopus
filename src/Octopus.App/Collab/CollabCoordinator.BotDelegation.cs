@@ -4,6 +4,7 @@ using Octopus.App.Bots;
 using Octopus.App.Collab.Tools;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Projects;
 
 namespace Octopus.App.Collab;
 
@@ -16,7 +17,7 @@ public sealed partial class CollabCoordinator
     private readonly object _botSubscriptionGate = new();
     private readonly KeyedAsyncGate _botDispatchGate = new();
     private const string BotLaunchOptionsError =
-        "Bot tasks use the target Bot's configured GUI agent, workspace and permissions. Overrides, attached files, remote targets and snapshots are not supported. Pass explicit shared isolation if the global default is not Shared.";
+        "Bot tasks use the target Bot's configured GUI agent and permissions. Overrides, attached files, remote targets and snapshots are not supported. Pass explicit shared isolation if the global default is not Shared.";
 
     private static bool IsBotProject(Octopus.Core.Projects.Project? project) =>
         project?.Id.StartsWith(BotService.BackingProjectPrefix, StringComparison.Ordinal) == true;
@@ -33,8 +34,8 @@ public sealed partial class CollabCoordinator
 
     private bool AllowsBotChatRequest(CollabDelegateRequest request) =>
         !request.SourceSnapshotSpecified && !request.ExpectIndependentJudge && !request.StrictIsolation
-        && request.Device is null && request.ProjectId is null && request.RemoteGuarantees is not { Count: > 0 }
-        && request.Model is null && request.Effort is null && request.Account is null && request.Permission is null
+        && request.Device is null && request.RemoteGuarantees is not { Count: > 0 }
+        && NormalizeDelegationSelector(request.Model) is null && NormalizeDelegationSelector(request.Effort) is null && request.Account is null && request.Permission is null
         && request.ContextFiles.Count == 0
         && (request.Surface is null || string.Equals(request.Surface, "gui", StringComparison.OrdinalIgnoreCase))
         && (request.Isolation is null ? DefaultIsolation == CollabIsolationMode.Shared
@@ -83,6 +84,23 @@ public sealed partial class CollabCoordinator
             }
         }
     }
+
+    public IReadOnlyList<CollabLocalProjectInfo> ListLocalProjects(string callerItemId)
+    {
+        // Only a Bot chat lacks project authority yet may still run in a folder of this computer. An ordinary session
+        // already has its own project, and an unindexed one must not borrow the desktop's selected project.
+        if (!_settings.Current.Agents.Collab.Enabled || !IsBotCaller(callerItemId)) return [];
+        return _index.Projects
+            .Where(p => !IsBotProject(p) && ProjectLocation.IsOnThisComputer(p) && !string.IsNullOrWhiteSpace(p.Path))
+            .Select(p => new CollabLocalProjectInfo(p.Id, p.Name, p.Path))
+            .ToArray();
+    }
+
+    // A Bot's home chat stays out of the index until its first delegation, so the index alone would withhold the
+    // project list exactly when the Bot needs it to choose where that first task runs.
+    private bool IsBotCaller(string callerItemId) =>
+        IsBotProject(_index.FindProjectOf(callerItemId))
+        || _botsFactory?.Invoke()?.FindBotByChatId(callerItemId) is not null;
 
     public async Task<IReadOnlyList<(string Id, string Name)>> ListDelegatableBotsAsync(string callerItemId, CancellationToken ct)
     {
@@ -212,6 +230,22 @@ public sealed partial class CollabCoordinator
         catch (ObjectDisposedException) when (_disposed) { }
     }
 
+    // A Bot's chat runs on this computer, so only a local project can choose its workspace: agents cannot start inside
+    // an SSH project, and a project of another computer runs its agents there instead.
+    private Octopus.Core.Projects.Project? ResolveBotDelegationProject(string? projectId, out string? error)
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(projectId)) return null;
+        var id = projectId.Trim();
+        var project = _projects.Projects.FirstOrDefault(p => p.Id == id);
+        if (project is null || !Octopus.Core.Projects.ProjectLocation.IsOnThisComputer(project))
+        {
+            error = $"project_id '{id}' is not a local project on this computer. A Bot task can only run in a folder from list_peers.projects.";
+            return null;
+        }
+        return project;
+    }
+
     private async Task<(string? BotId, string? SessionId, string? Error)> PrepareBotDelegationAsync(
         string callerItemId, CollabDelegateRequest request, CancellationToken ct)
     {
@@ -244,7 +278,14 @@ public sealed partial class CollabCoordinator
             }
 
             var targetProject = bots.GetBackingProject(target);
-            var path = string.IsNullOrWhiteSpace(target.WorkingDirectory) ? targetProject.Path : target.WorkingDirectory;
+            var project = ResolveBotDelegationProject(request.ProjectId, out var projectError);
+            if (projectError is not null)
+            {
+                prepared = (null, null, projectError);
+                return;
+            }
+            var workingDirectory = project?.Path;
+            var path = workingDirectory ?? (string.IsNullOrWhiteSpace(target.WorkingDirectory) ? targetProject.Path : target.WorkingDirectory);
             if (_budgetGuard is not null
                 && !_budgetGuard.CheckLaunch(definition.Id, path, isBackground: true, consumeOneTimeBypass: false).Allowed)
             {
@@ -252,7 +293,7 @@ public sealed partial class CollabCoordinator
                 return;
             }
 
-            var chat = bots.CreateChat(target.Id, title: request.Title ?? TruncateTitle(request.Goal), activate: false);
+            var chat = bots.CreateDelegatedChat(target.Id, request.Title ?? TruncateTitle(request.Goal), callerItem.Id, project?.Id, workingDirectory);
             if (chat is null || bots.FindItem(chat.Id) is not { Surface: AgentSurface.Gui } item)
             {
                 if (chat is not null) bots.DeleteChat(target.Id, chat.Id);

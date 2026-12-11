@@ -999,6 +999,20 @@ public class AgentGuiPromptSuggestionTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData("claude", true)]
+    [InlineData("codex", true)]
+    [InlineData("qwen", true)]
+    [InlineData("grok", true)]
+    [InlineData("gemini", false)]
+    public async Task SupportsNativePromptSuggestions_matches_dialect_support_for_supported_and_unsupported_agents(
+        string agentId,
+        bool expectedSupported)
+    {
+        await using var harness = await CodexGuiHarness.StartAsync(agentId: agentId);
+        Assert.Equal(expectedSupported, harness.Vm.SupportsNativePromptSuggestions);
+    }
+
     private sealed class CodexGuiHarness : IAsyncDisposable
     {
         private readonly FakeAcpSessionFactory _factory;

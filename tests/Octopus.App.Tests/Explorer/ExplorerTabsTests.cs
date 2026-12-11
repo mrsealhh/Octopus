@@ -49,13 +49,13 @@ public class ExplorerTabsTests
         await WaitUntil(() => view.Model.HasProject && !view.Model.IsGitRepository);
         Frames.Pump();
         // A folder on this computer always has the sessions tab.
-        Assert.Equal(["files", "sessions", "collab"], Values(group));
+        Assert.Equal(["files", "sessions", "collab", "schedules"], Values(group));
         Assert.Equal("files", group.SelectedValue);
 
         view.ProjectPath = repo.Root;
         await WaitUntil(() => view.Model.IsGitRepository);
         Frames.Pump();
-        Assert.Equal(["files", "git", "sessions", "collab"], Values(group));
+        Assert.Equal(["files", "git", "sessions", "collab", "schedules"], Values(group));
 
         // Choosing the Git option shows the Git tab; the model changing tab moves the option.
         group.SelectedValue = "git";
@@ -69,7 +69,7 @@ public class ExplorerTabsTests
         view.ProjectPath = plain.Root;
         await WaitUntil(() => !view.Model.IsGitRepository);
         Frames.Pump();
-        Assert.Equal(["files", "sessions", "collab"], Values(group));
+        Assert.Equal(["files", "sessions", "collab", "schedules"], Values(group));
         window.Close();
         view.Model.Dispose();
     }
@@ -210,7 +210,7 @@ public class ExplorerTabsTests
         var group = view.GetVisualDescendants().OfType<ExplorerTabGroup>().Single();
         var indicator = group.GetVisualDescendants().OfType<GlidingIndicator>().Single();
         var labels = group.GetVisualDescendants().OfType<TabLabelReveal>().ToList();
-        Assert.Equal(4, labels.Count);
+        Assert.Equal(5, labels.Count);
 
         var startRect = indicator.CurrentRect;
         var filesRect0 = ContainerRect(group, indicator, 0);
@@ -308,7 +308,7 @@ public class ExplorerTabsTests
             var group = view.GetVisualDescendants().OfType<ExplorerTabGroup>().Single();
             var topBar = view.GetVisualDescendants().OfType<Border>().First(b => b.Name == "TopBar");
             var labels = group.GetVisualDescendants().OfType<TabLabelReveal>().ToList();
-            Assert.Equal(4, labels.Count);
+            Assert.Equal(5, labels.Count);
 
             // Compute the narrowest (Files) vs widest settled width and pick a TrailingInset right in between:
             // Files alone would fit in row 0, while the widest tab (Changes/Sessions) would not.

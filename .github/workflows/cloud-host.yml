@@ -110,6 +110,9 @@ jobs:
     name: Build Cloud Host (${{ matrix.rid }})
     needs: [meta]
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -200,7 +203,7 @@ jobs:
           mkdir -p dist-cloud-host
           ARCHIVE="dist-cloud-host/Octopus-Host-${APP_VERSION}-${RID}.tar.gz"
           tar -czf "${ARCHIVE}" -C /tmp/octo-host-bundle .
-          sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
+          (cd dist-cloud-host && sha256sum "$(basename "${ARCHIVE}")" > "$(basename "${ARCHIVE}").sha256")
           echo "bundle_path=${ARCHIVE}" >> "$GITHUB_OUTPUT"
           echo "bundle_name=$(basename "${ARCHIVE}")" >> "$GITHUB_OUTPUT"
           echo "bundle_sha=$(awk '{print $1}' "${ARCHIVE}.sha256")" >> "$GITHUB_OUTPUT"
@@ -212,6 +215,32 @@ jobs:
           name: octopus-host-${{ matrix.rid }}-${{ needs.meta.outputs.app_version }}
           path: dist-cloud-host/*
           retention-days: 14
+
+      - name: Publish hot-update bundle to GitHub Release (${{ matrix.rid }})
+        if: needs.meta.outputs.push == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_VERSION: ${{ needs.meta.outputs.app_version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${APP_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]]; then
+            echo "Skipping GitHub Release upload for non-semver dev version: ${APP_VERSION}"
+            exit 0
+          fi
+          TAG="v${APP_VERSION}"
+          # On tag pushes, release.yml runs concurrently and creates the GitHub Release with full commit changelog notes.
+          # Give it a short head start so we attach onto that release instead of creating one with fallback notes first.
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            for _ in $(seq 1 18); do
+              if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+                break
+              fi
+              sleep 10
+            done
+          fi
+          python3 -I tools/publish-github-release.py --tag "${TAG}" --dist dist-cloud-host --repo "${REPO}" --no-manifest
 
       - name: Publish hot-update bundle to Octopus Releases (${{ matrix.rid }})
         if: needs.meta.outputs.push == 'true' && env.OCTOPUS_RELEASE_TOKEN != ''

@@ -1,9 +1,14 @@
 using System.Text;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using Octopus.App.Composition;
+using Octopus.App.Files;
 using Octopus.App.Files.Code;
 using Octopus.App.Settings.Shortcuts;
 using Octopus.App.Shell.Keymap;
+using Octopus.Core.Projects;
+using Octopus.FileSystem;
+using Octopus.Storage;
 using TKCode.Arc.Editor;
 using Xunit;
 
@@ -47,6 +52,16 @@ public sealed class CodeEditorFeaturesTests
         Assert.NotNull(sel);
         Assert.Equal(3, sel.Value.PositionLineNumber);
         Assert.Equal(5, sel.Value.PositionColumn);
+
+        // 2b) Ranged navigation selects the matched text and focuses the editor.
+        h.Code.NavigateToLine(2, 5, 4);
+        Dispatcher.UIThread.RunJobs();
+        var ranged = CodeEditorInterop.GetSelection(h.CodeEditor);
+        Assert.NotNull(ranged);
+        Assert.Equal(2, ranged.Value.StartLineNumber);
+        Assert.Equal(5, ranged.Value.StartColumn);
+        Assert.Equal(9, ranged.Value.EndColumn);
+        Assert.True(h.CodeEditor.IsKeyboardFocusWithin);
 
         // 3) Find & Replace actions reveal the Monaco FindWidget.
         Assert.True(h.CodeView.OpenFind());
@@ -137,5 +152,53 @@ public sealed class CodeEditorFeaturesTests
         Assert.NotNull(sel2);
         Assert.Equal(190, sel2.Value.PositionLineNumber);
         Assert.Equal(5, sel2.Value.PositionColumn);
+    }
+
+    [AvaloniaFact]
+    public async Task Issue276_PendingMatchNavigation_SelectsMatchedRange_FocusesEditor_AndGuardsClampedLine()
+    {
+        const string content = "first();\n    // find the Needle here\nlast();\n";
+        var dir = Directory.CreateTempSubdirectory("octopus-search-nav-").FullName;
+        var path = Path.Combine(dir, "search-hit.cs");
+        await File.WriteAllTextAsync(path, content, TestContext.Current.CancellationToken);
+
+        var item = new ProjectItem { Kind = ProjectItemKind.File, FilePath = path, Title = "search-hit.cs" };
+        // Enqueue pending navigation BEFORE tab creation & visual tree attachment (the exact search-click flow).
+        FileLineNavigation.Request(item.Id, line: 2, column: 17, length: 6);
+
+        var tab = new FileTabViewModel(item, AppHost.Get<IFileTreeService>(), AppHost.Get<ISettingsStore>(), dir);
+        var view = new FileTabView { DataContext = tab };
+        var window = new Avalonia.Controls.Window { Width = 1100, Height = 760, Content = view };
+        try
+        {
+            window.Show();
+            var code = Assert.IsType<CodeViewerModel>(tab.Viewer);
+            await FileTabHarness.WaitUntil(() => code.IsEditing && code.LoadId > 0);
+            Dispatcher.UIThread.RunJobs();
+            Frames.Pump();
+
+            var codeView = Assert.IsType<CodeViewerView>(view.Content);
+            var sel = CodeEditorInterop.GetSelection(codeView.EditorControl);
+            Assert.NotNull(sel);
+            Assert.Equal(2, sel.Value.StartLineNumber);
+            Assert.Equal(17, sel.Value.StartColumn);
+            Assert.Equal(2, sel.Value.EndLineNumber);
+            Assert.Equal(23, sel.Value.EndColumn);
+            Assert.True(codeView.EditorControl.IsKeyboardFocusWithin);
+
+            // When the file has fewer lines than requested, clamp to the last line without applying a stale column range.
+            code.NavigateToLine(999, 17, 6);
+            Dispatcher.UIThread.RunJobs();
+            var clamped = CodeEditorInterop.GetSelection(codeView.EditorControl);
+            Assert.NotNull(clamped);
+            Assert.Equal(code.LineCount, clamped.Value.PositionLineNumber);
+            Assert.Equal(clamped.Value.StartColumn, clamped.Value.EndColumn);
+        }
+        finally
+        {
+            window.Close();
+            tab.Dispose();
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
     }
 }

@@ -110,10 +110,14 @@ public sealed partial class CodeViewerModel
         OnPropertyChanged(nameof(ShowInlineAiNoProviderHint));
         OnPropertyChanged(nameof(CanSubmitInlineAi));
         OnPropertyChanged(nameof(CanRetryInlineAi));
+        OnProviderStateChangedForEditorChat();
     }
 
-    partial void OnIsInlineAiProviderCheckedChanged(bool value) =>
+    partial void OnIsInlineAiProviderCheckedChanged(bool value)
+    {
         OnPropertyChanged(nameof(ShowInlineAiNoProviderHint));
+        OnProviderStateChangedForEditorChat();
+    }
 
     partial void OnIsInlineAiStreamingChanged(bool value)
     {
@@ -145,6 +149,7 @@ public sealed partial class CodeViewerModel
     private void OpenInlineAi()
     {
         if (!ShowCodeEditor || !IsEditing) return;
+        ClearInlineCompletion();
         IsGoToLineOpen = false;
         IsInlineAiOpen = true;
         if (!IsInlineAiStreaming && !HasInlineAiDiffReview)
@@ -479,9 +484,32 @@ public sealed partial class CodeViewerModel
         }
     }
 
+    internal void OpenInlineAiDiffPreview(string proposedCode)
+    {
+        if (!ShowCodeEditor || !IsEditing || string.IsNullOrEmpty(proposedCode)) return;
+        ClearInlineCompletion();
+        CancelInlineAiStream();
+        IsGoToLineOpen = false;
+        var fullText = ReadEditor?.Invoke() ?? Text;
+        var selection = ReadSelection?.Invoke();
+        var snapshot = InlineAiContextBuilder.Capture(fullText, selection, _documentRevision);
+        _inlineAiSnapshot = snapshot;
+        InlineAiMode = InlineAiMode.Edit;
+        InlineAiOriginalText = snapshot.SelectedText;
+        InlineAiProposedText = proposedCode;
+        _inlineAiHasCompletedEdit = true;
+        IsInlineAiDocumentStale = false;
+        InlineAiError = "";
+        HasInlineAiDiffReview = true;
+        IsInlineAiOpen = true;
+        InlineAiDiffUpdated?.Invoke();
+    }
+
     private void DisposeInlineAi()
     {
         CancelInlineAiStream();
         CancelProviderLookup();
+        DisposeInlineCompletion();
+        DisposeEditorChat();
     }
 }
