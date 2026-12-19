@@ -3,8 +3,10 @@ using Avalonia.Headless.XUnit;
 using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.Core.Plugins;
+using Octopus.Core.Projects;
 using Octopus.Plugins;
 using Octopus.Plugins.Runtime;
+using Octopus.Plugins.Runtime.Modules;
 using Octopus.Storage;
 using Xunit;
 
@@ -31,6 +33,9 @@ public sealed class PluginProjectsApiTests
         projects.SetProjectAppearance(local.Id, "#123456", "BookOpen", "private-thumbnail.png");
         projects.SetProjectAppearance(ungrouped.Id, null, "data:image/png;base64,AAAA", null);
         projects.SetCurrent(local.Id);
+        var localWorkspace = projects.AddWorkspace(local, new ProjectWorkspace { Branch = "feat/api", Path = "/tmp/local-api-wt" });
+        var localWorkspaceItem = new ProjectItem { Kind = ProjectItemKind.Agent, Title = "API session", WorkspaceId = localWorkspace.Id };
+        projects.AddItem(local, localWorkspaceItem, activate: false);
 
         const string allowed = "test.projects-allowed";
         const string denied = "test.projects-denied";
@@ -53,6 +58,10 @@ public sealed class PluginProjectsApiTests
         Assert.Equal("lucide:BookOpen", localInfo["icon"]!.GetValue<string>());
         Assert.False(localInfo.ContainsKey("image"));
         Assert.DoesNotContain("private-thumbnail.png", localInfo.ToJsonString(), StringComparison.Ordinal);
+        var localItemJson = Assert.Single(localInfo["items"]!.AsArray(), item => item!["id"]!.GetValue<string>() == localWorkspaceItem.Id)!.AsObject();
+        Assert.Equal(localWorkspace.Path, localItemJson["workingDirectory"]!.GetValue<string>());
+        Assert.Equal("feat/api", localItemJson["workspaceBranch"]!.GetValue<string>());
+        Assert.Equal(localWorkspace.Path, localItemJson["workspacePath"]!.GetValue<string>());
         var remoteInfo = Find(all, remote.Id);
         Assert.Equal("remote", remoteInfo["locationKind"]!.GetValue<string>());
         Assert.Equal("#654321", remoteInfo["color"]!.GetValue<string>());
@@ -115,6 +124,60 @@ public sealed class PluginProjectsApiTests
         Assert.Equal(local.Id, blocked["current"]!["id"]!.GetValue<string>());
         Assert.False(blocked["current"]!.AsObject().ContainsKey("icon"));
         Assert.Empty(blocked["events"]!.AsArray());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void ProjectItemsExposeEffectiveWorkingDirectoryAndBoundWorkspace()
+    {
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject("/tmp/workdir-project", "Workdir");
+        var workspacePath = Path.Combine(Path.GetDirectoryName(project.Path)!, "workdir-project-wt");
+        var workspace = projects.AddWorkspace(project, new ProjectWorkspace { Branch = "feat/session-flow", Path = workspacePath });
+        var customDirectory = Path.Combine(project.Path, "sub");
+        var defaultItem = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "project root" };
+        var customItem = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "sub dir", WorkingDirectory = customDirectory };
+        var relativeItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "relative", WorkingDirectory = "nested" };
+        var workspaceItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "workspace", WorkspaceId = workspace.Id };
+        var closedItem = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "codex",
+            Title = "closed workspace",
+            WorkspaceId = workspace.Id,
+            TabClosed = true,
+        };
+        foreach (var item in new[] { defaultItem, customItem, relativeItem, workspaceItem, closedItem })
+        {
+            projects.AddItem(project, item, activate: false);
+        }
+
+        var info = Assert.Single(AppHost.Get<IPluginProjectContext>().All, p => p.Id == project.Id);
+        var items = info.Items!.ToDictionary(i => i.Id);
+        Assert.Equal(project.Path, items[defaultItem.Id].WorkingDirectory);
+        Assert.Null(items[defaultItem.Id].WorkspaceBranch);
+        Assert.Null(items[defaultItem.Id].WorkspacePath);
+        Assert.Equal(customDirectory, items[customItem.Id].WorkingDirectory);
+        Assert.Equal(Path.GetFullPath(Path.Combine(project.Path, "nested")), items[relativeItem.Id].WorkingDirectory);
+        Assert.Equal(workspace.Path, items[workspaceItem.Id].WorkingDirectory);
+        Assert.Equal("feat/session-flow", items[workspaceItem.Id].WorkspaceBranch);
+        Assert.Equal(workspace.Path, items[workspaceItem.Id].WorkspacePath);
+        Assert.True(items[closedItem.Id].TabClosed);
+        Assert.Equal(workspace.Path, items[closedItem.Id].WorkingDirectory);
+        Assert.Equal("feat/session-flow", items[closedItem.Id].WorkspaceBranch);
+        Assert.Equal(workspace.Path, items[closedItem.Id].WorkspacePath);
+
+        var json = ProjectsModule.Json(info)!;
+        var jsonItems = json["items"]!.AsArray().ToDictionary(i => i!["id"]!.GetValue<string>(), i => i!.AsObject());
+        var defaultJson = jsonItems[defaultItem.Id];
+        Assert.Equal(project.Path, defaultJson["workingDirectory"]!.GetValue<string>());
+        Assert.Null(defaultJson["workspaceBranch"]);
+        Assert.Null(defaultJson["workspacePath"]);
+        var workspaceJson = jsonItems[workspaceItem.Id];
+        Assert.Equal(workspace.Path, workspaceJson["workingDirectory"]!.GetValue<string>());
+        Assert.Equal("feat/session-flow", workspaceJson["workspaceBranch"]!.GetValue<string>());
+        Assert.Equal(workspace.Path, workspaceJson["workspacePath"]!.GetValue<string>());
+        Assert.True(jsonItems[closedItem.Id]["tabClosed"]!.GetValue<bool>());
+        Assert.Equal(workspace.Path, jsonItems[closedItem.Id]["workingDirectory"]!.GetValue<string>());
     }
 
     private static JsonObject Find(JsonArray projects, string id) =>

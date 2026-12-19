@@ -63,6 +63,9 @@ public sealed class ProjectsModule : IPluginApiModule
                     ["collabIsolation"] = item.CollabIsolation,
                     ["workspaceId"] = item.WorkspaceId,
                     ["model"] = item.Model,
+                    ["workingDirectory"] = item.WorkingDirectory,
+                    ["workspaceBranch"] = item.WorkspaceBranch,
+                    ["workspacePath"] = item.WorkspacePath,
                 });
             }
         }
