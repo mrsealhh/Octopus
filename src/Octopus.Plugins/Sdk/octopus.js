@@ -497,7 +497,7 @@ export const ui = Object.freeze({
   alert: leaf('Alert'), emptyState: leaf('EmptyState'), kbd: (keys, props) => node('Kbd', { ...props, keys }),
   link: leaf('Link'), tooltip: (props, c) => node('Tooltip', props, [c]),
   meter: leaf('Meter'), ring: leaf('Ring'), countdown: leaf('Countdown'), relativeTime: leaf('RelativeTime'), stat: leaf('Stat'),
-  barChart: leaf('BarChart'), lineChart: leaf('LineChart'), sparkline: leaf('Sparkline'), jsonView: leaf('JsonView'),
+  barChart: leaf('BarChart'), lineChart: leaf('LineChart'), sparkline: leaf('Sparkline'), graph: leaf('Graph'), jsonView: leaf('JsonView'),
   // input
   button: leaf('Button'), iconButton: leaf('IconButton'), input: leaf('Input'), textarea: leaf('Textarea'),
   password: leaf('Password'), search: leaf('Search'), numberField: leaf('NumberField'), select: leaf('Select'),

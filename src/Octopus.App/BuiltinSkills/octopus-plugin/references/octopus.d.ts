@@ -176,6 +176,40 @@ declare module 'octopus' {
     barChart(props?: CommonUiProps & Record<string, unknown>): UiNode;
     lineChart(props?: CommonUiProps & Record<string, unknown>): UiNode;
     sparkline(props?: CommonUiProps & { values: number[]; color?: string }): UiNode;
+    /**
+     * Interactive node-link canvas.
+     * - `height`: viewport height in logical px (clamped 80–2000, default 360); content scrolls in both directions.
+     * - `nodes`: first 500 valid entries (unique `id`); `x`/`y` clamp to 0–100000, `width` 80–600 (default 200),
+     *   `height` 32–240 (default 56); missing/blank `title` falls back to `id`.
+     * - `edges`: first 2000 valid entries whose `from`/`to` are distinct known node ids; unknown refs are ignored.
+     * - `color` overrides the tone implied by `kind` (project=accent, trunk=neutral, wave=warning,
+     *   worktree=success, session=accent, generic=neutral). `selected` draws a stronger accent border/halo.
+     * - `onNodeClick(id)` fires with the clicked node's id; clicking empty canvas does nothing.
+     */
+    graph(props: CommonUiProps & {
+      height?: number;
+      nodes: Array<{
+        id: string;
+        title: string;
+        subtitle?: string;
+        x: number;
+        y: number;
+        width?: number;
+        height?: number;
+        kind?: 'project' | 'trunk' | 'wave' | 'worktree' | 'session' | 'generic';
+        color?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
+        selected?: boolean;
+        tooltip?: string;
+      }>;
+      edges: Array<{
+        from: string;
+        to: string;
+        label?: string;
+        dashed?: boolean;
+        color?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
+      }>;
+      onNodeClick?: (id: string) => void;
+    }): UiNode;
     jsonView(props?: CommonUiProps & { value: unknown }): UiNode;
     button(props: ButtonProps): UiNode;
     iconButton(props: ButtonProps): UiNode;
