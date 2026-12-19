@@ -130,22 +130,21 @@ public sealed class HeadlessProjectContext : IPluginProjectContext
         var group = project.GroupId is { Length: > 0 } groupId
             ? _projects.Groups.FirstOrDefault(g => string.Equals(g.Id, groupId, StringComparison.Ordinal))
             : null;
+        var workspaces = new Dictionary<string, ProjectWorkspace>(StringComparer.Ordinal);
+        foreach (var workspace in project.Workspaces)
+        {
+            if (!string.IsNullOrEmpty(workspace.Id)) workspaces[workspace.Id] = workspace;
+        }
         var items = new List<PluginProjectItemInfo>(project.Items.Count);
         for (var i = 0; i < project.Items.Count; i++)
         {
             var item = project.Items[i];
-            items.Add(new PluginProjectItemInfo(
-                item.Id,
-                item.Kind.ToString().ToLowerInvariant(),
-                item.DisplayTitle,
+            items.Add(PluginProjectItemInfo.Create(
+                project,
+                item,
+                workspaces,
                 string.Equals(project.ActiveItemId, item.Id, StringComparison.Ordinal),
-                item.TabClosed,
-                item.AgentId,
-                (_activity?.Of(item.Id) ?? ItemActivity.Idle).ToString().ToLowerInvariant(),
-                item.ParentItemId,
-                item.CollabIsolation,
-                item.WorkspaceId,
-                item.Launch?.Model));
+                (_activity?.Of(item.Id) ?? ItemActivity.Idle).ToString().ToLowerInvariant()));
         }
         return new PluginProjectInfo(
             project.Id,

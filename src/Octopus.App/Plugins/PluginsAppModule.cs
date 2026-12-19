@@ -297,18 +297,17 @@ public sealed class AppProjectContext : IPluginProjectContext
         var group = project.GroupId is { Length: > 0 } groupId
             ? _projects.Groups.FirstOrDefault(g => string.Equals(g.Id, groupId, StringComparison.Ordinal))
             : null;
-        var items = project.Items.Select(i => new PluginProjectItemInfo(
-            i.Id,
-            i.Kind.ToString().ToLowerInvariant(),
-            i.DisplayTitle,
+        var workspaces = new Dictionary<string, ProjectWorkspace>(StringComparer.Ordinal);
+        foreach (var workspace in project.Workspaces)
+        {
+            if (!string.IsNullOrEmpty(workspace.Id)) workspaces[workspace.Id] = workspace;
+        }
+        var items = project.Items.Select(i => PluginProjectItemInfo.Create(
+            project,
+            i,
+            workspaces,
             string.Equals(project.ActiveItemId, i.Id, StringComparison.Ordinal),
-            i.TabClosed,
-            i.AgentId,
-            (_activity?.Of(i.Id) ?? ItemActivity.Idle).ToString().ToLowerInvariant(),
-            i.ParentItemId,
-            i.CollabIsolation,
-            i.WorkspaceId,
-            i.Launch?.Model)).ToList();
+            (_activity?.Of(i.Id) ?? ItemActivity.Idle).ToString().ToLowerInvariant())).ToList();
         return new PluginProjectInfo(
             project.Id,
             project.Name,

@@ -1,3 +1,5 @@
+using Octopus.Core.Projects;
+
 namespace Octopus.Plugins.Runtime;
 
 public sealed record PluginProjectItemInfo(
@@ -15,7 +17,44 @@ public sealed record PluginProjectItemInfo(
     string? CollabIsolation = null,
     string? WorkspaceId = null,
     /// <summary>Agent: the model chosen when it was launched, when the agent reports one.</summary>
-    string? Model = null);
+    string? Model = null,
+    /// <summary>
+    /// Effective working directory of the item: its own directory when set, then the bound workspace's path, then the
+    /// project folder. Null when the item has no directory.
+    /// </summary>
+    string? WorkingDirectory = null,
+    /// <summary>Branch of the workspace <see cref="WorkspaceId"/> points at; null when the item is not bound to a workspace.</summary>
+    string? WorkspaceBranch = null,
+    /// <summary>Folder of the workspace <see cref="WorkspaceId"/> points at; null when the item is not bound to a workspace.</summary>
+    string? WorkspacePath = null)
+{
+    /// <summary>Builds the plugin view of one project item, resolving its bound workspace and effective directory.</summary>
+    public static PluginProjectItemInfo Create(
+        Project project,
+        ProjectItem item,
+        IReadOnlyDictionary<string, ProjectWorkspace> workspaces,
+        bool isActive,
+        string activity)
+    {
+        ProjectWorkspace? workspace = null;
+        if (!string.IsNullOrEmpty(item.WorkspaceId)) workspaces.TryGetValue(item.WorkspaceId, out workspace);
+        return new PluginProjectItemInfo(
+            item.Id,
+            item.Kind.ToString().ToLowerInvariant(),
+            item.DisplayTitle,
+            isActive,
+            item.TabClosed,
+            item.AgentId,
+            activity,
+            item.ParentItemId,
+            item.CollabIsolation,
+            item.WorkspaceId,
+            item.Launch?.Model,
+            ProjectItemWorkingDirectory.Effective(project, item, workspace),
+            workspace?.Branch,
+            workspace?.Path);
+    }
+}
 
 public sealed record PluginProjectInfo(
     string Id,
