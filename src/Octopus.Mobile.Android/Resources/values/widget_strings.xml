@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_status_label">Octopus Status Bar (4×1)</string>
+    <string name="widget_status_desc">Live agent status with quick dispatch and voice</string>
+    <string name="widget_quick_tools_label">Octopus Quick Tools (2×2)</string>
+    <string name="widget_quick_tools_desc">Quick dispatch, voice, QR scan, and activity in one card</string>
+    <string name="widget_dashboard_label">Octopus Fleet Dashboard (4×2)</string>
+    <string name="widget_dashboard_desc">Online devices, pending approvals, active sessions, and quick actions</string>
+    <string name="tile_dispatch_label">Octopus Dispatch</string>
+    <string name="tile_status_label">Octopus Activity</string>
+    <string name="tile_mute_label">Octopus Mute</string>
+    <string name="shortcut_dispatch_short">Dispatch</string>
+    <string name="shortcut_dispatch_long">Quick Dispatch to Agent</string>
+    <string name="shortcut_voice_short">Voice</string>
+    <string name="shortcut_voice_long">Voice Dispatch</string>
+    <string name="shortcut_scan_short">Scan QR</string>
+    <string name="shortcut_scan_long">Scan Pairing QR Code</string>
+</resources>

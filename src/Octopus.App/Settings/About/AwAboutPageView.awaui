@@ -1,0 +1,779 @@
+@using System.Globalization
+@using System.Reflection
+@using System.Runtime.InteropServices
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Shell
+@using global::Octopus.Core.Updates
+@using global::Octopus.Platform
+@using global::Octopus.Storage
+@using global::Octopus.Updates
+
+<div class="octo-settings-page" data-slot="settings-about-page" data-lang="@LangVersion" data-rev="@Revision">
+    <!-- Page header matching 08-19-settings-about-full.dark.png -->
+    <div class="octo-col" style="gap: 4px;">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsAboutTitle)</text>
+        <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.SettingsAboutSlogan)</text>
+    </div>
+
+    <!-- Brand Hero & Update Status Card matching 08-19-settings-about-full.dark.png -->
+    <div class="octo-settings-card-muted" style="padding: 18px 18px 14px 18px; gap: 14px; border-radius: 12px;" data-slot="about-hero-card">
+        <div class="octo-row-between" style="align-items: flex-start; gap: 16px;">
+            <div style="width: 64px; height: 64px; border-radius: 12px; background-color: var(--arc-background); border: 1px solid var(--arc-border-subtle); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                <AwBrandLogoIcon Size="48f" />
+            </div>
+
+            <div class="octo-col" style="flex: 1; min-width: 0; gap: 5px;">
+                <div class="octo-row-inline" style="flex-wrap: wrap;">
+                    <text style="font-size: var(--arc-type-xl); font-weight: 700; color: var(--arc-foreground);">Octopus</text>
+                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@ResolvedVersionText</AwA.Arc.Badge>
+                    <AwA.Arc.Badge Variant="@ChannelBadgeVariant">@ChannelBadgeText</AwA.Arc.Badge>
+                </div>
+                <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.SettingsAboutIntro)</text>
+            </div>
+
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@EffectiveIsChecking" Disabled="@(EffectiveIsChecking || IsDownloading)" OnClick="OnCheckUpdates">
+                @AppLangResources.Get(AppLangResourceKind.SettingsUpdateCheck)
+            </AwA.Arc.Button>
+        </div>
+
+        <!-- Update status strip with live actions -->
+        <div class="octo-row-between" style="border-top: 1px solid var(--arc-border-subtle); padding-top: 10px; flex-wrap: wrap; gap: 8px;">
+            <div class="octo-row-inline" style="gap: 8px; flex: 1; min-width: 180px;">
+                <div style="@StatusDotStyle"></div>
+                <text class="octo-settings-row-desc">@EffectiveUpdateStatusText</text>
+            </div>
+            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                @if (_snapshot is { Status: UpdateStatus.Available } availSnap)
+                {
+                    @if (availSnap.CanInstall)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnDownloadUpdate">
+                            <Icon Document="@ArcIcons.Download" Size="12px" />
+                            <span>@AwSettingsText.Bi("下载更新", "Download Update")</span>
+                        </AwA.Arc.Button>
+                    }
+                    else
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OpenUrl("https://github.com/AIDotNet/Octopus/releases/latest"))">
+                            <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                            <span>@AwSettingsText.Bi("前往下载", "Download Release")</span>
+                        </AwA.Arc.Button>
+                    }
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSkipOffered">
+                        @AwSettingsText.Bi("跳过此版本", "Skip")
+                    </AwA.Arc.Button>
+                }
+                else if (_snapshot is { Status: UpdateStatus.Downloading })
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnCancelDownload">
+                        @AppLangResources.Get(AppLangResourceKind.Cancel)
+                    </AwA.Arc.Button>
+                }
+                else if (_snapshot is { Status: UpdateStatus.Ready })
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnInstallAndRestart">
+                        <Icon Document="@ArcIcons.RotateCcw" Size="12px" />
+                        <span>@AwSettingsText.Bi("安装并重启", "Install & Restart")</span>
+                    </AwA.Arc.Button>
+                }
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnOpenChangelog">
+                    <Icon Document="@ArcIcons.FileText" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.UpdateNotes)</span>
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Core Capabilities Overview (2x2 Grid) matching 08-19-settings-about-full.dark.png -->
+    <div class="octo-col" style="gap: 8px;">
+        <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsAboutOverview)</text>
+        <div class="octo-settings-option-grid" style="gap: 10px;">
+            <div class="octo-settings-card" style="flex: 1; min-width: 280px; padding: 13px 14px;">
+                <div class="octo-row-inline" style="align-items: flex-start; gap: 11px;">
+                    <div style="@FeatureIconTileStyle">
+                        <Icon Document="@ArcIcons.Terminal" Size="15px" />
+                    </div>
+                    <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+                        <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.SettingsAboutFeatureWorkspaceTitle)</text>
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsAboutFeatureWorkspaceDesc)</text>
+                    </div>
+                </div>
+            </div>
+
+            <div class="octo-settings-card" style="flex: 1; min-width: 280px; padding: 13px 14px;">
+                <div class="octo-row-inline" style="align-items: flex-start; gap: 11px;">
+                    <div style="@FeatureIconTileStyle">
+                        <Icon Document="@ArcIcons.Cpu" Size="15px" />
+                    </div>
+                    <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+                        <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.SettingsAboutFeatureAgentsTitle)</text>
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsAboutFeatureAgentsDesc)</text>
+                    </div>
+                </div>
+            </div>
+
+            <div class="octo-settings-card" style="flex: 1; min-width: 280px; padding: 13px 14px;">
+                <div class="octo-row-inline" style="align-items: flex-start; gap: 11px;">
+                    <div style="@FeatureIconTileStyle">
+                        <Icon Document="@ArcIcons.Smartphone" Size="15px" />
+                    </div>
+                    <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+                        <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.SettingsAboutFeatureRemoteTitle)</text>
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsAboutFeatureRemoteDesc)</text>
+                    </div>
+                </div>
+            </div>
+
+            <div class="octo-settings-card" style="flex: 1; min-width: 280px; padding: 13px 14px;">
+                <div class="octo-row-inline" style="align-items: flex-start; gap: 11px;">
+                    <div style="@FeatureIconTileStyle">
+                        <Icon Document="@ArcIcons.Package" Size="15px" />
+                    </div>
+                    <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+                        <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.SettingsAboutFeaturePluginsTitle)</text>
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsAboutFeaturePluginsDesc)</text>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Software Updates Group (all 5 rows matching 08-19-settings-about-full.dark.png) -->
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdates)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateMode)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeHint)">
+            <div style="width: 240px;">
+                <AwA.Arc.Select Value="@UpdateMode" ValueChanged="OnUpdateModeChanged" Options="@UpdateModeOptions" Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannel)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelHint)">
+            <div style="width: 240px;">
+                <AwA.Arc.Select Value="@UpdateChannel" ValueChanged="OnUpdateChannelChanged" Options="@ChannelOptions" Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateDefer)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateDeferHint)">
+            <div style="width: 240px;">
+                <AwA.Arc.Select Value="@UpdateDeferDays"
+                                ValueChanged="OnUpdateDeferChanged"
+                                Options="@DeferOptions"
+                                Disabled="@(UpdateMode == UpdateSettingValues.Off)"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateAllowRemote)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateAllowRemoteHint)">
+            <AwA.Arc.Switch Checked="@AllowRemoteUpdate" CheckedChanged="OnAllowRemoteUpdateChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateAllowRemoteRestart)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateAllowRemoteRestartHint)">
+            <AwA.Arc.Switch Checked="@AllowRemoteRestart"
+                            Disabled="@(!AllowRemoteUpdate)"
+                            CheckedChanged="OnAllowRemoteRestartChanged" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <!-- Official Links & Local Directories matching 08-19-settings-about-full.dark.png -->
+    <div class="octo-col" style="gap: 10px;">
+        <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsAboutLinksAndData)</text>
+        <div class="octo-row-inline" style="flex-wrap: wrap; gap: 8px;">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OpenUrl("https://octoterm.si"))">
+                <Icon Document="@ArcIcons.Globe" Size="13px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsAboutWebsite)</span>
+                <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OpenUrl("https://github.com/AIDotNet/Octopus"))">
+                <Icon Document="@ArcIcons.Star" Size="13px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.StarOnGitHub)</span>
+                <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenChangelog">
+                <Icon Document="@ArcIcons.FileText" Size="13px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsAboutChangelog)</span>
+                <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OpenUrl("https://github.com/AIDotNet/Octopus/issues"))">
+                <Icon Document="@ArcIcons.Bug" Size="13px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsAboutFeedback)</span>
+                <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
+            </AwA.Arc.Button>
+        </div>
+
+        <AwSettingsGroup>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAboutDataDir)" Description="@DataDirectory">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenDataDirectory">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsAboutOpenDir)</span>
+                </AwA.Arc.Button>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AwSettingsText.Bi("日志目录", "Logs directory")" Description="@LogsDirectory">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OpenDirectory(LogsDirectory))">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsAboutOpenDir)</span>
+                </AwA.Arc.Button>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAboutCacheDir)" Description="@CacheDirectory">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OpenDirectory(CacheDirectory))">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsAboutOpenDir)</span>
+                </AwA.Arc.Button>
+            </AwSettingsRow>
+        </AwSettingsGroup>
+    </div>
+
+    <!-- Runtime Tech Stack & Diagnostics Copy Footer matching 08-19-settings-about-full.dark.png -->
+    <div class="octo-settings-card-muted" style="padding: 12px 14px;" data-slot="about-diagnostics-bar">
+        <div class="octo-row-between" style="flex-wrap: wrap;">
+            <text class="octo-settings-mono" style="flex: 1; min-width: 220px;">@TechStackSummary</text>
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnCopyDiagnostics">
+                <Icon Document="@(DiagnosticsCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                <span>
+                    @(DiagnosticsCopied
+                        ? AppLangResources.Get(AppLangResourceKind.SettingsAboutCopied)
+                        : AppLangResources.Get(AppLangResourceKind.SettingsAboutCopyDiagnostics))
+                </span>
+            </AwA.Arc.Button>
+        </div>
+    </div>
+</div>
+
+@code {
+    private const string ChannelFollowValue = "__follow__";
+
+    private const string FeatureIconTileStyle =
+        "width: 30px; height: 30px; border-radius: 7px; background-color: var(--arc-accent-subtle); color: var(--arc-accent-strong); display: flex; align-items: center; justify-content: center; flex-shrink: 0;";
+
+    public ISettingsStore? Settings { get; set; }
+
+    public IUpdateService? UpdateService { get; set; }
+
+    public IAppPaths? AppPaths { get; set; }
+
+    public string VersionText { get; set; } = "";
+
+    public Action? OnCheckUpdatesRequested { get; set; }
+
+    public Action? OnOpenDataDirRequested { get; set; }
+
+    public Action? OnCopyDiagnosticsRequested { get; set; }
+
+    public Action? OnRestartAndInstallRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _updateMode = UpdateSettingValues.Auto;
+
+    [State]
+    private string _updateChannel = ChannelFollowValue;
+
+    [State]
+    private string _updateDeferDays = "0";
+
+    [State]
+    private bool _allowRemoteUpdate;
+
+    [State]
+    private bool _allowRemoteRestart;
+
+    [State]
+    private bool _isCheckingUpdates;
+
+    [State]
+    private bool _diagnosticsCopied;
+
+    [State]
+    private string _statusMessage = "";
+
+    [State]
+    private int _revision;
+
+    private UpdateSnapshot? _snapshot;
+    private IUpdateService? _subscribedUpdater;
+    private CancellationTokenSource? _copyResetCts;
+    private bool _mounted;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IUpdateService? EffectiveUpdateService => AwSettingsServices.Resolve(UpdateService);
+
+    private IAppPaths? EffectiveAppPaths => AwSettingsServices.Resolve(AppPaths);
+
+    private bool EffectiveIsChecking => IsCheckingUpdates || _snapshot?.IsChecking == true;
+
+    private bool IsDownloading => _snapshot?.Status == UpdateStatus.Downloading;
+
+    private string ResolvedVersionText
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(VersionText))
+            {
+                return VersionText;
+            }
+
+            var info = typeof(AwAboutPageView).Assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (AppVersion.TryParse(info, out var parsed))
+            {
+                return $"v{parsed}";
+            }
+
+            return AppLangResources.Get(AppLangResourceKind.SettingsAboutChannelDev);
+        }
+    }
+
+    private string ChannelBadgeText => UpdateChannel switch
+    {
+        UpdateSettingValues.Preview => AppLangResources.Get(AppLangResourceKind.SettingsAboutChannelPreview),
+        UpdateSettingValues.Stable => AppLangResources.Get(AppLangResourceKind.SettingsAboutChannelStable),
+        _ => ResolvedVersionText.Contains("preview", StringComparison.OrdinalIgnoreCase)
+            ? AppLangResources.Get(AppLangResourceKind.SettingsAboutChannelPreview)
+            : AppLangResources.Get(AppLangResourceKind.SettingsAboutChannelStable),
+    };
+
+    private BadgeVariant ChannelBadgeVariant =>
+        string.Equals(UpdateChannel, UpdateSettingValues.Preview, StringComparison.Ordinal)
+            ? BadgeVariant.Warning
+            : BadgeVariant.Secondary;
+
+    private string EffectiveUpdateStatusText
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(StatusMessage))
+            {
+                return StatusMessage;
+            }
+
+            if (_snapshot is { } snap)
+            {
+                if (snap.IsChecking)
+                {
+                    return AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusChecking);
+                }
+
+                return snap.Status switch
+                {
+                    UpdateStatus.Disabled => AppLangResources.Get(AppLangResourceKind.SettingsUpdateDisabled),
+                    UpdateStatus.Available when snap.Offer is { } offer =>
+                        AwSettingsText.Bi($"发现新版本 v{offer.Version}", $"New version available: v{offer.Version}"),
+                    UpdateStatus.Downloading => FormatDownloadStatus(snap),
+                    UpdateStatus.Ready when snap.Offer is { } readyOffer =>
+                        AwSettingsText.Bi($"v{readyOffer.Version} 已下载就绪，点击「安装并重启」完成更新。", $"v{readyOffer.Version} is ready to install."),
+                    UpdateStatus.Ready => AwSettingsText.Bi("更新已下载就绪，重启后自动安装。", "Update ready to install on restart."),
+                    UpdateStatus.Failed => string.IsNullOrWhiteSpace(snap.ErrorDetail)
+                        ? AwSettingsText.Bi("检查或下载更新失败。", "Update check or download failed.")
+                        : snap.ErrorDetail,
+                    _ => AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusUpToDate),
+                };
+            }
+
+            return EffectiveUpdateService is null
+                ? AppLangResources.Get(AppLangResourceKind.SettingsUpdateDisabled)
+                : AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusUpToDate);
+        }
+    }
+
+    private string StatusDotStyle
+    {
+        get
+        {
+            var color = EffectiveIsChecking || IsDownloading
+                ? "var(--arc-accent)"
+                : _snapshot?.Status switch
+                {
+                    UpdateStatus.Ready or UpdateStatus.Available => "var(--arc-success)",
+                    UpdateStatus.Failed => "var(--arc-danger)",
+                    _ => "var(--arc-text-muted)",
+                };
+            return $"width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; background-color: {color};";
+        }
+    }
+
+    private string DataDirectory =>
+        EffectiveAppPaths?.DataDirectory
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".octopus");
+
+    private string LogsDirectory => Path.Combine(DataDirectory, "logs");
+
+    private string CacheDirectory =>
+        EffectiveAppPaths?.CacheDirectory
+        ?? Path.Combine(DataDirectory, "cache");
+
+    private string TechStackSummary
+    {
+        get
+        {
+            var dotnet = $".NET {Environment.Version.Major}.{Environment.Version.Minor}";
+            var os = $"{RuntimeInformation.OSDescription.Trim()} ({RuntimeInformation.ProcessArchitecture})";
+            return AwSettingsText.Bi(
+                $"基于 {dotnet} · AwAUI · AwAUI.Arc · MiniPty · Jaunt 构建 · {os}",
+                $"Built with {dotnet} · AwAUI · AwAUI.Arc · MiniPty · Jaunt · {os}");
+        }
+    }
+
+    private IReadOnlyList<SelectOption> UpdateModeOptions =>
+    [
+        new(UpdateSettingValues.Auto, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeAuto)),
+        new(UpdateSettingValues.Notify, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeNotify)),
+        new(UpdateSettingValues.Off, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeOff)),
+    ];
+
+    private IReadOnlyList<SelectOption> ChannelOptions =>
+    [
+        new(ChannelFollowValue, AppLangResources.Format(AppLangResourceKind.SettingsUpdateChannelFollow, (object)AppLangResources.Get(AppLangResourceKind.SettingsAboutChannelStable))),
+        new(UpdateSettingValues.Stable, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelStable)),
+        new(UpdateSettingValues.Preview, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelPreview)),
+    ];
+
+    private IReadOnlyList<SelectOption> DeferOptions =>
+    [
+        new("0", AppLangResources.Get(AppLangResourceKind.SettingsUpdateDeferImmediate)),
+        new("3", AppLangResources.Get(AppLangResourceKind.SettingsUpdateDefer3Days)),
+        new("7", AppLangResources.Get(AppLangResourceKind.SettingsUpdateDefer7Days)),
+        new("14", AppLangResources.Get(AppLangResourceKind.SettingsUpdateDefer14Days)),
+        new("30", AppLangResources.Get(AppLangResourceKind.SettingsUpdateDefer30Days)),
+    ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        if (EffectiveSettings is { Current.Updates: { } updates })
+        {
+            UpdateMode = string.IsNullOrWhiteSpace(updates.Mode) ? UpdateSettingValues.Auto : updates.Mode;
+            UpdateChannel = string.IsNullOrWhiteSpace(updates.Channel) ? ChannelFollowValue : updates.Channel;
+            UpdateDeferDays = UpdateSettingValues.NormalizeDeferDays(updates.DeferDays).ToString(CultureInfo.InvariantCulture);
+            AllowRemoteUpdate = updates.AllowRemoteUpdate;
+            AllowRemoteRestart = updates.AllowRemoteRestart;
+        }
+
+        _subscribedUpdater = EffectiveUpdateService;
+        if (_subscribedUpdater is not null)
+        {
+            _subscribedUpdater.Changed += OnUpdaterChanged;
+            _snapshot = _subscribedUpdater.Current;
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedUpdater is not null)
+        {
+            _subscribedUpdater.Changed -= OnUpdaterChanged;
+            _subscribedUpdater = null;
+        }
+
+        CancelCopyReset();
+    }
+
+    private void OnUpdaterChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted || _subscribedUpdater is null)
+            {
+                return;
+            }
+
+            _snapshot = _subscribedUpdater.Current;
+            IsCheckingUpdates = _snapshot.IsChecking;
+            StatusMessage = "";
+            Revision++;
+        });
+
+    private static string FormatDownloadStatus(UpdateSnapshot snap)
+    {
+        var ver = snap.Offer is { } o ? $"v{o.Version} " : "";
+        if (snap.Progress is { Total: > 0 } p)
+        {
+            var pct = Math.Clamp((int)Math.Round(p.Received * 100.0 / p.Total), 0, 100);
+            var rxMb = p.Received / (1024.0 * 1024.0);
+            var totMb = p.Total / (1024.0 * 1024.0);
+            return AwSettingsText.Bi(
+                $"正在下载 {ver}({pct}% · {rxMb:0.0} / {totMb:0.0} MB)…",
+                $"Downloading {ver}({pct}% · {rxMb:0.0} / {totMb:0.0} MB)…");
+        }
+
+        return AwSettingsText.Bi($"正在下载 {ver}…", $"Downloading {ver}…");
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnUpdateModeChanged(string value)
+    {
+        UpdateMode = value;
+        EffectiveSettings?.Update(s => s.Updates.Mode = value);
+    }
+
+    private void OnUpdateChannelChanged(string value)
+    {
+        UpdateChannel = value;
+        var stored = value == ChannelFollowValue ? null : value;
+        EffectiveSettings?.Update(s => s.Updates.Channel = stored);
+    }
+
+    private void OnUpdateDeferChanged(string value)
+    {
+        UpdateDeferDays = value;
+        if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var days))
+        {
+            var normalized = UpdateSettingValues.NormalizeDeferDays(days);
+            EffectiveSettings?.Update(s => s.Updates.DeferDays = normalized);
+        }
+    }
+
+    private void OnAllowRemoteUpdateChanged(bool value)
+    {
+        AllowRemoteUpdate = value;
+        if (!value)
+        {
+            AllowRemoteRestart = false;
+        }
+
+        EffectiveSettings?.Update(s =>
+        {
+            s.Updates.AllowRemoteUpdate = value;
+            if (!value)
+            {
+                s.Updates.AllowRemoteRestart = false;
+            }
+        });
+    }
+
+    private void OnAllowRemoteRestartChanged(bool value)
+    {
+        AllowRemoteRestart = value;
+        EffectiveSettings?.Update(s => s.Updates.AllowRemoteRestart = value);
+    }
+
+    private void OnCheckUpdates(global::AwAUI.UI.PointerEvent e)
+    {
+        if (OnCheckUpdatesRequested is not null)
+        {
+            OnCheckUpdatesRequested.Invoke();
+            return;
+        }
+
+        if (EffectiveUpdateService is { } updater)
+        {
+            _ = CheckUpdatesAsync(updater);
+            return;
+        }
+
+        StatusMessage = AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusUpToDate);
+    }
+
+    private async Task CheckUpdatesAsync(IUpdateService updater)
+    {
+        if (IsCheckingUpdates)
+        {
+            return;
+        }
+
+        IsCheckingUpdates = true;
+        StatusMessage = AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusChecking);
+        try
+        {
+            await updater.CheckAsync(manual: true).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                _snapshot = updater.Current;
+                StatusMessage = "";
+                IsCheckingUpdates = false;
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is UpdateException or IOException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    StatusMessage = ex.Message;
+                    IsCheckingUpdates = false;
+                }
+            });
+        }
+    }
+
+    private void OnDownloadUpdate(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveUpdateService is { } updater)
+        {
+            _ = DownloadUpdateAsync(updater);
+        }
+    }
+
+    private async Task DownloadUpdateAsync(IUpdateService updater)
+    {
+        try
+        {
+            await updater.DownloadAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is UpdateException or IOException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    StatusMessage = ex.Message;
+                }
+            });
+        }
+    }
+
+    private void OnCancelDownload(global::AwAUI.UI.PointerEvent _)
+    {
+        EffectiveUpdateService?.CancelDownload();
+    }
+
+    private void OnSkipOffered(global::AwAUI.UI.PointerEvent _)
+    {
+        EffectiveUpdateService?.SkipOffered();
+        StatusMessage = AwSettingsText.Bi("已跳过当前版本更新提示。", "Skipped this release.");
+    }
+
+    private void OnInstallAndRestart(global::AwAUI.UI.PointerEvent _)
+    {
+        if (EffectiveUpdateService is { } updater)
+        {
+            updater.RelaunchAfterInstall = true;
+            if (OnRestartAndInstallRequested is not null)
+            {
+                OnRestartAndInstallRequested.Invoke();
+                return;
+            }
+
+            if (global::AwAUI.UI.Application.Current is OctopusAwApplication app
+                && app.Lifetime is global::AwAUI.UI.DesktopApplicationLifetime desktop)
+            {
+                desktop.Shutdown(0);
+                return;
+            }
+
+            if (updater.InstallOnExit())
+            {
+                StatusMessage = AwSettingsText.Bi("更新已就绪，关闭应用后将自动安装并重启。", "Update armed — it will install when the app exits.");
+            }
+        }
+    }
+
+    private void OnOpenDataDirectory(global::AwAUI.UI.PointerEvent _)
+    {
+        if (OnOpenDataDirRequested is not null)
+        {
+            OnOpenDataDirRequested.Invoke();
+            return;
+        }
+
+        OpenDirectory(DataDirectory);
+    }
+
+    private void OnOpenChangelog(global::AwAUI.UI.PointerEvent _) =>
+        OpenUrl("https://github.com/AIDotNet/Octopus/blob/main/CHANGELOG.md");
+
+    private void OnCopyDiagnostics(global::AwAUI.UI.PointerEvent e)
+    {
+        DiagnosticsCopied = true;
+        ScheduleCopyReset();
+
+        if (OnCopyDiagnosticsRequested is not null)
+        {
+            OnCopyDiagnosticsRequested.Invoke();
+            return;
+        }
+
+        var summary = string.Join(Environment.NewLine, [
+            $"Octopus: {ResolvedVersionText}",
+            $"Runtime: .NET {Environment.Version} (AwAUI + AwAUI.Arc)",
+            $"OS: {RuntimeInformation.OSDescription.Trim()} ({RuntimeInformation.ProcessArchitecture})",
+            $"Update Mode: {UpdateMode} / Channel: {ChannelBadgeText}",
+            $"Data Dir: {DataDirectory}",
+        ]);
+
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(summary);
+        }
+    }
+
+    private void ScheduleCopyReset()
+    {
+        CancelCopyReset();
+        var cts = new CancellationTokenSource();
+        _copyResetCts = cts;
+        _ = ResetDiagnosticsCopiedAsync(cts.Token);
+    }
+
+    private void CancelCopyReset()
+    {
+        if (_copyResetCts is not null)
+        {
+            _copyResetCts.Cancel();
+            _copyResetCts.Dispose();
+            _copyResetCts = null;
+        }
+    }
+
+    private async Task ResetDiagnosticsCopiedAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(1800, ct).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    DiagnosticsCopied = false;
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private static void OpenUrl(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && AwSettingsServices.Resolve<AwPlatformServices>(null) is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private static void OpenDirectory(string path)
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { } platform)
+        {
+            _ = OpenDirectoryAsync(platform, path);
+        }
+    }
+
+    private static async Task OpenDirectoryAsync(AwPlatformServices platform, string path)
+    {
+        try
+        {
+            Directory.CreateDirectory(path);
+            if (await platform.StoragePicker.TryGetFolderFromPathAsync(path).ConfigureAwait(false) is { } folder)
+            {
+                await platform.Launcher.LaunchFolderAsync(folder).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+        }
+    }
+}

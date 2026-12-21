@@ -326,12 +326,83 @@ public static class HostRpcAccessPolicy
         "GetCommitFilesAsync",
         "GetCommitFileDiffAsync",
         "GetWorktreesAsync",
+        "ReadObjectTextAsync",
     };
 
     public static bool CanSendTerminalInput(TeamConnectionPrincipal? principal) =>
         principal is not null
         && principal.HasLevel(LevelOperator)
         && principal.HasPermission("cloud.machine.shell");
+
+    /// <summary>
+    /// Enforces session-ownership-aware approval rules (<c>design/team/02</c> §6 &amp; <c>design/team/05</c> §2.3):
+    /// owner/driver needs <c>session.approve_own</c> (or <c>session.approve_team</c>);
+    /// cross-member approvers MUST hold <c>session.approve_team</c>.
+    /// </summary>
+    public static (bool Allowed, string? Reason, bool IsTeamApproval) CheckSessionApproval(
+        TeamConnectionPrincipal? principal,
+        string? sessionOwnerAccountId,
+        string? activeDriverAccountId)
+    {
+        if (principal is null)
+        {
+            return (false, "team_auth_required", false);
+        }
+
+        if (!principal.HasLevel(LevelOperator))
+        {
+            return (false, "access_level_denied", false);
+        }
+
+        var isOwn = string.IsNullOrWhiteSpace(sessionOwnerAccountId)
+            || string.Equals(principal.AccountId, sessionOwnerAccountId, StringComparison.Ordinal)
+            || string.Equals(principal.AccountId, activeDriverAccountId, StringComparison.Ordinal);
+
+        if (isOwn)
+        {
+            return principal.HasAnyPermission("session.approve_own", "session.approve_team")
+                ? (true, null, false)
+                : (false, "session_approve_own_denied", false);
+        }
+
+        return principal.HasPermission("session.approve_team")
+            ? (true, null, true)
+            : (false, "session_approve_team_denied", false);
+    }
+
+    /// <summary>
+    /// Enforces Single-Driver Lease (<c>design/team/05</c> §1 &amp; §3): only the current driver of a tracked team session
+    /// may send prompts or cancel turns; spectators are read-only until they complete a handoff.
+    /// </summary>
+    public static (bool Allowed, string? Reason) CheckSessionDriverWrite(
+        TeamConnectionPrincipal? principal,
+        string? activeDriverAccountId,
+        string? visibility)
+    {
+        if (principal is null)
+        {
+            return (false, "team_auth_required");
+        }
+
+        if (!principal.HasLevel(LevelOperator) || !principal.HasPermission("session.interact"))
+        {
+            return (false, "session_interact_denied");
+        }
+
+        if (string.IsNullOrWhiteSpace(activeDriverAccountId))
+        {
+            return (true, null);
+        }
+
+        if (string.Equals(principal.AccountId, activeDriverAccountId, StringComparison.Ordinal))
+        {
+            return (true, null);
+        }
+
+        return (false, string.Equals(visibility, "team_readonly", StringComparison.Ordinal)
+            ? "session_readonly_spectator"
+            : "session_driver_lease_required");
+    }
 
     public static (bool Allowed, string? Reason) CheckGitCall(TeamConnectionPrincipal? principal, string? gitMethod)
     {
@@ -386,6 +457,8 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotList
                 or RemoteMethods.BotAvatar
                 or RemoteMethods.BotDefaultModels
+                or RemoteMethods.BotChannelProviders
+                or RemoteMethods.BotChannelDetailGet
                 or RemoteMethods.BotGroupCandidates
                 or RemoteMethods.BotGroupList
                 or RemoteMethods.BotGroupRead
@@ -394,6 +467,7 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.SystemMetrics
                 or RemoteMethods.UsageSummary
                 or RemoteMethods.TransportP2pHandshake
+                or RemoteMethods.TeamSessionMeta
                 => principal.HasLevel(LevelViewer)
                     ? (true, null)
                     : (false, "access_level_denied"),
@@ -407,6 +481,8 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.FsWatch
                 or RemoteMethods.FsUnwatch
                 or RemoteMethods.FsBrowse
+                or RemoteMethods.LspStart
+                or RemoteMethods.LspStop
                 => principal.HasLevel(LevelViewer) && principal.HasPermission("cloud.machine.files_read")
                     ? (true, null)
                     : (false, "file_read_denied"),
@@ -445,13 +521,24 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotItemUpdate
                 or RemoteMethods.BotItemDelete
                 or RemoteMethods.BotItemResolve
+                or RemoteMethods.BotChatContinueInTerminal
+                or RemoteMethods.AcpFork
+                or RemoteMethods.AcpSessionList
+                or RemoteMethods.AcpSessionLoad
                 or RemoteMethods.BotGroupSend
                 or RemoteMethods.BotGroupStop
                 or RemoteMethods.BotGroupContinueHandoff
                 or RemoteMethods.BotGroupThreadCreate
+                or RemoteMethods.TeamSessionHandoffRequest
+                or RemoteMethods.TeamSessionHandoffRespond
                 => principal.HasLevel(LevelOperator) && principal.HasPermission("session.interact")
                     ? (true, null)
                     : (false, "session_interact_denied"),
+
+            RemoteMethods.TeamSessionShareUpdate
+                => principal.HasLevel(LevelOperator) && principal.HasPermission("session.share_team")
+                    ? (true, null)
+                    : (false, "session_share_denied"),
 
             // Agent / BotGroup tool & permission approval
             RemoteMethods.AcpRespond or RemoteMethods.BotGroupApprovalRespond
@@ -521,6 +608,16 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotDelete
                 or RemoteMethods.BotConnectorConfigure
                 or RemoteMethods.BotConnectorToggle
+                or RemoteMethods.BotConnectorRemove
+                or RemoteMethods.BotConnectorProbe
+                or RemoteMethods.BotChannelVerify
+                or RemoteMethods.BotChannelQrStart
+                or RemoteMethods.BotChannelQrPoll
+                or RemoteMethods.BotChannelCreate
+                or RemoteMethods.BotChannelUpdate
+                or RemoteMethods.BotChannelReconnect
+                or RemoteMethods.BotChannelRemove
+                or RemoteMethods.BotChannelPairingDecide
                 or RemoteMethods.BotGroupCreate
                 or RemoteMethods.BotGroupUpdate
                 or RemoteMethods.BotGroupDelete
@@ -567,7 +664,10 @@ internal sealed class TeamSigningKeysWireResponse
     public List<TeamSigningKeyWireItem>? Keys { get; set; }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(HostTicketWirePayload))]
 [JsonSerializable(typeof(TeamSigningKeyWireItem))]
 [JsonSerializable(typeof(TeamSigningKeysWireResponse))]

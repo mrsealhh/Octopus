@@ -25,14 +25,14 @@ Organize terminals, 62 AI coding agents (Claude Code, Codex CLI, Gemini CLI, Ope
 
 ## Why an ADE (Agentic Development Environment)?
 
-Traditional IDEs were designed for one developer editing one file at a time. **Octopus** is an open-source, cross-platform **ADE (Agentic Development Environment)** built for orchestrating multiple AI coding agents in parallel — with **62 built-in agents**, seamless **PTY Terminal ⇄ ACP Visual GUI** switching (50 agents), first-class **Git Worktree & sandbox isolation**, and **end-to-end encrypted iOS/Android remote control**. Read the full [ADE vs IDE architectural guide](https://octoterm.si/en/docs/concepts/ade) or explore [all 62 supported agents](https://octoterm.si/en/agents).
+Traditional IDEs were designed for one developer editing one file at a time. **Octopus** is an open-source, cross-platform **ADE (Agentic Development Environment)** built for orchestrating multiple AI coding agents in parallel — with **62 built-in agents**, seamless **PTY Terminal ⇄ ACP Visual GUI** switching (49 agents), first-class **Git Worktree & sandbox isolation**, and **end-to-end encrypted iOS/Android remote control**. Read the full [ADE vs IDE architectural guide](https://octoterm.si/en/docs/concepts/ade) or explore [all 62 supported agents](https://octoterm.si/en/agents).
 
 ## At a Glance
 
 | Pillar | What Octopus Gives You |
 | --- | --- |
 | **Native Performance** | Built on .NET 11, Avalonia 12, and NativeAOT across macOS, Windows, and Linux — fast startup, low memory usage, no browser runtime. |
-| **62 Agents · Dual Mode** | Auto-detects 62 coding agent CLIs; switch seamlessly between real PTY terminals and an **ACP visual GUI** (50 agents supported) with multi-account isolation. |
+| **62 Agents · Dual Mode** | Auto-detects 62 coding agent CLIs; switch seamlessly between real PTY terminals and an **ACP visual GUI** (49 agents supported) with multi-account isolation. |
 | **Zero-Knowledge Remote** | Pick up work from another computer or the Android companion app over LAN, official encrypted relay, or self-hosted server — keys never leave your device. |
 | **Extensible & Transparent** | Sandboxed JavaScript plugin engine (`Jaunt`) with explicit permission grants, built-in 92-day usage & cost billing, and ECDSA-signed updates. |
 
@@ -49,7 +49,7 @@ Traditional IDEs were designed for one developer editing one file at a time. **O
 
 ### 62 Built-in AI Coding Agents & ACP Visual GUI
 - **Dual-Mode Workflow (Terminal ⇄ ACP GUI)**:
-  - Run any agent in a native terminal, or switch to the **ACP (Agent Client Protocol)** visual interface (supported by **50 of 62** built-in agents via native ACP or official adapters, plus custom agent definitions and optional ACP Registry integration).
+  - Run any agent in a native terminal, or switch to the **ACP (Agent Client Protocol)** visual interface (supported by **49 of 62** built-in agents via native ACP or official adapters, plus custom agent definitions and optional ACP Registry integration).
   - Features a unified work timeline and docked activity tray, interactive permission approval cards and form prompts, collapsible tool calls and inline code diffs, queued prompts with **Immediate Send**, bundled model/provider brand icons, third-party API model discovery, and one-click **Continue in Terminal** handoff.
 - **Multi-Account & Session Lifecycle**:
   - Manage multiple subscription accounts per agent with isolated config directories (concurrent across projects/tabs) or keychain credential snapshots. Bind default accounts per project or pick one at launch.
@@ -59,7 +59,7 @@ Traditional IDEs were designed for one developer editing one file at a time. **O
   - Automatic system proxy injection (`HTTP_PROXY` / `HTTPS_PROXY`) for CLI and ACP child processes without overriding explicit user proxy variables.
 
 <details>
-<summary><strong>View all 62 built-in coding agents (29 Native ACP · 21 ACP Adapter · 12 Terminal CLI)</strong></summary>
+<summary><strong>View all 62 built-in coding agents (29 Native ACP · 20 ACP Adapter · 13 Terminal CLI)</strong></summary>
 
 #### Native ACP + Terminal (29)
 
@@ -74,24 +74,24 @@ Traditional IDEs were designed for one developer editing one file at a time. **O
 | Qoder CLI | Qoder CLI CN | Qwen Code | Stakpak |
 | VT Code | | | |
 
-#### ACP Adapter + Terminal (21)
+#### ACP Adapter + Terminal (20)
 
 | | | | |
 | --- | --- | --- | --- |
-| Agoragentic | Amp | Claude Code | Codex CLI |
-| Cortex Code | Corust Agent | crow-cli | DeepAgents |
-| DimCode | Dirac | fast-agent | GLM Agent |
-| Harn | Kimchi | MiniMax Code | Minion Code |
-| Mistral Vibe | Nova | Pi | Poolside |
-| siGit Code | | | |
+| Amp | Claude Code | Codex CLI | Cortex Code |
+| Corust Agent | crow-cli | DeepAgents | DimCode |
+| Dirac | fast-agent | GLM Agent | Harn |
+| Kimchi | MiniMax Code | Minion Code | Mistral Vibe |
+| Nova | Pi | Poolside | siGit Code |
 
-#### Terminal CLI (12)
+#### Terminal CLI (13)
 
 | | | | |
 | --- | --- | --- | --- |
-| Aider | Codebuff | Comate CLI | Continue CLI |
-| Crush | ForgeCode | Jules Tools | Letta Code |
-| Nanocoder | OpenClaw | Trae Agent | Warp Oz CLI |
+| Agoragentic | Aider | Codebuff | Comate CLI |
+| Continue CLI | Crush | ForgeCode | Jules Tools |
+| Letta Code | Nanocoder | OpenClaw | Trae Agent |
+| Warp Oz CLI | | | |
 
 > You can also add custom agents or override launch commands, arguments, and environment variables in **Settings → Agents**.
 

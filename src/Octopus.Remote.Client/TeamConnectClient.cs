@@ -160,6 +160,8 @@ public interface ITeamApiClient
     Task<TeamBootstrapInfo> GetBootstrapAsync(Uri serverBaseUrl, string bearerToken, string teamId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<TeamCloudMachineInfo>> ListCloudMachinesAsync(Uri serverBaseUrl, string bearerToken, string teamId, CancellationToken cancellationToken = default);
     Task<TeamConnectTicket> RequestConnectTicketAsync(Uri serverBaseUrl, string bearerToken, string teamId, string machineId, string clientPublicKeyBase64, CancellationToken cancellationToken = default);
+    Task<TeamConnectTicket> RequestSelfHostedConnectTicketAsync(Uri serverBaseUrl, string bearerToken, string teamId, string hostId, string clientPublicKeyBase64, CancellationToken cancellationToken = default) =>
+        RequestConnectTicketAsync(serverBaseUrl, bearerToken, teamId, hostId, clientPublicKeyBase64, cancellationToken);
 }
 
 /// <summary>Server endpoint and fresh <c>oa1.*</c> Bearer token supplied to <see cref="TeamConnectClient"/>.</summary>
@@ -176,6 +178,7 @@ public sealed class TeamMachineSession : IAsyncDisposable
     private readonly ITeamApiClient _api;
     private readonly Func<bool, CancellationToken, Task<TeamAuthEndpoint?>> _authSupplier;
     private readonly string _clientPublicKeyBase64;
+    private readonly bool _isSelfHosted;
     private readonly TimeSpan _refreshLeadTime;
     private readonly TimeProvider _clock;
     private readonly Lock _gate = new();
@@ -195,7 +198,8 @@ public sealed class TeamMachineSession : IAsyncDisposable
         Func<bool, CancellationToken, Task<TeamAuthEndpoint?>> authSupplier,
         string clientPublicKeyBase64,
         TimeSpan? refreshLeadTime = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        bool isSelfHosted = false)
     {
         TeamId = teamId;
         MachineId = machineId;
@@ -206,6 +210,7 @@ public sealed class TeamMachineSession : IAsyncDisposable
         _api = api;
         _authSupplier = authSupplier;
         _clientPublicKeyBase64 = clientPublicKeyBase64;
+        _isSelfHosted = isSelfHosted;
         _refreshLeadTime = refreshLeadTime ?? DefaultRefreshLeadTime;
         _clock = clock ?? TimeProvider.System;
         State = TeamSessionState.Connected;
@@ -300,13 +305,9 @@ public sealed class TeamMachineSession : IAsyncDisposable
             TeamConnectTicket ticket;
             try
             {
-                ticket = await _api.RequestConnectTicketAsync(
-                    auth.ServerBaseUrl,
-                    auth.BearerToken,
-                    TeamId,
-                    MachineId,
-                    _clientPublicKeyBase64,
-                    linked.Token).ConfigureAwait(false);
+                ticket = _isSelfHosted
+                    ? await _api.RequestSelfHostedConnectTicketAsync(auth.ServerBaseUrl, auth.BearerToken, TeamId, MachineId, _clientPublicKeyBase64, linked.Token).ConfigureAwait(false)
+                    : await _api.RequestConnectTicketAsync(auth.ServerBaseUrl, auth.BearerToken, TeamId, MachineId, _clientPublicKeyBase64, linked.Token).ConfigureAwait(false);
             }
             catch (TeamApiException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
             {
@@ -318,13 +319,9 @@ public sealed class TeamMachineSession : IAsyncDisposable
                     return false;
                 }
 
-                ticket = await _api.RequestConnectTicketAsync(
-                    freshAuth.ServerBaseUrl,
-                    freshAuth.BearerToken,
-                    TeamId,
-                    MachineId,
-                    _clientPublicKeyBase64,
-                    linked.Token).ConfigureAwait(false);
+                ticket = _isSelfHosted
+                    ? await _api.RequestSelfHostedConnectTicketAsync(freshAuth.ServerBaseUrl, freshAuth.BearerToken, TeamId, MachineId, _clientPublicKeyBase64, linked.Token).ConfigureAwait(false)
+                    : await _api.RequestConnectTicketAsync(freshAuth.ServerBaseUrl, freshAuth.BearerToken, TeamId, MachineId, _clientPublicKeyBase64, linked.Token).ConfigureAwait(false);
             }
 
             var refreshed = await Client.RefreshTeamTicketAsync(
@@ -552,6 +549,36 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
         return ToTicket(parsed, teamId.Trim(), machineId.Trim());
     }
 
+    public async Task<TeamConnectTicket> RequestSelfHostedConnectTicketAsync(
+        Uri serverBaseUrl,
+        string bearerToken,
+        string teamId,
+        string hostId,
+        string clientPublicKeyBase64,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(teamId)) throw new ArgumentException("Team id is required.", nameof(teamId));
+        if (string.IsNullOrWhiteSpace(hostId)) throw new ArgumentException("Host id is required.", nameof(hostId));
+        if (string.IsNullOrWhiteSpace(clientPublicKeyBase64)) throw new ArgumentException("Client public key is required.", nameof(clientPublicKeyBase64));
+
+        var path = $"v1/teams/{Uri.EscapeDataString(teamId.Trim())}/hosts/{Uri.EscapeDataString(hostId.Trim())}/connect-ticket";
+        var body = JsonSerializer.SerializeToUtf8Bytes(
+            new TeamConnectTicketWireRequest { ClientPublicKey = clientPublicKeyBase64.Trim() },
+            TeamApiJsonContext.Default.TeamConnectTicketWireRequest);
+        var (status, bytes) = await SendAsync(HttpMethod.Post, serverBaseUrl, bearerToken, path, body, cancellationToken).ConfigureAwait(false);
+        ThrowOnFailure(status, bytes, "request self-hosted team connect ticket");
+        var parsed = Parse(bytes, TeamApiJsonContext.Default.TeamConnectTicketWireResponse);
+        if (parsed is null
+            || string.IsNullOrWhiteSpace(parsed.HostDeviceId)
+            || string.IsNullOrWhiteSpace(parsed.HostPublicKey)
+            || string.IsNullOrWhiteSpace(parsed.HostAccessTicket))
+        {
+            throw new TeamApiException(status, "invalid_response", "The server returned an incomplete connect-ticket payload.");
+        }
+
+        return ToTicket(parsed, teamId.Trim(), hostId.Trim());
+    }
+
     /// <summary>
     /// Connects to a team cloud machine end-to-end:
     /// requests a P-256 bound <c>connect-ticket</c>, establishes an ephemeral E2E <see cref="SecureChannel"/> using
@@ -568,7 +595,8 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
         Func<bool, CancellationToken, Task<TeamAuthEndpoint?>> authSupplier,
         Func<string, CancellationToken, Task<IMessageTransport>> dialTransport,
         TimeSpan? refreshLeadTime = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool isSelfHosted = false)
     {
         ArgumentNullException.ThrowIfNull(clientIdentity);
         ArgumentNullException.ThrowIfNull(clientDescription);
@@ -583,13 +611,9 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
         TeamConnectTicket ticket;
         try
         {
-            ticket = await RequestConnectTicketAsync(
-                auth.ServerBaseUrl,
-                auth.BearerToken,
-                teamId,
-                machineId,
-                clientPublicKeyBase64,
-                cancellationToken).ConfigureAwait(false);
+            ticket = isSelfHosted
+                ? await RequestSelfHostedConnectTicketAsync(auth.ServerBaseUrl, auth.BearerToken, teamId, machineId, clientPublicKeyBase64, cancellationToken).ConfigureAwait(false)
+                : await RequestConnectTicketAsync(auth.ServerBaseUrl, auth.BearerToken, teamId, machineId, clientPublicKeyBase64, cancellationToken).ConfigureAwait(false);
         }
         catch (TeamApiException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
@@ -598,13 +622,9 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
 
             try
             {
-                ticket = await RequestConnectTicketAsync(
-                    freshAuth.ServerBaseUrl,
-                    freshAuth.BearerToken,
-                    teamId,
-                    machineId,
-                    clientPublicKeyBase64,
-                    cancellationToken).ConfigureAwait(false);
+                ticket = isSelfHosted
+                    ? await RequestSelfHostedConnectTicketAsync(freshAuth.ServerBaseUrl, freshAuth.BearerToken, teamId, machineId, clientPublicKeyBase64, cancellationToken).ConfigureAwait(false)
+                    : await RequestConnectTicketAsync(freshAuth.ServerBaseUrl, freshAuth.BearerToken, teamId, machineId, clientPublicKeyBase64, cancellationToken).ConfigureAwait(false);
             }
             catch (TeamApiException retryEx) when (retryEx.IsAccessRevoked)
             {
@@ -669,7 +689,8 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
             authSupplier: authSupplier,
             clientPublicKeyBase64: clientPublicKeyBase64,
             refreshLeadTime: refreshLeadTime,
-            clock: _clock);
+            clock: _clock,
+            isSelfHosted: isSelfHosted);
     }
 
     /// <summary>
@@ -738,9 +759,20 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         }
 
-        using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-        return (response.StatusCode, bytes);
+        try
+        {
+            using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            return (response.StatusCode, bytes);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new RelayException(RelayFailure.Unreachable, "The server did not answer in time.", ex);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            throw new RelayException(RelayFailure.Unreachable, $"The server cannot be reached: {RelayHttp.DescribeError(ex)}", ex);
+        }
     }
 
     private static void ThrowOnFailure(HttpStatusCode status, byte[] bytes, string action)
@@ -1017,6 +1049,7 @@ internal sealed class TeamApiErrorWireResponse
 }
 
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

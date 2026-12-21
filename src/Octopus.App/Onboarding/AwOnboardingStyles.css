@@ -1,0 +1,1039 @@
+/* Fullscreen First-Run Onboarding (1:1 parity with Avalonia OnboardingView.axaml) */
+
+.octo-onboarding-fullscreen {
+    position: absolute;
+    inset: 0;
+    z-index: 95;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background-color: var(--arc-background);
+}
+
+.octo-onboarding-root {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background-color: var(--arc-background);
+    color: var(--arc-foreground);
+    font-family: var(--arc-font-body);
+    overflow: hidden;
+}
+
+.octo-onb-fluid-layer,
+.octo-onb-dotgrid-layer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+}
+
+.octo-onb-backdrop-surface {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1;
+}
+
+.octo-onb-chrome-shell {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    pointer-events: none;
+}
+
+/* Top Chrome Band */
+.octo-onboarding-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 62px;
+    padding: 10px 20px 6px 20px;
+    gap: 14px;
+    flex-shrink: 0;
+    pointer-events: auto;
+}
+
+.octo-onb-header-left {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+}
+
+.octo-onb-header-center {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.octo-onb-header-right {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+}
+
+.octo-onb-brand-wordmark {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.octo-onb-lang-pill-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 9px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+}
+
+.octo-onb-lang-pill {
+    padding: 4px 9px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+
+.octo-onb-lang-pill:hover {
+    color: var(--arc-foreground);
+}
+
+.octo-onb-lang-pill.active {
+    background-color: var(--arc-surface);
+    color: var(--arc-foreground);
+}
+
+.octo-onb-theme-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 28px;
+    border-radius: 8px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+}
+
+.octo-onb-theme-btn:hover {
+    color: var(--arc-foreground);
+    border-color: var(--arc-border);
+}
+
+/* Custom Crisp Horizontal Stepper (Matches 09k-onboarding-step2/3.dark.png) */
+.octo-onb-stepper {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 0;
+}
+
+.octo-onb-step-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    min-width: 68px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.octo-onb-step-circle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    border: 1.5px solid var(--arc-border);
+    background-color: var(--arc-surface);
+    color: var(--arc-text-muted);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.octo-onb-step-item.active .octo-onb-step-circle {
+    border-color: var(--arc-foreground);
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.octo-onb-step-item.done .octo-onb-step-circle {
+    border-color: var(--arc-foreground);
+    background-color: var(--arc-foreground);
+    color: var(--arc-background);
+}
+
+.octo-onb-step-label {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+}
+
+.octo-onb-step-item.active .octo-onb-step-label,
+.octo-onb-step-item.done .octo-onb-step-label {
+    color: var(--arc-foreground);
+    font-weight: 600;
+}
+
+.octo-onb-step-line {
+    width: 64px;
+    height: 1.5px;
+    margin-top: 14px;
+    background-color: var(--arc-border-subtle);
+}
+
+.octo-onb-step-line.done {
+    background-color: var(--arc-foreground);
+}
+
+/* Main Step Viewport */
+.octo-onboarding-body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 36px 24px 36px;
+}
+
+.octo-onboarding-body.wizard-scroll {
+    justify-content: flex-start;
+    padding: 12px 32px 24px 32px;
+}
+
+/* ======================== STAGE 0: WELCOME HERO ======================== */
+.octo-onb-welcome-container {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 1100px;
+    gap: 28px;
+}
+
+.octo-onb-hero-split {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 36px;
+    width: 100%;
+}
+
+.octo-onb-hero-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+    flex: 1;
+    max-width: 540px;
+    pointer-events: auto;
+}
+
+.octo-onb-welcome-reveal {
+    font-size: 42px;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--arc-foreground);
+}
+
+.octo-onb-spark-pill {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 13px 5px 10px;
+    border-radius: 999px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+}
+
+.octo-onb-spark-icon {
+    color: #FF7A38;
+    display: flex;
+    align-items: center;
+}
+
+.octo-onb-spark-text {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+}
+
+.octo-onb-hero-headline {
+    font-size: 42px;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--arc-foreground);
+}
+
+.octo-onb-hero-subtitle {
+    font-size: 14.5px;
+    line-height: 24px;
+    color: var(--arc-text-secondary);
+}
+
+.octo-onb-hero-ctas {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    margin-top: 4px;
+}
+
+.octo-onb-trust-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+    margin-top: 2px;
+    color: var(--arc-text-muted);
+}
+
+.octo-onb-trust-text {
+    font-size: 12px;
+    color: var(--arc-text-muted);
+}
+
+.octo-onb-hero-visual {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    pointer-events: auto;
+}
+
+/* AgentOrbitShowcase (376x384) */
+.octo-onb-orbit-stage {
+    position: relative;
+    width: 376px;
+    height: 384px;
+    flex-shrink: 0;
+}
+
+.octo-onb-orbit-canvas {
+    position: absolute;
+    inset: 0;
+    width: 376px;
+    height: 384px;
+    pointer-events: none;
+}
+
+.octo-onb-orbit-center {
+    position: absolute;
+    width: 104px;
+    height: 104px;
+    border-radius: 28px;
+    background-color: var(--arc-surface);
+    border: 1.2px solid var(--arc-border);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.30);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.octo-onb-orbit-node {
+    position: absolute;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background-color: var(--arc-surface);
+    border: 1.2px solid var(--arc-border);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.octo-onb-orbit-node:hover {
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-onb-orbit-node.selected {
+    border: 1.8px solid #FF7A38;
+    box-shadow: 0 0 0 3px rgba(255, 122, 56, 0.18), 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+.octo-onb-orbit-pill {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 4px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+}
+
+.octo-onb-orbit-pill-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+}
+
+.octo-onb-orbit-pill-acp {
+    padding: 1.5px 6px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+}
+
+.octo-onb-orbit-pill-acp-text {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--arc-accent-strong);
+}
+
+.octo-onb-orbit-pill-desc {
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+/* Bottom 3 Frosted Tutorial Cards */
+.octo-onb-tutorial-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    pointer-events: auto;
+}
+
+.octo-onb-tutorial-header-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.octo-onb-section-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--arc-text-muted);
+}
+
+.octo-onb-tutorial-hint {
+    font-size: 11.5px;
+    color: var(--arc-text-muted);
+}
+
+.octo-onb-tutorial-grid {
+    display: flex;
+    flex-direction: row;
+    gap: 14px;
+    width: 100%;
+}
+
+.octo-onb-glass-card-arc {
+    flex: 1;
+    min-width: 0;
+    pointer-events: auto;
+}
+
+.octo-onb-glass-card-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    width: 100%;
+    padding: 2px;
+}
+
+.octo-onb-glass-card {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    flex: 1;
+    min-width: 0;
+    padding: 16px 16px;
+    border-radius: 14px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+.octo-onb-card-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 9px;
+}
+
+.octo-onb-card-icon-box {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    flex-shrink: 0;
+}
+
+.octo-onb-card-icon-box.orange {
+    background-color: rgba(255, 122, 56, 0.16);
+    color: #FF7A38;
+}
+
+.octo-onb-card-icon-box.accent {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-accent-strong);
+}
+
+.octo-onb-card-icon-box.purple {
+    background-color: rgba(139, 92, 246, 0.16);
+    color: #A78BFA;
+}
+
+.octo-onb-card-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.octo-onb-card-body {
+    font-size: 12px;
+    line-height: 19px;
+    color: var(--arc-text-secondary);
+}
+
+.octo-onb-shortcuts-2x2 {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.octo-onb-shortcuts-row {
+    display: flex;
+    flex-direction: row;
+    gap: 8px;
+}
+
+.octo-onb-shortcut-pair {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+}
+
+.octo-onb-kbd-cap {
+    padding: 2px 7px;
+    border-radius: 6px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border);
+    font-family: var(--arc-font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+}
+
+.octo-onb-kbd-label {
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+}
+
+/* ======================== WIZARD STEPS 1..5 ======================== */
+.octo-onb-step-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    max-width: 760px;
+    gap: 16px;
+    margin-top: 4px;
+}
+
+.octo-onb-step-wrap.wide {
+    max-width: 900px;
+}
+
+.octo-onb-step-heading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    text-align: center;
+}
+
+.octo-onb-step-title {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--arc-foreground);
+}
+
+.octo-onb-step-subtitle {
+    font-size: 13.5px;
+    color: var(--arc-text-secondary);
+    max-width: 620px;
+    text-align: center;
+}
+
+.octo-onboarding-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    padding: 20px;
+    border-radius: 16px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    box-shadow: 0 14px 38px rgba(0, 0, 0, 0.22);
+    pointer-events: auto;
+}
+
+/* Layout Selection Cards (Step 1) */
+.octo-onb-layout-grid {
+    display: flex;
+    flex-direction: row;
+    gap: 18px;
+    width: 100%;
+    pointer-events: auto;
+}
+
+.octo-onb-layout-card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    flex: 1;
+    min-width: 0;
+    padding: 18px;
+    border-radius: 16px;
+    background-color: var(--arc-surface);
+    border: 1.5px solid var(--arc-border-subtle);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+    cursor: pointer;
+}
+
+.octo-onb-layout-card:hover {
+    border-color: var(--arc-border);
+}
+
+.octo-onb-layout-card.selected {
+    border: 2px solid var(--arc-foreground);
+}
+
+.octo-onb-radio-dot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    border: 1.6px solid var(--arc-border);
+    flex-shrink: 0;
+}
+
+.octo-onb-radio-dot.selected {
+    border-color: var(--arc-foreground);
+}
+
+.octo-onb-radio-dot-inner {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background-color: var(--arc-foreground);
+}
+
+.octo-onb-wireframe {
+    display: flex;
+    flex-direction: column;
+    height: 184px;
+    border-radius: 12px;
+    overflow: hidden;
+    background-color: var(--arc-background);
+    border: 1px solid var(--arc-border);
+}
+
+.octo-onb-wf-titlebar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    height: 22px;
+    padding: 0 10px;
+    background-color: var(--arc-surface);
+    border-bottom: 1px solid var(--arc-border-subtle);
+}
+
+.octo-onb-wf-dots {
+    display: flex;
+    flex-direction: row;
+    gap: 4px;
+}
+
+.octo-onb-wf-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+}
+
+.octo-onb-wf-dot.red { background-color: #FF5F57; }
+.octo-onb-wf-dot.yellow { background-color: #FEBC2E; }
+.octo-onb-wf-dot.green { background-color: #28C840; }
+
+.octo-onb-wf-label {
+    font-size: 9px;
+    color: var(--arc-text-muted);
+}
+
+.octo-onb-wf-body {
+    display: flex;
+    flex-direction: row;
+    flex: 1;
+    min-height: 0;
+}
+
+.octo-onb-wf-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 28px;
+    padding-top: 8px;
+    background-color: var(--arc-surface-muted);
+    border-right: 1px solid var(--arc-border-subtle);
+}
+
+.octo-onb-wf-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 98px;
+    padding: 8px 7px;
+    background-color: var(--arc-surface);
+    border-right: 1px solid var(--arc-border-subtle);
+}
+
+.octo-onb-wf-sidebar.wide {
+    width: 114px;
+}
+
+.octo-onb-wf-main {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    flex: 1;
+    padding: 9px 10px;
+}
+
+.octo-onb-wf-bar {
+    height: 6px;
+    border-radius: 3px;
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-onb-wf-pill {
+    height: 16px;
+    border-radius: 5px;
+    background-color: rgba(255, 122, 56, 0.14);
+    border: 1px solid rgba(255, 122, 56, 0.55);
+}
+
+.octo-onb-tag-row {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.octo-onb-tag-pill {
+    padding: 3px 8px;
+    border-radius: 6px;
+    background-color: var(--arc-surface-muted);
+    font-size: 11px;
+    color: var(--arc-text-secondary);
+}
+
+/* Selectable Choice Rows (Projects, Installed Agents, Backends, Surfaces) */
+.octo-onb-choice {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 14px;
+    border-radius: 12px;
+    background-color: var(--arc-background);
+    border: 1.4px solid var(--arc-border-subtle);
+    cursor: pointer;
+}
+
+.octo-onb-choice:hover {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+}
+
+.octo-onb-choice.selected {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-foreground);
+}
+
+.octo-onb-choice-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background-color: var(--arc-surface-muted);
+    flex-shrink: 0;
+}
+
+.octo-onb-choice-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+}
+
+.octo-onb-choice-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.octo-onb-choice-path {
+    font-size: 11.5px;
+    color: var(--arc-text-muted);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.octo-onb-acp-badge {
+    padding: 2px 9px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--arc-text-secondary);
+    flex-shrink: 0;
+}
+
+/* Dashed Add Folder Action Row */
+.octo-onb-add-folder {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1.2px dashed var(--arc-border);
+    color: var(--arc-text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.octo-onb-add-folder:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+    border-color: var(--arc-foreground);
+}
+
+/* Agent Scan Status Row + Installable Agent Cards (Step 3) */
+.octo-onb-scan-bar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+}
+
+.octo-onb-install-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background-color: var(--arc-background);
+    border: 1px solid var(--arc-border-subtle);
+}
+
+.octo-onb-cmd-box {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-onb-cmd-text {
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Launch Summary Tiles (Step 5) */
+.octo-onb-summary-grid {
+    display: flex;
+    flex-direction: row;
+    gap: 10px;
+    width: 100%;
+}
+
+.octo-onb-summary-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+    min-width: 0;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background-color: var(--arc-background);
+    border: 1px solid var(--arc-border-subtle);
+    cursor: pointer;
+}
+
+.octo-onb-summary-tile:hover {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-foreground);
+}
+
+.octo-onb-surface-grid {
+    display: flex;
+    flex-direction: row;
+    gap: 10px;
+    width: 100%;
+}
+
+.octo-onb-shortcut-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    padding: 10px 11px;
+    border-radius: 10px;
+    background-color: var(--arc-background);
+    border: 1px solid var(--arc-border-subtle);
+}
+
+/* Featured NextCoWork Card (Step 4) */
+.octo-onb-cowork-card {
+    display: flex;
+    flex-direction: column;
+    border-radius: 13px;
+    background-color: var(--arc-background);
+    border: 1.4px solid var(--arc-border-subtle);
+    overflow: hidden;
+}
+
+.octo-onb-cowork-card.selected {
+    border-color: #FF7A38;
+    border-width: 1.8px;
+}
+
+.octo-onb-cowork-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    cursor: pointer;
+}
+
+.octo-onb-cowork-head:hover {
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-onb-cowork-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background-color: #FF7A38;
+    color: #FFFFFF;
+    flex-shrink: 0;
+}
+
+.octo-onb-cowork-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    background-color: var(--arc-surface-muted);
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
+.octo-onb-coral-badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: rgba(255, 122, 56, 0.16);
+    color: #FF7A38;
+    font-size: 10.5px;
+    font-weight: 600;
+}
+
+/* Docked Full-Width Footer Bar (Steps 1..5) */
+.octo-onboarding-footer {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 28px;
+    border-top: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+    flex-shrink: 0;
+    pointer-events: auto;
+}

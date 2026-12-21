@@ -1,57 +1,114 @@
 using System.Net;
 using Android.Content;
 using Android.Content.PM;
-using Android.Content.Res;
-using Android.OS;
+using Android.Net;
 using Android.Runtime;
-using AndroidX.Core.View;
-using Avalonia;
-using Avalonia.Android;
+using Android.Util;
+using AwA.Arc;
+using AwA.Arc.Fonts;
+using AwAUI.Android;
+using AwAUI.Platform;
+using AwAUI.Render;
+using AwAUI.Text;
+using AwAUI.UI;
 using Octopus.Mobile.Common;
-using Octopus.Mobile.Remote;
+using Octopus.Mobile.Demo;
+using Octopus.Mobile.Updates;
+using Octopus.Mobile.Voice;
 using Octopus.Remote.Relay;
+using AndroidBuild = Android.OS.Build;
+using AndroidContext = Android.Content.Context;
+using SystemUri = System.Uri;
 
 namespace Octopus.Mobile.Android;
 
 /// <summary>
-/// The Android process. Before Avalonia starts, the app is given the real hosts and account, on this phone's keystore
-/// (<see cref="KeystoreMobileStore"/>); the pages are the shared ones of src/Octopus.Mobile.
+/// Android runtime permission helper coordinated with <see cref="MainActivity.OnRequestPermissionsResult"/>.
 /// </summary>
-[Application]
-public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
+internal static class AndroidPermissions
 {
+    private static readonly Lock Gate = new();
+    private static readonly Dictionary<int, (string Permission, TaskCompletionSource<bool> Asked)> Pending = [];
+    private static readonly Dictionary<string, TaskCompletionSource<bool>> InFlight = new(StringComparer.Ordinal);
+    private static int s_nextCode = 48100;
+
+    public static Task<bool> EnsureAsync(string permission)
+    {
+        if (MainActivity.Current is not { } current || !current.TryGetTarget(out var activity))
+        {
+            return Task.FromResult(false);
+        }
+
+        if (activity.CheckSelfPermission(permission) == Permission.Granted)
+        {
+            return Task.FromResult(true);
+        }
+
+        TaskCompletionSource<bool> asked;
+        int code;
+        lock (Gate)
+        {
+            if (InFlight.TryGetValue(permission, out var existing))
+            {
+                return existing.Task;
+            }
+
+            asked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            code = s_nextCode++;
+            Pending[code] = (permission, asked);
+            InFlight[permission] = asked;
+        }
+
+        activity.RunOnUiThread(() => activity.RequestPermissions([permission], code));
+        return asked.Task;
+    }
+
+    public static void Complete(int requestCode, Permission[] results)
+    {
+        (string Permission, TaskCompletionSource<bool> Asked) entry;
+        lock (Gate)
+        {
+            if (!Pending.Remove(requestCode, out entry))
+            {
+                return;
+            }
+
+            InFlight.Remove(entry.Permission);
+        }
+
+        entry.Asked.TrySetResult(results.Length > 0 && results.All(static result => result == Permission.Granted));
+    }
+}
+
+/// <summary>
+/// Android process entry point: initializes bundled TLS roots, hardware-backed Android Keystore secret store,
+/// preferences, and <see cref="MobileHost"/> platform hooks before <see cref="MainActivity"/> mounts AwAUI.
+/// </summary>
+[global::Android.App.Application]
+public sealed class AndroidApp : global::Android.App.Application
+{
+    private const string LogTag = "OctopusApp";
+
     public AndroidApp(IntPtr handle, JniHandleOwnership ownership)
         : base(handle, ownership)
     {
     }
 
+    public static KeystoreMobileStore? SecretStore { get; private set; }
+
     public override void OnCreate()
     {
-        // Initialize diagnostics first so startup crashes, native exits and early network errors are captured.
-        AndroidDiagnosticsPlatform.Install(this);
+        base.OnCreate();
 
-        // Load bundled public root CAs (ISRG Root X1/X2, etc.) for both HTTPS (via AndroidTlsTrust fallback
-        // alongside network_security_config.xml) and wss:// WebSockets.
         ConfigureBundledRoots();
 
-        // Route relay and update HTTP requests through Android's native Java/Conscrypt stack so HarmonyOS / OEM
-        // certificate stores, NetworkSecurityConfig, bundled fallback roots, and system proxies are respected.
         RelayHttp.HandlerFactory = static automaticDecompression => new BundledRootsAndroidMessageHandler
         {
             ConnectTimeout = TimeSpan.FromSeconds(10),
             AutomaticDecompression = automaticDecompression ? DecompressionMethods.All : DecompressionMethods.None,
         };
-        UseRealHosts(this);
-        base.OnCreate();
-    }
 
-    public override void OnTrimMemory([GeneratedEnum] TrimMemory level)
-    {
-        base.OnTrimMemory(level);
-        if (level >= TrimMemory.RunningLow)
-        {
-            Diagnostics.MobileDiagnostics.NoteMemoryWarning($"Android.OnTrimMemory.{level}");
-        }
+        ConfigureHost(this);
     }
 
     private void ConfigureBundledRoots()
@@ -65,228 +122,151 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
             if (roots.Count > 0)
             {
                 AndroidTlsTrust.Initialize(roots);
-                RelayHttp.WebSocketCertificateValidationCallback = RelayHttp.CreateCustomRootsValidator(roots);
+                RelayHttp.WebSocketCertificateChainPolicyFactory = AndroidTlsTrust.CreateWebSocketChainPolicy;
+                RelayHttp.WebSocketCertificateValidationCallback = null;
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is IOException or Java.Lang.Exception)
         {
-            // Never block app startup if the bundled root CA resource cannot be read.
-            Diagnostics.MobileDiagnostics.Warn("NET", $"Could not load bundled root CAs: {ex.Message}");
+            Log.Warn(LogTag, $"Could not load bundled root CAs: {ex.Message}");
         }
     }
 
-    protected override AppBuilder CustomizeAppBuilder(AppBuilder builder) =>
-        base.CustomizeAppBuilder(builder)
-            .ConfigureFonts(fm =>
-            {
-                // Replace Avalonia 12.2's SystemFontCollection before anything uses it so character-matched unnamed
-                // Android fallback fonts (variable NotoSansCJK-Regular.ttc, symbols like ⎿/✽/✓, Noto Sans Old Italic,
-                // etc.) always resolve through Typeface.GlyphTypeface instead of throwing InvalidOperationException.
-                fm.AddFontCollection(new AndroidSystemFontCollection(fm.SystemFonts));
-            })
-            .UseOctopusMobile()
-            .AfterSetup(_ =>
-            {
-                Diagnostics.MobileDiagnostics.AttachDispatcher();
-                Avalonia.Threading.Dispatcher.UIThread.Post(HookAndroidKeyboardInset, Avalonia.Threading.DispatcherPriority.Loaded);
-            });
-
-    /// <summary>
-    /// Avalonia.Android's <see cref="Avalonia.Controls.Platform.IInputPane"/> subtracts the navigation bar inset from
-    /// <c>EndRect.Height</c> while positioning <c>EndRect.Y</c> above both the keyboard and the navigation bar. On
-    /// edge-to-edge Android 15+ this leaves <c>Arc.Mobile.Page.AvoidKeyboard</c> short by the gesture bar's height.
-    /// Feed the true bottom occlusion (<c>ClientSize.Height - EndRect.Y</c>) through <c>Page.KeyboardInsetSource</c>.
-    /// </summary>
-    private static Avalonia.Controls.TopLevel? s_insetTopLevel;
-    private static Avalonia.Controls.Platform.IInputPane? s_insetPane;
-    private static EventHandler<Avalonia.Controls.Platform.InputPaneStateEventArgs>? s_insetHandler;
-
-    private static void HookAndroidKeyboardInset()
+    private static void ConfigureHost(AndroidContext context)
     {
-        if (Avalonia.Application.Current?.ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.ISingleViewApplicationLifetime { MainView: { } view })
-        {
-            return;
-        }
-        // Always subscribe to AttachedToVisualTree/DetachedFromVisualTree so if Android recreates MainActivity with
-        // a new TopLevel, keyboard inset tracking re-binds cleanly without leaking the previous InputPane handler.
-        view.AttachedToVisualTree += (_, _) => AttachAndroidKeyboardInset(view);
-        view.DetachedFromVisualTree += (_, _) => DetachAndroidKeyboardInset();
-        if (Avalonia.Controls.TopLevel.GetTopLevel(view) is not null)
-        {
-            AttachAndroidKeyboardInset(view);
-        }
-    }
-
-    private static void DetachAndroidKeyboardInset()
-    {
-        if (s_insetPane is not null && s_insetHandler is not null)
-        {
-            s_insetPane.StateChanged -= s_insetHandler;
-        }
-        s_insetPane = null;
-        s_insetHandler = null;
-        s_insetTopLevel = null;
-    }
-
-    private static void AttachAndroidKeyboardInset(Avalonia.Controls.Control view)
-    {
-        var topLevel = Avalonia.Controls.TopLevel.GetTopLevel(view);
-        var pane = topLevel?.InputPane;
-        if (topLevel is null || pane is null || ReferenceEquals(s_insetTopLevel, topLevel)) return;
-
-        // On Android 11–14 without edge-to-edge, SoftInput.AdjustResize already shrinks the window above the IME.
-        // Passing null here would make TKCode.Arc.Mobile.Page fall back to TopLevel.InputPane and double-pad;
-        // install a pinned zero-inset source instead so AvoidKeyboard stays strictly at zero extra bottom inset.
-        var isEdgeToEdge = OperatingSystem.IsAndroidVersionAtLeast(35)
-            || topLevel.InsetsManager?.DisplayEdgeToEdgePreference == true;
-        DetachAndroidKeyboardInset();
-        s_insetTopLevel = topLevel;
-        if (!isEdgeToEdge)
-        {
-            var zero = new TKCode.Arc.Mobile.KeyboardInsetSource();
-            zero.Set(0, TimeSpan.Zero);
-            TKCode.Arc.Mobile.Page.SetKeyboardInsetSource(view, zero);
-            return;
-        }
-
-        s_insetPane = pane;
-
-        var source = new TKCode.Arc.Mobile.KeyboardInsetSource();
-        TKCode.Arc.Mobile.Page.SetKeyboardInsetSource(view, source);
-
-        double TrueInset(Avalonia.Controls.Platform.InputPaneState state, Avalonia.Rect rect)
-        {
-            if (state != Avalonia.Controls.Platform.InputPaneState.Open || rect.Height <= 0) return 0;
-            var safeBottom = topLevel.InsetsManager?.SafeAreaPadding.Bottom ?? 0;
-            var fromBottom = topLevel.ClientSize.Height - rect.Y;
-            return Math.Max(rect.Height + safeBottom, fromBottom > 0 ? fromBottom : rect.Height);
-        }
-
-        source.Set(TrueInset(pane.State, pane.OccludedRect), TimeSpan.Zero);
-        s_insetHandler = (_, e) => source.Set(TrueInset(e.NewState, e.EndRect), e.AnimationDuration);
-        pane.StateChanged += s_insetHandler;
-    }
-
-    private static void UseRealHosts(Context context)
-    {
-        // The app's own files folder: no other app can read it, and it goes with the app when it is removed.
         var directory = Path.Combine(context.FilesDir!.AbsolutePath, "octopus");
-        var store = new KeystoreMobileStore(directory);
-        var remote = new MobileRemote(store, DeviceName());
-        remote.Load();
-        MobileHost.Workspace = remote.Workspace;
-        MobileHost.Account = remote.Account;
+        Directory.CreateDirectory(directory);
+
+        SecretStore = new KeystoreMobileStore(directory);
+        MobilePreferences.Current.Load(directory);
+
+        var deviceName = $"{AndroidBuild.Manufacturer} {AndroidBuild.Model}".Trim();
+        MobileHost.DeviceName = string.IsNullOrWhiteSpace(deviceName) ? "Android Phone" : deviceName;
+
+        if (MobileHost.IsDemoEnvironmentRequested())
+        {
+            MobileHost.Workspace = new DemoWorkspace();
+            MobileHost.Account = new DemoAccount();
+        }
+        else
+        {
+            MobileHost.RemoteStore = SecretStore;
+        }
+
+        var notifications = new AndroidNotificationBridge(context);
+        var liveActivity = new AndroidLiveActivityBridge(context, directory);
+
         MobileHost.OpenBrowser = address => OpenBrowser(context, address);
         MobileHost.SupportsAppleSignIn = false;
         MobileHost.SupportsExternalTopUp = true;
         MobileHost.ScanQrCode = () => AndroidQrScanner.ScanAsync(context);
-        MobileHost.SuppressBackgroundTransition = static () => AndroidQrScanner.IsActive;
-        MobileHost.Voice = new Voice.VoiceService(store, new AndroidSpeechDictation(context), () => new AndroidAudioCapture(),
-            account: remote.GetServerAsync, signedIn: () => remote.Account.IsSignedIn);
-        MobileHost.Haptic = AndroidHaptics.Perform;
-        MobileHost.Notifications = new AndroidNotificationPlatform(context);
-        MobileHost.Updater = Updates.MobileUpdater.Create(new AndroidUpdatePlatform(context), MobileHost.OpenBrowser);
-        MobileHost.SaveDownloadedFile = (topLevel, sourcePath, fileName, mimeType, ct) =>
-            AndroidFileDownload.SaveAsync(context, topLevel, sourcePath, fileName, mimeType, ct);
+        MobileHost.Updater = new MobileUpdater(new AndroidUpdatePlatform(context), MobilePreferences.Current);
+        MobileHost.OnNotificationDispatched = notifications.Dispatch;
+        MobileHost.OnLiveActivitySync = liveActivity.Sync;
+        MobileHost.Voice = new MobileVoiceService
+        {
+            IsAvailable = AndroidVoiceBridge.IsSpeechRecognitionAvailable(context),
+        };
+        MobileHost.NativeVoiceRecognizer = (language, ct) => AndroidVoiceBridge.RecognizeAsync(context, language, ct);
+        MobileHost.CaptureAudioAsync = ct => AndroidVoiceBridge.CaptureWavAsync(context, ct);
     }
 
-    /// <summary>What a computer shows for this phone: "Google Pixel 9", the maker and the model.</summary>
-    private static string DeviceName()
-    {
-        var maker = Build.Manufacturer ?? "";
-        var model = Build.Model ?? "Android";
-        return model.StartsWith(maker, StringComparison.OrdinalIgnoreCase) || maker.Length == 0
-            ? model
-            : $"{char.ToUpperInvariant(maker[0])}{maker[1..]} {model}";
-    }
-
-    // Only ever a web address (the sign-in page), handed to the system's browser.
-    private static void OpenBrowser(Context context, Uri address)
+    private static void OpenBrowser(AndroidContext context, SystemUri address)
     {
         if (address.Scheme is not ("https" or "http")) return;
         var intent = new Intent(Intent.ActionView, global::Android.Net.Uri.Parse(address.AbsoluteUri));
         intent.AddFlags(ActivityFlags.NewTask);
-        try { context.StartActivity(intent); }
-        catch (ActivityNotFoundException) { }
+        try
+        {
+            context.StartActivity(intent);
+        }
+        catch (ActivityNotFoundException)
+        {
+        }
     }
 }
 
-[Activity(Label = "Octopus", MainLauncher = true, Icon = "@mipmap/octopus", Theme = "@style/Theme.AppCompat.DayNight.NoActionBar",
+/// <summary>
+/// Main Android Activity built on <see cref="AwAUIAndroidActivity"/>:
+/// hosts <see cref="MobileAwApplication"/> via <see cref="SingleViewApplicationLifetime"/>,
+/// wires edge-to-edge safe areas, system bars, predictive back navigation, network change monitoring,
+/// deep links, share intents, and native ML Kit QR scanning.
+/// </summary>
+[Activity(
+    Label = "Octopus",
+    MainLauncher = true,
+    Icon = "@mipmap/octopus",
+    Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
     LaunchMode = LaunchMode.SingleTask,
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Density | ConfigChanges.FontScale | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden,
+    ConfigurationChanges = ConfigChanges.Orientation
+        | ConfigChanges.ScreenSize
+        | ConfigChanges.UiMode
+        | ConfigChanges.ScreenLayout
+        | ConfigChanges.SmallestScreenSize
+        | ConfigChanges.Density
+        | ConfigChanges.FontScale
+        | ConfigChanges.Keyboard
+        | ConfigChanges.KeyboardHidden,
     WindowSoftInputMode = global::Android.Views.SoftInput.AdjustResize)]
 [IntentFilter([Intent.ActionView], Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable], DataScheme = "octopus")]
-public sealed class MainActivity : AvaloniaMainActivity
+[IntentFilter([Intent.ActionSend], Categories = [Intent.CategoryDefault], DataMimeType = "text/plain", Label = "Octopus")]
+[MetaData("android.app.shortcuts", Resource = "@xml/shortcuts")]
+public sealed class MainActivity : AwAUIAndroidActivity
 {
-    private bool _prefsSubscribed;
+    private ConnectivityManager? _connectivityManager;
+    private ConnectivityManager.NetworkCallback? _networkCallback;
 
     internal static WeakReference<MainActivity>? Current { get; private set; }
 
-    protected override void OnCreate(Bundle? savedInstanceState)
+    protected override IDisposable? OnAttachPlatform(AndroidPlatform platform, Bundle? savedInstanceState)
     {
-        base.OnCreate(savedInstanceState);
         Current = new WeakReference<MainActivity>(this);
-        if (!_prefsSubscribed)
+        RegisterNetworkCallback();
+        DispatchCustomIntent(Intent);
+
+        var window = (AndroidWindow)platform.CreateWindow(new WindowOptions
         {
-            _prefsSubscribed = true;
-            MobilePreferences.Current.Changed += OnPreferencesChanged;
-        }
-        ApplySystemBarAppearance();
-        DispatchDeepLink(Intent);
+            Title = "Octopus Mobile",
+        });
+
+        var renderer = new SoftwareRenderBackend();
+        var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: true);
+        var textEngine = new DefaultTextEngine(fonts);
+
+        var application = new MobileAwApplication(platform: platform);
+        var lifetime = new SingleViewApplicationLifetime(window, platform, renderer, textEngine)
+        {
+            HostConfigured = host =>
+            {
+                host.Root.UseArcFonts();
+                ArcTheme.Attach(host.Root);
+
+                if (application.PlatformBridge is { } bridge)
+                {
+                    bridge.AttachWindow(window);
+                    host.SafeAreaChanged += bridge.SafeArea.UpdateSafeArea;
+                }
+
+                window.PrefersDarkChanged += isDark => MobilePreferences.Current.ApplyTheme(isDark);
+                MobilePreferences.Current.ApplyTheme(window.PrefersDark);
+            },
+        };
+
+        var attachment = lifetime.Attach(application);
+        return new AndroidHostSession(attachment, renderer, UnregisterNetworkCallback);
     }
 
     protected override void OnResume()
     {
         base.OnResume();
         Current = new WeakReference<MainActivity>(this);
-        ApplySystemBarAppearance();
         MobileHost.NotifyForegrounded();
-    }
-
-    public override void OnConfigurationChanged(Configuration newConfig)
-    {
-        base.OnConfigurationChanged(newConfig);
-        ApplySystemBarAppearance();
-    }
-
-    protected override void OnDestroy()
-    {
-        if (_prefsSubscribed)
-        {
-            _prefsSubscribed = false;
-            MobilePreferences.Current.Changed -= OnPreferencesChanged;
-        }
-        base.OnDestroy();
-    }
-
-    private void OnPreferencesChanged()
-    {
-        if (IsFinishing || IsDestroyed) return;
-        RunOnUiThread(ApplySystemBarAppearance);
-    }
-
-    private void ApplySystemBarAppearance()
-    {
-        if (IsFinishing || IsDestroyed || Window is not { DecorView: { } decorView } window) return;
-        var isDark = MobilePreferences.Current.ThemeMode switch
-        {
-            MobileThemeMode.Dark => true,
-            MobileThemeMode.Light => false,
-            _ => (Resources?.Configuration?.UiMode & UiMode.NightMask) == UiMode.NightYes,
-        };
-        var lightBars = !isDark;
-        if (WindowCompat.GetInsetsController(window, decorView) is { } controller)
-        {
-            controller.AppearanceLightStatusBars = lightBars;
-            controller.AppearanceLightNavigationBars = lightBars;
-        }
     }
 
     protected override void OnStop()
     {
         base.OnStop();
-        // Launching our own full-screen QrScannerActivity covers MainActivity without leaving the app;
-        // suppress false background/foreground churn so returning doesn't trigger a full reconnect storm.
+        // Launching our own full-screen QrScannerActivity covers MainActivity without leaving the app.
         if (!AndroidQrScanner.IsActive)
         {
             MobileHost.NotifyBackgrounded();
@@ -302,14 +282,96 @@ public sealed class MainActivity : AvaloniaMainActivity
     protected override void OnNewIntent(Intent? intent)
     {
         base.OnNewIntent(intent);
-        DispatchDeepLink(intent);
+        DispatchCustomIntent(intent);
     }
 
-    private static void DispatchDeepLink(Intent? intent)
+    private void RegisterNetworkCallback()
     {
-        if (intent?.DataString is { Length: > 0 } raw && Uri.TryCreate(raw, UriKind.Absolute, out var uri))
+        if (_networkCallback is not null || !OperatingSystem.IsAndroidVersionAtLeast(24)) return;
+        try
+        {
+            if (GetSystemService(ConnectivityService) is not ConnectivityManager manager) return;
+            var callback = new NetworkChangeCallback();
+            manager.RegisterDefaultNetworkCallback(callback);
+            _connectivityManager = manager;
+            _networkCallback = callback;
+        }
+        catch (Exception ex) when (ex is Java.Lang.SecurityException or Java.Lang.RuntimeException)
+        {
+        }
+    }
+
+    private void UnregisterNetworkCallback()
+    {
+        if (_connectivityManager is { } manager && _networkCallback is { } callback)
+        {
+            try
+            {
+                manager.UnregisterNetworkCallback(callback);
+            }
+            catch (Exception ex) when (ex is Java.Lang.IllegalArgumentException or Java.Lang.RuntimeException)
+            {
+            }
+
+            callback.Dispose();
+        }
+
+        _networkCallback = null;
+        _connectivityManager = null;
+    }
+
+    private static void DispatchCustomIntent(Intent? intent)
+    {
+        if (intent is null) return;
+        if (string.Equals(intent.Action, Intent.ActionSend, StringComparison.Ordinal))
+        {
+            var sharedText = intent.GetStringExtra(Intent.ExtraText);
+            var subject = intent.GetStringExtra(Intent.ExtraSubject);
+            if (!string.IsNullOrWhiteSpace(sharedText) || !string.IsNullOrWhiteSpace(subject))
+            {
+                var query = SystemUri.EscapeDataString(string.IsNullOrWhiteSpace(subject) ? sharedText! : $"{subject}\n{sharedText}");
+                if (SystemUri.TryCreate($"octopus://dispatch?text={query}", UriKind.Absolute, out var dispatchUri))
+                {
+                    MobileHost.HandleDeepLink(dispatchUri);
+                }
+            }
+
+            return;
+        }
+
+        if (intent.DataString is { Length: > 0 } raw && SystemUri.TryCreate(raw, UriKind.Absolute, out var uri))
         {
             MobileHost.HandleDeepLink(uri);
+        }
+    }
+
+    private sealed class NetworkChangeCallback : ConnectivityManager.NetworkCallback
+    {
+        private int _seenInitial;
+
+        public override void OnAvailable(Network network)
+        {
+            if (Interlocked.Exchange(ref _seenInitial, 1) == 0) return;
+            MobileHost.NotifyNetworkChanged();
+        }
+
+        public override void OnLost(Network network)
+        {
+            if (Volatile.Read(ref _seenInitial) == 0) return;
+            MobileHost.NotifyNetworkChanged();
+        }
+    }
+
+    private sealed class AndroidHostSession(IDisposable attachment, SoftwareRenderBackend renderer, Action onDispose) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            onDispose();
+            attachment.Dispose();
+            renderer.Dispose();
         }
     }
 }

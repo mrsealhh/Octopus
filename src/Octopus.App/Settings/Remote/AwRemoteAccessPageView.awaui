@@ -1,0 +1,766 @@
+@using System.Globalization
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Remote
+@using global::Octopus.Core.Settings
+@using global::Octopus.Remote.Host
+@using global::Octopus.Remote.Protocol
+@using global::Octopus.Remote.Relay
+@using global::Octopus.Remote.Security
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-remote-access-page" data-lang="@LangVersion" data-rev="@Revision">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteSubtitle)" />
+    </div>
+
+    <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteWarning)" />
+
+    <!-- Local host & LAN access matching 08-13-settings-remote.dark.png -->
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceName)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceNameHint)">
+            <div style="width: 220px;">
+                <AwA.Arc.Input Value="@DeviceName" ValueChanged="OnDeviceNameChanged" Placeholder="@Environment.MachineName" Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteLan)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteLanHint)">
+            <AwA.Arc.Switch Checked="@LanEnabled" CheckedChanged="OnLanEnabledChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePort)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePortHint)">
+            <div style="width: 110px;">
+                <AwA.Arc.Input Value="@LanPort" ValueChanged="OnLanPortChanged" Placeholder="47600" Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAddresses)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAddressesHint)">
+            <text class="octo-settings-mono">@ListeningAddressesText</text>
+        </AwSettingsRow>
+        @if (!string.IsNullOrWhiteSpace(LocalDeviceId))
+        {
+            <AwSettingsRow Header="@AwSettingsText.Bi("设备标识与 E2E 指纹", "Device ID & E2E Fingerprint")"
+                           Description="@LocalDeviceId">
+                <text class="octo-settings-mono">@FormatFingerprint(LocalFingerprintHex)</text>
+            </AwSettingsRow>
+        }
+    </AwSettingsGroup>
+
+    @if (!string.IsNullOrWhiteSpace(ErrorBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorBanner" Dismissible="true" OnDismiss="@(() => ErrorBanner = "")" />
+    }
+
+    <!-- Relay section matching 08-13-settings-remote.dark.png -->
+    <div class="octo-col" style="gap: 6px;">
+        <div class="octo-row-inline" style="gap: 5px;">
+            <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelay)</text>
+            <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayHint)" />
+        </div>
+        <AwSettingsGroup>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayUrl)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayUrlHint)">
+                <div class="octo-row-inline">
+                    <div style="width: 240px;">
+                        <AwA.Arc.Input Value="@RelayUrl" ValueChanged="OnRelayUrlChanged" Placeholder="https://octoterm.si" Size="ControlSize.Small" />
+                    </div>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnApplyRelayUrl">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayApply)
+                    </AwA.Arc.Button>
+                </div>
+            </AwSettingsRow>
+
+            @if (!IsRelaySignedIn)
+            {
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccessKey)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccessKeyHint)">
+                    <div style="width: 260px;">
+                        <AwA.Arc.PasswordField Value="@RelayAccessKey"
+                                               ValueChanged="@(v => RelayAccessKey = v)"
+                                               Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyPlaceholder)"
+                                               Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+            }
+
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccount)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccountHint)">
+                <div class="octo-row-inline" style="gap: 10px;">
+                    <text style="font-weight: 500; font-size: var(--arc-type-sm);">@RelayAccountDisplay</text>
+                    @if (!IsRelaySignedIn)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsSigningIn" Disabled="@IsSigningIn" OnClick="OnSignInRelay">
+                            @AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignIn)
+                        </AwA.Arc.Button>
+                    }
+                    else
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnSignOutRelay">
+                            @AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignOut)
+                        </AwA.Arc.Button>
+                    }
+                </div>
+            </AwSettingsRow>
+
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayHost)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayHostHint)">
+                <AwA.Arc.Switch Checked="@RelayHostEnabled" CheckedChanged="OnRelayHostEnabledChanged" />
+            </AwSettingsRow>
+
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStatus)">
+                <div class="octo-row-inline">
+                    <AwA.Arc.Badge Variant="@RelayStatusBadgeVariant">@RelayStatusText</AwA.Arc.Badge>
+                </div>
+            </AwSettingsRow>
+        </AwSettingsGroup>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(RelayError))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@RelayError" Dismissible="true" OnDismiss="@(() => RelayError = "")" />
+    }
+
+    <!-- Pairing a new device section matching 08-13-settings-remote.dark.png -->
+    <div class="octo-col" style="gap: 8px;" data-slot="remote-pairing-card">
+        <div class="octo-row-between">
+            <div class="octo-row-inline" style="gap: 5px;">
+                <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairing)</text>
+                <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingHint)" />
+            </div>
+            <AwA.Arc.Button Variant="@(IsPairing ? ButtonVariant.Secondary : ButtonVariant.Primary)" Size="ControlSize.Small" OnClick="OnTogglePairing">
+                @(IsPairing
+                    ? AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingStop)
+                    : AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingStart))
+            </AwA.Arc.Button>
+        </div>
+
+        @if (IsPairing)
+        {
+            <div class="octo-settings-card" style="gap: 12px;">
+                <div class="octo-row-inline" style="gap: 16px; align-items: flex-start;">
+                    <div style="background-color: #FFFFFF; padding: 8px; border-radius: 8px; border: 1px solid var(--arc-border-subtle); flex-shrink: 0;">
+                        <AwA.Arc.QrCode.QrCode Value="@PairingLink"
+                                               Size="148"
+                                               ErrorCorrectionLevel="global::AwA.Arc.Qr.QrErrorCorrectionLevel.Medium"
+                                               Variant="QrCodeVariant.Bordered"
+                                               AccessibleLabel="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLink)" />
+                    </div>
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 8px;">
+                        <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLink)</text>
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrHint)</text>
+                        <text class="octo-settings-mono" style="word-break: break-all;">@PairingLink</text>
+                        <div class="octo-row-inline">
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnCopyPairingLink">
+                                <Icon Document="@(LinkCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                                <span>@(LinkCopied ? AppLangResources.Get(AppLangResourceKind.AccountDevicesCopied) : AppLangResources.Get(AppLangResourceKind.SettingsRemoteCopy))</span>
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnRefreshPairingLink">
+                                <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                                <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrRefresh)</span>
+                            </AwA.Arc.Button>
+                        </div>
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLinkHint)</text>
+                    </div>
+                </div>
+            </div>
+        }
+
+        @if (_pendingRequests.Count > 0)
+        {
+            <div class="octo-col" style="gap: 8px;" data-slot="remote-incoming-pairing-requests">
+                <text class="octo-settings-section-label">
+                    @AwSettingsText.Bi("待确认的配对请求（请核对 6 位安全码）", "Incoming Pairing Requests (Verify 6-digit SAS Code)")
+                </text>
+                @foreach (var req in _pendingRequests)
+                {
+                    var captured = req;
+                    <div @key="@captured.DeviceId" class="octo-settings-card" style="border-color: var(--arc-accent);" data-slot="remote-sas-request-row">
+                        <div class="octo-row-between" style="flex-wrap: wrap;">
+                            <div class="octo-row-inline" style="gap: 10px;">
+                                <Icon Document="@(captured.Device.Kind == DeviceKind.Phone ? ArcIcons.Smartphone : ArcIcons.Monitor)" Size="16px" />
+                                <div class="octo-col" style="gap: 2px;">
+                                    <div class="octo-row-inline">
+                                        <text style="font-weight: 600;">@(string.IsNullOrWhiteSpace(captured.Device.Name) ? captured.DeviceId : captured.Device.Name)</text>
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.Device.Kind.ToString()</AwA.Arc.Badge>
+                                    </div>
+                                    <text class="octo-settings-mono">@captured.DeviceId</text>
+                                </div>
+                            </div>
+                            <div class="octo-row-inline" style="gap: 10px;">
+                                <text class="octo-sas-code" data-slot="remote-sas-code">@FormatSasCode(captured.Sas)</text>
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => AllowPendingRequest(captured))">
+                                    <Icon Document="@ArcIcons.Check" Size="13px" />
+                                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAllow)</span>
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => RefusePendingRequest(captured))">
+                                    <Icon Document="@ArcIcons.X" Size="13px" />
+                                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRefuse)</span>
+                                </AwA.Arc.Button>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <!-- Paired devices section matching 08-13-settings-remote.dark.png -->
+    <div class="octo-col" style="gap: 6px;">
+        <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDevices)</text>
+        @if (_pairedDevices.Count == 0)
+        {
+            <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteNoDevices)</text>
+        }
+        else
+        {
+            <AwSettingsGroup>
+                @foreach (var peer in _pairedDevices)
+                {
+                    var captured = peer;
+                    <div @key="@captured.DeviceId" class="octo-settings-row" data-slot="remote-paired-device-row">
+                        <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0;">
+                            <Icon Document="@(captured.Kind == DeviceKind.Phone ? ArcIcons.Smartphone : ArcIcons.Monitor)" Size="15px" />
+                            <div class="octo-settings-row-info">
+                                <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                    <text style="font-weight: 600;">@captured.Name</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.Kind.ToString()</AwA.Arc.Badge>
+                                    @if (captured.IsOnline)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteOnline)</AwA.Arc.Badge>
+                                    }
+                                </div>
+                                <text class="octo-settings-mono">@captured.DeviceId</text>
+                            </div>
+                        </div>
+                        <div class="octo-settings-row-control">
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => RevokeDevice(captured.DeviceId))">
+                                @AppLangResources.Get(AppLangResourceKind.SettingsRemoteRevoke)
+                            </AwA.Arc.Button>
+                        </div>
+                    </div>
+                }
+            </AwSettingsGroup>
+        }
+    </div>
+</div>
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+
+    public AwRemoteHostBridge? RemoteHostBridge { get; set; }
+
+    public RelayAccess? RelayAccess { get; set; }
+
+    public AwDevicePairingBridge? PairingBridge { get; set; }
+
+    public Action? OnSignInRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _deviceName = "";
+
+    [State]
+    private bool _lanEnabled;
+
+    [State]
+    private string _lanPort = RemoteSettings.DefaultLanPort.ToString(CultureInfo.InvariantCulture);
+
+    [State]
+    private string _relayUrl = "https://octoterm.si";
+
+    [State]
+    private string _relayAccessKey = "";
+
+    [State]
+    private bool _relayHostEnabled;
+
+    [State]
+    private bool _isPairing;
+
+    [State]
+    private bool _isSigningIn;
+
+    [State]
+    private bool _linkCopied;
+
+    [State]
+    private string _pairingToken = "";
+
+    [State]
+    private string _errorBanner = "";
+
+    [State]
+    private string _relayError = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<AwPairedDeviceSummary> _pairedDevices = [];
+    private readonly List<PairingRequest> _pendingRequests = [];
+    private AwRemoteHostBridge? _subscribedBridge;
+    private RelayAccess? _subscribedRelay;
+    private AwDevicePairingBridge? _subscribedPairingBridge;
+    private bool _mounted;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private AwRemoteHostBridge? EffectiveBridge => AwSettingsServices.Resolve(RemoteHostBridge);
+
+    private RelayAccess? EffectiveRelay => AwSettingsServices.Resolve(RelayAccess);
+
+    private AwDevicePairingBridge? EffectivePairingBridge => AwSettingsServices.Resolve(PairingBridge);
+
+    private string LocalDeviceId => EffectiveBridge?.LocalDeviceId ?? "";
+
+    private string LocalFingerprintHex => EffectiveBridge?.LocalFingerprintHex ?? "";
+
+    private bool IsRelaySignedIn => EffectiveRelay?.Account is not null;
+
+    private string RelayAccountDisplay => EffectiveRelay?.Account is { } acct
+        ? (string.IsNullOrWhiteSpace(acct.Email) ? acct.Name : $"{acct.Name} ({acct.Email})")
+        : AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignedOut);
+
+    private string ListeningAddressesText
+    {
+        get
+        {
+            var addresses = EffectiveBridge?.CollectReachableAddresses();
+            if (addresses is { Count: > 0 })
+            {
+                return string.Join(", ", addresses);
+            }
+
+            return LanEnabled
+                ? $"ws://0.0.0.0:{LanPort}"
+                : AppLangResources.Get(AppLangResourceKind.SettingsRemoteNotListening);
+        }
+    }
+
+    private BadgeVariant RelayStatusBadgeVariant
+    {
+        get
+        {
+            var state = EffectiveBridge?.HostRuntime?.RelayState;
+            return state switch
+            {
+                RelayLinkState.Online => BadgeVariant.Success,
+                RelayLinkState.Connecting => BadgeVariant.Warning,
+                RelayLinkState.Failed => BadgeVariant.Danger,
+                _ => BadgeVariant.Outline,
+            };
+        }
+    }
+
+    private string RelayStatusText
+    {
+        get
+        {
+            var state = EffectiveBridge?.HostRuntime?.RelayState;
+            return state switch
+            {
+                RelayLinkState.Online => AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateOnline),
+                RelayLinkState.Connecting => AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateConnecting),
+                RelayLinkState.Failed => AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateFailed),
+                _ => AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateOff),
+            };
+        }
+    }
+
+    private string PairingLink
+    {
+        get
+        {
+            if (EffectivePairingBridge is { PairingUri: { Length: > 0 } liveUri })
+            {
+                return liveUri;
+            }
+
+            var host = string.IsNullOrWhiteSpace(DeviceName) ? Environment.MachineName : DeviceName.Trim();
+            var suffix = string.IsNullOrWhiteSpace(PairingToken) ? "" : $"&t={Uri.EscapeDataString(PairingToken)}";
+            return $"octopus://pair?host={Uri.EscapeDataString(host)}&port={LanPort}{suffix}";
+        }
+    }
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        ArcQrCodeControls.Register();
+        if (EffectiveSettings is { Current.Remote: { } r })
+        {
+            DeviceName = r.DeviceName ?? "";
+            LanEnabled = r.LanEnabled;
+            LanPort = r.LanPort.ToString(CultureInfo.InvariantCulture);
+            RelayUrl = string.IsNullOrWhiteSpace(r.RelayUrl) ? "https://octoterm.si" : r.RelayUrl;
+            RelayHostEnabled = r.RelayHostEnabled;
+        }
+
+        _subscribedBridge = EffectiveBridge;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed += OnBridgeChanged;
+        }
+
+        _subscribedRelay = EffectiveRelay;
+        if (_subscribedRelay is not null)
+        {
+            _subscribedRelay.Changed += OnRelayChanged;
+        }
+
+        _subscribedPairingBridge = EffectivePairingBridge;
+        if (_subscribedPairingBridge is not null)
+        {
+            _subscribedPairingBridge.Changed += OnPairingBridgeChanged;
+        }
+
+        ReloadPairedDevices();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed -= OnBridgeChanged;
+            _subscribedBridge = null;
+        }
+
+        if (_subscribedRelay is not null)
+        {
+            _subscribedRelay.Changed -= OnRelayChanged;
+            _subscribedRelay = null;
+        }
+
+        if (_subscribedPairingBridge is not null)
+        {
+            _subscribedPairingBridge.Changed -= OnPairingBridgeChanged;
+            _subscribedPairingBridge = null;
+        }
+    }
+
+    private void ReloadPairedDevices()
+    {
+        _pairedDevices.Clear();
+        if (EffectiveBridge is { } bridge)
+        {
+            _pairedDevices.AddRange(bridge.PairedDevices.Where(static p => !p.IsHostConnection));
+        }
+
+        _pendingRequests.Clear();
+        if (EffectivePairingBridge is { PendingRequests.Count: > 0 } pairing)
+        {
+            _pendingRequests.AddRange(pairing.PendingRequests);
+        }
+        else if (EffectiveBridge?.HostService is { PairingRequests.Count: > 0 } service)
+        {
+            _pendingRequests.AddRange(service.PairingRequests);
+        }
+
+        Revision++;
+    }
+
+    private void OnBridgeChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                ReloadPairedDevices();
+            }
+        });
+
+    private void OnPairingBridgeChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                ReloadPairedDevices();
+            }
+        });
+
+    private void OnRelayChanged() =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                Revision++;
+            }
+        });
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnDeviceNameChanged(string v)
+    {
+        DeviceName = v;
+        EffectiveSettings?.Update(s => s.Remote.DeviceName = string.IsNullOrWhiteSpace(v) ? null : v.Trim());
+    }
+
+    private void OnLanEnabledChanged(bool v)
+    {
+        LanEnabled = v;
+        EffectiveSettings?.Update(s => s.Remote.LanEnabled = v);
+        if (EffectiveBridge is { } bridge)
+        {
+            var port = int.TryParse(LanPort, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) && parsed is > 0 and <= 65535
+                ? parsed
+                : RemoteSettings.DefaultLanPort;
+            _ = ToggleLanAsync(bridge, v, port);
+        }
+    }
+
+    private async Task ToggleLanAsync(AwRemoteHostBridge bridge, bool enable, int port)
+    {
+        try
+        {
+            if (enable)
+            {
+                await bridge.StartLanAsync(port).ConfigureAwait(false);
+            }
+            else
+            {
+                await bridge.StopLanAsync().ConfigureAwait(false);
+            }
+
+            if (_mounted)
+            {
+                ErrorBanner = "";
+                Revision++;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.Net.Sockets.SocketException)
+        {
+            if (_mounted)
+            {
+                ErrorBanner = ex.Message;
+            }
+        }
+    }
+
+    private void OnLanPortChanged(string v)
+    {
+        LanPort = v;
+        if (int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var port) && port is > 0 and <= 65535)
+        {
+            EffectiveSettings?.Update(s => s.Remote.LanPort = port);
+        }
+    }
+
+    private void OnRelayUrlChanged(string v) => RelayUrl = v;
+
+    private void OnApplyRelayUrl(global::AwAUI.UI.PointerEvent e)
+    {
+        RelayError = "";
+        var trimmed = RelayUrl.Trim();
+        EffectiveSettings?.Update(s => s.Remote.RelayUrl = string.IsNullOrWhiteSpace(trimmed) ? null : trimmed);
+        if (EffectiveRelay is { } relay)
+        {
+            _ = ApplyRelayUrlAsync(relay, trimmed);
+        }
+    }
+
+    private async Task ApplyRelayUrlAsync(RelayAccess relay, string url)
+    {
+        try
+        {
+            await relay.SetUrlAsync(url).ConfigureAwait(false);
+            if (_mounted)
+            {
+                Revision++;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or RelayException)
+        {
+            if (_mounted)
+            {
+                RelayError = ex.Message;
+            }
+        }
+    }
+
+    private void OnSignInRelay(global::AwAUI.UI.PointerEvent e)
+    {
+        RelayError = "";
+        if (!string.IsNullOrWhiteSpace(RelayAccessKey) && EffectiveRelay is { } relay)
+        {
+            _ = SignInWithKeyAsync(relay, RelayAccessKey.Trim());
+            return;
+        }
+
+        if (OnSignInRequested is not null)
+        {
+            OnSignInRequested.Invoke();
+            return;
+        }
+
+        RelayError = AwSettingsText.Bi("请点击窗口右上角账号按钮登录，或输入自建中转访问密钥。", "Sign in from the top-right account menu, or provide a self-hosted relay access key.");
+    }
+
+    private async Task SignInWithKeyAsync(RelayAccess relay, string key)
+    {
+        IsSigningIn = true;
+        try
+        {
+            var name = string.IsNullOrWhiteSpace(DeviceName) ? Environment.MachineName : DeviceName.Trim();
+            await relay.SignInWithKeyAsync(key, name).ConfigureAwait(false);
+            if (_mounted)
+            {
+                RelayAccessKey = "";
+                Revision++;
+            }
+        }
+        catch (Exception ex) when (ex is RelayException or IOException or InvalidOperationException)
+        {
+            if (_mounted)
+            {
+                RelayError = ex.Message;
+            }
+        }
+        finally
+        {
+            if (_mounted)
+            {
+                IsSigningIn = false;
+            }
+        }
+    }
+
+    private void OnSignOutRelay(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveRelay is { } relay)
+        {
+            _ = SignOutRelayAsync(relay);
+        }
+    }
+
+    private async Task SignOutRelayAsync(RelayAccess relay)
+    {
+        try
+        {
+            await relay.SignOutAsync().ConfigureAwait(false);
+            if (_mounted)
+            {
+                Revision++;
+            }
+        }
+        catch (Exception ex) when (ex is RelayException or IOException or InvalidOperationException)
+        {
+            if (_mounted)
+            {
+                RelayError = ex.Message;
+            }
+        }
+    }
+
+    private void OnRelayHostEnabledChanged(bool v)
+    {
+        RelayHostEnabled = v;
+        EffectiveSettings?.Update(s => s.Remote.RelayHostEnabled = v);
+        if (EffectiveBridge?.HostRuntime is { } runtime)
+        {
+            _ = runtime.ApplyAsync();
+        }
+    }
+
+    private void OnTogglePairing(global::AwAUI.UI.PointerEvent e)
+    {
+        IsPairing = !IsPairing;
+        LinkCopied = false;
+        if (IsPairing)
+        {
+            if (EffectivePairingBridge is { } pairing)
+            {
+                _ = pairing.RefreshPairingSessionAsync();
+            }
+            else if (string.IsNullOrEmpty(PairingToken))
+            {
+                PairingToken = Guid.NewGuid().ToString("N")[..8];
+            }
+        }
+        else
+        {
+            if (EffectivePairingBridge is { } pairing)
+            {
+                pairing.ClosePairingSession();
+            }
+            else
+            {
+                EffectiveBridge?.HostService?.ClosePairing();
+            }
+
+            ReloadPairedDevices();
+        }
+    }
+
+    private void AllowPendingRequest(PairingRequest req)
+    {
+        if (EffectivePairingBridge is { } pairing && pairing.AllowRequest(req.DeviceId))
+        {
+            ReloadPairedDevices();
+            return;
+        }
+
+        req.Allow();
+        ReloadPairedDevices();
+    }
+
+    private void RefusePendingRequest(PairingRequest req)
+    {
+        if (EffectivePairingBridge is { } pairing && pairing.RefuseRequest(req.DeviceId))
+        {
+            ReloadPairedDevices();
+            return;
+        }
+
+        req.Refuse();
+        ReloadPairedDevices();
+    }
+
+    private static string FormatSasCode(string sas)
+    {
+        var trimmed = sas?.Trim() ?? "";
+        return trimmed.Length == 6 ? $"{trimmed[..3]} {trimmed[3..]}" : trimmed;
+    }
+
+    private void OnRefreshPairingLink(global::AwAUI.UI.PointerEvent e)
+    {
+        LinkCopied = false;
+        if (EffectivePairingBridge is { } pairing)
+        {
+            _ = pairing.RefreshPairingSessionAsync();
+            return;
+        }
+
+        PairingToken = Guid.NewGuid().ToString("N")[..8];
+    }
+
+    private void OnCopyPairingLink(global::AwAUI.UI.PointerEvent e)
+    {
+        LinkCopied = true;
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(PairingLink);
+        }
+    }
+
+    private void RevokeDevice(string deviceId)
+    {
+        if (EffectiveBridge is { } bridge)
+        {
+            _ = bridge.RevokePeerAsync(deviceId);
+        }
+    }
+
+    private static string FormatFingerprint(string hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex) || hex.Length < 12)
+        {
+            return hex;
+        }
+
+        return $"{hex[..4]}:{hex[4..8]}:{hex[8..12]}…";
+    }
+}

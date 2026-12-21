@@ -351,7 +351,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         // propagate the true background event to MobileHost (bypassing SuppressBackgroundTransition).
         if (!IsFinishing)
         {
-            MobileHost.NotifyBackgrounded(force: true);
+            MobileHost.NotifyBackgrounded();
         }
     }
 

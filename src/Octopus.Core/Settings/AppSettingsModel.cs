@@ -17,7 +17,9 @@ public sealed class AppSettingsModel
     public AgentSettings Agents { get; set; } = new();
     public UpdateSettings Updates { get; set; } = new();
     public TraySettings Tray { get; set; } = new();
+    public NotificationSettings Notifications { get; set; } = new();
     public StartupSettings Startup { get; set; } = new();
+    public PowerSettings Power { get; set; } = new();
     public RemoteSettings Remote { get; set; } = new();
     public WorkspaceSettings Workspaces { get; set; } = new();
     public WorkspaceCleanupSettings WorkspaceCleanup { get; set; } = new();
@@ -176,12 +178,6 @@ public sealed class ExperimentalSettings
     /// diagnostics and go-to-definition. Requires <see cref="CodeEditor"/>.
     /// </summary>
     public bool LanguageServer { get; set; }
-
-    /// <summary>
-    /// Enable integrated local DAP debugging (netcoredbg) with editor gutter breakpoints, paused-line highlighting,
-    /// and the Debug explorer panel.
-    /// </summary>
-    public bool Debugger { get; set; }
 }
 
 /// <summary>Preferred provider, model, and opt-in completion preferences for in-editor AI (Issue #73).</summary>
@@ -327,6 +323,41 @@ public sealed class StartupSettings
     public bool StartInTray { get; set; }
 }
 
+/// <summary>Supported idle-sleep prevention modes.</summary>
+public static class PreventSleepModes
+{
+    /// <summary>Do not prevent the computer from entering idle sleep (default).</summary>
+    public const string Off = "off";
+
+    /// <summary>Prevent idle sleep while any local agent is actively working.</summary>
+    public const string Agent = "agent";
+
+    /// <summary>Always prevent idle sleep while Octopus is running.</summary>
+    public const string On = "on";
+
+    public static bool IsKnown(string? value) => value is Off or Agent or On;
+
+    public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        On => On,
+        Agent => Agent,
+        _ => Off,
+    };
+}
+
+/// <summary>Power and idle-sleep preferences.</summary>
+public sealed class PowerSettings
+{
+    /// <summary>
+    /// Controls whether Octopus prevents idle system sleep: <see cref="PreventSleepModes.Off"/> (default),
+    /// <see cref="PreventSleepModes.Agent"/> (only while a local agent is actively working), or
+    /// <see cref="PreventSleepModes.On"/> (always while Octopus is running).
+    /// </summary>
+    public string PreventSleep { get; set; } = PreventSleepModes.Off;
+
+    public string EffectivePreventSleep() => PreventSleepModes.Normalize(PreventSleep);
+}
+
 /// <summary>Automatic updates (design/10-自动更新.md §9).</summary>
 public sealed class UpdateSettings
 {
@@ -338,6 +369,10 @@ public sealed class UpdateSettings
     public int DeferDays { get; set; } = Octopus.Core.Updates.UpdateSettingValues.DeferImmediate;
     /// <summary>The version the person chose to skip; only a newer one is offered.</summary>
     public string? SkippedVersion { get; set; }
+    /// <summary>Allow the web console to send a remote update trigger to this device over the relay. Disabled by default.</summary>
+    public bool AllowRemoteUpdate { get; set; }
+    /// <summary>Allow a remote update command with action=install to automatically restart Octopus once downloaded. Disabled by default.</summary>
+    public bool AllowRemoteRestart { get; set; }
 }
 
 /// <summary>The layout style (density) of the desktop interface.</summary>
@@ -349,6 +384,49 @@ public static class UiDensityValues
     public const string Comfortable = "comfortable";
 
     public static bool IsKnown(string? value) => value is Compact or Comfortable;
+}
+
+/// <summary>Supported visual entrance effects for streamed AI Markdown replies.</summary>
+public static class StreamRevealEffectValues
+{
+    public const string None = "none";
+    public const string Fade = "fade";
+    public const string SoftEdge = "softEdge";
+    public const string Decode = "decode";
+    public const string PixelTrail = "pixelTrail";
+    public const string BlurIn = "blurIn";
+    public const string Rise = "rise";
+
+    public static bool IsKnown(string? value) =>
+        value is None or Fade or SoftEdge or Decode or PixelTrail or BlurIn or Rise;
+
+    public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "none" => None,
+        "softedge" or "soft-edge" or "soft_edge" => SoftEdge,
+        "decode" => Decode,
+        "pixeltrail" or "pixel-trail" or "pixel_trail" => PixelTrail,
+        "blurin" or "blur-in" or "blur_in" => BlurIn,
+        "rise" => Rise,
+        _ => Fade,
+    };
+}
+
+/// <summary>Supported pacing granularities for streamed AI Markdown replies.</summary>
+public static class StreamRevealUnitValues
+{
+    public const string Character = "character";
+    public const string Word = "word";
+    public const string Phrase = "phrase";
+
+    public static bool IsKnown(string? value) => value is Character or Word or Phrase;
+
+    public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "word" => Word,
+        "phrase" => Phrase,
+        _ => Character,
+    };
 }
 
 public sealed class AppearanceSettings
@@ -370,6 +448,10 @@ public sealed class AppearanceSettings
     public string? FontFamily { get; set; }
     /// <summary>Custom interface base font size (8–24); null follows the active theme/density default.</summary>
     public double? FontSize { get; set; }
+    /// <summary>Visual entrance effect for streamed AI replies (<see cref="StreamRevealEffectValues"/>).</summary>
+    public string StreamRevealEffect { get; set; } = StreamRevealEffectValues.Fade;
+    /// <summary>Pacing release granularity for streamed AI replies (<see cref="StreamRevealUnitValues"/>).</summary>
+    public string StreamRevealUnit { get; set; } = StreamRevealUnitValues.Character;
 
     public static string? NormalizeFontFamily(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -474,20 +556,49 @@ public sealed class RightPanelSettings
     public double Width { get; set; } = 300;
     /// <summary>The tab shown last: <c>files</c>, <c>git</c> or <c>tunnels</c>.</summary>
     public string Tab { get; set; } = "files";
+    /// <summary>Custom display order of plugin-contributed right-panel ids (#393).</summary>
+    public List<string> PluginPanelOrder { get; set; } = [];
+}
+
+public sealed class NotificationSettings
+{
+    /// <summary>Send OS-level notifications (e.g. macOS Notification Center) when agents finish or need attention (#349).</summary>
+    public bool SystemNotificationsEnabled { get; set; } = true;
+    /// <summary>Notify when an agent task completes (#349).</summary>
+    public bool NotifyOnTaskComplete { get; set; } = true;
+    /// <summary>Notify when an agent pauses waiting for permission or input (#349).</summary>
+    public bool NotifyOnWaiting { get; set; } = true;
+    /// <summary>Only emit OS notifications while the Octopus window is not focused (#349).</summary>
+    public bool OnlyWhenUnfocused { get; set; } = true;
+    /// <summary>Play the default system sound for OS notifications (#349).</summary>
+    public bool PlaySound { get; set; } = true;
 }
 
 public sealed class TerminalSettings
 {
+    public const double DefaultLineHeight = 1.0;
+    public const double MinLineHeight = 0.8;
+    public const double MaxLineHeight = 2.5;
+
     /// <summary>Null is the platform's default monospace stack.</summary>
     public string? FontFamily { get; set; }
     public double FontSize { get; set; } = 13;
+    /// <summary>Cell height multiplier relative to font metrics (0.8–2.5, default 1.0) (#349).</summary>
+    public double LineHeight { get; set; } = DefaultLineHeight;
     public int ScrollbackLines { get; set; } = 10_000;
+
+    public static double NormalizeLineHeight(double value) =>
+        double.IsNaN(value) || double.IsInfinity(value) || value <= 0
+            ? DefaultLineHeight
+            : Math.Round(Math.Clamp(value, MinLineHeight, MaxLineHeight), 2);
     /// <summary>Absolute path of the shell; null detects the user's shell.</summary>
     public string? Shell { get; set; }
     /// <summary>Agents that were open come back when the app starts. Off: every start begins without them (files stay).</summary>
     public bool RestoreItemsOnStartup { get; set; } = true;
     /// <summary>Restored agents continue their previous session when supported instead of starting fresh.</summary>
     public bool ResumeAgentsOnRestart { get; set; } = true;
+    /// <summary>Automatically continue an interrupted agent turn after a client restart when safe to do so.</summary>
+    public bool AutoResumeInterruptedTurns { get; set; } = true;
     /// <summary>Ask before pasting text with several lines into a program that does not use bracketed paste.</summary>
     public bool ConfirmMultilinePaste { get; set; } = true;
     /// <summary>Render inline terminal images via Kitty graphics and iTerm2 (OSC 1337) protocols.</summary>
@@ -498,6 +609,38 @@ public sealed class TerminalSettings
     public int InlineImageMaxSingleMb { get; set; } = 8;
     /// <summary>Inject OSC 133/633 shell integration hooks and show interactive command blocks in terminals (Issue #67).</summary>
     public bool EnableShellIntegration { get; set; } = true;
+}
+
+/// <summary>One discovery folder. <see cref="Path"/> is absolute, starts with <c>~</c>, or is relative to the open project.</summary>
+public sealed class CustomizationLocationSetting
+{
+    public string Path { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+}
+
+/// <summary>
+/// Skill and agent file locations, modeled on VS Code's <c>chat.agentSkillsLocations</c> and
+/// <c>chat.agentFilesLocations</c>: each folder is scanned for <c>&lt;skill&gt;/SKILL.md</c> or agent <c>*.md</c> files,
+/// and what is found in user-wide folders is copied into the native folders of the agents in <see cref="SyncTargets"/>.
+/// </summary>
+public sealed class AgentCustomizationSettings
+{
+    /// <summary>VS Code's default skill locations.</summary>
+    public static IReadOnlyList<string> DefaultSkillLocations { get; } =
+        [".agents/skills", ".github/skills", ".claude/skills", "~/.agents/skills", "~/.copilot/skills", "~/.claude/skills"];
+
+    /// <summary>VS Code's default agent file locations, plus <c>~/.claude/agents</c>, which VS Code reads natively.</summary>
+    public static IReadOnlyList<string> DefaultAgentFileLocations { get; } =
+        [".github/agents", ".claude/agents", "~/.copilot/agents", "~/.claude/agents"];
+
+    public List<CustomizationLocationSetting> SkillLocations { get; set; } = CreateLocations(DefaultSkillLocations);
+    public List<CustomizationLocationSetting> AgentFileLocations { get; set; } = CreateLocations(DefaultAgentFileLocations);
+
+    /// <summary>Skill target ids (<c>claude</c>, <c>codex</c>, …) to sync into. Empty: discovery only, nothing is written.</summary>
+    public List<string> SyncTargets { get; set; } = [];
+
+    public static List<CustomizationLocationSetting> CreateLocations(IEnumerable<string> paths) =>
+        [.. paths.Select(p => new CustomizationLocationSetting { Path = p })];
 }
 
 public sealed class AgentSettings
@@ -523,6 +666,8 @@ public sealed class AgentSettings
     public List<McpServerRecord> McpServers { get; set; } = [];
     /// <summary>Multi-agent delegation, @-mention routing, and cross-session collaboration settings.</summary>
     public CollabSettings Collab { get; set; } = new();
+    /// <summary>Where skill and agent files are discovered, and which agents they are synced to.</summary>
+    public AgentCustomizationSettings Customizations { get; set; } = new();
     /// <summary>The permission level of every agent that has none of its own.</summary>
     public string DefaultPermission { get; set; } = PermissionModes.Default;
     /// <summary>The model of every agent that has none of its own; null means "the agent's own default".</summary>

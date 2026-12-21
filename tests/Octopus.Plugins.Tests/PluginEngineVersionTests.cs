@@ -146,7 +146,7 @@ public sealed class PluginEngineVersionTests : IDisposable
         var telemetryDir = Path.Combine(repoRoot, "src", "Octopus.App", "BuiltinPlugins", "octopus.session-telemetry");
         var telemetry = PluginManifestReader.ReadPackage(telemetryDir, PluginSource.Builtin, requireDirectoryName: true);
         Assert.True(telemetry.IsValid, string.Join("\n", telemetry.Issues));
-        Assert.Equal(">=2.0.0", telemetry.Manifest!.Engines.Engine);
+        Assert.Equal(">=2.7.0", telemetry.Manifest!.Engines.Engine);
         Assert.Null(PluginCompatibility.Check(telemetry.Manifest, host));
 
         var templateDir = Path.Combine(repoRoot, "src", "Octopus.App", "BuiltinSkills", "octopus-plugin", "templates", "agent-mcp-tools");

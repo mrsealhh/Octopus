@@ -9,11 +9,17 @@ internal static class SettingsNormalizer
         settings ??= new AppSettingsModel();
         settings.Appearance ??= new();
         settings.Sidebar ??= new();
+        settings.RightPanel ??= new();
+        settings.RightPanel.PluginPanelOrder = NormalizeDistinctStringList(settings.RightPanel.PluginPanelOrder);
         settings.Terminal ??= new();
+        settings.Terminal.LineHeight = TerminalSettings.NormalizeLineHeight(settings.Terminal.LineHeight);
         settings.Agents ??= new();
         settings.Updates ??= new();
         settings.Tray ??= new();
+        settings.Notifications ??= new();
         settings.Startup ??= new();
+        settings.Power ??= new();
+        settings.Power.PreventSleep = PreventSleepModes.Normalize(settings.Power.PreventSleep);
         settings.Remote ??= new();
         settings.Workspaces ??= new();
         settings.Workspaces.RootDirectory = string.IsNullOrWhiteSpace(settings.Workspaces.RootDirectory)
@@ -66,6 +72,13 @@ internal static class SettingsNormalizer
         if (!Octopus.Core.Updates.UpdateSettingValues.IsKnownChannel(settings.Updates.Channel))
             settings.Updates.Channel = null;
         settings.Updates.DeferDays = Octopus.Core.Updates.UpdateSettingValues.NormalizeDeferDays(settings.Updates.DeferDays);
+        var customizations = settings.Agents.Customizations ??= new();
+        customizations.SkillLocations ??= [];
+        customizations.SkillLocations.RemoveAll(l => l is null || string.IsNullOrWhiteSpace(l.Path));
+        customizations.AgentFileLocations ??= [];
+        customizations.AgentFileLocations.RemoveAll(l => l is null || string.IsNullOrWhiteSpace(l.Path));
+        customizations.SyncTargets ??= [];
+        customizations.SyncTargets.RemoveAll(string.IsNullOrWhiteSpace);
         settings.Agents.Profiles ??= [];
         settings.Agents.ExpansionStates ??= [];
         settings.Agents.AcpMcpServers ??= [];
@@ -149,6 +162,20 @@ internal static class SettingsNormalizer
         {
             if (string.IsNullOrWhiteSpace(key)) continue;
             result[key] = value ?? "";
+        }
+        return result;
+    }
+
+    private static List<string> NormalizeDistinctStringList(List<string>? source)
+    {
+        List<string> result = [];
+        if (source is null) return result;
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (var item in source)
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            var trimmed = item.Trim();
+            if (seen.Add(trimmed)) result.Add(trimmed);
         }
         return result;
     }

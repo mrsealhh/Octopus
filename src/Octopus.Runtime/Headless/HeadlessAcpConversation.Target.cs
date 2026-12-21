@@ -68,6 +68,20 @@ public sealed partial class HeadlessAcpConversation
     public string? LaunchedAccountId => LaunchedEvidence?.AccountId;
     public string? LaunchedBackendRef => LaunchedEvidence?.BackendRef;
     public string? LaunchedAccountDirectory => LaunchedEvidence?.AccountDirectory;
+    public string? ActiveModelId
+    {
+        get
+        {
+            lock (_gate) { return Blank(_composer.Model) ?? _selectedModelId; }
+        }
+    }
+    public string? ActiveEffortId
+    {
+        get
+        {
+            lock (_gate) { return Blank(_composer.Effort) ?? _selectedEffortId; }
+        }
+    }
     public long? CurrentSessionGeneration => Volatile.Read(ref _sessionGeneration);
     public bool TracksActiveTurn => true;
     public bool HasActiveTurn => IsTurnActive;
@@ -269,6 +283,8 @@ public sealed partial class HeadlessAcpConversation
             if (clearResumeSession)
             {
                 _resumeSessionId = null;
+                _contextUsed = 0;
+                _contextSize = 0;
             }
             if (_connectTask is not null)
             {
@@ -288,6 +304,21 @@ public sealed partial class HeadlessAcpConversation
     }
 
     public Task PrepareFreshSessionRetryAsync() => ReconnectAsync(clearResumeSession: true);
+
+    public ConversationContextUsage GetContextUsage()
+    {
+        lock (_gate)
+        {
+            var supportsCompaction = _session is null
+                || _session.Initialized?.AgentCapabilities.SessionCapabilities.SupportsCompaction == true
+                || !string.IsNullOrEmpty(_session.Dialect.CompactCommand)
+                || _availableCommands.Count == 0
+                || _availableCommands.Any(c =>
+                    string.Equals(c.Name, "compact", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(c.Name, "compress", StringComparison.OrdinalIgnoreCase));
+            return new ConversationContextUsage(_contextUsed, _contextSize, supportsCompaction);
+        }
+    }
 
     public List<BotGroupFileChange> ExtractLiveFileChanges(bool latestTurnOnly)
     {

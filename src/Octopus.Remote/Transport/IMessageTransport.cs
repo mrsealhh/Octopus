@@ -14,6 +14,13 @@ public interface IMessageTransport : IAsyncDisposable
 
     /// <summary>The next message, or null when the other side closed. One receiver at a time. A message larger than <paramref name="maxLength"/> ends the transport with <see cref="IOException"/>.</summary>
     ValueTask<byte[]?> ReceiveAsync(int maxLength, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The next message into a <see cref="RentedBuffer"/>, or <see cref="RentedBuffer.None"/> when the other side closed.
+    /// Transports backed by <see cref="System.Buffers.ArrayPool{T}.Shared"/> override this to avoid per-frame allocations.
+    /// </summary>
+    async ValueTask<RentedBuffer> ReceivePooledAsync(int maxLength, CancellationToken cancellationToken = default) =>
+        RentedBuffer.Wrap(await ReceiveAsync(maxLength, cancellationToken).ConfigureAwait(false));
 }
 
 /// <summary>Two ends in one process, for tests and for a view of this computer's own sessions.</summary>

@@ -34,8 +34,11 @@ public sealed class CodexSessionSource : ISessionSource
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
+    private static readonly IReadOnlyDictionary<string, string> EmptyThreadNames = new Dictionary<string, string>(StringComparer.Ordinal);
+
     // Files only grow while a session runs, so (length, write time) tells whether an entry is still good.
     private readonly ConcurrentDictionary<string, Entry> _cache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, ThreadNamesEntry> _threadNamesCache = new(StringComparer.Ordinal);
 
     /// <summary>How many files were read past their first line (for tests: a cache hit does not add one).</summary>
     internal int FullScans => Volatile.Read(ref _fullScans);
@@ -476,11 +479,27 @@ public sealed class CodexSessionSource : ISessionSource
         return trimmed;
     }
 
-    private static Dictionary<string, string> ReadThreadNames(string indexPath)
+    private IReadOnlyDictionary<string, string> ReadThreadNames(string indexPath)
     {
-        Dictionary<string, string> names = [with(StringComparer.Ordinal)];
         try
         {
+            var info = new FileInfo(indexPath);
+            if (!info.Exists)
+            {
+                _threadNamesCache.TryRemove(indexPath, out _);
+                return EmptyThreadNames;
+            }
+
+            var length = info.Length;
+            var ticks = info.LastWriteTimeUtc.Ticks;
+            if (_threadNamesCache.TryGetValue(indexPath, out var cached)
+                && cached.Length == length
+                && cached.Ticks == ticks)
+            {
+                return cached.Names;
+            }
+
+            Dictionary<string, string> names = [with(StringComparer.Ordinal)];
             using var stream = new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream);
             while (reader.ReadLine() is { } line)
@@ -498,11 +517,13 @@ public sealed class CodexSessionSource : ISessionSource
                 {
                 }
             }
+            _threadNamesCache[indexPath] = new ThreadNamesEntry(length, ticks, names);
+            return names;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            return EmptyThreadNames;
         }
-        return names;
     }
 
     private static string Probe(string line) => line.Length <= KindProbeLength ? line : line[..KindProbeLength];
@@ -609,4 +630,6 @@ public sealed class CodexSessionSource : ISessionSource
         string? LastPreviewRole = null);
 
     private sealed record Entry(long Length, long Ticks, string? Cwd, Summary? Summary, bool FullScanned);
+
+    private sealed record ThreadNamesEntry(long Length, long Ticks, IReadOnlyDictionary<string, string> Names);
 }

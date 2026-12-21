@@ -1,0 +1,708 @@
+@using System.Globalization
+@using global::Octopus.App.Platform
+@using global::Octopus.Platform
+@using global::Octopus.Ssh
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-ssh-page" data-lang="@LangVersion" data-rev="@Revision" data-host-count="@_hosts.Count">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsSshTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Format(AppLangResourceKind.SettingsSshSubtitle, _hosts.Count)" />
+    </div>
+
+    <!-- Config file summary bar matching 08-11-settings-ssh.dark.png -->
+    <div class="octo-settings-card" data-slot="ssh-config-card">
+        <div class="octo-row-between" style="flex-wrap: wrap;">
+            <div class="octo-col" style="gap: 2px; flex: 1; min-width: 180px;">
+                <div class="octo-row-inline" style="gap: 5px;">
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.SettingsSshConfigFile)</text>
+                    <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsSshHint)" />
+                </div>
+                <text class="octo-settings-mono">@ConfigPathDisplay</text>
+            </div>
+            <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;">
+                @if (!string.IsNullOrWhiteSpace(LastScanText))
+                {
+                    <text class="octo-settings-row-desc">@LastScanText</text>
+                }
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => StartAddHost())">
+                    @AppLangResources.Get(AppLangResourceKind.SettingsSshAdd)
+                </AwA.Arc.Button>
+                @if (ConfigExists)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenConfigFile">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsSshOpenConfig)
+                    </AwA.Arc.Button>
+                }
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnRescan">
+                    @AppLangResources.Get(AppLangResourceKind.SettingsRescan)
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(ErrorBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorBanner" Dismissible="true" OnDismiss="@(() => ErrorBanner = "")" />
+    }
+
+    @if (!string.IsNullOrWhiteSpace(StatusBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Info" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
+    }
+
+    @if (IsEditing)
+    {
+        <div class="octo-settings-card-muted" style="gap: 10px;" data-slot="ssh-editor-card">
+            <div class="octo-row-between">
+                <text style="font-weight: 600;">
+                    @(string.IsNullOrEmpty(EditingAlias)
+                        ? AppLangResources.Get(AppLangResourceKind.SettingsSshAddTitle)
+                        : AppLangResources.Get(AppLangResourceKind.SettingsSshEditTitle))
+                </text>
+                <AwA.Arc.SegmentedControl Value="@EditProtocol"
+                                          ValueChanged="@(v => EditProtocol = v)"
+                                          Options="@ProtocolOptions"
+                                          Size="ControlSize.Small" />
+            </div>
+
+            <div class="octo-row-inline" style="gap: 8px;">
+                <div style="flex: 1;">
+                    <AwA.Arc.Input Value="@NewAlias"
+                                   ValueChanged="@(v => NewAlias = v)"
+                                   Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsSshFieldAlias)"
+                                   Size="ControlSize.Small" />
+                </div>
+                <div style="flex: 2;">
+                    <AwA.Arc.Input Value="@NewHostName"
+                                   ValueChanged="@(v => NewHostName = v)"
+                                   Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsSshFieldHostName)"
+                                   Size="ControlSize.Small" />
+                </div>
+            </div>
+
+            @if (EditProtocol != nameof(SshHostProtocol.Telnet))
+            {
+                <div class="octo-row-inline" style="gap: 8px;">
+                    <div style="flex: 1;">
+                        <AwA.Arc.Input Value="@NewUser"
+                                       ValueChanged="@(v => NewUser = v)"
+                                       Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsSshFieldUser)"
+                                       Size="ControlSize.Small" />
+                    </div>
+                    <div style="width: 110px;">
+                        <AwA.Arc.Input Value="@NewPort"
+                                       ValueChanged="@(v => NewPort = v)"
+                                       Placeholder="22"
+                                       Size="ControlSize.Small" />
+                    </div>
+                    <div style="flex: 1;">
+                        <AwA.Arc.Input Value="@NewProxyJump"
+                                       ValueChanged="@(v => NewProxyJump = v)"
+                                       Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsSshFieldProxyJump)"
+                                       Size="ControlSize.Small" />
+                    </div>
+                </div>
+                <div class="octo-row-inline" style="gap: 8px;">
+                    <div style="flex: 1;">
+                        <AwA.Arc.Input Value="@NewIdentityFile"
+                                       ValueChanged="@(v => NewIdentityFile = v)"
+                                       Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsSshFieldIdentityFile)"
+                                       Size="ControlSize.Small" />
+                    </div>
+                    @if (EditProtocol == nameof(SshHostProtocol.Ssh))
+                    {
+                        <div style="flex: 1;">
+                            <AwA.Arc.Input Value="@NewTestCommand"
+                                           ValueChanged="@(v => NewTestCommand = v)"
+                                           Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsSshFieldTestCommand)"
+                                           Size="ControlSize.Small" />
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <div style="width: 140px;">
+                    <AwA.Arc.Input Value="@NewPort"
+                                   ValueChanged="@(v => NewPort = v)"
+                                   Placeholder="23"
+                                   Size="ControlSize.Small" />
+                </div>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(EditorTestMessage))
+            {
+                <AwA.Arc.Alert Tone="@EditorTestTone" Title="@EditorTestMessage" />
+            }
+
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@IsTestingEditor" Disabled="@IsTestingEditor" OnClick="OnTestDraft">
+                    @AppLangResources.Get(AppLangResourceKind.SettingsSshTest)
+                </AwA.Arc.Button>
+                <div class="octo-row-inline">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelEditor())">
+                        @AppLangResources.Get(AppLangResourceKind.Cancel)
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSaveHost">
+                        @(string.IsNullOrEmpty(EditingAlias)
+                            ? AppLangResources.Get(AppLangResourceKind.SettingsSshAddConfirm)
+                            : AppLangResources.Get(AppLangResourceKind.Save))
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (_hosts.Count == 0)
+    {
+        <div class="octo-settings-empty" data-slot="ssh-empty-state">
+            <Icon Document="@ArcIcons.Server" Size="20px" />
+            <text class="octo-settings-row-desc">@EmptyStateText</text>
+        </div>
+    }
+    else
+    {
+        <AwSettingsGroup>
+            @foreach (var host in _hosts)
+            {
+                var captured = host;
+                var hasRowTest = _rowTests.TryGetValue(captured.Alias, out var rowTest);
+                var isRowTesting = string.Equals(TestingRowAlias, captured.Alias, StringComparison.Ordinal);
+                <div @key="@captured.Alias" class="octo-settings-row" data-slot="ssh-host-row" data-ssh-alias="@captured.Alias">
+                    <div class="octo-row-inline" style="gap: 12px; flex: 1; min-width: 0;">
+                        <Icon Document="@ArcIcons.Server" Size="16px" />
+                        <div class="octo-settings-row-info">
+                            <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                <text style="font-weight: 600;">@captured.Alias</text>
+                                @if (!string.IsNullOrWhiteSpace(captured.ProtocolLabel))
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.ProtocolLabel</AwA.Arc.Badge>
+                                }
+                                @if (hasRowTest && rowTest is not null)
+                                {
+                                    <AwA.Arc.Badge Variant="@MapTestBadgeVariant(rowTest.Outcome)">@FormatTestOutcome(rowTest.Outcome)</AwA.Arc.Badge>
+                                }
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(captured.Endpoint))
+                            {
+                                <text class="octo-settings-mono">@captured.Endpoint</text>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(captured.Details))
+                            {
+                                <text class="octo-settings-row-desc">@captured.Details</text>
+                            }
+                        </div>
+                    </div>
+                    <div class="octo-settings-row-control">
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@isRowTesting" Disabled="@isRowTesting" OnClick="@(_ => TestRowHost(captured))">
+                            @AppLangResources.Get(AppLangResourceKind.SettingsSshTest)
+                        </AwA.Arc.Button>
+                        @if (captured.Editable)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => StartEditHost(captured))">
+                                @AppLangResources.Get(AppLangResourceKind.SettingsSshEdit)
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => RemoveHost(captured.Alias))">
+                                @AppLangResources.Get(AppLangResourceKind.SettingsSshDelete)
+                            </AwA.Arc.Button>
+                        }
+                        else
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Outline">@AppLangResources.Get(AppLangResourceKind.SettingsSshNotEditable)</AwA.Arc.Badge>
+                        }
+                    </div>
+                </div>
+            }
+        </AwSettingsGroup>
+    }
+</div>
+
+@code {
+    public sealed record SshHostRow(
+        string Alias,
+        string Endpoint,
+        string? ProxyJump,
+        string? ProtocolLabel,
+        bool Editable,
+        string? Details = null,
+        SshHost? SourceHost = null);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public ISshHostCatalog? SshHostCatalog { get; set; }
+
+    public ISshHostTester? SshHostTester { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _isEditing;
+
+    [State]
+    private string _editingAlias = "";
+
+    [State]
+    private string _editProtocol = nameof(SshHostProtocol.Ssh);
+
+    [State]
+    private string _newAlias = "";
+
+    [State]
+    private string _newHostName = "";
+
+    [State]
+    private string _newUser = "";
+
+    [State]
+    private string _newPort = "";
+
+    [State]
+    private string _newIdentityFile = "";
+
+    [State]
+    private string _newProxyJump = "";
+
+    [State]
+    private string _newTestCommand = "";
+
+    [State]
+    private string _statusBanner = "";
+
+    [State]
+    private string _errorBanner = "";
+
+    [State]
+    private bool _isTestingEditor;
+
+    [State]
+    private string _editorTestMessage = "";
+
+    [State]
+    private AlertTone _editorTestTone = AlertTone.Info;
+
+    [State]
+    private string _testingRowAlias = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<SshHostRow> _hosts = [];
+    private readonly Dictionary<string, SshTestResult> _rowTests = new(StringComparer.Ordinal);
+    private ISshHostCatalog? _subscribedCatalog;
+    private bool _mounted;
+
+    public IReadOnlyList<SshHostRow> Hosts => _hosts;
+
+    public int HostCount => _hosts.Count;
+
+    private ISshHostCatalog? EffectiveCatalog => AwSettingsServices.Resolve(SshHostCatalog);
+
+    private ISshHostTester? EffectiveTester => AwSettingsServices.Resolve(SshHostTester);
+
+    private bool ConfigExists => EffectiveCatalog?.Current.ConfigExists == true;
+
+    private string ConfigPathDisplay =>
+        !string.IsNullOrWhiteSpace(EffectiveCatalog?.Current.ConfigPath)
+            ? EffectiveCatalog!.Current.ConfigPath
+            : "~/.ssh/config";
+
+    private string LastScanText =>
+        EffectiveCatalog?.Current.ScannedAt is { } scanned && scanned != default
+            ? AwSettingsText.Bi(
+                $"上次扫描: {scanned.ToLocalTime():yyyy/MM/dd HH:mm}",
+                $"Last scan: {scanned.ToLocalTime():yyyy/MM/dd HH:mm}")
+            : "";
+
+    private string EmptyStateText => EffectiveCatalog is { Current.ConfigExists: true }
+        ? AppLangResources.Get(AppLangResourceKind.SettingsSshNoHosts)
+        : AppLangResources.Get(AppLangResourceKind.SettingsSshNoConfig);
+
+    private IReadOnlyList<SegmentedOption> ProtocolOptions =>
+    [
+        new(nameof(SshHostProtocol.Ssh), "SSH"),
+        new(nameof(SshHostProtocol.Mosh), "Mosh"),
+        new(nameof(SshHostProtocol.Telnet), "Telnet"),
+    ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        _subscribedCatalog = EffectiveCatalog;
+        if (_subscribedCatalog is not null)
+        {
+            _subscribedCatalog.Changed += OnCatalogChanged;
+        }
+
+        ReloadHosts();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedCatalog is not null)
+        {
+            _subscribedCatalog.Changed -= OnCatalogChanged;
+            _subscribedCatalog = null;
+        }
+    }
+
+    public void ReloadHosts()
+    {
+        _hosts.Clear();
+        if (EffectiveCatalog is { Current.Hosts: { } hosts })
+        {
+            foreach (var host in hosts)
+            {
+                _hosts.Add(ToRow(host));
+            }
+        }
+
+        Revision++;
+    }
+
+    public bool AddHost(string alias, string? hostName, string? user = null, string? port = null, string? proxyJump = null)
+    {
+        var draft = new SshHostDraft(
+            Alias: alias?.Trim() ?? "",
+            HostName: string.IsNullOrWhiteSpace(hostName) ? null : hostName.Trim(),
+            User: string.IsNullOrWhiteSpace(user) ? null : user.Trim(),
+            Port: string.IsNullOrWhiteSpace(port) ? null : port.Trim(),
+            ProxyJump: string.IsNullOrWhiteSpace(proxyJump) ? null : proxyJump.Trim());
+        return SaveDraft(draft, editingAlias: null);
+    }
+
+    public void RemoveHost(string alias)
+    {
+        ErrorBanner = "";
+        _rowTests.Remove(alias);
+        if (EffectiveCatalog is { } catalog)
+        {
+            try
+            {
+                catalog.Remove(alias);
+                ReloadHosts();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                ErrorBanner = AppLangResources.Format(AppLangResourceKind.SettingsSshWriteFailed, (object)ex.Message);
+            }
+
+            return;
+        }
+
+        _hosts.RemoveAll(h => string.Equals(h.Alias, alias, StringComparison.Ordinal));
+        Revision++;
+    }
+
+    private void StartAddHost()
+    {
+        EditingAlias = "";
+        EditProtocol = nameof(SshHostProtocol.Ssh);
+        NewAlias = "";
+        NewHostName = "";
+        NewUser = "";
+        NewPort = "";
+        NewIdentityFile = "";
+        NewProxyJump = "";
+        NewTestCommand = "";
+        EditorTestMessage = "";
+        IsEditing = true;
+    }
+
+    private void StartEditHost(SshHostRow row)
+    {
+        EditingAlias = row.Alias;
+        if (row.SourceHost is { } host)
+        {
+            var draft = host.ToDraft();
+            EditProtocol = draft.Protocol.ToString();
+            NewAlias = draft.Alias;
+            NewHostName = draft.HostName ?? "";
+            NewUser = draft.User ?? "";
+            NewPort = draft.Port ?? "";
+            NewIdentityFile = draft.IdentityFile ?? "";
+            NewProxyJump = draft.ProxyJump ?? "";
+            NewTestCommand = draft.TestCommand ?? "";
+        }
+        else
+        {
+            EditProtocol = nameof(SshHostProtocol.Ssh);
+            NewAlias = row.Alias;
+            NewHostName = row.Endpoint;
+            NewUser = "";
+            NewPort = "";
+            NewIdentityFile = "";
+            NewProxyJump = row.ProxyJump ?? "";
+            NewTestCommand = "";
+        }
+
+        EditorTestMessage = "";
+        IsEditing = true;
+    }
+
+    private void CancelEditor()
+    {
+        IsEditing = false;
+        EditingAlias = "";
+        EditorTestMessage = "";
+    }
+
+    private SshHostDraft BuildCurrentDraft()
+    {
+        var protocol = Enum.TryParse<SshHostProtocol>(EditProtocol, ignoreCase: true, out var parsed)
+            ? parsed
+            : SshHostProtocol.Ssh;
+        return new SshHostDraft(
+            Alias: NewAlias.Trim(),
+            HostName: string.IsNullOrWhiteSpace(NewHostName) ? null : NewHostName.Trim(),
+            User: string.IsNullOrWhiteSpace(NewUser) ? null : NewUser.Trim(),
+            Port: string.IsNullOrWhiteSpace(NewPort) ? null : NewPort.Trim(),
+            IdentityFile: string.IsNullOrWhiteSpace(NewIdentityFile) ? null : NewIdentityFile.Trim(),
+            ProxyJump: string.IsNullOrWhiteSpace(NewProxyJump) ? null : NewProxyJump.Trim(),
+            Protocol: protocol,
+            TestCommand: string.IsNullOrWhiteSpace(NewTestCommand) ? null : NewTestCommand.Trim());
+    }
+
+    private bool SaveDraft(SshHostDraft draft, string? editingAlias)
+    {
+        ErrorBanner = "";
+        StatusBanner = "";
+        var existingAliases = _hosts
+            .Select(static h => h.Alias)
+            .Where(a => string.IsNullOrEmpty(editingAlias) || !a.Equals(editingAlias, StringComparison.OrdinalIgnoreCase));
+        var issues = draft.Validate(existingAliases);
+        if (issues.Count > 0)
+        {
+            ErrorBanner = FormatIssue(issues[0]);
+            return false;
+        }
+
+        if (EffectiveCatalog is { } catalog)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(editingAlias))
+                {
+                    catalog.Add(draft);
+                }
+                else
+                {
+                    catalog.Update(editingAlias, draft);
+                }
+
+                ReloadHosts();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+            {
+                ErrorBanner = AppLangResources.Format(AppLangResourceKind.SettingsSshWriteFailed, (object)ex.Message);
+                return false;
+            }
+        }
+        else
+        {
+            var host = new SshHost(
+                draft.Alias,
+                draft.HostName ?? draft.Alias,
+                draft.User,
+                int.TryParse(draft.Port, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedPort) ? parsedPort : null,
+                draft.IdentityFile,
+                draft.ProxyJump,
+                draft.Protocol,
+                Editable: true,
+                draft.TestCommand);
+            if (!string.IsNullOrEmpty(editingAlias))
+            {
+                var idx = _hosts.FindIndex(h => h.Alias.Equals(editingAlias, StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    _hosts[idx] = ToRow(host);
+                }
+            }
+            else
+            {
+                _hosts.Add(ToRow(host));
+            }
+
+            Revision++;
+        }
+
+        CancelEditor();
+        return true;
+    }
+
+    private void OnSaveHost(global::AwAUI.UI.PointerEvent _) =>
+        SaveDraft(BuildCurrentDraft(), string.IsNullOrEmpty(EditingAlias) ? null : EditingAlias);
+
+    private void OnTestDraft(global::AwAUI.UI.PointerEvent e) => _ = TestDraftAsync();
+
+    private async Task TestDraftAsync()
+    {
+        if (IsTestingEditor)
+        {
+            return;
+        }
+
+        var draft = BuildCurrentDraft();
+        if (string.IsNullOrWhiteSpace(draft.Alias) && string.IsNullOrWhiteSpace(draft.HostName))
+        {
+            EditorTestTone = AlertTone.Danger;
+            EditorTestMessage = AppLangResources.Get(AppLangResourceKind.SettingsSshProblemRequired);
+            return;
+        }
+
+        IsTestingEditor = true;
+        EditorTestMessage = "";
+        try
+        {
+            var tester = EffectiveTester ?? new SshHostTester(new ProcessRunner());
+            var result = await tester.TestAsync(draft).ConfigureAwait(false);
+            if (_mounted)
+            {
+                EditorTestTone = result.Outcome == SshTestOutcome.Connected
+                    ? AlertTone.Success
+                    : result.Outcome == SshTestOutcome.AuthenticationNeeded
+                        ? AlertTone.Warning
+                        : AlertTone.Danger;
+                var label = FormatTestOutcome(result.Outcome);
+                EditorTestMessage = string.IsNullOrWhiteSpace(result.Detail) ? label : $"{label}: {result.Detail}";
+            }
+        }
+        finally
+        {
+            if (_mounted)
+            {
+                IsTestingEditor = false;
+            }
+        }
+    }
+
+    private void TestRowHost(SshHostRow row) => _ = TestRowHostAsync(row);
+
+    private async Task TestRowHostAsync(SshHostRow row)
+    {
+        TestingRowAlias = row.Alias;
+        try
+        {
+            var draft = row.SourceHost?.ToDraft() ?? new SshHostDraft(row.Alias);
+            var tester = EffectiveTester ?? new SshHostTester(new ProcessRunner());
+            var result = await tester.TestAsync(draft).ConfigureAwait(false);
+            if (_mounted)
+            {
+                _rowTests[row.Alias] = result;
+                Revision++;
+            }
+        }
+        finally
+        {
+            if (_mounted)
+            {
+                TestingRowAlias = "";
+            }
+        }
+    }
+
+    private void OnOpenConfigFile(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveCatalog is not { Current: { ConfigExists: true, ConfigPath: { Length: > 0 } path } })
+        {
+            return;
+        }
+
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { } platform)
+        {
+            _ = OpenFileAsync(platform, path);
+        }
+    }
+
+    private static async Task OpenFileAsync(AwPlatformServices platform, string path)
+    {
+        try
+        {
+            if (await platform.StoragePicker.TryGetFileFromPathAsync(path).ConfigureAwait(false) is { } file)
+            {
+                await platform.Launcher.LaunchFileAsync(file).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+        }
+    }
+
+    private void OnRescan(global::AwAUI.UI.PointerEvent _)
+    {
+        ErrorBanner = "";
+        if (EffectiveCatalog is { } catalog)
+        {
+            catalog.Refresh();
+            ReloadHosts();
+            StatusBanner = AppLangResources.Format(AppLangResourceKind.SettingsSshSubtitle, _hosts.Count);
+        }
+        else
+        {
+            ReloadHosts();
+        }
+    }
+
+    private void OnCatalogChanged(object? sender, EventArgs e) => ReloadHosts();
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private static SshHostRow ToRow(SshHost host)
+    {
+        var user = string.IsNullOrWhiteSpace(host.User) ? "" : host.User + "@";
+        var port = host.Port is { } p ? ":" + p : "";
+        var endpoint = $"{user}{host.HostName}{port}";
+        var protocol = host.Protocol == SshHostProtocol.Ssh ? null : host.Protocol.ToString();
+        var details = new List<string>();
+        if (!string.IsNullOrWhiteSpace(host.ProxyJump))
+        {
+            details.Add(AppLangResources.Format(AppLangResourceKind.SettingsSshVia, (object)host.ProxyJump));
+        }
+
+        if (!string.IsNullOrWhiteSpace(host.IdentityFile))
+        {
+            details.Add(AppLangResources.Format(AppLangResourceKind.SettingsSshKey, (object)host.IdentityFile));
+        }
+
+        return new SshHostRow(
+            host.Alias,
+            endpoint,
+            host.ProxyJump,
+            protocol,
+            host.Editable,
+            details.Count > 0 ? string.Join(" · ", details) : null,
+            host);
+    }
+
+    private static BadgeVariant MapTestBadgeVariant(SshTestOutcome outcome) => outcome switch
+    {
+        SshTestOutcome.Connected => BadgeVariant.Success,
+        SshTestOutcome.AuthenticationNeeded => BadgeVariant.Warning,
+        _ => BadgeVariant.Danger,
+    };
+
+    private static string FormatTestOutcome(SshTestOutcome outcome) => outcome switch
+    {
+        SshTestOutcome.Connected => AppLangResources.Get(AppLangResourceKind.SettingsSshTestOk),
+        SshTestOutcome.AuthenticationNeeded => AppLangResources.Get(AppLangResourceKind.SettingsSshTestAuth),
+        SshTestOutcome.MoshServerMissing => AppLangResources.Get(AppLangResourceKind.SettingsSshTestMoshMissing),
+        SshTestOutcome.CommandRejected => AppLangResources.Get(AppLangResourceKind.SettingsSshTestCommandRejected),
+        _ => AppLangResources.Get(AppLangResourceKind.SettingsSshTestFailed),
+    };
+
+    private static string FormatIssue(SshHostIssue issue) => issue.Problem switch
+    {
+        SshHostProblem.Required => AppLangResources.Get(AppLangResourceKind.SettingsSshProblemRequired),
+        SshHostProblem.AliasFormat => AppLangResources.Get(AppLangResourceKind.SettingsSshProblemAliasFormat),
+        SshHostProblem.AliasExists => AppLangResources.Get(AppLangResourceKind.SettingsSshProblemAliasExists),
+        SshHostProblem.Port => AppLangResources.Get(AppLangResourceKind.SettingsSshProblemPort),
+        SshHostProblem.KeyPath => AppLangResources.Get(AppLangResourceKind.SettingsSshProblemKeyPath),
+        SshHostProblem.TestCommand => AppLangResources.Get(AppLangResourceKind.SettingsSshProblemTestCommand),
+        _ => AppLangResources.Get(AppLangResourceKind.SettingsSshProblemWord),
+    };
+}

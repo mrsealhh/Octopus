@@ -1,0 +1,1093 @@
+@using global::System.Text.Json.Nodes
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Bots.Channels
+@using global::Octopus.Platform
+@using global::Octopus.Storage
+
+@{
+    var providers = EffectiveProviders;
+    var selectedProvider = SelectedProvider;
+    var isQrAuth = selectedProvider is not null
+        && string.Equals(selectedProvider.AuthKind, "qr", StringComparison.OrdinalIgnoreCase);
+}
+
+<div class="octo-bot-dialog-card octo-channel-wizard-card"
+     data-slot="channel-setup-dialog"
+     data-step="@Step"
+     data-platform="@SelectedPlatform"
+     data-lang="@LangVersion"
+     data-rev="@Revision">
+    <div class="octo-bot-form-header">
+        <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
+            <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardTitle)</text>
+            @if (IsRemoteHost)
+            {
+                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionRemote)</AwA.Arc.Badge>
+            }
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <!-- #406 Remote Bot Channel Guidance Banner -->
+    @if (IsRemoteHost)
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Info"
+                       Title="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailRunningOn)"
+                       Description="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsEmptyDescription)" />
+    }
+
+    @if (Step == 1)
+    {
+        <div class="octo-col" style="gap: 10px;">
+            <text style="font-weight: 600; font-size: 13px;">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardStepPlatform)</text>
+            <div class="octo-channel-provider-list" data-slot="channel-provider-list">
+                @foreach (var p in providers)
+                {
+                    var captured = p;
+                    var isQr = string.Equals(captured.AuthKind, "qr", StringComparison.OrdinalIgnoreCase);
+                    <div @key="@captured.Id"
+                         class="octo-channel-provider-row"
+                         data-slot="channel-provider-row"
+                         data-provider-id="@captured.Id"
+                         data-auth-kind="@captured.AuthKind"
+                         @onclick="@(() => PickPlatform(captured.Id))">
+                        <div class="octo-channel-provider-icon">
+                            <Icon Document="@AwBotIcons.ResolveChannelIcon(captured.IconName)" Size="16px" />
+                        </div>
+                        <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
+                            <div class="octo-row-inline" style="gap: 6px; min-width: 0;">
+                                <text style="font-size: 13px; font-weight: 600; color: var(--arc-foreground);">@captured.Title</text>
+                                <AwA.Arc.Badge Variant="@(isQr ? BadgeVariant.Accent : BadgeVariant.Secondary)">
+                                    @AwBotUiHelpers.FormatAuthKindBadge(captured.AuthKind)
+                                </AwA.Arc.Badge>
+                            </div>
+                            <text class="octo-settings-row-desc">@captured.Description</text>
+                        </div>
+                        <span style="display: inline-flex; color: var(--arc-text-muted); flex-shrink: 0;">
+                            <Icon Document="@ArcIcons.ChevronRight" Size="14px" />
+                        </span>
+                    </div>
+                }
+            </div>
+
+            <div class="octo-row-inline" style="justify-content: flex-start; padding-top: 2px;">
+                <div data-action="browse-marketplace">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    OnClick="@(_ => OnOpenMarketplace?.Invoke())">
+                        <Icon Document="@AwBotIcons.Store" Size="13px" />
+                        <span>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsBrowseMarketplace)</span>
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        </div>
+    }
+    else if (Step == 2)
+    {
+        var activeProvider = selectedProvider;
+        <div class="octo-col" style="gap: 10px;">
+            <text style="font-weight: 600; font-size: 13px;">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardStepConnect)</text>
+
+            @if (activeProvider is not null)
+            {
+                <div class="octo-bot-card-surface" style="padding: 9px 11px;">
+                    <div class="octo-row-inline" style="gap: 10px;">
+                        <div class="octo-channel-provider-icon">
+                            <Icon Document="@AwBotIcons.ResolveChannelIcon(activeProvider.IconName)" Size="16px" />
+                        </div>
+                        <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
+                            <div class="octo-row-inline" style="gap: 6px;">
+                                <text style="font-size: 13px; font-weight: 600;">@activeProvider.Title</text>
+                                <AwA.Arc.Badge Variant="@(isQrAuth ? BadgeVariant.Accent : BadgeVariant.Secondary)">
+                                    @AwBotUiHelpers.FormatAuthKindBadge(activeProvider.AuthKind)
+                                </AwA.Arc.Badge>
+                            </div>
+                            <text class="octo-settings-row-desc">@activeProvider.Description</text>
+                        </div>
+                    </div>
+                </div>
+            }
+
+            @if (isQrAuth)
+            {
+                <div class="octo-col" style="align-items: center; gap: 10px; padding: 6px 0;" data-slot="channel-qr-auth">
+                    <div class="octo-channel-qr-box">
+                        @if (!string.IsNullOrWhiteSpace(QrUrl))
+                        {
+                            <AwA.Arc.QrCode.QrCode Value="@QrUrl"
+                                                   Size="168"
+                                                   Variant="QrCodeVariant.Bordered" />
+                        }
+                        else
+                        {
+                            <div class="octo-col" style="width: 168px; height: 168px; align-items: center; justify-content: center; gap: 6px; padding: 12px;">
+                                <Icon Document="@AwBotIcons.ResolveChannelIcon(activeProvider?.IconName)" Size="24px" />
+                                <text class="octo-settings-row-desc" style="text-align: center;">
+                                    @(IsVerifying
+                                        ? AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardVerifying)
+                                        : AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardQrWaiting))
+                                </text>
+                            </div>
+                        }
+                    </div>
+                    <text class="octo-settings-row-desc">
+                        @(string.IsNullOrWhiteSpace(QrStateText)
+                            ? (string.IsNullOrWhiteSpace(VerifyStatus)
+                                ? AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardQrWaiting)
+                                : VerifyStatus)
+                            : QrStateText)
+                    </text>
+                    @if (QrCountdownSeconds > 0 && !IsVerified)
+                    {
+                        <text class="octo-settings-mono" style="font-size: 11px; color: var(--arc-text-muted);">
+                            @($"{QrCountdownSeconds}s")
+                        </text>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(VerifyStatus))
+                    {
+                        <div data-slot="channel-verify-banner" data-verify-state="success">
+                            <AwA.Arc.Badge Variant="BadgeVariant.Success">@VerifyStatus</AwA.Arc.Badge>
+                        </div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(VerifyError))
+                    {
+                        <div class="octo-channel-danger-banner" data-slot="channel-verify-banner" data-verify-state="error">
+                            <text>@VerifyError</text>
+                        </div>
+                    }
+                    <div class="octo-row-inline" style="gap: 8px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        IsLoading="@IsVerifying"
+                                        Disabled="@IsVerifying"
+                                        OnClick="OnVerify">
+                            @(IsVerifying
+                                ? AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardVerifying)
+                                : AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardVerify))
+                        </AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                        Size="ControlSize.Small"
+                                        OnClick="@(_ => RefreshQrCode())">
+                            <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                            <span>@AwBotUiHelpers.L(AppLangResourceKind.ExplorerRefresh)</span>
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            }
+            else
+            {
+                var authFields = ResolveAuthFields(activeProvider);
+                <div class="octo-col" style="gap: 8px;" data-slot="channel-form-auth">
+                    @foreach (var field in authFields)
+                    {
+                        var capturedField = field;
+                        var currentValue = GetFieldValue(capturedField.Key);
+                        <div @key="@capturedField.Key"
+                             class="octo-channel-auth-field-row"
+                             data-slot="channel-auth-field"
+                             data-field-key="@capturedField.Key"
+                             data-is-secret="@(capturedField.IsSecret ? "true" : "false")">
+                            <div class="octo-row-between" style="gap: 8px;">
+                                <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground);">@capturedField.Label</text>
+                                @if (!string.IsNullOrWhiteSpace(capturedField.HelpUrl))
+                                {
+                                    var helpUrl = capturedField.HelpUrl!;
+                                    <div class="octo-channel-help-link"
+                                         data-action="open-help-url"
+                                         data-help-url="@helpUrl"
+                                         @onclick="@(() => OnOpenHelpUrl?.Invoke(helpUrl))">
+                                        <Icon Document="@ArcIcons.ExternalLink" Size="11px" />
+                                        <text>@(AwBotUiHelpers.IsZh ? "获取 Token" : "Get Token")</text>
+                                    </div>
+                                }
+                            </div>
+                            @if (capturedField.IsSecret)
+                            {
+                                <AwA.Arc.PasswordField Value="@currentValue"
+                                                       ValueChanged="@(v => SetFieldValue(capturedField.Key, v))"
+                                                       Placeholder="@(capturedField.Placeholder ?? AwBotUiHelpers.L(AppLangResourceKind.BotConnectorTokenPlaceholder))"
+                                                       Size="ControlSize.Small" />
+                            }
+                            else
+                            {
+                                <AwA.Arc.Input Value="@currentValue"
+                                               ValueChanged="@(v => SetFieldValue(capturedField.Key, v))"
+                                               Placeholder="@(capturedField.Placeholder ?? string.Empty)"
+                                               Size="ControlSize.Small" />
+                            }
+                            @if (!string.IsNullOrWhiteSpace(capturedField.Help))
+                            {
+                                <div class="octo-channel-auth-help-box">
+                                    <text class="octo-settings-row-desc">@capturedField.Help</text>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <div class="octo-row-inline" style="gap: 8px;">
+                    <div data-action="channel-verify">
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        IsLoading="@IsVerifying"
+                                        Disabled="@IsVerifying"
+                                        OnClick="OnVerify">
+                            @(IsVerifying
+                                ? AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardVerifying)
+                                : AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardVerify))
+                        </AwA.Arc.Button>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(VerifyStatus))
+                    {
+                        <div data-slot="channel-verify-banner" data-verify-state="success">
+                            <AwA.Arc.Badge Variant="BadgeVariant.Success">@VerifyStatus</AwA.Arc.Badge>
+                        </div>
+                    }
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(VerifyError))
+                {
+                    <div class="octo-channel-danger-banner" data-slot="channel-verify-banner" data-verify-state="error">
+                        <text>@VerifyError</text>
+                    </div>
+                }
+            }
+
+            <div class="octo-bot-form-footer">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => BackToStep1())">
+                    @AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardBack)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => Step = 3)">
+                    @AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardNext)
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+    else if (Step == 3)
+    {
+        <div class="octo-bot-form-body">
+            <text style="font-weight: 600; font-size: 13px;">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardStepDelivery)</text>
+            <div class="octo-bot-form-field" data-field="channel-display-name">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogNameLabel)</text>
+                <AwA.Arc.Input Value="@DisplayName"
+                               ValueChanged="@(v => DisplayName = v)"
+                               Placeholder="@(selectedProvider?.Title ?? AwBotUiHelpers.FormatChannelPlatformTitle(SelectedPlatform))"
+                               Size="ControlSize.Small" />
+            </div>
+
+            <div class="octo-bot-form-field">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailStreamMode)</text>
+                <AwA.Arc.SegmentedControl Value="@DeliveryMode" ValueChanged="@(v => DeliveryMode = v)" Options="@DeliveryOptions" Size="ControlSize.Small" />
+            </div>
+
+            <div class="octo-bot-form-grid-2">
+                <div class="octo-bot-form-field">
+                    <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailGroupPolicy)</text>
+                    <AwA.Arc.Select Value="@GroupPolicy" ValueChanged="@(v => GroupPolicy = v)" Options="@GroupPolicyOptions" Size="ControlSize.Small" />
+                </div>
+                <div class="octo-bot-form-field">
+                    <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermission)</text>
+                    <AwA.Arc.Select Value="@PermissionMode" ValueChanged="@(v => PermissionMode = v)" Options="@PermissionOptions" Size="ControlSize.Small" />
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(VerifyError))
+            {
+                <div class="octo-channel-danger-banner" data-slot="channel-save-error">
+                    <text>@VerifyError</text>
+                </div>
+            }
+            <div class="octo-bot-form-footer">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => Step = 2)">
+                    @AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardBack)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                Size="ControlSize.Small"
+                                IsLoading="@IsSaving"
+                                Disabled="@IsSaving"
+                                OnClick="OnFinishSetup">
+                    @AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardFinish)
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="octo-col" style="align-items: center; gap: 10px;" data-slot="channel-pairing-step">
+            <text style="font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardStepPairing)</text>
+            @if (IsPaired)
+            {
+                <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardPairingSuccess)</AwA.Arc.Badge>
+            }
+            else
+            {
+                <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardPairingCodeHint)</text>
+                @if (!string.IsNullOrWhiteSpace(PairingCode))
+                {
+                    <div class="octo-settings-card-muted" style="padding: 8px 18px;" data-slot="channel-pairing-code">
+                        <text class="octo-settings-mono" style="font-size: 20px; font-weight: 700; letter-spacing: 3px;">@PairingCode</text>
+                    </div>
+                }
+                @if (!string.IsNullOrWhiteSpace(PairingQrPayload))
+                {
+                    <div class="octo-channel-qr-box">
+                        <AwA.Arc.QrCode.QrCode Value="@PairingQrPayload"
+                                               Size="152"
+                                               Variant="QrCodeVariant.Bordered" />
+                    </div>
+                }
+            }
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+                @AwBotUiHelpers.L(AppLangResourceKind.CommonConfirm)
+            </AwA.Arc.Button>
+        </div>
+    }
+</div>
+
+@code {
+    private readonly Dictionary<string, string> _fieldValues = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _qrCredentials = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _lifetimeCts = new();
+    private CancellationTokenSource? _qrCts;
+    private BotChannelRuntime? _subscribedRuntime;
+    private ChannelIdentity? _qrOwner;
+    private string? _verifiedAccountId;
+    private string? _createdBindingId;
+
+    public AwBotRuntimeBridge? Bridge { get; set; }
+
+    public string? BotId { get; set; }
+
+    public BotChannelRuntime? ChannelRuntime { get; set; }
+
+    public ISecretStore? SecretStore { get; set; }
+
+    public bool IsRemoteHost { get; set; }
+
+    public IReadOnlyList<AwChannelProviderOption>? Providers { get; set; }
+
+    public Action<AwBotChannelEntry>? OnChannelCreated { get; set; }
+
+    public Action? OnOpenMarketplace { get; set; }
+
+    public Action<string>? OnOpenHelpUrl { get; set; }
+
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _step = 1;
+
+    [State]
+    private string _selectedPlatform = "wechat-clawbot";
+
+    [State]
+    private string _displayName = "";
+
+    [State]
+    private bool _isVerifying;
+
+    [State]
+    private bool _isSaving;
+
+    [State]
+    private bool _isVerified;
+
+    [State]
+    private string _verifyStatus = "";
+
+    [State]
+    private string _verifyError = "";
+
+    [State]
+    private string _deliveryMode = ChannelStreamModes.Edit;
+
+    [State]
+    private string _groupPolicy = ChannelGroupPolicies.Mention;
+
+    [State]
+    private string _permissionMode = ChannelPermissions.Ask;
+
+    [State]
+    private string _pairingCode = "";
+
+    [State]
+    private string _pairingQrPayload = "";
+
+    [State]
+    private bool _isPaired;
+
+    [State]
+    private string _qrUrl = "";
+
+    [State]
+    private string _qrStateText = "";
+
+    [State]
+    private int _qrCountdownSeconds;
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    public int CurrentStep => Step;
+
+    public string CurrentPlatform => SelectedPlatform;
+
+    private AwBotRuntimeBridge? EffectiveBridge =>
+        Bridge ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwBotRuntimeBridge>() : null);
+
+    private BotChannelRuntime? EffectiveRuntime =>
+        ChannelRuntime ?? EffectiveBridge?.ChannelRuntime ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<BotChannelRuntime>() : null);
+
+    private ISecretStore? EffectiveSecretStore =>
+        SecretStore ?? EffectiveBridge?.SecretStore ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<ISecretStore>() : null);
+
+    private string? EffectiveBotId =>
+        !string.IsNullOrWhiteSpace(BotId) ? BotId : EffectiveBridge?.SelectedBotId;
+
+    private IReadOnlyList<AwChannelProviderOption> EffectiveProviders =>
+        Providers is { Count: > 0 } list ? list : AwBotUiHelpers.BuildChannelProviders();
+
+    private AwChannelProviderOption? SelectedProvider =>
+        EffectiveProviders.FirstOrDefault(p => string.Equals(p.Id, SelectedPlatform, StringComparison.OrdinalIgnoreCase))
+        ?? EffectiveProviders.FirstOrDefault();
+
+    private IReadOnlyList<SegmentedOption> DeliveryOptions =>
+    [
+        new(ChannelStreamModes.Auto, AwBotUiHelpers.FormatDeliveryMode(ChannelStreamModes.Auto)),
+        new(ChannelStreamModes.Edit, AwBotUiHelpers.FormatDeliveryMode(ChannelStreamModes.Edit)),
+        new(ChannelStreamModes.Final, AwBotUiHelpers.FormatDeliveryMode(ChannelStreamModes.Final)),
+    ];
+
+    private IReadOnlyList<SelectOption> GroupPolicyOptions =>
+    [
+        new(ChannelGroupPolicies.Mention, AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailGroupPolicyMention)),
+        new(ChannelGroupPolicies.All, AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailGroupPolicyAll)),
+        new(ChannelGroupPolicies.Off, AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailGroupPolicyOff)),
+    ];
+
+    private IReadOnlyList<SelectOption> PermissionOptions =>
+    [
+        new(ChannelPermissions.Ask, AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionAsk)),
+        new(ChannelPermissions.ReadOnly, AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionReadOnly)),
+        new(ChannelPermissions.Auto, AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionAuto)),
+    ];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        ArcQrCodeControls.Register();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        if (EffectiveProviders.Count > 0)
+        {
+            SelectedPlatform = EffectiveProviders[0].Id;
+        }
+
+        if (EffectiveRuntime is { } runtime)
+        {
+            _subscribedRuntime = runtime;
+            _subscribedRuntime.PairingSucceeded += OnRuntimePairingSucceeded;
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedRuntime is not null)
+        {
+            _subscribedRuntime.PairingSucceeded -= OnRuntimePairingSucceeded;
+            _subscribedRuntime = null;
+        }
+
+        CancelQrFlow();
+        try
+        {
+            _lifetimeCts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        _lifetimeCts.Dispose();
+    }
+
+    public void SelectProvider(string providerId) => PickPlatform(providerId);
+
+    public void SetAuthField(string key, string value) => SetFieldValue(key, value);
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnRuntimePairingSucceeded(string bindingId, string _)
+    {
+        if (!string.Equals(bindingId, _createdBindingId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        PostToUi(() =>
+        {
+            IsPaired = true;
+            Revision++;
+        });
+    }
+
+    private void BackToStep1()
+    {
+        CancelQrFlow();
+        Step = 1;
+    }
+
+    private void PickPlatform(string id)
+    {
+        CancelQrFlow();
+        SelectedPlatform = id;
+        _fieldValues.Clear();
+        _qrCredentials.Clear();
+        _qrOwner = null;
+        _verifiedAccountId = null;
+        IsVerifying = false;
+        IsVerified = false;
+        VerifyStatus = "";
+        VerifyError = "";
+        QrUrl = "";
+        QrStateText = "";
+        QrCountdownSeconds = 0;
+
+        var provider = SelectedProvider;
+        DisplayName = provider?.Title ?? AwBotUiHelpers.FormatChannelPlatformTitle(id);
+        Step = 2;
+
+        if (provider is not null && string.Equals(provider.AuthKind, "qr", StringComparison.OrdinalIgnoreCase))
+        {
+            StartQrLoginIfAvailable(provider.Id);
+        }
+    }
+
+    private string GetFieldValue(string key) =>
+        _fieldValues.TryGetValue(key, out var value) ? value : string.Empty;
+
+    private void SetFieldValue(string key, string value)
+    {
+        _fieldValues[key] = value;
+        if (!string.IsNullOrEmpty(VerifyError))
+        {
+            VerifyError = "";
+        }
+
+        Revision++;
+    }
+
+    private void RefreshQrCode()
+    {
+        VerifyStatus = "";
+        VerifyError = "";
+        QrUrl = "";
+        QrStateText = "";
+        QrCountdownSeconds = 0;
+        if (SelectedProvider is { } provider)
+        {
+            StartQrLoginIfAvailable(provider.Id);
+        }
+    }
+
+    private void CancelQrFlow()
+    {
+        if (_qrCts is not null)
+        {
+            try
+            {
+                _qrCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            _qrCts.Dispose();
+            _qrCts = null;
+        }
+    }
+
+    private void StartQrLoginIfAvailable(string providerId)
+    {
+        var runtime = EffectiveRuntime;
+        if (runtime is null || runtime.FindProvider(providerId) is null)
+        {
+            QrStateText = AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardQrWaiting);
+            return;
+        }
+
+        CancelQrFlow();
+        _qrCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
+        var ct = _qrCts.Token;
+        _ = RunQrFlowAsync(providerId, runtime, ct);
+    }
+
+    private async Task RunQrFlowAsync(string providerId, BotChannelRuntime runtime, CancellationToken ct)
+    {
+        PostToUi(() =>
+        {
+            IsVerifying = true;
+            VerifyError = "";
+            QrStateText = AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardQrWaiting);
+        });
+
+        try
+        {
+            AwChannelQrSession start;
+            if (EffectiveBridge is { } bridge)
+            {
+                start = await bridge.StartChannelQrLoginAsync(providerId, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                var raw = await runtime.StartQrLoginAsync(providerId, ct).ConfigureAwait(false);
+                start = new AwChannelQrSession(
+                    raw["sessionId"]?.GetValue<string>() ?? string.Empty,
+                    raw["qrUrl"]?.GetValue<string>() ?? raw["qrText"]?.GetValue<string>() ?? string.Empty,
+                    raw["expiresInSec"]?.GetValue<int>() ?? 180,
+                    raw["error"]?.GetValue<string>());
+            }
+
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(start.Error) || string.IsNullOrWhiteSpace(start.SessionId))
+            {
+                PostToUi(() =>
+                {
+                    IsVerifying = false;
+                    VerifyError = start.Error ?? (AwBotUiHelpers.IsZh ? "无法获取二维码登录会话。" : "Unable to start QR login session.");
+                    QrStateText = VerifyError;
+                });
+                return;
+            }
+
+            var countdown = start.ExpiresInSec > 0 ? start.ExpiresInSec : 180;
+            PostToUi(() =>
+            {
+                IsVerifying = false;
+                QrUrl = start.QrUrl;
+                QrCountdownSeconds = countdown;
+                QrStateText = AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardQrWaiting);
+                Revision++;
+            });
+
+            while (!ct.IsCancellationRequested && countdown > 0)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+                countdown = Math.Max(0, countdown - 2);
+
+                AwChannelQrPollResult poll;
+                if (EffectiveBridge is { } pollBridge)
+                {
+                    poll = await pollBridge.PollChannelQrLoginAsync(providerId, start.SessionId, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    var rawPoll = await runtime.PollQrLoginAsync(providerId, start.SessionId, ct).ConfigureAwait(false);
+                    var st = (rawPoll["state"]?.GetValue<string>() ?? "waiting").ToLowerInvariant();
+                    var creds = new Dictionary<string, string>(StringComparer.Ordinal);
+                    if (rawPoll["credentials"] is JsonObject credsObj)
+                    {
+                        foreach (var (k, v) in credsObj)
+                        {
+                            if (v is JsonValue jv && jv.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+                            {
+                                creds[k] = s;
+                            }
+                        }
+                    }
+
+                    if (rawPoll["token"]?.GetValue<string>() is { Length: > 0 } tok && !creds.ContainsKey("token"))
+                    {
+                        creds["token"] = tok;
+                    }
+
+                    poll = new AwChannelQrPollResult(
+                        st,
+                        rawPoll["accountId"]?.GetValue<string>(),
+                        rawPoll["displayName"]?.GetValue<string>(),
+                        rawPoll["message"]?.GetValue<string>(),
+                        creds);
+                }
+
+                if (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (string.Equals(poll.State, "scanned", StringComparison.OrdinalIgnoreCase))
+                {
+                    PostToUi(() =>
+                    {
+                        QrCountdownSeconds = countdown;
+                        QrStateText = AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardQrScanned);
+                    });
+                }
+                else if (poll.State is "connected" or "confirmed")
+                {
+                    PostToUi(() =>
+                    {
+                        _qrCredentials.Clear();
+                        if (poll.Credentials is not null)
+                        {
+                            foreach (var (k, v) in poll.Credentials)
+                            {
+                                _qrCredentials[k] = v;
+                            }
+                        }
+
+                        _qrOwner = poll.Owner;
+                        _verifiedAccountId = poll.AccountId;
+                        if (!string.IsNullOrWhiteSpace(poll.DisplayName))
+                        {
+                            DisplayName = poll.DisplayName;
+                        }
+
+                        IsVerified = true;
+                        VerifyError = "";
+                        QrCountdownSeconds = 0;
+                        QrStateText = AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardQrConnected);
+                        VerifyStatus = QrStateText;
+                        Revision++;
+                    });
+                    return;
+                }
+                else if (poll.State is "expired" or "failed")
+                {
+                    PostToUi(() =>
+                    {
+                        QrCountdownSeconds = 0;
+                        VerifyError = poll.Message ?? (poll.State == "expired"
+                            ? (AwBotUiHelpers.IsZh ? "二维码已过期，请点击刷新重试。" : "QR code expired. Click Refresh to try again.")
+                            : (AwBotUiHelpers.IsZh ? "扫码登录失败。" : "QR login failed."));
+                        QrStateText = VerifyError;
+                        Revision++;
+                    });
+                    return;
+                }
+                else
+                {
+                    PostToUi(() => QrCountdownSeconds = countdown);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            PostToUi(() =>
+            {
+                IsVerifying = false;
+                VerifyError = ex.Message;
+                QrStateText = ex.Message;
+            });
+        }
+    }
+
+    private static IReadOnlyList<AwChannelAuthField> ResolveAuthFields(AwChannelProviderOption? provider)
+    {
+        if (provider is { AuthFields.Count: > 0 })
+        {
+            return provider.AuthFields;
+        }
+
+        return
+        [
+            new AwChannelAuthField(
+                Key: "token",
+                Label: "Bot Token",
+                IsSecret: true,
+                Placeholder: AwBotUiHelpers.L(AppLangResourceKind.BotConnectorTokenPlaceholder)),
+        ];
+    }
+
+    private void OnVerify(global::AwAUI.UI.PointerEvent e)
+    {
+        var provider = SelectedProvider;
+        var isQr = provider is not null && string.Equals(provider.AuthKind, "qr", StringComparison.OrdinalIgnoreCase);
+
+        VerifyStatus = "";
+        VerifyError = "";
+
+        if (isQr)
+        {
+            if (IsVerified || _qrCredentials.Count > 0)
+            {
+                VerifyStatus = AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardQrConnected);
+                return;
+            }
+
+            if (provider is not null && EffectiveRuntime is { } qrRuntime && qrRuntime.FindProvider(provider.Id) is not null)
+            {
+                StartQrLoginIfAvailable(provider.Id);
+            }
+            else
+            {
+                VerifyStatus = AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardQrConnected);
+            }
+
+            return;
+        }
+
+        foreach (var field in ResolveAuthFields(provider))
+        {
+            if (string.IsNullOrWhiteSpace(GetFieldValue(field.Key)))
+            {
+                VerifyError = AwBotUiHelpers.IsZh
+                    ? $"请先填写「{field.Label}」"
+                    : $"Please enter {field.Label} first.";
+                return;
+            }
+        }
+
+        var runtime = EffectiveRuntime;
+        var platformId = provider?.Id ?? SelectedPlatform;
+        if (runtime is null || runtime.FindProvider(platformId) is null)
+        {
+            IsVerified = true;
+            VerifyStatus = AwBotUiHelpers.L(AppLangResourceKind.BotChannelStateOnline);
+            return;
+        }
+
+        IsVerifying = true;
+        var credsSnapshot = CollectCredentials();
+        _ = VerifyCredentialsWithRuntimeAsync(platformId, runtime, credsSnapshot);
+    }
+
+    private async Task VerifyCredentialsWithRuntimeAsync(
+        string platformId,
+        BotChannelRuntime runtime,
+        Dictionary<string, string> credentials)
+    {
+        try
+        {
+            AwChannelVerifyResult res;
+            if (EffectiveBridge is { } bridge)
+            {
+                res = await bridge.VerifyChannelCredentialsAsync(platformId, credentials, _lifetimeCts.Token).ConfigureAwait(false);
+            }
+            else
+            {
+                var payload = new JsonObject();
+                foreach (var (k, v) in credentials)
+                {
+                    payload[k] = v;
+                }
+
+                var raw = await runtime.VerifyCredentialsAsync(platformId, payload, _lifetimeCts.Token).ConfigureAwait(false);
+                var ok = raw["ok"]?.GetValue<bool>() ?? false;
+                var acc = raw["account"] as JsonObject;
+                res = new AwChannelVerifyResult(
+                    ok,
+                    acc?["handle"]?.GetValue<string>() ?? acc?["id"]?.GetValue<string>() ?? raw["accountId"]?.GetValue<string>(),
+                    acc?["name"]?.GetValue<string>() ?? raw["displayName"]?.GetValue<string>(),
+                    raw["error"]?.GetValue<string>());
+            }
+
+            PostToUi(() =>
+            {
+                IsVerifying = false;
+                if (res.Ok)
+                {
+                    IsVerified = true;
+                    _verifiedAccountId = res.AccountId;
+                    if (!string.IsNullOrWhiteSpace(res.DisplayName))
+                    {
+                        DisplayName = res.DisplayName;
+                    }
+
+                    VerifyStatus = string.IsNullOrWhiteSpace(res.AccountId)
+                        ? AwBotUiHelpers.L(AppLangResourceKind.BotChannelStateOnline)
+                        : $"{AwBotUiHelpers.L(AppLangResourceKind.BotChannelStateOnline)} ({res.AccountId})";
+                    VerifyError = "";
+                }
+                else
+                {
+                    IsVerified = false;
+                    VerifyStatus = "";
+                    VerifyError = res.Error ?? (AwBotUiHelpers.IsZh ? "凭证校验失败。" : "Credential verification failed.");
+                }
+
+                Revision++;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            PostToUi(() =>
+            {
+                IsVerifying = false;
+                IsVerified = false;
+                VerifyError = ex.Message;
+                Revision++;
+            });
+        }
+    }
+
+    private Dictionary<string, string> CollectCredentials()
+    {
+        var secrets = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (k, v) in _fieldValues)
+        {
+            if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+            {
+                secrets[k.Trim()] = v.Trim();
+            }
+        }
+
+        foreach (var (k, v) in _qrCredentials)
+        {
+            if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+            {
+                secrets[k.Trim()] = v.Trim();
+            }
+        }
+
+        return secrets;
+    }
+
+    private void OnFinishSetup(global::AwAUI.UI.PointerEvent e)
+    {
+        if (IsSaving)
+        {
+            return;
+        }
+
+        var provider = SelectedProvider;
+        var platformId = provider?.Id ?? SelectedPlatform;
+        var customBridgeName = string.Equals(platformId, "bridge", StringComparison.OrdinalIgnoreCase)
+            ? GetFieldValue("bridgeName").Trim()
+            : string.Empty;
+        var resolvedDisplayName = !string.IsNullOrWhiteSpace(DisplayName)
+            ? DisplayName.Trim()
+            : !string.IsNullOrWhiteSpace(customBridgeName)
+                ? customBridgeName
+                : provider?.Title ?? AwBotUiHelpers.FormatChannelPlatformTitle(platformId);
+
+        var secrets = CollectCredentials();
+        if (EffectiveBridge is { } bridge && !string.IsNullOrWhiteSpace(EffectiveBotId))
+        {
+            IsSaving = true;
+            VerifyError = "";
+            _ = FinishWithBridgeAsync(bridge, EffectiveBotId!, platformId, resolvedDisplayName, secrets);
+            return;
+        }
+
+        var bindingId = BotChannelBinding.NewId();
+        if (EffectiveSecretStore is { } secretStore && secrets.Count > 0)
+        {
+            _ = JsonBotChannelStore.SaveCredentialsBundleAsync(secretStore, bindingId, secrets, _lifetimeCts.Token);
+        }
+
+        var code = ChannelPairingManager.GenerateCode();
+        _createdBindingId = bindingId;
+        PairingCode = code;
+        IsPaired = _qrOwner is { Id.Length: > 0 };
+        PairingQrPayload = BuildPairingQrPayload(platformId, _verifiedAccountId, code);
+
+        var entry = new AwBotChannelEntry(
+            bindingId,
+            platformId,
+            resolvedDisplayName,
+            DeliveryMode,
+            GroupPolicy,
+            PermissionMode,
+            IsConnected: true,
+            IsRemoteHost: IsRemoteHost,
+            AwBotUiHelpers.L(AppLangResourceKind.BotChannelStateOnline));
+        OnChannelCreated?.Invoke(entry);
+        Step = 4;
+    }
+
+    private async Task FinishWithBridgeAsync(
+        AwBotRuntimeBridge bridge,
+        string botId,
+        string platformId,
+        string displayName,
+        Dictionary<string, string> secrets)
+    {
+        try
+        {
+            var created = await bridge.CreateChannelAsync(
+                botId,
+                platformId,
+                displayName,
+                DeliveryMode,
+                GroupPolicy,
+                PermissionMode,
+                secrets,
+                accountId: _verifiedAccountId,
+                owner: _qrOwner,
+                cancellationToken: _lifetimeCts.Token).ConfigureAwait(false);
+
+            PostToUi(() =>
+            {
+                IsSaving = false;
+                _createdBindingId = created.Entry.Id;
+                PairingCode = created.PairingCode;
+                IsPaired = created.IsPaired;
+                PairingQrPayload = !string.IsNullOrWhiteSpace(created.PairingDeepLink)
+                    ? created.PairingDeepLink!
+                    : BuildPairingQrPayload(platformId, _verifiedAccountId, created.PairingCode);
+                OnChannelCreated?.Invoke(created.Entry);
+                Step = 4;
+                Revision++;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            PostToUi(() =>
+            {
+                IsSaving = false;
+                VerifyError = ex.Message;
+                Revision++;
+            });
+        }
+    }
+
+    private static string BuildPairingQrPayload(string platformId, string? accountId, string pairingCode)
+    {
+        if (string.IsNullOrWhiteSpace(pairingCode))
+        {
+            return string.Empty;
+        }
+
+        if (platformId.Contains("telegram", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(accountId))
+        {
+            var handle = accountId.TrimStart('@');
+            var clean = pairingCode.Replace("-", string.Empty, StringComparison.Ordinal);
+            return $"https://t.me/{handle}?start=pair-{clean}";
+        }
+
+        return $"/pair {pairingCode}";
+    }
+
+    private void PostToUi(Action action)
+    {
+        var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+}

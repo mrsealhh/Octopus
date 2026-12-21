@@ -4,22 +4,46 @@ using Octopus.Platform;
 
 namespace Octopus.Storage;
 
-/// <summary>Stores non-secret agent account metadata in <c>&lt;DataDirectory&gt;/accounts.json</c>.</summary>
-public sealed class JsonAccountStore(IAppPaths paths) : IAccountStore
+/// <summary>
+/// Stores non-secret agent account metadata in <c>&lt;DataDirectory&gt;/accounts.json</c>. Write failures are recorded in
+/// <see cref="LastError"/>, never thrown. When constructed with a non-zero write delay, rapid mutations are coalesced onto
+/// a background thread and flushed on <see cref="Flush"/> or <see cref="Dispose"/>.
+/// </summary>
+public sealed class JsonAccountStore : IAccountStore, IDisposable
 {
-    private readonly string _path = Path.Combine(paths.DataDirectory, "accounts.json");
-    private readonly object _gate = new();
+    /// <summary>Default debounce window for desktop app background writes.</summary>
+    public static readonly TimeSpan DefaultWriteDelay = TimeSpan.FromMilliseconds(300);
+
+    private readonly string _path;
+    private readonly TimeSpan _writeDelay;
+    private readonly Lock _gate = new();
+    private readonly Lock _writeGate = new();
+    private AccountsDocument _current = new();
+    private Timer? _timer;
+    private byte[]? _lastWrittenUtf8;
+    private bool _dirty;
+    private bool _disposed;
     private volatile bool _loaded;
+
+    public JsonAccountStore(IAppPaths paths)
+        : this(paths, TimeSpan.Zero)
+    {
+    }
+
+    public JsonAccountStore(IAppPaths paths, TimeSpan writeDelay)
+    {
+        _path = Path.Combine(paths.DataDirectory, "accounts.json");
+        _writeDelay = writeDelay > TimeSpan.Zero ? writeDelay : TimeSpan.Zero;
+    }
 
     public AccountsDocument Current
     {
         get
         {
             EnsureLoaded();
-            return field;
+            return _current;
         }
-        private set;
-    } = new();
+    }
 
     public Exception? LastError { get; private set; }
 
@@ -27,9 +51,16 @@ public sealed class JsonAccountStore(IAppPaths paths) : IAccountStore
 
     public void Load()
     {
+        Flush();
+        AccountsDocument loaded;
+        lock (_writeGate)
+        {
+            loaded = Read();
+            _lastWrittenUtf8 = null;
+        }
         lock (_gate)
         {
-            Current = Read();
+            _current = loaded;
             _loaded = true;
         }
         Changed?.Invoke(this, EventArgs.Empty);
@@ -37,18 +68,75 @@ public sealed class JsonAccountStore(IAppPaths paths) : IAccountStore
 
     public void Update(Action<AccountsDocument> mutate)
     {
+        EnsureLoaded();
+        var writeNow = false;
         lock (_gate)
         {
-            if (!_loaded)
+            mutate(_current);
+            _current = Normalize(_current);
+            _dirty = true;
+            if (_writeDelay == TimeSpan.Zero || _disposed)
             {
-                Current = Read();
-                _loaded = true;
+                writeNow = true;
             }
-            mutate(Current);
-            Current = Normalize(Current);
+            else
+            {
+                _timer ??= new Timer(_ => WritePending());
+                _timer.Change(_writeDelay, Timeout.InfiniteTimeSpan);
+            }
+        }
+        if (writeNow)
+        {
+            WritePending();
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void Flush()
+    {
+        lock (_gate)
+        {
+            _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+        WritePending();
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _disposed = true;
+            _timer?.Dispose();
+            _timer = null;
+        }
+        WritePending();
+    }
+
+    private void WritePending()
+    {
+        lock (_writeGate)
+        {
+            byte[] utf8;
+            lock (_gate)
+            {
+                if (!_dirty)
+                {
+                    return;
+                }
+                _dirty = false;
+                utf8 = JsonSerializer.SerializeToUtf8Bytes(_current, OctopusJsonContext.FileTypeInfo<AccountsDocument>());
+            }
+
+            if (_lastWrittenUtf8 is not null && utf8.AsSpan().SequenceEqual(_lastWrittenUtf8))
+            {
+                LastError = null;
+                return;
+            }
+
             try
             {
-                AtomicFile.WriteJson(_path, Current, OctopusJsonContext.FileTypeInfo<AccountsDocument>());
+                AtomicFile.WriteAllBytes(_path, utf8);
+                _lastWrittenUtf8 = utf8;
                 LastError = null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -56,17 +144,21 @@ public sealed class JsonAccountStore(IAppPaths paths) : IAccountStore
                 LastError = e;
             }
         }
-        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     private void EnsureLoaded()
     {
         if (_loaded) return;
-        lock (_gate)
+        lock (_writeGate)
         {
             if (_loaded) return;
-            Current = Read();
-            _loaded = true;
+            var loaded = Read();
+            lock (_gate)
+            {
+                if (_loaded) return;
+                _current = loaded;
+                _loaded = true;
+            }
         }
     }
 

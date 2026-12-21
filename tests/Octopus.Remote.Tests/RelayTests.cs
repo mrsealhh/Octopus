@@ -18,8 +18,9 @@ public class RelayTests
     private static async Task Until(Func<bool> done, string what)
     {
         var end = Environment.TickCount64 + (long)Limit.TotalMilliseconds;
-        while (!done() && Environment.TickCount64 < end) await Task.Delay(10);
-        Assert.True(done(), what);
+        bool ok;
+        while (!(ok = done()) && Environment.TickCount64 < end) await Task.Delay(10);
+        Assert.True(ok, what);
     }
 
     /// <summary>A host that lets one paired device in and answers each message with "echo: " and the same words.</summary>

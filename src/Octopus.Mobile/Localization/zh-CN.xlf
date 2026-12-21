@@ -10,6 +10,8 @@
     <unit id="LinkLan"><segment><source>Local network</source><target state="translated">局域网</target></segment></unit>
     <unit id="LinkRelay"><segment><source>Relay</source><target state="translated">中转</target></segment></unit>
     <unit id="LinkOffline"><segment><source>Offline</source><target state="translated">离线</target></segment></unit>
+    <unit id="LinkConnecting"><segment><source>Connecting…</source><target state="translated">正在连接…</target></segment></unit>
+    <unit id="LinkTapToReconnect"><segment><source>Online · Tap to connect</source><target state="translated">已在线 · 点按连接</target></segment></unit>
     <unit id="ProjectCount"><segment><source>{0} projects</source><target state="translated">{0} 个项目</target></segment></unit>
     <unit id="LastSeen"><segment><source>Last online: {0}</source><target state="translated">上次在线：{0}</target></segment></unit>
     <unit id="Pair"><segment><source>Pair</source><target state="translated">配对</target></segment></unit>
@@ -420,7 +422,7 @@
     <unit id="FileOpenPreview"><segment><source>Open file</source><target state="translated">打开文件</target></segment></unit>
     <unit id="TabBots"><segment><source>Bots</source><target state="translated">Bots</target></segment></unit>
     <unit id="TabBotsBadge"><segment><source>Bots ({0})</source><target state="translated">Bots ({0})</target></segment></unit>
-    <unit id="BotsSearchPlaceholder"><segment><source>Search bots, chats, or computers...</source><target state="translated">搜索 Bot、会话或电脑...</target></segment></unit>
+    <unit id="BotsSearchPlaceholder"><segment><source>Search bots, groups, or computers…</source><target state="translated">搜索 Bot、群组或电脑…</target></segment></unit>
     <unit id="BotsFilterAll"><segment><source>All {0}</source><target state="translated">全部 {0}</target></segment></unit>
     <unit id="BotsFilterNeeds"><segment><source>Needs you {0}</source><target state="translated">需要你 {0}</target></segment></unit>
     <unit id="BotsFilterWorking"><segment><source>Working {0}</source><target state="translated">工作中 {0}</target></segment></unit>
@@ -679,6 +681,8 @@
     <unit id="SettingsSuspendStreamHint"><segment><source>Pause live conversation frames while backgrounded to prevent resume freezes</source><target state="translated">切到后台时暂停活跃会话增量帧，避免切回卡死</target></segment></unit>
     <unit id="SettingsSnapshotResync"><segment><source>Single-snapshot resume sync</source><target state="translated">切回前台单次快照同步</target></segment></unit>
     <unit id="SettingsSnapshotResyncHint"><segment><source>Reattach open conversations with one fresh snapshot instead of replaying queued deltas</source><target state="translated">回到前台后以单次最新快照对齐，不重放积压帧</target></segment></unit>
+    <unit id="SettingsPreferLan"><segment><source>Prefer local connections on Wi-Fi</source><target state="translated">Wi-Fi 下优先局域网直连</target></segment></unit>
+    <unit id="SettingsPreferLanHint"><segment><source>Connect directly to paired computers when possible, otherwise use the original connection. Turn off to use only the original route on the next connection.</source><target state="translated">优先直连已配对的电脑，无法直连时自动使用原连接。关闭后，下次连接只使用原来的方式。</target></segment></unit>
     <unit id="SettingsProbeNow"><segment><source>Probe &amp; reconnect hosts now</source><target state="translated">立即探测并重连全部主机</target></segment></unit>
     <unit id="SettingsProbeNowHint"><segment><source>Evict stale sockets and refresh projects and sessions</source><target state="translated">检测半开连接并拉取最新项目与会话状态</target></segment></unit>
     <unit id="SettingsProbeDone"><segment><source>Connections probed and refreshed</source><target state="translated">已完成连接探测与刷新</target></segment></unit>
@@ -1495,5 +1499,87 @@
     <unit id="SettingsNotificationTierSilent"><segment><source>Silent</source><target state="translated">仅静默角标</target></segment></unit>
     <unit id="SettingsQuietHours"><segment><source>Quiet hours</source><target state="translated">夜间免打扰</target></segment></unit>
     <unit id="SettingsQuietHoursHint"><segment><source>Mute OS banners during {0:00}:00–{1:00}:00 (badges still update)</source><target state="translated">每日 {0:00}:00–{1:00}:00 暂停系统弹窗，动态角标照常更新</target></segment></unit>
+    <unit id="InboxHighRiskConfirmLabel"><segment><source>Confirm: {0}</source><target state="translated">再次点击确认：{0}</target></segment></unit>
+    <unit id="InboxHighRiskConfirmPrompt"><segment><source>High-risk action: tap again to execute, or open the session to verify full context.</source><target state="translated">高危操作防误触：请再次点击确认执行，或先点「查看会话」核对上下文。</target></segment></unit>
+    <unit id="InboxBatchAllowLowRisk"><segment><source>Allow {0} low-risk</source><target state="translated">一键允许 {0} 项低风险</target></segment></unit>
+    <unit id="InboxBatchAllowingLowRisk"><segment><source>Allowing low-risk…</source><target state="translated">正在批量允许…</target></segment></unit>
+    <unit id="InboxAnomalyErrorTitle"><segment><source>{0} stopped with an error</source><target state="translated">{0} 遇到错误已中止</target></segment></unit>
+    <unit id="InboxAnomalyStalledTitle"><segment><source>{0} blocked on approval for {1}m</source><target state="translated">{0} 审批已阻塞 {1} 分钟</target></segment></unit>
+    <unit id="InboxAnomalyInspectAction"><segment><source>Inspect</source><target state="translated">去处理</target></segment></unit>
+    <unit id="InboxAnomalyStopAction"><segment><source>Stop</source><target state="translated">急停</target></segment></unit>
+    <unit id="SettingsQuietHoursStart"><segment><source>Starts at</source><target state="translated">开始时间</target></segment></unit>
+    <unit id="SettingsQuietHoursEnd"><segment><source>Ends at</source><target state="translated">结束时间</target></segment></unit>
+    <unit id="SettingsMutedHostsHeader"><segment><source>Per-device mute</source><target state="translated">按设备静音</target></segment></unit>
+    <unit id="SettingsMutedHostsHint"><segment><source>Silence OS banners from specific computers while keeping badges active</source><target state="translated">单独静音测试机或非主力设备弹窗，动态角标照常保留</target></segment></unit>
+    <unit id="SettingsMutedHostsEmpty"><segment><source>Connect a computer to configure per-device notification mute.</source><target state="translated">连接设备后可单独设置某台电脑是否静音通知。</target></segment></unit>
+    <unit id="QuickDispatchSaveOfflineAction"><segment><source>Queue for later</source><target state="translated">暂存待发箱</target></segment></unit>
+    <unit id="QuickDispatchOutboxHeader"><segment><source>Pending offline dispatches ({0})</source><target state="translated">待发箱 · {0} 条任务待补发</target></segment></unit>
+    <unit id="QuickDispatchOutboxResendAll"><segment><source>Send ready</source><target state="translated">一键补发</target></segment></unit>
+    <unit id="QuickDispatchOutboxResendOne"><segment><source>Send now</source><target state="translated">补发</target></segment></unit>
+    <unit id="QuickDispatchOutboxDiscard"><segment><source>Discard</source><target state="translated">移除</target></segment></unit>
+    <unit id="QuickDispatchOutboxSavedToast"><segment><source>Saved to pending dispatch queue</source><target state="translated">已暂存待发箱，主机在线后可一键补发</target></segment></unit>
+    <unit id="QuickDispatchOutboxHostOfflineHint"><segment><source>Target host is offline</source><target state="translated">目标主机当前离线</target></segment></unit>
+    <unit id="LiveStatusRunningHeadline"><segment><source>{0} agents running</source><target state="translated">{0} 个智能体运行中</target></segment></unit>
+    <unit id="LiveStatusApprovalHeadline"><segment><source>{0} approval waiting</source><target state="translated">{0} 项待你审批</target></segment></unit>
+    <unit id="LiveStatusErrorHeadline"><segment><source>{0} task needs attention</source><target state="translated">{0} 个任务遇到异常</target></segment></unit>
+    <unit id="LiveStatusCompletedHeadline"><segment><source>All tasks completed</source><target state="translated">全部任务已完成</target></segment></unit>
+    <unit id="LiveStatusShortRunning"><segment><source>Run {0}</source><target state="translated">运行 {0}</target></segment></unit>
+    <unit id="LiveStatusShortApproval"><segment><source>Act {0}</source><target state="translated">待批 {0}</target></segment></unit>
+    <unit id="LiveStatusShortError"><segment><source>Err {0}</source><target state="translated">异常 {0}</target></segment></unit>
+    <unit id="LiveStatusShortCompleted"><segment><source>Done</source><target state="translated">完成</target></segment></unit>
+    <unit id="BotsFilterGroups"><segment><source>Groups {0}</source><target state="translated">群组 {0}</target></segment></unit>
+    <unit id="BotsAddMenuTitle"><segment><source>Create or import</source><target state="translated">新建或导入</target></segment></unit>
+    <unit id="BotWorkspaceSwitchSession"><segment><source>Switch session</source><target state="translated">切换会话</target></segment></unit>
+    <unit id="ChangesProofPassed"><segment><source>Checks passed</source><target state="translated">验证通过</target></segment></unit>
+    <unit id="ChangesProofFailed"><segment><source>Checks failed</source><target state="translated">验证失败</target></segment></unit>
+    <unit id="ChangesProofRunning"><segment><source>Checks running</source><target state="translated">验证运行中</target></segment></unit>
+    <unit id="ChangesProofNotRun"><segment><source>No tests detected</source><target state="translated">未检测到测试运行</target></segment></unit>
+    <unit id="ChangesProofRunTestsAction"><segment><source>Run tests</source><target state="translated">让 Agent 跑测试</target></segment></unit>
+    <unit id="ChangesProofRunTestsPrompt"><segment><source>Please run the build and unit tests for the current changes and report pass/fail results.</source><target state="translated">请运行与当前变更相关的构建和单元测试，并汇报通过或失败结果。</target></segment></unit>
+    <unit id="ChangesProofVisualsLabel"><segment><source>Visual proofs ({0})</source><target state="translated">产物截图 ({0})</target></segment></unit>
+    <unit id="ChangesProofIntentLabel"><segment><source>Agent summary</source><target state="translated">Agent 变更意图</target></segment></unit>
+    <unit id="WidgetTitle"><segment><source>Octopus Fleet</source><target state="translated">Octopus 实时动态</target></segment></unit>
+    <unit id="WidgetIdleHeadline"><segment><source>All clear</source><target state="translated">一切平稳</target></segment></unit>
+    <unit id="WidgetIdleSubtitle"><segment><source>No active tasks</source><target state="translated">暂无待处理任务</target></segment></unit>
+    <unit id="WidgetDispatchButton"><segment><source>+ Dispatch</source><target state="translated">+ 派活</target></segment></unit>
+    <unit id="ShareDispatchReceived"><segment><source>Shared content loaded. Pick a target and confirm before sending.</source><target state="translated">已带入分享内容，请确认目标与文案后再发送。</target></segment></unit>
+    <unit id="WidgetVoiceButton"><segment><source>Voice</source><target state="translated">语音</target></segment></unit>
+    <unit id="WidgetScanButton"><segment><source>Scan</source><target state="translated">扫一扫</target></segment></unit>
+    <unit id="WidgetActivityButton"><segment><source>Activity</source><target state="translated">动态</target></segment></unit>
+    <unit id="WidgetOnlineHostsFormat"><segment><source>{0}/{1} online</source><target state="translated">{0}/{1} 台在线</target></segment></unit>
+    <unit id="WidgetMutedHeadline"><segment><source>Notifications muted</source><target state="translated">通知已静音</target></segment></unit>
+    <unit id="WidgetMutedSubtitle"><segment><source>Tap to open Activity or dispatch</source><target state="translated">点按查看动态或派活</target></segment></unit>
+    <unit id="WidgetCardQuickToolsTitle"><segment><source>Quick Tools (2×2)</source><target state="translated">快捷工具箱 (2×2)</target></segment></unit>
+    <unit id="WidgetCardQuickToolsSubtitle"><segment><source>Dispatch, voice, QR scan, and activity in one card</source><target state="translated">派活、语音、扫一扫与实时动态一卡直达</target></segment></unit>
+    <unit id="WidgetCardDashboardTitle"><segment><source>Fleet Dashboard (4×2)</source><target state="translated">舰队仪表盘 (4×2)</target></segment></unit>
+    <unit id="WidgetCardDashboardSubtitle"><segment><source>Live counts, recent active sessions, and quick actions</source><target state="translated">在线设备、待审批计数、活跃会话与快捷入口</target></segment></unit>
+    <unit id="WidgetCardStatusBarTitle"><segment><source>Status Bar (4×1)</source><target state="translated">紧凑状态条 (4×1)</target></segment></unit>
+    <unit id="WidgetCardStatusBarSubtitle"><segment><source>Compact fleet status strip with dispatch and voice</source><target state="translated">单行状态摘要 + 一键派活与语音</target></segment></unit>
+    <unit id="SettingsSectionSystemTools"><segment><source>Widgets &amp; Control Center</source><target state="translated">桌面卡片与控制中心</target></segment></unit>
+    <unit id="SettingsPinStatusWidget"><segment><source>Pin 4×1 Status Bar card</source><target state="translated">添加 4×1 状态条卡片到桌面</target></segment></unit>
+    <unit id="SettingsPinQuickToolsWidget"><segment><source>Pin 2×2 Quick Tools card</source><target state="translated">添加 2×2 快捷工具箱卡片</target></segment></unit>
+    <unit id="SettingsPinDashboardWidget"><segment><source>Pin 4×2 Fleet Dashboard card</source><target state="translated">添加 4×2 舰队仪表盘卡片</target></segment></unit>
+    <unit id="SettingsAddDispatchTile"><segment><source>Add Quick Dispatch to Control Center</source><target state="translated">添加「快速派活」到控制中心</target></segment></unit>
+    <unit id="SettingsAddStatusTile"><segment><source>Add Live Activity to Control Center</source><target state="translated">添加「实时动态」到控制中心</target></segment></unit>
+    <unit id="SettingsAddMuteTile"><segment><source>Add Mute Toggle to Control Center</source><target state="translated">添加「静音切换」到控制中心</target></segment></unit>
+    <unit id="SettingsSystemToolsPinRequested"><segment><source>Requested home screen to add the card</source><target state="translated">已向桌面请求添加卡片</target></segment></unit>
+    <unit id="SettingsSystemToolsPinManualGuide"><segment><source>Pinch the home screen → Widgets → search Octopus (on Xiaomi/HyperOS, enable Home screen shortcuts in App Info).</source><target state="translated">请在桌面双指捏合 → 添加小部件 → 搜索 Octopus（小米 HyperOS 请先在应用权限中开启「桌面快捷方式」）。</target></segment></unit>
+    <unit id="SettingsSystemToolsTileRequested"><segment><source>Requested Control Center to add the tile</source><target state="translated">已请求将快捷开关添加到控制中心</target></segment></unit>
+    <unit id="SettingsSystemToolsTileManualGuide"><segment><source>Pull down Control Center → Edit tiles → add Octopus.</source><target state="translated">请下拉控制中心 → 编辑快捷开关 → 添加 Octopus。</target></segment></unit>
+    <unit id="SettingsIosControlCenterTitle"><segment><source>Control Center tools (iOS 18+)</source><target state="translated">控制中心小工具（iOS 18+）</target></segment></unit>
+    <unit id="SettingsIosControlCenterHint"><segment><source>Swipe down Control Center → tap + → Add a Control → search Octopus for Dispatch, Voice, Activity, Scan, and Mute.</source><target state="translated">下滑打开控制中心 → 点左上角 + → 添加控制 → 搜索 Octopus，可添加派活、语音、动态、扫一扫与静音开关。</target></segment></unit>
+    <unit id="SettingsIosHomeWidgetTitle"><segment><source>Home &amp; Lock Screen widgets</source><target state="translated">桌面与锁屏小组件</target></segment></unit>
+    <unit id="SettingsIosHomeWidgetHint"><segment><source>Long-press the Home or Lock Screen → Edit → Add Widget → search Octopus.</source><target state="translated">长按桌面或锁屏空白处 → 编辑 → 添加小组件 → 搜索 Octopus。</target></segment></unit>
+    <unit id="SettingsSystemToolsRefreshNow"><segment><source>Refresh widget snapshot now</source><target state="translated">立即刷新小组件数据</target></segment></unit>
+    <unit id="SettingsSystemToolsRefreshed"><segment><source>Widget &amp; control snapshot refreshed</source><target state="translated">已刷新小组件与控制中心状态</target></segment></unit>
+    <unit id="ConversationAcceptPromptSuggestion"><segment><source>Accept prompt suggestion</source><target state="translated">填入建议提示词</target></segment></unit>
+    <unit id="ConversationPromptSuggestionFill"><segment><source>Use</source><target state="translated">填入</target></segment></unit>
+    <unit id="FilesTypeVideo"><segment><source>Video</source><target state="translated">视频</target></segment></unit>
+    <unit id="FileVideoLoading"><segment><source>Preparing video…</source><target state="translated">正在缓冲视频…</target></segment></unit>
+    <unit id="FileVideoLoadingPercent"><segment><source>Preparing video ({0}%)…</source><target state="translated">正在缓冲视频 ({0}%)…</target></segment></unit>
+    <unit id="FileVideoInvalid"><segment><source>This video file is empty or cannot be played.</source><target state="translated">该视频文件为空或无法播放。</target></segment></unit>
+    <unit id="ConversationQuotesCount"><segment><source>{0} quotes</source><target state="translated">已引用 {0} 段</target></segment></unit>
+    <unit id="ConversationClearQuotes"><segment><source>Clear</source><target state="translated">清空</target></segment></unit>
+    <unit id="ConversationQuoteLineCount"><segment><source>{0} lines</source><target state="translated">{0} 行</target></segment></unit>
   </file>
 </xliff>

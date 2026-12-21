@@ -1,0 +1,189 @@
+@namespace Octopus.Poc
+
+<div class="flex h-full w-full flex-col gap-4 p-4">
+    <div class="flex items-center justify-between gap-4">
+        <div class="flex flex-col gap-1">
+            <text class="text-xl font-semibold">@PocLangResources.Get(PocLangResourceKind.AppTitle)</text>
+            <text class="text-sm text-secondary">@PocLangResources.Get(PocLangResourceKind.Subtitle)</text>
+        </div>
+        <div class="flex items-center gap-2">
+            <Badge Variant="BadgeVariant.Accent">@_statusAdapter?.State.Value</Badge>
+            <Button Variant="ButtonVariant.Secondary" OnClick="ToggleTheme">
+                <Icon Document="@(IsDark ? LucideIcons.Sun : LucideIcons.Moon)" Size="16px" />
+                <span class="ml-1">@PocLangResources.Get(PocLangResourceKind.ToggleTheme)</span>
+            </Button>
+            <Button Variant="ButtonVariant.Secondary" OnClick="CycleAccent">
+                <Icon Document="@ArcIcons.Palette" Size="16px" />
+                <span class="ml-1">@Accent</span>
+            </Button>
+            <Button Variant="ButtonVariant.Primary" OnClick="ToggleLanguage">
+                <Icon Document="@ArcIcons.Languages" Size="16px" />
+                <span class="ml-1">@PocLangResources.Get(PocLangResourceKind.ToggleLanguage)</span>
+            </Button>
+        </div>
+    </div>
+
+    <Tabs Value="@ActiveTab" ValueChanged="OnTabChanged" Class="flex flex-1 flex-col min-h-0">
+        <TabsList>
+            <TabsTrigger Value="streammark">@PocLangResources.Get(PocLangResourceKind.TabStreamMark)</TabsTrigger>
+            <TabsTrigger Value="editor">@PocLangResources.Get(PocLangResourceKind.TabEditor)</TabsTrigger>
+            <TabsTrigger Value="diff">@PocLangResources.Get(PocLangResourceKind.TabDiff)</TabsTrigger>
+            <TabsTrigger Value="dock">@PocLangResources.Get(PocLangResourceKind.TabDock)</TabsTrigger>
+            <TabsTrigger Value="terminal">@PocLangResources.Get(PocLangResourceKind.TabTerminal)</TabsTrigger>
+            <TabsTrigger Value="webview">@PocLangResources.Get(PocLangResourceKind.TabWebViewMedia)</TabsTrigger>
+        </TabsList>
+
+        <TabsContent Value="streammark" Class="flex-1 min-h-0 overflow-auto p-2">
+            <Markdown Stream="@_markdownStream" Services="@_markdownServices" Class="w-full" />
+        </TabsContent>
+
+        <TabsContent Value="editor" Class="flex-1 min-h-0 p-2">
+            <CodeEditor Text="@PocApiProbes.SampleModifiedCode"
+                        LanguageId="csharp"
+                        ShowMinimap="true"
+                        OnReady="PocApiProbes.ConfigureCodeEditorProbe"
+                        Class="h-full w-full" />
+        </TabsContent>
+
+        <TabsContent Value="diff" Class="flex-1 min-h-0 p-2">
+            <DiffEditor OriginalText="@PocApiProbes.SampleOriginalCode"
+                        ModifiedText="@PocApiProbes.SampleModifiedCode"
+                        LanguageId="csharp"
+                        RenderSideBySide="true"
+                        Class="h-full w-full" />
+        </TabsContent>
+
+        <TabsContent Value="dock" Class="flex-1 min-h-0 p-2">
+            <DockLayout Workspace="@_dockWorkspace"
+                        FloatingMode="DockFloatingMode.Overlay"
+                        ShowDockIndicators="true"
+                        Class="h-full w-full" />
+        </TabsContent>
+
+        <TabsContent Value="terminal" Class="flex-1 min-h-0 p-2">
+            <TerminalView Backend="@_terminalBackend"
+                          FillContainer="true"
+                          ShowBorder="true"
+                          Class="h-full w-full" />
+        </TabsContent>
+
+        <TabsContent Value="webview" Class="flex-1 min-h-0 overflow-auto p-2">
+            @_webViewMediaPanel
+        </TabsContent>
+    </Tabs>
+</div>
+
+@code {
+    private static readonly ArcAccentPreset[] AccentPresets =
+    [
+        ArcAccentPreset.Neutral,
+        ArcAccentPreset.Violet,
+        ArcAccentPreset.Blue,
+        ArcAccentPreset.Green,
+        ArcAccentPreset.Amber,
+        ArcAccentPreset.Orange,
+        ArcAccentPreset.Coral,
+        ArcAccentPreset.Rose,
+    ];
+
+    [State]
+    private bool _isDark = true;
+
+    [State]
+    private ArcAccentPreset _accent = ArcAccentPreset.Blue;
+
+    [State]
+    private string _activeTab = "streammark";
+
+    [State]
+    private int _langVersion;
+
+    private readonly PocStatusViewModel _statusVm = new();
+    private ObservableStateAdapter<string>? _statusAdapter;
+    private MarkdownServices? _markdownServices;
+    private MarkdownStream? _markdownStream;
+    private ManagedVtBackend? _terminalBackend;
+    private DockWorkspace? _dockWorkspace;
+    private Node? _webViewMediaPanel;
+    private bool _nativeArcVideoAvailable;
+
+    protected override void OnMount()
+    {
+        _nativeArcVideoAvailable = PocApiProbes.TryEnableNativeArcVideo();
+        _markdownServices = PocApiProbes.CreateMarkdownServices();
+        _markdownStream = PocApiProbes.CreateMarkdownStream(_markdownServices);
+        _terminalBackend = PocApiProbes.CreateTerminalBackend();
+        _dockWorkspace = PocApiProbes.CreateDockWorkspace(_markdownServices, _terminalBackend);
+        _webViewMediaPanel = PocApiProbes.CreateWebViewAndMediaPanel();
+
+        _statusAdapter = ObservableStateAdapter.For(
+            _statusVm,
+            nameof(PocStatusViewModel.StatusText),
+            static vm => vm.StatusText);
+
+        PocLangResources.LanguageChanged += OnLanguageChanged;
+        RefreshStatus();
+    }
+
+    protected override void OnUnmount()
+    {
+        PocLangResources.LanguageChanged -= OnLanguageChanged;
+        _statusAdapter?.Dispose();
+        _statusAdapter = null;
+        _markdownStream?.Dispose();
+        _markdownStream = null;
+        _terminalBackend?.Dispose();
+        _terminalBackend = null;
+    }
+
+    private void OnLanguageChanged(object? sender, string language)
+    {
+        LangVersion++;
+        RefreshStatus();
+    }
+
+    private void ToggleTheme(PointerEvent _)
+    {
+        IsDark = !IsDark;
+        ApplyTheme();
+    }
+
+    private void CycleAccent(PointerEvent _)
+    {
+        var idx = Array.IndexOf(AccentPresets, Accent);
+        Accent = AccentPresets[(idx + 1) % AccentPresets.Length];
+        ApplyTheme();
+        RefreshStatus();
+    }
+
+    private void ToggleLanguage(PointerEvent _)
+    {
+        var next = string.Equals(PocLangResources.CurrentLanguage, "zh-CN", StringComparison.OrdinalIgnoreCase)
+            ? "en-US"
+            : "zh-CN";
+        PocLangResources.SetLanguage(next);
+    }
+
+    private void OnTabChanged(string value)
+    {
+        ActiveTab = value;
+    }
+
+    private void ApplyTheme()
+    {
+        ArcTheme.Apply(builder => builder
+            .Dark(IsDark)
+            .Accent(Accent)
+            .Corners(ArcCornerStyle.Half));
+    }
+
+    private void RefreshStatus()
+    {
+        _ = LangVersion;
+        _statusVm.StatusText = PocLangResources.Format(
+            PocLangResourceKind.StatusSummary,
+            PocLangResources.CurrentLanguage,
+            Accent,
+            _nativeArcVideoAvailable);
+    }
+}

@@ -1,64 +1,62 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- 手机端 HarmonyOS NEXT 宿主：通过 Avalonia.OpenHarmony 的 OpenHarmonyHost 启动共享的 MobileApp（src/Octopus.Mobile）。
-         非 OpenHarmonyBuild 下按普通类库编译以便参与解决方案与编码规范检查；
-         传入 -p:OpenHarmonyBuild=true -r linux-musl-arm64 发布为供 ArkTS/C++ 桥 dlopen 的 NativeAOT 共享库
-         （完整构建链路与注意事项见 packaging/ohos/PORTING-NOTES.md）。 -->
+    <!-- Pure HarmonyOS NEXT host built directly on official AwAUI.HarmonyOS (zero Avalonia.OpenHarmony,
+         zero Skia/HarfBuzz native libs). Builds as a plain net11.0 library by default so solutions and CI
+         lint/compile checks run without the OpenHarmony NDK; pass -p:OpenHarmonyBuild=true -r linux-musl-arm64
+         to publish the NativeAOT shared library (liboctopus_ohos_awaui.so) for ArkUI XComponent / NAPI. -->
     <PropertyGroup>
+        <AssemblyName>Octopus.Mobile.Ohos</AssemblyName>
         <RootNamespace>Octopus.Mobile.Ohos</RootNamespace>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <IsPackable>false</IsPackable>
-        <!-- 在普通托管编译期即开启 IL2xxx/IL3xxx AOT 与裁剪分析器，提前暴露 MobileRemote/JSON/反射隐患。 -->
+        <!-- Enable IL2xxx/IL3xxx AOT & trimming analyzers during regular managed builds. -->
         <IsAotCompatible>true</IsAotCompatible>
-        <!-- .NET 11 SDK 的优化 AOT 发布可能裁掉 Avalonia 已编译 XAML（与 Octopus.Mobile.iOS.csproj 保持一致）。 -->
-        <UseOptimizedPublish>false</UseOptimizedPublish>
     </PropertyGroup>
 
     <PropertyGroup Condition="'$(OpenHarmonyBuild)' == 'true'">
-        <!-- .NET 11 NativeAOT 会自动为 Shared 库加 lib 前缀，因此这里不写 lib 前缀，产物即为 libavalonia_ohos_app.so。 -->
-        <AssemblyName>avalonia_ohos_app</AssemblyName>
+        <!-- .NET 11 NativeAOT prefixes shared libraries with 'lib', emitting libAwAUIApp.so. -->
+        <AssemblyName>AwAUIApp</AssemblyName>
         <NativeLib>Shared</NativeLib>
         <PublishAot>true</PublishAot>
         <InvariantGlobalization>true</InvariantGlobalization>
-        <!-- TKCode.Arc 控件（如 ElasticSlider）静态构造会调用 CultureInfo.GetCultureInfo("en-us")；
-             在 InvariantGlobalization 下关闭 PredefinedCulturesOnly 以允许按名创建非抛错的文化对象。 -->
         <PredefinedCulturesOnly>false</PredefinedCulturesOnly>
         <OptimizationPreference>Speed</OptimizationPreference>
         <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
         <StripSymbols>true</StripSymbols>
-        <!-- 与 Octopus.Mobile.iOS.csproj 对齐 AOT 功能开关，关闭未使用的诊断/序列化子系统减小 .so 体积并避免意外反射路径。 -->
         <EventSourceSupport>false</EventSourceSupport>
         <DebuggerSupport>false</DebuggerSupport>
         <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
         <MetricsSupport>false</MetricsSupport>
         <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
         <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
-        <!-- 保留可读的 BCL 异常消息，便于在 hilog / 故障日志中定位问题。 -->
+        <!-- Preserve readable BCL exception messages in hilog / crash dumps. -->
         <UseSystemResourceKeys>false</UseSystemResourceKeys>
         <DefineConstants>$(DefineConstants);OHOS</DefineConstants>
+        <!-- Export all [UnmanagedCallersOnly] awaui_ohos_* and octopus_ohos_* C ABI symbols. -->
+        <IlcExportUnmanagedEntrypoints>true</IlcExportUnmanagedEntrypoints>
+        <!-- Let packaging/ohos/toolchain/OpenHarmonyCross.targets drive clang/lld/seccompfix without duplicating AwAUI's auto-link. -->
+        <AwAUIHarmonyOSAutoLink>false</AwAUIHarmonyOSAutoLink>
     </PropertyGroup>
 
+    <ItemGroup Condition="'$(OpenHarmonyBuild)' == 'true'">
+        <UnmanagedEntryPointsAssembly Include="AwAUI.HarmonyOS" />
+    </ItemGroup>
+
     <ItemGroup>
-        <!-- 内置公共根 CA（与 Android 共用源 PEM），为 Alpine musl OpenSSL 在 HarmonyOS 沙箱提供 TLS 链回退验证。 -->
+        <!-- Bundled public root CAs (shared with Android, zero duplication) for Alpine musl OpenSSL TLS fallback. -->
         <EmbeddedResource Include="../Octopus.Mobile.Android/Resources/raw/ca_roots.pem"
+                          Link="Resources/ca_roots.pem"
                           LogicalName="Octopus.Mobile.Ohos.ca_roots.pem" />
     </ItemGroup>
 
-    <ItemGroup Condition="'$(PublishAot)' == 'true'">
-        <!-- Mermaid 图表使用的 SVG 库通过反射（TypeDescriptor）查找单位转换器；完整保留以防裁剪丢失。 -->
-        <TrimmerRootAssembly Include="Svg.Custom" />
-        <TrimmerRootAssembly Include="Svg.Model" />
-    </ItemGroup>
-
     <ItemGroup>
-        <!-- 切勿对 SkiaSharp/HarfBuzzSharp 的 NativeAssets 包使用 ExcludeAssets="all"，否则会裁掉托管传递闭包；
-             直接引用 Avalonia.Skia 与 Avalonia.HarfBuzz，底层 .so 由 packaging/ohos/scripts/prep_graphics.py 单独打包。 -->
-        <PackageReference Include="Avalonia.Skia" />
-        <PackageReference Include="Avalonia.HarfBuzz" />
+        <!-- Official AwAUI HarmonyOS stack: zero Avalonia.OpenHarmony / Avalonia.Skia / Avalonia.HarfBuzz. -->
+        <PackageReference Include="AwAUI" />
+        <PackageReference Include="AwAUI.HarmonyOS" />
+        <PackageReference Include="AwAUI.Media.HarmonyOS" />
     </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="../Octopus.Mobile/Octopus.Mobile.csproj" />
-        <ProjectReference Include="../Avalonia.OpenHarmony/Avalonia.OpenHarmony/Avalonia.OpenHarmony.csproj" />
     </ItemGroup>
 
     <Import Project="../../packaging/ohos/toolchain/OpenHarmonyCross.targets" Condition="'$(OpenHarmonyBuild)' == 'true'" />

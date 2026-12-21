@@ -13,10 +13,7 @@ public sealed class TeamProviderBridgeTests
     [Fact]
     public async Task TeamProviderBridge_ProxiesAnthropicAndOpenAi_TranslatesXApiKeyToBearer_StreamsSse_AndRetriesOn401()
     {
-        var upstreamPort = FreePort();
-        using var upstreamListener = new HttpListener();
-        upstreamListener.Prefixes.Add($"http://127.0.0.1:{upstreamPort}/");
-        upstreamListener.Start();
+        var upstreamListener = StartUpstreamListener(out var upstreamPort);
 
         var receivedPaths = new List<string>();
         var receivedAuthHeaders = new List<string>();
@@ -70,75 +67,81 @@ public sealed class TeamProviderBridgeTests
             }
         });
 
-        var tokenCalls = 0;
-        var currentToken = "oa1.initial-token";
-        using var bridge = new TeamProviderBridge((teamId, forceRefresh, _) =>
+        try
         {
-            Interlocked.Increment(ref tokenCalls);
-            if (forceRefresh) currentToken = "oa1.refreshed-token";
-            var gatewayBase = new Uri($"http://127.0.0.1:{upstreamPort}/v1/teams/{Uri.EscapeDataString(teamId)}/ai");
-            return Task.FromResult<TeamGatewayUpstream?>(
-                new TeamGatewayUpstream(gatewayBase, currentToken, DateTimeOffset.UtcNow.AddHours(1)));
-        }, userAgent: "Octopus/TeamTest");
+            var tokenCalls = 0;
+            var currentToken = "oa1.initial-token";
+            using var bridge = new TeamProviderBridge((teamId, forceRefresh, _) =>
+            {
+                Interlocked.Increment(ref tokenCalls);
+                if (forceRefresh) currentToken = "oa1.refreshed-token";
+                var gatewayBase = new Uri($"http://127.0.0.1:{upstreamPort}/v1/teams/{Uri.EscapeDataString(teamId)}/ai");
+                return Task.FromResult<TeamGatewayUpstream?>(
+                    new TeamGatewayUpstream(gatewayBase, currentToken, DateTimeOffset.UtcNow.AddHours(1)));
+            }, userAgent: "Octopus/TeamTest");
 
-        var anthropicEndpoint = await bridge.ResolveRuntimeEndpointAsync("tm_bridge_1", ProviderProtocol.Anthropic);
-        var openAiEndpoint = await bridge.ResolveRuntimeEndpointAsync("tm_bridge_1", ProviderProtocol.OpenAIResponses);
+            var anthropicEndpoint = await bridge.ResolveRuntimeEndpointAsync("tm_bridge_1", ProviderProtocol.Anthropic);
+            var openAiEndpoint = await bridge.ResolveRuntimeEndpointAsync("tm_bridge_1", ProviderProtocol.OpenAIResponses);
 
-        Assert.NotNull(anthropicEndpoint);
-        Assert.NotNull(openAiEndpoint);
-        Assert.StartsWith("http://127.0.0.1:", anthropicEndpoint!.BaseUrl, StringComparison.Ordinal);
-        Assert.Equal(anthropicEndpoint.BaseUrl + "/v1", openAiEndpoint!.BaseUrl);
-        Assert.Equal(anthropicEndpoint.LocalApiKey, openAiEndpoint.LocalApiKey);
-        Assert.StartsWith("oct-tm-", anthropicEndpoint.LocalApiKey, StringComparison.Ordinal);
+            Assert.NotNull(anthropicEndpoint);
+            Assert.NotNull(openAiEndpoint);
+            Assert.StartsWith("http://127.0.0.1:", anthropicEndpoint!.BaseUrl, StringComparison.Ordinal);
+            Assert.Equal(anthropicEndpoint.BaseUrl + "/v1", openAiEndpoint!.BaseUrl);
+            Assert.Equal(anthropicEndpoint.LocalApiKey, openAiEndpoint.LocalApiKey);
+            Assert.StartsWith("oct-tm-", anthropicEndpoint.LocalApiKey, StringComparison.Ordinal);
 
-        using var client = new HttpClient();
+            using var client = new HttpClient();
 
-        // Wrong local key -> local 401 without hitting upstream
-        using (var badReq = new HttpRequestMessage(HttpMethod.Post, anthropicEndpoint.BaseUrl + "/v1/messages"))
-        {
-            badReq.Headers.TryAddWithoutValidation("x-api-key", "wrong-key");
-            badReq.Content = new StringContent("{}", Encoding.UTF8, "application/json");
-            using var badResp = await client.SendAsync(badReq);
-            Assert.Equal(HttpStatusCode.Unauthorized, badResp.StatusCode);
-            Assert.Equal(0, upstreamCalls);
+            // Wrong local key -> local 401 without hitting upstream
+            using (var badReq = new HttpRequestMessage(HttpMethod.Post, anthropicEndpoint.BaseUrl + "/v1/messages"))
+            {
+                badReq.Headers.TryAddWithoutValidation("x-api-key", "wrong-key");
+                badReq.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+                using var badResp = await client.SendAsync(badReq);
+                Assert.Equal(HttpStatusCode.Unauthorized, badResp.StatusCode);
+                Assert.Equal(0, upstreamCalls);
+            }
+
+            // Valid Anthropic x-api-key -> hits /v1/teams/tm_bridge_1/ai/v1/messages, retries on 401 with refreshed oa1.*, streams SSE
+            using (var req = new HttpRequestMessage(HttpMethod.Post, anthropicEndpoint.BaseUrl + "/v1/messages"))
+            {
+                req.Headers.TryAddWithoutValidation("x-api-key", anthropicEndpoint.LocalApiKey);
+                req.Content = new StringContent("{\"model\":\"claude-sonnet-4-6\",\"stream\":true}", Encoding.UTF8, "application/json");
+                using var resp = await client.SendAsync(req);
+                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                var body = await resp.Content.ReadAsStringAsync();
+                Assert.Contains("team-ok", body, StringComparison.Ordinal);
+                Assert.Contains("[DONE]", body, StringComparison.Ordinal);
+            }
+
+            // Valid OpenAI Bearer -> hits /v1/teams/tm_bridge_1/ai/v1/responses
+            using (var oaiReq = new HttpRequestMessage(HttpMethod.Post, openAiEndpoint.BaseUrl + "/responses"))
+            {
+                oaiReq.Headers.TryAddWithoutValidation("Authorization", "Bearer " + openAiEndpoint.LocalApiKey);
+                oaiReq.Content = new StringContent("{\"model\":\"gpt-5\"}", Encoding.UTF8, "application/json");
+                using var oaiResp = await client.SendAsync(oaiReq);
+                Assert.Equal(HttpStatusCode.OK, oaiResp.StatusCode);
+                var body = await oaiResp.Content.ReadAsStringAsync();
+                Assert.Contains("resp_1", body, StringComparison.Ordinal);
+            }
+
+            Assert.Equal(3, upstreamCalls);
+            Assert.Equal("/v1/teams/tm_bridge_1/ai/v1/messages", receivedPaths[0]);
+            Assert.Equal("/v1/teams/tm_bridge_1/ai/v1/messages", receivedPaths[1]);
+            Assert.Equal("/v1/teams/tm_bridge_1/ai/v1/responses", receivedPaths[2]);
+            Assert.Equal("Bearer oa1.initial-token", receivedAuthHeaders[0]);
+            Assert.Equal("Bearer oa1.refreshed-token", receivedAuthHeaders[1]);
+            Assert.Equal("Bearer oa1.refreshed-token", receivedAuthHeaders[2]);
+            Assert.All(receivedApiKeyHeaders, h => Assert.Null(h));
+
+            bridge.InvalidateTeam("tm_bridge_1");
         }
-
-        // Valid Anthropic x-api-key -> hits /v1/teams/tm_bridge_1/ai/v1/messages, retries on 401 with refreshed oa1.*, streams SSE
-        using (var req = new HttpRequestMessage(HttpMethod.Post, anthropicEndpoint.BaseUrl + "/v1/messages"))
+        finally
         {
-            req.Headers.TryAddWithoutValidation("x-api-key", anthropicEndpoint.LocalApiKey);
-            req.Content = new StringContent("{\"model\":\"claude-sonnet-4-6\",\"stream\":true}", Encoding.UTF8, "application/json");
-            using var resp = await client.SendAsync(req);
-            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
-            var body = await resp.Content.ReadAsStringAsync();
-            Assert.Contains("team-ok", body, StringComparison.Ordinal);
-            Assert.Contains("[DONE]", body, StringComparison.Ordinal);
+            serverCts.Cancel();
+            CloseListenerSafely(upstreamListener);
+            try { await serverTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
         }
-
-        // Valid OpenAI Bearer -> hits /v1/teams/tm_bridge_1/ai/v1/responses
-        using (var oaiReq = new HttpRequestMessage(HttpMethod.Post, openAiEndpoint.BaseUrl + "/responses"))
-        {
-            oaiReq.Headers.TryAddWithoutValidation("Authorization", "Bearer " + openAiEndpoint.LocalApiKey);
-            oaiReq.Content = new StringContent("{\"model\":\"gpt-5\"}", Encoding.UTF8, "application/json");
-            using var oaiResp = await client.SendAsync(oaiReq);
-            Assert.Equal(HttpStatusCode.OK, oaiResp.StatusCode);
-            var body = await oaiResp.Content.ReadAsStringAsync();
-            Assert.Contains("resp_1", body, StringComparison.Ordinal);
-        }
-
-        Assert.Equal(3, upstreamCalls);
-        Assert.Equal("/v1/teams/tm_bridge_1/ai/v1/messages", receivedPaths[0]);
-        Assert.Equal("/v1/teams/tm_bridge_1/ai/v1/messages", receivedPaths[1]);
-        Assert.Equal("/v1/teams/tm_bridge_1/ai/v1/responses", receivedPaths[2]);
-        Assert.Equal("Bearer oa1.initial-token", receivedAuthHeaders[0]);
-        Assert.Equal("Bearer oa1.refreshed-token", receivedAuthHeaders[1]);
-        Assert.Equal("Bearer oa1.refreshed-token", receivedAuthHeaders[2]);
-        Assert.All(receivedApiKeyHeaders, h => Assert.Null(h));
-
-        bridge.InvalidateTeam("tm_bridge_1");
-        serverCts.Cancel();
-        upstreamListener.Stop();
-        await serverTask;
     }
 
     [Fact]
@@ -146,10 +149,7 @@ public sealed class TeamProviderBridgeTests
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "octopus-tm-bridge-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
-        var upstreamPort = FreePort();
-        using var upstreamListener = new HttpListener();
-        upstreamListener.Prefixes.Add($"http://127.0.0.1:{upstreamPort}/");
-        upstreamListener.Start();
+        var upstreamListener = StartUpstreamListener(out var upstreamPort);
 
         var seenModelAuth = "";
         using var serverCts = new CancellationTokenSource();
@@ -256,9 +256,43 @@ public sealed class TeamProviderBridgeTests
         finally
         {
             serverCts.Cancel();
-            upstreamListener.Stop();
-            await serverTask;
+            CloseListenerSafely(upstreamListener);
+            try { await serverTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
             try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private static HttpListener StartUpstreamListener(out int port)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var candidatePort = FreePort();
+            var listener = new HttpListener();
+            listener.Prefixes.Add($"http://127.0.0.1:{candidatePort}/");
+            try
+            {
+                listener.Start();
+                port = candidatePort;
+                return listener;
+            }
+            catch (HttpListenerException) when (attempt < 4)
+            {
+                CloseListenerSafely(listener);
+            }
+        }
+        throw new InvalidOperationException("Exhausted attempts starting test HttpListener.");
+    }
+
+    private static void CloseListenerSafely(HttpListener listener)
+    {
+        try
+        {
+            // Close() unregisters prefixes once; calling both Stop() and Dispose() can trigger a second
+            // RemovePrefixInternal/GetEPListener bind race on macOS managed HttpListener.
+            listener.Close();
+        }
+        catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException)
+        {
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text.Json;
 using Octopus.Core.Agents;
 using Octopus.Platform;
@@ -20,14 +21,14 @@ public sealed class AgentCatalog : IAgentCatalog
         "agoragentic", "oz", "forge", "openclaw"
     ];
 
-    private static readonly Lazy<(IReadOnlyList<AgentDefinition> Definitions, IReadOnlyList<string> Errors)> CachedBuiltIns =
+    private static readonly Lazy<(IReadOnlyList<AgentDefinition> Definitions, FrozenDictionary<string, AgentDefinition> ById, IReadOnlyList<string> Errors)> CachedBuiltIns =
         new(LoadBuiltInOnce, LazyThreadSafetyMode.ExecutionAndPublication);
 
     private readonly IAppPaths _paths;
     private readonly Lock _gate = new();
     private IReadOnlyList<AgentDefinition> _definitions = [];
-    private Dictionary<string, AgentDefinition> _byId = new(StringComparer.OrdinalIgnoreCase);
-    private Dictionary<string, AgentDefinition> _builtIns = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyDictionary<string, AgentDefinition> _byId = FrozenDictionary<string, AgentDefinition>.Empty;
+    private FrozenDictionary<string, AgentDefinition> _builtIns = FrozenDictionary<string, AgentDefinition>.Empty;
     private IReadOnlyList<string> _loadErrors = [];
 
     private readonly IReadOnlyList<IAgentDefinitionSource> _sources;
@@ -55,42 +56,55 @@ public sealed class AgentCatalog : IAgentCatalog
 
     /// <summary>Looks up a built-in agent definition from the embedded catalog without requiring an <see cref="IAppPaths"/> instance.</summary>
     public static AgentDefinition? FindBuiltInDefinition(string agentId) =>
-        CachedBuiltIns.Value.Definitions.FirstOrDefault(d => string.Equals(d.Id, agentId, StringComparison.OrdinalIgnoreCase));
+        !string.IsNullOrEmpty(agentId) && CachedBuiltIns.Value.ById.TryGetValue(agentId, out var def) ? def : null;
 
     public void Reload()
     {
-        var (builtInList, builtInErrors) = CachedBuiltIns.Value;
+        var (builtInList, builtInById, builtInErrors) = CachedBuiltIns.Value;
         var errors = new List<string>(builtInErrors);
-        List<AgentDefinition> list = [with(capacity: builtInList.Count + 8)];
-        var builtIns = new Dictionary<string, AgentDefinition>(builtInList.Count, StringComparer.OrdinalIgnoreCase);
+        List<AgentDefinition>? list = null;
+        Dictionary<string, int>? indexById = null;
 
-        foreach (var def in builtInList)
+        (List<AgentDefinition> List, Dictionary<string, int> IndexById) EnsureMutableList()
         {
-            list.Add(def);
-            builtIns[def.Id] = def;
+            if (list is not null && indexById is not null)
+            {
+                return (list, indexById);
+            }
+            list = [with(capacity: builtInList.Count + 8)];
+            indexById = new Dictionary<string, int>(builtInList.Count + 8, StringComparer.OrdinalIgnoreCase);
+            foreach (var builtIn in builtInList)
+            {
+                indexById[builtIn.Id] = list.Count;
+                list.Add(builtIn);
+            }
+            return (list, indexById);
         }
 
         // Plugins add agents; one with an id that is already taken is left out (it would change what a person chose).
         foreach (var def in LoadFromSources(errors))
         {
-            if (list.Any(d => string.Equals(d.Id, def.Id, StringComparison.OrdinalIgnoreCase)))
+            var exists = indexById is not null ? indexById.ContainsKey(def.Id) : builtInById.ContainsKey(def.Id);
+            if (exists)
             {
                 errors.Add($"{def.OriginName}: the agent \"{def.Id}\" already exists and is not replaced by a plugin.");
                 continue;
             }
-            list.Add(def);
+            var (mutableList, mutableIndex) = EnsureMutableList();
+            mutableIndex[def.Id] = mutableList.Count;
+            mutableList.Add(def);
         }
 
         foreach (var def in LoadUser(errors))
         {
-            var index = list.FindIndex(d => string.Equals(d.Id, def.Id, StringComparison.OrdinalIgnoreCase));
-            if (index >= 0)
+            var (mutableList, mutableIndex) = EnsureMutableList();
+            if (mutableIndex.TryGetValue(def.Id, out var index))
             {
                 // User files replace how a built-in agent is launched, but host integration blocks they do not
                 // mention still come from the built-in definition. The editor writes complete snapshots, so without
                 // this an old copy would silently lose newly added signals, account discovery or official probes.
                 // Writing an explicit empty block remains an opt-out.
-                var existing = list[index];
+                var existing = mutableList[index];
                 if (existing is { IsCustom: false, Origin: null })
                 {
                     def.Signals ??= existing.Signals;
@@ -100,22 +114,35 @@ public sealed class AgentCatalog : IAgentCatalog
                     def.ModelVendor ??= existing.ModelVendor;
                     MergePermissionModeMappings(def, existing);
                 }
-                list[index] = def;
+                mutableList[index] = def;
             }
             else
             {
-                list.Add(def);
+                mutableIndex[def.Id] = mutableList.Count;
+                mutableList.Add(def);
             }
         }
 
-        var byId = new Dictionary<string, AgentDefinition>(list.Count, StringComparer.OrdinalIgnoreCase);
-        foreach (var def in list) byId[def.Id] = def;
+        IReadOnlyList<AgentDefinition> definitions;
+        IReadOnlyDictionary<string, AgentDefinition> byId;
+        if (list is null)
+        {
+            definitions = builtInList;
+            byId = builtInById;
+        }
+        else
+        {
+            var customById = new Dictionary<string, AgentDefinition>(list.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var def in list) customById[def.Id] = def;
+            definitions = list;
+            byId = customById;
+        }
 
         lock (_gate)
         {
-            _definitions = list;
+            _definitions = definitions;
             _byId = byId;
-            _builtIns = builtIns;
+            _builtIns = builtInById;
             _loadErrors = errors;
         }
         Changed?.Invoke(this, EventArgs.Empty);
@@ -162,7 +189,7 @@ public sealed class AgentCatalog : IAgentCatalog
         return i < 0 ? int.MaxValue : i;
     }
 
-    private static (IReadOnlyList<AgentDefinition> Definitions, IReadOnlyList<string> Errors) LoadBuiltInOnce()
+    private static (IReadOnlyList<AgentDefinition> Definitions, FrozenDictionary<string, AgentDefinition> ById, IReadOnlyList<string> Errors) LoadBuiltInOnce()
     {
         var errors = new List<string>();
         List<AgentDefinition> list = [with(capacity: BuiltInOrder.Length)];
@@ -189,7 +216,9 @@ public sealed class AgentCatalog : IAgentCatalog
             }
         }
         list.Sort((a, b) => OrderOf(a.Id).CompareTo(OrderOf(b.Id)));
-        return (list, errors);
+        var byIdMap = new Dictionary<string, AgentDefinition>(list.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var def in list) byIdMap[def.Id] = def;
+        return (list, byIdMap.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase), errors);
     }
 
     private IEnumerable<AgentDefinition> LoadFromSources(List<string> errors)

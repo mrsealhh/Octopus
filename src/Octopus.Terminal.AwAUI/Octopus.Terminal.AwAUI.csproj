@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <IsAotCompatible>true</IsAotCompatible>
+        <AwAUIUseMarkup>false</AwAUIUseMarkup>
+    </PropertyGroup>
+    <ItemGroup>
+        <InternalsVisibleTo Include="Octopus.Terminal.AwAUI.Tests" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Octopus.Core/Octopus.Core.csproj" />
+        <ProjectReference Include="../Octopus.Terminal/Octopus.Terminal.csproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="AwAUI.Foundation" />
+        <PackageReference Include="AwAUI.Graphics" />
+        <PackageReference Include="AwAUI.Imaging" />
+        <PackageReference Include="AwAUI.Platform" />
+        <PackageReference Include="AwAUI.Text" />
+        <PackageReference Include="AwAUI.UI" />
+        <PackageReference Include="AwAUI.Arc.Terminal" />
+    </ItemGroup>
+</Project>

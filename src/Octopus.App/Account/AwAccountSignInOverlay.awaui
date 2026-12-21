@@ -1,0 +1,783 @@
+@using global::AwAUI.Platform
+@using global::Octopus.Remote.Relay
+@using global::Octopus.Storage
+@using Octopus.App.Composition
+@using Octopus.App.Platform
+@using Octopus.App.Remote
+@using Octopus.App.Shell
+
+<div class="octo-settings-modal-backdrop"
+     data-slot="account-signin-overlay"
+     data-lang="@LangVersion"
+     tabindex="0"
+     @onpointerdown="OnBackdropPointerDown"
+     @onkeydown="HandleKeyDown">
+    <div class="octo-account-card"
+         data-slot="account-signin-card"
+         tabindex="0"
+         @onpointerdown="@(e => e.StopPropagation())"
+         @onkeydown="HandleKeyDown">
+        <div class="octo-row-between" style="align-items: flex-start;">
+            <div class="octo-row-inline" style="align-items: flex-start; gap: 10px; flex: 1; min-width: 0;">
+                <div class="octo-account-header-icon">
+                    <AwBrandLogoIcon Alt="Octopus" Size="26" />
+                </div>
+                <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+                    <text style="font-size: 15px; font-weight: 600; color: var(--arc-foreground);">
+                        @AppLangResources.Get(SessionEnded ? AppLangResourceKind.AccountDialogTitleEnded : AppLangResourceKind.AccountDialogTitle)
+                    </text>
+                    <text class="octo-settings-row-desc">
+                        @AppLangResources.Format(AppLangResourceKind.AccountDialogSubtitle, (object)TargetServerHost)
+                    </text>
+                </div>
+            </div>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseOverlay())">
+                <Icon Document="@ArcIcons.X" Size="14px" />
+            </AwA.Arc.Button>
+        </div>
+
+        @if (SessionEnded)
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayEnded)" />
+        }
+
+        @if (!IsSigningIn)
+        {
+            <!-- Auth method switcher: Browser OAuth / Access Key & Relay URI -->
+            <div class="octo-account-mode-bar" data-slot="signin-mode-bar">
+                <div class="@(SignInMethod == AwAccountSignInMethod.BrowserOAuth ? "octo-account-mode-tab active" : "octo-account-mode-tab")"
+                     data-slot="signin-mode-browser"
+                     @onclick="@(_ => SelectMethod(AwAccountSignInMethod.BrowserOAuth))">
+                    <Icon Document="@ArcIcons.Globe" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.AccountSignIn)</span>
+                </div>
+                <div class="@(SignInMethod == AwAccountSignInMethod.EmailToken ? "octo-account-mode-tab active" : "octo-account-mode-tab")"
+                     data-slot="signin-mode-token"
+                     @onclick="@(_ => SelectMethod(AwAccountSignInMethod.EmailToken))">
+                    <Icon Document="@ArcIcons.Key" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccessKey)</span>
+                </div>
+            </div>
+
+            @if (SignInMethod == AwAccountSignInMethod.EmailToken)
+            {
+                <div class="octo-col" style="gap: 8px;" data-slot="signin-email-token-form">
+                    <div class="octo-col" style="gap: 4px;">
+                        <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccount)</text>
+                        <AwA.Arc.Input Value="@EmailAddress"
+                                       ValueChanged="OnEmailChanged"
+                                       Placeholder="@EmailPlaceholder"
+                                       Size="ControlSize.Small" />
+                    </div>
+                    <div class="octo-col" style="gap: 4px;">
+                        <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccessKey)</text>
+                        <AwA.Arc.PasswordField Value="@AccessToken"
+                                               ValueChanged="OnAccessTokenChanged"
+                                               Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyPlaceholder)"
+                                               Size="ControlSize.Small" />
+                    </div>
+                </div>
+            }
+
+            <AwA.Arc.Checkbox Checked="@AutoEnableRelay"
+                              CheckedChanged="@(v => AutoEnableRelay = v)"
+                              Label="@AppLangResources.Get(AppLangResourceKind.AccountAutoEnableRelay)" />
+
+            @if (ShowCustomServer)
+            {
+                <div class="octo-settings-card-muted" data-slot="signin-custom-server-panel">
+                    <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountCustomServerLabel)</text>
+                    <AwA.Arc.Input Value="@CustomServerUrl"
+                                   ValueChanged="OnCustomServerUrlChanged"
+                                   Placeholder="@DefaultServerUrl"
+                                   Size="ControlSize.Small" />
+                    <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyLabel)</text>
+                    <AwA.Arc.PasswordField Value="@CustomAccessKey"
+                                           ValueChanged="@(v => CustomAccessKey = v)"
+                                           Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyPlaceholder)"
+                                           Size="ControlSize.Small" />
+                    <text class="octo-settings-row-desc">@AppLangResources.Format(AppLangResourceKind.AccountCustomServerHint, (object)DefaultServerHost)</text>
+                </div>
+            }
+
+            @if (IsCustomServerInsecure)
+            {
+                <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayInsecure)" />
+            }
+
+            @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+            {
+                <div data-slot="signin-error-alert">
+                    <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorMessage" />
+                </div>
+            }
+
+            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                            Size="ControlSize.Medium"
+                            IsLoading="@IsLoading"
+                            Disabled="@IsLoading"
+                            OnClick="OnStartSignIn">
+                @PrimaryActionLabel
+            </AwA.Arc.Button>
+
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ToggleCustomServer())">
+                    @AppLangResources.Get(ShowCustomServer ? AppLangResourceKind.AccountHideCustomServer : AppLangResourceKind.AccountUseCustomServer)
+                </AwA.Arc.Button>
+                <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.AccountLanNoSignInHint)</text>
+            </div>
+        }
+        else
+        {
+            <div class="octo-account-code-box" data-slot="account-device-code">
+                <text style="font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.AccountCodeConfirmTitle)</text>
+                <text class="octo-account-code-digits" data-slot="account-device-code-value">@DeviceCode</text>
+                <text class="octo-settings-row-desc" style="text-align: center;">
+                    @AppLangResources.Format(AppLangResourceKind.AccountCodeConfirmHint, (object)VerificationDisplayHost)
+                </text>
+                @if (!string.IsNullOrWhiteSpace(VerificationUrl))
+                {
+                    <text class="octo-settings-mono" style="word-break: break-all; text-align: center;" data-slot="account-verification-url">@VerificationUrl</text>
+                }
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+            {
+                <div data-slot="signin-error-alert">
+                    <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorMessage" />
+                </div>
+            }
+
+            <div class="octo-row-between" style="gap: 8px;">
+                <div class="octo-row-inline" style="gap: 6px;">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenBrowserClick">
+                        <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
+                        <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayOpenBrowser)</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnCopyCodeClick">
+                        <Icon Document="@(CodeCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                        <span>@AppLangResources.Get(CodeCopied ? AppLangResourceKind.AccountCodeCopied : AppLangResourceKind.AccountCodeCopy)</span>
+                    </AwA.Arc.Button>
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnCancelSignIn">
+                    @AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayCancel)
+                </AwA.Arc.Button>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private const string EmailPlaceholder = "name@example.com";
+
+    public string DefaultServerUrl { get; set; } = "https://octoterm.si";
+    public bool SessionEnded { get; set; }
+    public RelayAccess? RelayAccess { get; set; }
+    public ISettingsStore? Settings { get; set; }
+    public string DeviceName { get; set; } = Environment.MachineName;
+    public Action<string>? OnSignInStarted { get; set; }
+    public Action<AwAccountSignInResult>? OnSignedIn { get; set; }
+    public Func<AwAccountSignInRequest, CancellationToken, Task<AwAccountSignInResult?>>? OnAuthenticateAsync { get; set; }
+    public Action<string>? OnOpenBrowser { get; set; }
+    public Action<string>? OnCopyCode { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private AwAccountSignInMethod _signInMethod = AwAccountSignInMethod.BrowserOAuth;
+
+    [State]
+    private bool _autoEnableRelay = true;
+
+    [State]
+    private bool _showCustomServer;
+
+    [State]
+    private string _customServerUrl = "https://octoterm.si";
+
+    [State]
+    private string _customAccessKey = string.Empty;
+
+    [State]
+    private string _emailAddress = string.Empty;
+
+    [State]
+    private string _accessToken = string.Empty;
+
+    [State]
+    private bool _isSigningIn;
+
+    [State]
+    private bool _isLoading;
+
+    [State]
+    private string _deviceCode = string.Empty;
+
+    [State]
+    private string _verificationUrl = string.Empty;
+
+    [State]
+    private bool _codeCopied;
+
+    [State]
+    private string _errorMessage = string.Empty;
+
+    private CancellationTokenSource? _activeSignInCts;
+    private bool _mounted;
+
+    public AwAccountSignInMethod CurrentMethod => SignInMethod;
+    public bool IsAwaitingBrowserConfirmation => IsSigningIn;
+    public bool IsSubmitting => IsLoading;
+    public string CurrentDeviceCode => DeviceCode;
+    public string CurrentVerificationUrl => VerificationUrl;
+    public string CurrentError => ErrorMessage;
+
+    private RelayAccess? EffectiveRelayAccess => AwSettingsServices.Resolve(RelayAccess);
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private string EffectiveDeviceName =>
+        string.IsNullOrWhiteSpace(DeviceName) ? Environment.MachineName : DeviceName.Trim();
+
+    private string TargetServerUrl =>
+        ShowCustomServer && !string.IsNullOrWhiteSpace(CustomServerUrl)
+            ? CustomServerUrl.Trim()
+            : DefaultServerUrl;
+
+    private string DefaultServerHost => ExtractHost(DefaultServerUrl);
+
+    private string TargetServerHost => ExtractHost(TargetServerUrl);
+
+    private string VerificationDisplayHost =>
+        !string.IsNullOrWhiteSpace(VerificationUrl)
+            ? ExtractHost(VerificationUrl)
+            : $"{TargetServerHost}/device";
+
+    private bool IsCustomServerInsecure =>
+        ShowCustomServer && RelayAccountClient.ParseUrl(CustomServerUrl) is { Scheme: "http", IsLoopback: false };
+
+    private string PrimaryActionLabel =>
+        SignInMethod == AwAccountSignInMethod.EmailToken
+            ? AppLangResources.Get(AppLangResourceKind.AccountSignIn)
+            : AppLangResources.Format(
+                ShowCustomServer ? AppLangResourceKind.AccountPrimarySignInCustom : AppLangResourceKind.AccountPrimarySignInOfficial,
+                (object)TargetServerHost);
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwAccountStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        if (EffectiveSettings?.Current.Remote.RelayUrl is { Length: > 0 } savedRelayUrl)
+        {
+            CustomServerUrl = savedRelayUrl;
+            ShowCustomServer = true;
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        CancelActiveSignInCts();
+    }
+
+    public void SelectMethod(AwAccountSignInMethod method)
+    {
+        SignInMethod = method;
+        ErrorMessage = string.Empty;
+    }
+
+    public void ToggleCustomServer()
+    {
+        ShowCustomServer = !ShowCustomServer;
+        ErrorMessage = string.Empty;
+    }
+
+    public void SetEmailCredentials(string email, string token)
+    {
+        EmailAddress = email ?? string.Empty;
+        AccessToken = token ?? string.Empty;
+        ErrorMessage = string.Empty;
+    }
+
+    public void SetCustomServer(string serverUrl, string? accessKey = null)
+    {
+        ShowCustomServer = true;
+        if (RelayConfigLink.TryParse(serverUrl) is { } link)
+        {
+            CustomServerUrl = link.Url.GetLeftPart(UriPartial.Authority);
+            CustomAccessKey = !string.IsNullOrEmpty(link.AccessKey) ? link.AccessKey : (accessKey ?? string.Empty);
+        }
+        else
+        {
+            CustomServerUrl = serverUrl ?? string.Empty;
+            CustomAccessKey = accessKey ?? string.Empty;
+        }
+
+        ErrorMessage = string.Empty;
+    }
+
+    public void CompleteSignIn(AwAccountSignInResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        CancelActiveSignInCts();
+        IsLoading = false;
+        IsSigningIn = false;
+        VerificationUrl = string.Empty;
+        ErrorMessage = string.Empty;
+        OnSignedIn?.Invoke(result);
+    }
+
+    public void FailSignIn(string message)
+    {
+        IsLoading = false;
+        ErrorMessage = string.IsNullOrWhiteSpace(message)
+            ? AppLangResources.Format(AppLangResourceKind.SettingsRemoteRelaySignInFailed, (object)"Unknown error")
+            : message;
+    }
+
+    public async Task<AwAccountSignInResult?> SubmitAsync(CancellationToken ct = default)
+    {
+        if (IsLoading)
+        {
+            return null;
+        }
+
+        if (ShowCustomServer && string.IsNullOrWhiteSpace(CustomServerUrl))
+        {
+            ErrorMessage = AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateNoUrl);
+            return null;
+        }
+
+        var targetServer = TargetServerUrl;
+        var customKey = ShowCustomServer ? CustomAccessKey.Trim() : string.Empty;
+        if (RelayConfigLink.TryParse(targetServer) is { } customLink)
+        {
+            targetServer = customLink.Url.GetLeftPart(UriPartial.Authority);
+            if (!string.IsNullOrEmpty(customLink.AccessKey))
+            {
+                customKey = customLink.AccessKey;
+            }
+        }
+
+        if (SignInMethod == AwAccountSignInMethod.EmailToken)
+        {
+            var trimmedToken = AccessToken.Trim();
+            if (RelayConfigLink.TryParse(trimmedToken) is { } tokenLink)
+            {
+                targetServer = tokenLink.Url.GetLeftPart(UriPartial.Authority);
+                if (!string.IsNullOrEmpty(tokenLink.AccessKey))
+                {
+                    trimmedToken = tokenLink.AccessKey;
+                    AccessToken = trimmedToken;
+                }
+
+                ShowCustomServer = true;
+                CustomServerUrl = targetServer;
+            }
+            else if (OnAuthenticateAsync is not null || EffectiveRelayAccess is null)
+            {
+                var trimmedEmail = EmailAddress.Trim();
+                if (string.IsNullOrWhiteSpace(trimmedEmail) || !trimmedEmail.Contains('@', StringComparison.Ordinal) || string.IsNullOrWhiteSpace(trimmedToken))
+                {
+                    ErrorMessage = AppLangResources.Format(
+                        AppLangResourceKind.SettingsRemoteRelaySignInFailed,
+                        (object)AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccessKey));
+                    return null;
+                }
+            }
+            else if (string.IsNullOrWhiteSpace(trimmedToken))
+            {
+                ErrorMessage = AppLangResources.Format(
+                    AppLangResourceKind.SettingsRemoteRelaySignInFailed,
+                    (object)AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccessKey));
+                return null;
+            }
+        }
+
+        if (RelayAccountClient.ParseUrl(targetServer) is null)
+        {
+            ErrorMessage = AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateNoUrl);
+            return null;
+        }
+
+        ErrorMessage = string.Empty;
+        CodeCopied = false;
+
+        var request = new AwAccountSignInRequest(
+            SignInMethod,
+            targetServer,
+            AutoEnableRelay,
+            CustomAccessKey: string.IsNullOrWhiteSpace(customKey) ? null : customKey,
+            Email: SignInMethod == AwAccountSignInMethod.EmailToken ? EmailAddress.Trim() : null,
+            Token: SignInMethod == AwAccountSignInMethod.EmailToken ? AccessToken.Trim() : null);
+
+        // 1. Test / caller-supplied authentication override takes precedence.
+        if (OnAuthenticateAsync is not null)
+        {
+            if (SignInMethod == AwAccountSignInMethod.BrowserOAuth)
+            {
+                IsSigningIn = true;
+                OnSignInStarted?.Invoke(targetServer);
+            }
+
+            IsLoading = true;
+            try
+            {
+                var result = await OnAuthenticateAsync(request, ct).ConfigureAwait(false);
+                if (result is not null)
+                {
+                    RunOnUiThread(() => CompleteSignIn(result));
+                }
+                else
+                {
+                    RunOnUiThread(() => IsLoading = false);
+                }
+
+                return result;
+            }
+            catch (OperationCanceledException)
+            {
+                RunOnUiThread(() =>
+                {
+                    IsLoading = false;
+                    IsSigningIn = false;
+                });
+                return null;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or HttpRequestException or UnauthorizedAccessException)
+            {
+                var formatted = AppLangResources.Format(AppLangResourceKind.SettingsRemoteRelaySignInFailed, (object)ex.Message);
+                RunOnUiThread(() => FailSignIn(formatted));
+                return null;
+            }
+        }
+
+        // 2. Real RelayAccess integration (OAuth device-code flow + Access Key / octopus://relay?... flow).
+        if (EffectiveRelayAccess is { } relay)
+        {
+            return await SubmitWithRelayAccessAsync(relay, targetServer, customKey, ct).ConfigureAwait(false);
+        }
+
+        // 3. Offline fallback when no DI host / RelayAccess is initialized (isolated component tests).
+        if (SignInMethod == AwAccountSignInMethod.BrowserOAuth)
+        {
+            if (string.IsNullOrWhiteSpace(DeviceCode))
+            {
+                DeviceCode = "---- ----";
+            }
+
+            VerificationUrl = $"{targetServer.TrimEnd('/')}/device";
+            IsSigningIn = true;
+            OnSignInStarted?.Invoke(targetServer);
+            return null;
+        }
+
+        var email = EmailAddress.Trim();
+        var display = email.Split('@', 2)[0];
+        var offlineResult = new AwAccountSignInResult(
+            string.IsNullOrWhiteSpace(display) ? "Octopus" : display,
+            email,
+            targetServer,
+            AutoEnableRelay);
+        CompleteSignIn(offlineResult);
+        return offlineResult;
+    }
+
+    public void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            CloseOverlay();
+        }
+    }
+
+    private async Task<AwAccountSignInResult?> SubmitWithRelayAccessAsync(
+        RelayAccess relay,
+        string targetServer,
+        string customAccessKey,
+        CancellationToken ct)
+    {
+        CancelActiveSignInCts();
+        var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _activeSignInCts = linkedCts;
+        var token = linkedCts.Token;
+
+        IsLoading = true;
+        try
+        {
+            await relay.SetUrlAsync(targetServer).ConfigureAwait(false);
+            var keyToUse = SignInMethod == AwAccountSignInMethod.EmailToken
+                ? AccessToken.Trim()
+                : customAccessKey;
+
+            if (!string.IsNullOrEmpty(keyToUse))
+            {
+                await relay.SignInWithKeyAsync(keyToUse, EffectiveDeviceName, token).ConfigureAwait(false);
+                var keyResult = FinalizeRelayAccount(relay, targetServer);
+                RunOnUiThread(() =>
+                {
+                    CustomAccessKey = string.Empty;
+                    CompleteSignIn(keyResult);
+                });
+                return keyResult;
+            }
+
+            var login = await relay.BeginSignInAsync(EffectiveDeviceName, token).ConfigureAwait(false);
+            var verificationUri = login.VerificationUriComplete.ToString();
+
+            RunOnUiThread(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                DeviceCode = login.UserCode;
+                VerificationUrl = verificationUri;
+                IsSigningIn = true;
+                IsLoading = false;
+                OnSignInStarted?.Invoke(targetServer);
+                OpenBrowserUrl(verificationUri);
+            });
+
+            var status = await relay.CompleteSignInAsync(login, token).ConfigureAwait(false);
+            switch (status)
+            {
+                case RelaySignInResult.SignedIn:
+                {
+                    var signedIn = FinalizeRelayAccount(relay, targetServer);
+                    RunOnUiThread(() => CompleteSignIn(signedIn));
+                    return signedIn;
+                }
+
+                case RelaySignInResult.Denied:
+                    RunOnUiThread(() =>
+                    {
+                        IsSigningIn = false;
+                        FailSignIn(AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayDenied));
+                    });
+                    return null;
+
+                case RelaySignInResult.Expired:
+                    RunOnUiThread(() =>
+                    {
+                        IsSigningIn = false;
+                        FailSignIn(AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayExpired));
+                    });
+                    return null;
+
+                case RelaySignInResult.DeviceLimit:
+                    RunOnUiThread(() =>
+                    {
+                        IsSigningIn = false;
+                        FailSignIn(AppLangResources.Format(
+                            AppLangResourceKind.SettingsRemoteRelaySignInFailed,
+                            (object)AwSettingsText.Bi("已达到账号设备数量上限", "Device limit reached")));
+                    });
+                    return null;
+
+                default:
+                    RunOnUiThread(() =>
+                    {
+                        IsLoading = false;
+                        IsSigningIn = false;
+                    });
+                    return null;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            RunOnUiThread(() =>
+            {
+                IsLoading = false;
+                IsSigningIn = false;
+            });
+            return null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or HttpRequestException or UnauthorizedAccessException)
+        {
+            var formatted = AppLangResources.Format(AppLangResourceKind.SettingsRemoteRelaySignInFailed, (object)ex.Message);
+            RunOnUiThread(() =>
+            {
+                IsSigningIn = false;
+                FailSignIn(formatted);
+            });
+            return null;
+        }
+        finally
+        {
+            if (ReferenceEquals(_activeSignInCts, linkedCts))
+            {
+                _activeSignInCts = null;
+            }
+
+            linkedCts.Dispose();
+        }
+    }
+
+    private AwAccountSignInResult FinalizeRelayAccount(RelayAccess relay, string targetServer)
+    {
+        if (EffectiveSettings is { } settings)
+        {
+            var isOfficial = relay.OfficialUrl is not null
+                && RelayAccountClient.ParseUrl(targetServer) == RelayAccountClient.ParseUrl(relay.OfficialUrl);
+            var storedUrl = isOfficial ? null : targetServer;
+            settings.Update(s =>
+            {
+                s.Remote.RelayUrl = storedUrl;
+                if (AutoEnableRelay)
+                {
+                    s.Remote.RelayHostEnabled = true;
+                }
+            });
+        }
+
+        var account = relay.Account;
+        var displayName = !string.IsNullOrWhiteSpace(account?.Name)
+            ? account.Name
+            : (!string.IsNullOrWhiteSpace(account?.Email) ? account.Email : "Octopus");
+        var email = account?.Email ?? string.Empty;
+        var resolvedUrl = !string.IsNullOrWhiteSpace(relay.Url) ? relay.Url : targetServer;
+        return new AwAccountSignInResult(displayName, email, resolvedUrl, AutoEnableRelay);
+    }
+
+    private void OnEmailChanged(string value)
+    {
+        EmailAddress = value;
+        ErrorMessage = string.Empty;
+    }
+
+    private void OnAccessTokenChanged(string value)
+    {
+        if (RelayConfigLink.TryParse(value) is { } link)
+        {
+            ShowCustomServer = true;
+            CustomServerUrl = link.Url.GetLeftPart(UriPartial.Authority);
+            AccessToken = link.AccessKey ?? string.Empty;
+            ErrorMessage = string.Empty;
+            return;
+        }
+
+        AccessToken = value;
+        ErrorMessage = string.Empty;
+    }
+
+    private void OnCustomServerUrlChanged(string value)
+    {
+        if (RelayConfigLink.TryParse(value) is { } link)
+        {
+            CustomServerUrl = link.Url.GetLeftPart(UriPartial.Authority);
+            if (!string.IsNullOrEmpty(link.AccessKey))
+            {
+                CustomAccessKey = link.AccessKey;
+            }
+
+            ErrorMessage = string.Empty;
+            return;
+        }
+
+        CustomServerUrl = value;
+        ErrorMessage = string.Empty;
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnBackdropPointerDown(global::AwAUI.UI.PointerEvent _) => CloseOverlay();
+
+    private void CloseOverlay()
+    {
+        CancelActiveSignInCts();
+        OnClose?.Invoke();
+    }
+
+    private void OnStartSignIn(global::AwAUI.UI.PointerEvent e) => _ = SubmitAsync();
+
+    private void OnCancelSignIn(global::AwAUI.UI.PointerEvent e)
+    {
+        CancelActiveSignInCts();
+        IsSigningIn = false;
+        IsLoading = false;
+        VerificationUrl = string.Empty;
+        ErrorMessage = string.Empty;
+    }
+
+    private void OnOpenBrowserClick(global::AwAUI.UI.PointerEvent e)
+    {
+        var url = !string.IsNullOrWhiteSpace(VerificationUrl) ? VerificationUrl : TargetServerUrl;
+        OpenBrowserUrl(url);
+    }
+
+    private void OpenBrowserUrl(string url)
+    {
+        if (OnOpenBrowser is not null)
+        {
+            OnOpenBrowser.Invoke(url);
+            return;
+        }
+
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private void OnCopyCodeClick(global::AwAUI.UI.PointerEvent e)
+    {
+        var code = DeviceCode;
+        CodeCopied = true;
+        if (OnCopyCode is not null)
+        {
+            OnCopyCode.Invoke(code);
+            return;
+        }
+
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(code);
+        }
+    }
+
+    private void CancelActiveSignInCts()
+    {
+        var existing = Interlocked.Exchange(ref _activeSignInCts, null);
+        if (existing is null)
+        {
+            return;
+        }
+
+        try
+        {
+            existing.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private static void RunOnUiThread(Action action)
+    {
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+
+    private static string ExtractHost(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host)
+            ? (uri.IsDefaultPort ? uri.Host : $"{uri.Host}:{uri.Port}")
+            : "octoterm.si";
+}

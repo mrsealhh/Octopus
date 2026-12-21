@@ -44,6 +44,20 @@ public sealed class Project
     public string? ActiveItemId { get; set; }
     /// <summary>The workspace's dock layout (tab groups and splits) as saved by the dock control; null is the default layout.</summary>
     public string? DockLayout { get; set; }
+    /// <summary>Per-project remembered right-panel tab key (<c>files</c>, <c>git</c>, <c>tunnels</c>, <c>sessions</c>, <c>collab</c>, <c>schedules</c>, or <c>plugin:&lt;id&gt;</c>).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RightPanelTab { get; set; }
+    /// <summary>
+    /// Client-side remembered active item id for remote/transient restoration across restarts so reconnecting to a
+    /// remote project restores the last active tab instead of jumping to the first synced item.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RememberedActiveItemId { get; set; }
+    /// <summary>Client-side remembered dock layout JSON for remote host projects whose mirror items rehydrate after restart.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RememberedDockLayout { get; set; }
+    /// <summary>Client-side remembered remote mirror item ids whose tabs were closed on this client.</summary>
+    public List<string> RememberedClosedItemIds { get; set; } = [];
     public List<ProjectItem> Items { get; set; } = [];
     /// <summary>Git worktree workspaces created under ~/.octopus/workspaces/&lt;project&gt;/&lt;branch&gt;; empty when operating only on the project root.</summary>
     public List<ProjectWorkspace> Workspaces { get; set; } = [];
@@ -74,6 +88,12 @@ public sealed class Project
     public List<string> PinnedItemIds { get; set; } = [];
     /// <summary>Saved manual order of top-level session item ids when <see cref="ItemSortMode"/> is <see cref="ProjectItemSortMode.Manual"/>.</summary>
     public List<string> ManualItemOrder { get; set; } = [];
+    /// <summary>
+    /// Opt-in flag enabling persistent, cursor-resumable privacy-minimal agent lifecycle events for this project (Issue #367).
+    /// Defaults to false so external consumers cannot observe projects without explicit user consent.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LifecycleEventsEnabled { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
@@ -140,6 +160,12 @@ public sealed class ProjectItem
     public Agents.AgentSurface? Surface { get; set; }
     /// <summary>Agent (GUI): the ACP session id reported by <c>session/new</c> so the session can be resumed or continued in a terminal.</summary>
     public string? AcpSessionId { get; set; }
+    /// <summary>
+    /// Agent (GUI): true while a prompt turn is actively in flight, persisted so a client restart can detect an
+    /// interrupted turn and either auto-resume it or offer a manual continue bar (Issue #334).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PendingTurn { get; set; }
     /// <summary>
     /// Ordered history of agent segments recorded when the user switches agents within this GUI session.
     /// Null for ordinary single-agent sessions.

@@ -1,0 +1,1645 @@
+/* ===================================================================== */
+/* Project Rail (46px compact / 54px comfortable via AwUiDensityMetrics) */
+/* ===================================================================== */
+.octopus-rail-column {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: var(--octopus-rail-width, 46px);
+    min-width: var(--octopus-rail-width, 46px);
+    max-width: var(--octopus-rail-width, 46px);
+    height: 100%;
+    padding: 0;
+    gap: 0;
+    background-color: var(--octopus-theme-activity-bar-background, var(--arc-surface-muted));
+    border-right: 1px solid var(--octopus-theme-activity-bar-border, var(--arc-border-subtle));
+    flex-shrink: 0;
+    box-sizing: border-box;
+    overflow: hidden;
+    outline: none;
+    user-select: none;
+}
+
+.octopus-rail-column:focus,
+.octopus-rail-column:focus-visible {
+    outline: none;
+}
+
+.octopus-rail-column.dragging {
+    cursor: grabbing;
+}
+
+.octopus-rail-top {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    margin: 6px 0 2px 0;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.octopus-rail-projects-scroll {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.octopus-rail-entries-host {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    min-height: 100%;
+}
+
+.octopus-rail-entries-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    padding: var(--octopus-rail-margin, 6px 0 4px 0);
+    gap: var(--octopus-rail-spacing, 2px);
+    box-sizing: border-box;
+}
+
+.octopus-rail-bottom {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    gap: 4px;
+    margin-top: auto;
+    padding: 4px 0 8px 0;
+    flex-shrink: 0;
+    z-index: 20;
+}
+
+.octopus-rail-divider {
+    width: 24px;
+    height: 1px;
+    background-color: var(--arc-border);
+    flex-shrink: 0;
+}
+
+.octopus-rail-divider.subtle {
+    background-color: var(--arc-border-subtle);
+    margin-bottom: 2px;
+}
+
+.octopus-rail-slot {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--octopus-project-slot-size, 36px);
+    height: var(--octopus-project-slot-size, 36px);
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+.octopus-rail-slot-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--arc-radius-panel, 8px);
+    pointer-events: none;
+    box-sizing: border-box;
+}
+
+.octopus-rail-slot-ring.round {
+    border-radius: 999px;
+    border: 1.5px solid var(--arc-border);
+}
+
+.octopus-rail-slot-ring.active {
+    border: 1.5px solid var(--arc-accent-strong, var(--arc-accent));
+}
+
+.octopus-rail-slot-ring.bot-dashed {
+    border: 1.5px dashed var(--arc-border);
+    border-radius: 7px;
+}
+
+.octopus-rail-slot-ring.bot-idle {
+    border: 1.5px solid var(--arc-border);
+}
+
+.octopus-rail-active-pill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 3px;
+    height: 20px;
+    border-radius: 0 3px 3px 0;
+    background-color: var(--arc-accent-strong, var(--arc-accent));
+    pointer-events: none;
+    z-index: 5;
+    will-change: transform;
+}
+
+.octopus-rail-active-pill.hidden {
+    opacity: 0;
+}
+
+/* Drag-and-drop feedback on project rail */
+.octopus-rail-drop-line {
+    position: absolute;
+    left: 50%;
+    width: 30px;
+    height: 2px;
+    margin-left: -15px;
+    border-radius: 1px;
+    background-color: var(--arc-accent-strong, var(--arc-accent));
+    pointer-events: none;
+    z-index: 12;
+}
+
+.octopus-rail-drop-line.before {
+    top: -2px;
+}
+
+.octopus-rail-drop-line.after {
+    bottom: -2px;
+}
+
+.octopus-rail-drop-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--arc-radius-panel, 8px);
+    border: 2px solid var(--arc-accent-strong, var(--arc-accent));
+    background-color: var(--arc-accent-subtle);
+    pointer-events: none;
+    z-index: 11;
+    box-sizing: border-box;
+}
+
+.octopus-rail-drop-ring.group-capsule {
+    border-radius: 12px;
+}
+
+.octopus-rail-drag-ghost {
+    position: absolute;
+    left: 50%;
+    margin-left: -14px;
+    width: var(--octopus-project-chip-size, 28px);
+    height: var(--octopus-project-chip-size, 28px);
+    border-radius: var(--arc-radius-panel, 8px);
+    opacity: 0.92;
+    transform: scale(1.06);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+    pointer-events: none;
+    z-index: 50;
+}
+
+.octopus-rail-dim-backdrop {
+    position: absolute;
+    width: var(--octopus-project-chip-size, 28px);
+    height: var(--octopus-project-chip-size, 28px);
+    border-radius: var(--arc-radius-panel, 8px);
+    background-color: var(--arc-surface-muted);
+    pointer-events: none;
+}
+
+.octopus-rail-tile {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--octopus-project-chip-size, 28px);
+    height: var(--octopus-project-chip-size, 28px);
+    border-radius: var(--arc-radius-panel, 8px);
+    border: 0;
+    background-color: var(--arc-surface);
+    color: var(--arc-foreground);
+    cursor: pointer;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    overflow: hidden;
+    transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+}
+
+.octopus-rail-tile.inactive {
+    opacity: 0.72;
+}
+
+.octopus-rail-tile:hover {
+    opacity: 1;
+    transform: scale(1.06);
+}
+
+.octopus-rail-tile:active {
+    transform: scale(0.94);
+}
+
+.octopus-rail-tile.active {
+    opacity: 1;
+}
+
+.octopus-rail-tile.dragging {
+    opacity: 0.55;
+    transform: scale(0.94);
+    cursor: grabbing;
+}
+
+.octopus-rail-tile.round {
+    border-radius: 999px;
+}
+
+.octopus-rail-tile.round:hover {
+    transform: scale(1.04);
+}
+
+.octopus-rail-tile.bot-chip {
+    background-color: transparent;
+    color: var(--arc-text-muted);
+}
+
+.octopus-rail-tile.bot-chip:hover {
+    background-color: var(--arc-border-subtle);
+    color: var(--arc-accent-strong);
+}
+
+.octopus-rail-tile.bot-chip.active {
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+}
+
+.octopus-rail-tile.bot-chip.has-bots,
+.octopus-rail-tile.bot-chip.has-bots:hover,
+.octopus-rail-tile.bot-chip.has-bots.active {
+    background-color: transparent;
+    color: var(--arc-foreground);
+}
+
+.octopus-rail-bot-grid {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    height: 100%;
+    padding: 2px;
+    gap: 2px;
+    box-sizing: border-box;
+    background-color: var(--arc-surface);
+    border-radius: var(--arc-radius-panel, 8px);
+    align-content: flex-start;
+}
+
+.octopus-rail-bot-mini {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(50% - 1px);
+    height: calc(50% - 1px);
+    border-radius: 3px;
+    overflow: hidden;
+    color: #FFFFFF;
+    font-size: 7.5px;
+    font-weight: 700;
+    line-height: 1;
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+.octopus-rail-chip-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: inherit;
+    display: block;
+}
+
+/* Group folder & expanded capsule (higher specificity than AwShellStyles) */
+.octopus-rail-column .octopus-rail-group-capsule {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: var(--octopus-group-capsule-width, 40px);
+    padding: 2px 0;
+    gap: 2px;
+    border-radius: 12px;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.octopus-rail-group-header {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--octopus-project-chip-size, 28px);
+    height: var(--octopus-group-header-height, 22px);
+    border-radius: var(--octopus-theme-row-corner-radius, 6px);
+    cursor: pointer;
+    background-color: transparent;
+    transition: background-color 120ms ease;
+}
+
+.octopus-rail-group-header:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+}
+
+.octopus-rail-group-preview-grid {
+    display: flex;
+    flex-wrap: wrap;
+    width: var(--octopus-group-preview-size, 20px);
+    height: var(--octopus-group-preview-size, 20px);
+    gap: 2px;
+    align-items: center;
+    justify-content: center;
+    align-content: center;
+}
+
+.octopus-rail-group-preview-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(50% - 1px);
+    height: calc(50% - 1px);
+    border-radius: 3px;
+    overflow: hidden;
+    color: #FFFFFF;
+    font-size: 7px;
+    font-weight: 700;
+    line-height: 1;
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+/* Rail ghost icon buttons (+, FolderInput, Settings) */
+.octopus-rail-icon-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--octopus-icon-button-size, 24px);
+    height: var(--octopus-icon-button-size, 24px);
+    border-radius: var(--arc-radius-control, 6px);
+    border: 1px solid transparent;
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.octopus-rail-icon-btn:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+    color: var(--arc-foreground);
+}
+
+.octopus-rail-icon-btn.active {
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+}
+
+/* Bottom-left utility buttons (Plugin Marketplace, Overflow "...") */
+.octopus-rail-util-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    border: 0;
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 150ms ease, color 150ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.octopus-rail-util-btn:hover {
+    background-color: var(--arc-border-subtle);
+    color: var(--arc-foreground);
+    transform: translateY(-1px) scale(1.05);
+}
+
+.octopus-rail-util-btn:active {
+    transform: scale(0.94);
+}
+
+.octopus-rail-util-btn.active {
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+}
+
+.octopus-rail-overflow-capsule {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 44px;
+    min-height: 28px;
+    padding: 1px 0;
+    border-radius: 11px;
+    border: 1px solid transparent;
+    background-color: transparent;
+    box-sizing: border-box;
+    transition: background-color 220ms ease, border-color 220ms ease, padding 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease;
+}
+
+.octopus-rail-overflow-capsule.open {
+    background-color: var(--arc-surface);
+    border-color: var(--arc-border);
+    padding: 3px 2px 5px 2px;
+    box-shadow: 0 6px 18px 0 #1F000000;
+}
+
+.octopus-rail-overflow-handle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 26px;
+    border-radius: 7px;
+    border: 0;
+    background-color: transparent;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 150ms ease, color 150ms ease, opacity 180ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.octopus-rail-overflow-handle:hover {
+    background-color: var(--arc-border-subtle);
+    color: var(--arc-foreground);
+    transform: translateY(-1px);
+}
+
+.octopus-rail-overflow-capsule.open .octopus-rail-overflow-handle {
+    opacity: 0.65;
+}
+
+.octopus-rail-overflow-tray {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    gap: 5px;
+    overflow: hidden;
+    max-height: 0;
+    opacity: 0;
+    transform: translateY(8px) scale(0.92);
+    pointer-events: none;
+    transition: max-height 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1), margin-top 200ms ease;
+}
+
+.octopus-rail-overflow-capsule.open .octopus-rail-overflow-tray {
+    max-height: 280px;
+    opacity: 1;
+    margin-top: 2px;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+}
+
+.octopus-rail-pin-mini {
+    position: absolute;
+    right: 1px;
+    top: 0px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 15px;
+    height: 15px;
+    border-radius: 999px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 160ms ease;
+}
+
+.octopus-rail-pin-mini:hover {
+    border-color: var(--arc-accent);
+    color: var(--arc-accent-strong);
+    transform: scale(1.14);
+}
+
+.octopus-rail-pin-mini.pinned {
+    background-color: var(--arc-accent);
+    border-color: var(--arc-accent);
+    color: #FFFFFF;
+}
+
+.octopus-rail-pinned-slot {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 36px;
+    flex-shrink: 0;
+}
+
+.octopus-rail-pinned-slot .octopus-rail-pin-mini {
+    opacity: 0;
+    transform: scale(0.75);
+}
+
+.octopus-rail-pinned-slot:hover .octopus-rail-pin-mini {
+    opacity: 1;
+    transform: scale(1);
+}
+
+.octopus-rail-pinned-active-bar {
+    position: absolute;
+    left: -3px;
+    top: 9px;
+    width: 3px;
+    height: 18px;
+    border-radius: 0 3px 3px 0;
+    background-color: var(--arc-accent);
+    pointer-events: none;
+}
+
+.octopus-rail-upgrade-badge {
+    position: absolute;
+    left: 0;
+    top: -1px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background-color: var(--arc-accent);
+    border: 1px solid var(--arc-surface);
+    color: #FFFFFF;
+    font-size: 9px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    box-sizing: border-box;
+}
+
+/* Rail corner badges */
+.octopus-rail-status-badge {
+    position: absolute;
+    right: 1px;
+    bottom: 1px;
+    width: var(--octopus-status-badge-size, 14px);
+    height: var(--octopus-status-badge-size, 14px);
+    border-radius: var(--octopus-status-badge-corner, 7px);
+    background-color: var(--arc-background);
+    border: 1px solid var(--arc-border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    box-sizing: border-box;
+}
+
+.octopus-rail-device-status-pip {
+    position: absolute;
+    right: 1px;
+    bottom: 1px;
+    width: 12px;
+    height: 12px;
+    border-radius: 6px;
+    background-color: var(--octopus-theme-activity-bar-background, var(--arc-surface-muted));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.octopus-rail-device-chevron-corner {
+    position: absolute;
+    left: 1px;
+    bottom: 1px;
+    width: 13px;
+    height: 13px;
+    border-radius: 6.5px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    color: var(--arc-text-secondary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    box-sizing: border-box;
+}
+
+.octopus-rail-device-account-corner {
+    position: absolute;
+    left: -1px;
+    bottom: -1px;
+    width: 17px;
+    height: 17px;
+    border-radius: 8.5px;
+    background-color: var(--arc-accent);
+    border: 1.5px solid var(--octopus-theme-activity-bar-background, var(--arc-surface-muted));
+    color: #FFFFFF;
+    font-size: 9px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    pointer-events: none;
+    box-sizing: border-box;
+}
+
+.octopus-rail-device-account-corner.ended {
+    width: 15px;
+    height: 15px;
+    border-radius: 7.5px;
+    background-color: var(--arc-danger);
+}
+
+.octopus-rail-count-badge {
+    position: absolute;
+    right: -1px;
+    top: -1px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 3px;
+    border-radius: 8px;
+    background-color: var(--arc-warning);
+    color: var(--octopus-warning-badge-foreground, #1C1405);
+    font-size: 9.5px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1.5px solid var(--octopus-theme-activity-bar-background, var(--arc-surface-muted));
+    pointer-events: none;
+    box-sizing: border-box;
+}
+
+.octopus-rail-plugin-badge {
+    position: absolute;
+    right: -2px;
+    top: -2px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 3px;
+    border-radius: 8px;
+    background-color: var(--arc-accent);
+    color: #FFFFFF;
+    font-size: 9px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--arc-background);
+    pointer-events: none;
+    box-sizing: border-box;
+}
+
+.octopus-rail-overflow-dot {
+    position: absolute;
+    right: 3px;
+    top: 3px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--arc-accent);
+    pointer-events: none;
+}
+
+.octopus-rail-overflow-count {
+    position: absolute;
+    right: 1px;
+    top: 0;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background-color: var(--arc-border);
+    border: 1px solid var(--arc-surface-muted);
+    color: var(--arc-text-secondary);
+    font-size: 9px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    box-sizing: border-box;
+}
+
+/* ===================================================================== */
+/* Project Panel (1:1 parity with ProjectPanelView.axaml)                */
+/* ===================================================================== */
+.octopus-project-panel {
+    padding: 0;
+    gap: 0;
+    background-color: transparent;
+}
+
+.octopus-panel-device-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    margin: 8px 10px 0 10px;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.octopus-panel-device-echo {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 6px;
+    min-width: 0;
+    max-width: 100%;
+    border-radius: var(--octopus-theme-row-corner-radius, 6px);
+    background-color: transparent;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+.octopus-panel-device-echo:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+}
+
+.octopus-panel-group-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    margin: 4px 10px 2px 11px;
+    min-width: 0;
+    flex-shrink: 0;
+}
+
+.octopus-panel-group-name {
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.3;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octopus-panel-name-host {
+    margin: 0 6px 1px 6px;
+    flex-shrink: 0;
+}
+
+.octopus-project-name-btn {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    width: 100%;
+    height: var(--octopus-panel-name-height, 26px);
+    padding: var(--octopus-panel-name-padding, 0 3px 0 4px);
+    gap: 4px;
+    border-radius: var(--arc-radius-control, 6px);
+    border: 1px solid transparent;
+    background-color: transparent;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.octopus-project-name-btn:hover {
+    background-color: var(--arc-border-subtle);
+}
+
+.octopus-panel-project-name {
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    color: var(--arc-foreground);
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octopus-project-name-pencil {
+    width: 12px;
+    height: 12px;
+    color: var(--arc-text-muted);
+    margin-right: 2px;
+    flex-shrink: 0;
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.octopus-project-name-btn:hover .octopus-project-name-pencil {
+    opacity: 0.85;
+}
+
+.octopus-project-name-editor {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    width: 100%;
+    height: var(--octopus-panel-name-height, 26px);
+    padding: var(--octopus-panel-name-padding, 0 3px 0 4px);
+    gap: 4px;
+    border-radius: var(--arc-radius-control, 6px);
+    border: 1px solid var(--arc-accent);
+    background-color: var(--arc-surface);
+    box-sizing: border-box;
+}
+
+.octopus-project-name-input {
+    flex: 1;
+    min-width: 0;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background-color: transparent;
+    color: var(--arc-foreground);
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.octopus-inline-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--octopus-panel-name-action-size, 20px);
+    height: var(--octopus-panel-name-action-size, 20px);
+    border-radius: var(--arc-radius-control, 5px);
+    border: 0;
+    background-color: transparent;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.octopus-inline-action-btn:hover {
+    background-color: var(--arc-border-subtle);
+    color: var(--arc-foreground);
+}
+
+.octopus-inline-action-btn.primary {
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+}
+
+.octopus-inline-action-btn.primary:hover {
+    background-color: var(--arc-accent);
+    color: var(--arc-accent-foreground, #FFFFFF);
+}
+
+.octopus-panel-path-block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 1px 10px 5px 11px;
+    min-width: 0;
+    flex-shrink: 0;
+}
+
+.octopus-panel-project-path {
+    font-size: 11px;
+    font-family: var(--arc-font-mono);
+    line-height: 1.35;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octopus-panel-pills-row {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+}
+
+.octopus-panel-run-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 6px;
+    border-radius: var(--octopus-theme-row-corner-radius, 6px);
+    background-color: transparent;
+    color: var(--arc-foreground);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+.octopus-panel-run-btn:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+}
+
+.octopus-panel-search-wrap {
+    margin: var(--octopus-panel-search-margin, 0 6px 4px 6px);
+    flex-shrink: 0;
+}
+
+.octopus-panel-search-field {
+    width: 100%;
+    height: 28px;
+    min-height: 28px;
+    border-radius: 7px;
+    border: 1px solid var(--arc-border);
+    box-sizing: border-box;
+}
+
+/* 3-Segment Status Filter Pill Bar (neutral surface active pill matching Avalonia) */
+.octopus-panel-status-filter {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: 26px;
+    margin: 0 10px 6px 10px;
+    padding: 2px;
+    gap: 2px;
+    border-radius: 7px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    box-sizing: border-box;
+    flex-shrink: 0;
+}
+
+.octopus-panel-status-filter .octopus-status-filter-pill {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    height: 100%;
+    gap: 4px;
+    padding: 0 4px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+    background-color: transparent;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.octopus-panel-status-filter .octopus-status-filter-pill:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+    color: var(--arc-foreground);
+}
+
+.octopus-panel-status-filter .octopus-status-filter-pill.active {
+    background-color: var(--arc-surface);
+    color: var(--arc-foreground);
+    font-weight: 600;
+}
+
+.octopus-status-filter-count {
+    font-size: 10px;
+    color: var(--arc-text-muted);
+}
+
+.octopus-panel-list-inner {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin: var(--octopus-panel-list-margin, 0 4px 6px 4px);
+    outline: none;
+}
+
+.octopus-panel-list-inner:focus,
+.octopus-panel-list-inner:focus-visible {
+    outline: none;
+}
+
+.octopus-panel-list-inner.dragging {
+    cursor: grabbing;
+    user-select: none;
+}
+
+.octopus-session-drag-slot {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.octopus-session-drag-slot.dragging {
+    opacity: 0.55;
+    transform: scale(0.985);
+    cursor: grabbing;
+}
+
+.octopus-session-drop-line {
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    height: 2px;
+    border-radius: 1px;
+    background-color: var(--arc-accent-strong, var(--arc-accent));
+    pointer-events: none;
+    z-index: 15;
+}
+
+.octopus-session-drop-line.before {
+    top: -1px;
+}
+
+.octopus-session-drop-line.after {
+    bottom: -1px;
+}
+
+.octopus-session-drop-line.overlay {
+    left: 6px;
+    right: 6px;
+}
+
+.octopus-panel-section-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+    min-height: 24px;
+    margin: var(--octopus-panel-header-margin, 2px 0 0 6px);
+    flex-shrink: 0;
+}
+
+.octopus-panel-section-title {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+}
+
+.octopus-panel-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--octopus-icon-button-size, 24px);
+    height: var(--octopus-icon-button-size, 24px);
+    min-width: var(--octopus-icon-button-size, 24px);
+    min-height: var(--octopus-icon-button-size, 24px);
+    padding: 0;
+    border-radius: var(--arc-radius-control, 6px);
+    border: 1px solid transparent;
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.octopus-panel-icon-btn:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+    color: var(--arc-foreground);
+}
+
+.octopus-panel-branch-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: var(--arc-radius-control, 6px);
+    border: 1px solid transparent;
+    background-color: transparent;
+    color: var(--arc-accent-strong);
+    font-size: var(--arc-type-xs, 11px);
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease;
+}
+
+.octopus-panel-branch-btn:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+}
+
+.octopus-panel-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 8px;
+    padding: 16px 12px;
+    margin: 4px 6px;
+    border-radius: 8px;
+    background-color: var(--arc-surface);
+    border: 1px dashed var(--arc-border-subtle);
+}
+
+/* ===================================================================== */
+/* Workspace Group & Compact Session Rows (zero space theft on hover)    */
+/* ===================================================================== */
+.octopus-ws-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    min-height: 28px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.octopus-ws-dirty-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background-color: var(--octopus-warning-tint-background);
+    border: 1px solid var(--octopus-warning-tint-border);
+    color: var(--arc-warning);
+    font-size: 10px;
+    font-weight: 600;
+    font-family: var(--arc-font-mono);
+    flex-shrink: 0;
+}
+
+.octopus-session-row-compact {
+    position: relative;
+    width: 100%;
+    min-height: 27px;
+    height: 27px;
+    padding: 0 6px;
+    gap: 2px;
+    border-radius: var(--octopus-theme-row-corner-radius, 6px);
+    justify-content: center;
+    box-sizing: border-box;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.octopus-session-row-compact:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+}
+
+.octopus-session-row-compact.selected {
+    background-color: var(--octopus-list-active-bg, var(--octopus-theme-list-active-background, var(--arc-border)));
+    color: var(--octopus-theme-list-active-foreground, var(--arc-foreground));
+}
+
+.octopus-session-row-compact.twoline {
+    height: auto;
+    min-height: 38px;
+    padding: 4px 6px;
+}
+
+.octopus-session-row-title {
+    font-size: var(--arc-type-sm, 12px);
+    color: inherit;
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Overlay hover actions: zero permanent horizontal space reserved at rest */
+.octopus-row-hover-actions {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    padding-left: 10px;
+    border-radius: 0 5px 5px 0;
+    background: linear-gradient(90deg, transparent 0%, var(--octopus-theme-list-hover-background, var(--arc-surface)) 28%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+    z-index: 3;
+}
+
+.octopus-session-row.selected .octopus-row-hover-actions {
+    background: linear-gradient(90deg, transparent 0%, var(--octopus-theme-list-active-background, var(--arc-surface)) 28%);
+}
+
+.octopus-session-row:hover .octopus-row-hover-actions,
+.octopus-row-hover-actions.always-visible {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.octopus-row-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    border: 0;
+    background-color: transparent;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.octopus-row-action-btn:hover {
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+}
+
+.octopus-row-action-btn.detached {
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+}
+
+.octopus-row-action-btn.close:hover {
+    background-color: var(--octopus-danger-tint-background);
+    color: var(--arc-danger);
+}
+
+/* Smooth rotating disclosure chevron (0deg collapsed -> 180deg expanded) */
+.octopus-disclosure-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transform: rotate(0deg);
+    transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.octopus-disclosure-chevron.expanded {
+    transform: rotate(180deg);
+}
+
+/* ===================================================================== */
+/* Calm Activity Indicators (PulseDot, ShimmerBar, Ring)                 */
+/* ===================================================================== */
+.octopus-calm-ring {
+    border-radius: 999px;
+    border: 1.5px solid var(--arc-border-subtle);
+    border-top-color: var(--arc-accent);
+    border-right-color: var(--arc-accent);
+    box-sizing: border-box;
+    flex-shrink: 0;
+    animation: octopus-calm-spin 1.15s linear infinite;
+}
+
+.octopus-calm-ring.reduced-motion {
+    animation: none;
+}
+
+.octopus-calm-pulse-dot {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+}
+
+.octopus-calm-pulse-halo {
+    position: absolute;
+    width: 11px;
+    height: 11px;
+    border-radius: 999px;
+    background-color: var(--arc-accent);
+    opacity: 0.25;
+    animation: octopus-calm-halo 1.8s ease-in-out infinite;
+}
+
+.octopus-calm-pulse-core {
+    position: relative;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--arc-accent);
+}
+
+.octopus-calm-pulse-dot.waiting .octopus-calm-pulse-halo,
+.octopus-calm-pulse-dot.waiting .octopus-calm-pulse-core {
+    background-color: var(--arc-warning);
+}
+
+.octopus-calm-pulse-dot.reduced-motion .octopus-calm-pulse-halo {
+    animation: none;
+    opacity: 0.22;
+}
+
+.octopus-calm-shimmer-bar {
+    position: relative;
+    width: 16px;
+    height: 5px;
+    border-radius: 999px;
+    background-color: var(--arc-border-subtle);
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.octopus-calm-shimmer-glow {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 8px;
+    height: 5px;
+    border-radius: 999px;
+    background-color: var(--arc-accent);
+    opacity: 0.85;
+    animation: octopus-calm-shimmer 1.65s ease-in-out infinite;
+}
+
+.octopus-calm-shimmer-bar.reduced-motion .octopus-calm-shimmer-glow {
+    animation: none;
+    left: 4px;
+    opacity: 0.65;
+}
+
+.octopus-status-dot.working {
+    background-color: var(--arc-accent);
+    animation: octopus-pulse-dot 1.4s ease-in-out infinite;
+}
+
+.octopus-status-dot.exited {
+    background-color: var(--arc-text-muted);
+    opacity: 0.55;
+}
+
+@keyframes octopus-calm-spin {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+
+@keyframes octopus-calm-halo {
+    0% { transform: scale(0.55); opacity: 0.45; }
+    60% { transform: scale(1.05); opacity: 0.08; }
+    100% { transform: scale(0.55); opacity: 0.45; }
+}
+
+@keyframes octopus-calm-shimmer {
+    0% { transform: translateX(-6px); opacity: 0.45; }
+    50% { transform: translateX(10px); opacity: 0.95; }
+    100% { transform: translateX(-6px); opacity: 0.45; }
+}
+
+@keyframes octopus-pulse-dot {
+    0% { opacity: 1; }
+    50% { opacity: 0.35; }
+    100% { opacity: 1; }
+}
+
+/* ===================================================================== */
+/* Merged Account + Device Switcher Popover (1:1 with 09d reference)     */
+/* ===================================================================== */
+.octopus-device-popover {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    width: 332px;
+    max-width: 92vw;
+    border-radius: 12px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+    color: var(--arc-foreground);
+    font-family: var(--arc-font-body);
+    box-sizing: border-box;
+    animation: octopus-popover-in 120ms ease-out;
+}
+
+.octopus-device-popover-account-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 120ms ease;
+}
+
+.octopus-device-popover-account-row:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+}
+
+.octopus-device-popover-account-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border);
+    color: var(--arc-text-secondary);
+    font-size: 13px;
+    font-weight: 700;
+    overflow: hidden;
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+.octopus-device-popover-account-avatar.signed-in {
+    background-color: var(--arc-accent);
+    border-color: transparent;
+    color: #FFFFFF;
+}
+
+.octopus-device-popover-divider {
+    height: 1px;
+    width: 100%;
+    background-color: var(--arc-border-subtle);
+    flex-shrink: 0;
+}
+
+.octopus-device-popover-scroll {
+    max-height: 360px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.octopus-device-section-header {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--arc-text-muted);
+    padding: 2px 6px 0 6px;
+}
+
+.octopus-device-row-wrap {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.octopus-device-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 120ms ease;
+}
+
+.octopus-device-row:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+}
+
+.octopus-device-row.selected {
+    background-color: var(--octopus-theme-list-active-background, var(--arc-surface-muted));
+}
+
+.octopus-device-avatar-wrap {
+    position: relative;
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.octopus-device-avatar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.octopus-device-status-ring {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+    background-color: var(--arc-surface);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.octopus-device-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-muted);
+    font-size: 10px;
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.octopus-device-relay-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.octopus-device-relay-pill.online {
+    background-color: var(--arc-success-subtle, rgba(76, 214, 118, 0.16));
+    color: var(--arc-success);
+}
+
+.octopus-device-relay-pill.connecting {
+    background-color: var(--arc-warning-subtle, rgba(245, 158, 11, 0.16));
+    color: var(--arc-warning);
+}
+
+.octopus-device-relay-pill.offline {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-muted);
+}
+
+.octopus-device-customize-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.octopus-device-customize-btn:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+    color: var(--arc-foreground);
+}
+
+.octopus-device-popover-footer {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.octopus-device-popover-footer-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    min-width: 0;
+    gap: 5px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    color: var(--arc-text-secondary);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.octopus-device-popover-footer-btn:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+    color: var(--arc-foreground);
+}
+
+.octopus-device-popover-footer-btn.danger {
+    color: var(--arc-danger);
+}
+
+.octopus-device-popover-footer-btn.danger:hover {
+    background-color: var(--arc-danger-subtle);
+    color: var(--arc-danger);
+}

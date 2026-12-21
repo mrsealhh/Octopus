@@ -196,6 +196,51 @@ public class OwnedProcessTests
     }
 
     [Fact]
+    public async Task Sigpipe_is_unblocked_and_reset_even_when_caller_thread_blocks_it()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        OwnedProcess? started = null;
+        var blockedSet = Marshal.AllocHGlobal(128);
+        var previousSet = Marshal.AllocHGlobal(128);
+        try
+        {
+            Assert.Equal(0, UnixSigEmptySet(blockedSet));
+            Assert.Equal(0, UnixSigAddSet(blockedSet, 13));
+            var sigBlock = OperatingSystem.IsMacOS() ? 1 : 0;
+            var sigSetMask = OperatingSystem.IsMacOS() ? 3 : 2;
+            var thread = new Thread(() =>
+            {
+                Assert.Equal(0, UnixPthreadSigMask(sigBlock, blockedSet, previousSet));
+                try
+                {
+                    started = OwnedProcess.Start(Redirected("/bin/cat"));
+                }
+                finally
+                {
+                    _ = UnixPthreadSigMask(sigSetMask, previousSet, IntPtr.Zero);
+                }
+            });
+            thread.Start();
+            thread.Join();
+
+            using var process = started!;
+            process.StandardOutput.Dispose();
+            process.StandardInput.WriteByte((byte)'x');
+            process.CloseStandardInput();
+
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.Equal(13, process.ExitSignal);
+            Assert.Equal(141, process.ExitCode);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(blockedSet);
+            Marshal.FreeHGlobal(previousSet);
+        }
+    }
+
+    [Fact]
     public async Task Exited_leader_without_descendants_is_reaped_before_exit_completion()
     {
         if (OperatingSystem.IsWindows()) return;
@@ -541,4 +586,13 @@ public class OwnedProcessTests
 
     [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
     private static extern int UnixFcntlGetFd(int fd, int command);
+
+    [DllImport("libc", EntryPoint = "sigemptyset", SetLastError = true)]
+    private static extern int UnixSigEmptySet(IntPtr set);
+
+    [DllImport("libc", EntryPoint = "sigaddset", SetLastError = true)]
+    private static extern int UnixSigAddSet(IntPtr set, int sig);
+
+    [DllImport("libc", EntryPoint = "pthread_sigmask")]
+    private static extern int UnixPthreadSigMask(int how, IntPtr set, IntPtr oldSet);
 }

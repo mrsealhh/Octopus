@@ -84,7 +84,7 @@ public sealed record TeamAuditEventInfo(
 /// NativeAOT-compatible HTTP client for <c>Octopus-Server</c> Team API endpoints (<c>/v1/teams/*</c>).
 /// Shared by <c>Octopus.Host</c> (config/policy sync) and <c>Octopus.Cli</c> (<c>octopus team</c>).
 /// </summary>
-public static class RelayTeamClient
+public static partial class RelayTeamClient
 {
     private const int MaxResponseBytes = 2 * 1024 * 1024;
 
@@ -567,6 +567,7 @@ internal sealed class TeamAuditEventWireItem
 }
 
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,

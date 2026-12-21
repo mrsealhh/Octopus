@@ -8,33 +8,29 @@ namespace Octopus.SignalForwarder.Tests;
 
 public sealed class McpStdioBridgeTests
 {
-    private sealed class FakeHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    private sealed class FakeTransport(Func<LoopbackHttpRequest, LoopbackHttpResponse> respond)
     {
         public List<(string? Auth, string Body)> Received { get; } = [];
 
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public Task<LoopbackHttpResponse> SendAsync(LoopbackHttpRequest request, CancellationToken cancellationToken)
         {
-            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(cancellationToken);
-            Received.Add((request.Headers.Authorization?.ToString(), body));
-            return respond(request);
+            cancellationToken.ThrowIfCancellationRequested();
+            Received.Add((request.Authorization, request.Body));
+            return Task.FromResult(respond(request));
         }
     }
 
     [Fact]
     public async Task Forwards_ndjson_requests_with_bearer_token_and_swallows_202_notifications()
     {
-        var handler = new FakeHandler(req =>
+        var transport = new FakeTransport(req =>
         {
-            var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
-            using var doc = JsonDocument.Parse(body);
+            using var doc = JsonDocument.Parse(req.Body);
             if (!doc.RootElement.TryGetProperty("id", out _))
             {
-                return new HttpResponseMessage(HttpStatusCode.Accepted);
+                return new LoopbackHttpResponse(202, "");
             }
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent("""{"jsonrpc":"2.0","id":1,"result":{"ok":true}}""", Encoding.UTF8, "application/json"),
-            };
+            return new LoopbackHttpResponse(200, """{"jsonrpc":"2.0","id":1,"result":{"ok":true}}""");
         });
 
         var input = """
@@ -49,11 +45,11 @@ public sealed class McpStdioBridgeTests
             [McpStdioBridge.TokenVariable] = "secret-token-123",
         };
 
-        var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, handler, TestContext.Current.CancellationToken);
+        var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, transport.SendAsync, TestContext.Current.CancellationToken);
 
         Assert.Equal(0, code);
-        Assert.Equal(2, handler.Received.Count);
-        Assert.Equal("Bearer secret-token-123", handler.Received[0].Auth);
+        Assert.Equal(2, transport.Received.Count);
+        Assert.Equal("Bearer secret-token-123", transport.Received[0].Auth);
 
         var lines = Encoding.UTF8.GetString(stdout.ToArray())
             .Split('\n', StringSplitOptions.RemoveEmptyEntries);
@@ -64,7 +60,7 @@ public sealed class McpStdioBridgeTests
     [Fact]
     public async Task Emits_jsonrpc_error_when_gateway_returns_http_error_for_request()
     {
-        var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        var transport = new FakeTransport(_ => new LoopbackHttpResponse(401, ""));
         using var stdin = new MemoryStream(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":7,"method":"tools/list"}""" + "\n"));
         using var stdout = new MemoryStream();
         var env = new Dictionary<string, string>
@@ -73,7 +69,7 @@ public sealed class McpStdioBridgeTests
             [McpStdioBridge.TokenVariable] = "bad",
         };
 
-        var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, handler, TestContext.Current.CancellationToken);
+        var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, transport.SendAsync, TestContext.Current.CancellationToken);
 
         Assert.Equal(0, code);
         var output = Encoding.UTF8.GetString(stdout.ToArray()).Trim();
@@ -87,7 +83,7 @@ public sealed class McpStdioBridgeTests
     {
         const string ping = """{"jsonrpc":"2.0","id":1,"method":"ping"}""" + "\n";
 
-        var handler1 = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var t1 = new FakeTransport(_ => new LoopbackHttpResponse(200, "{}"));
         using (var stdin = new MemoryStream(Encoding.UTF8.GetBytes(ping)))
         using (var stdout = new MemoryStream())
         {
@@ -96,12 +92,12 @@ public sealed class McpStdioBridgeTests
                 [McpStdioBridge.UrlVariable] = "http://127.0.0.1:45678/mcp",
                 [McpStdioBridge.TokenVariable] = "synthetic-env-token",
             };
-            var code = await McpStdioBridge.RunAsync(["--mcp", "--token", "synthetic-arg-token"], env, stdin, stdout, handler1, TestContext.Current.CancellationToken);
+            var code = await McpStdioBridge.RunAsync(["--mcp", "--token", "synthetic-arg-token"], env, stdin, stdout, t1.SendAsync, TestContext.Current.CancellationToken);
             Assert.Equal(1, code);
-            Assert.Empty(handler1.Received);
+            Assert.Empty(t1.Received);
         }
 
-        var handler1Eq = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var t1Eq = new FakeTransport(_ => new LoopbackHttpResponse(200, "{}"));
         using (var stdin = new MemoryStream(Encoding.UTF8.GetBytes(ping)))
         using (var stdout = new MemoryStream())
         {
@@ -110,12 +106,12 @@ public sealed class McpStdioBridgeTests
                 [McpStdioBridge.UrlVariable] = "http://127.0.0.1:45678/mcp",
                 [McpStdioBridge.TokenVariable] = "synthetic-env-token",
             };
-            var code = await McpStdioBridge.RunAsync(["--mcp", "--token=synthetic-arg-token"], env, stdin, stdout, handler1Eq, TestContext.Current.CancellationToken);
+            var code = await McpStdioBridge.RunAsync(["--mcp", "--token=synthetic-arg-token"], env, stdin, stdout, t1Eq.SendAsync, TestContext.Current.CancellationToken);
             Assert.Equal(1, code);
-            Assert.Empty(handler1Eq.Received);
+            Assert.Empty(t1Eq.Received);
         }
 
-        var handler2 = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var t2 = new FakeTransport(_ => new LoopbackHttpResponse(200, "{}"));
         using (var stdin = new MemoryStream(Encoding.UTF8.GetBytes(ping)))
         using (var stdout = new MemoryStream())
         {
@@ -123,12 +119,12 @@ public sealed class McpStdioBridgeTests
             {
                 [McpStdioBridge.UrlVariable] = "http://127.0.0.1:45678/mcp",
             };
-            var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, handler2, TestContext.Current.CancellationToken);
+            var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, t2.SendAsync, TestContext.Current.CancellationToken);
             Assert.Equal(1, code);
-            Assert.Empty(handler2.Received);
+            Assert.Empty(t2.Received);
         }
 
-        var handler3 = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var t3 = new FakeTransport(_ => new LoopbackHttpResponse(200, "{}"));
         using (var stdin = new MemoryStream(Encoding.UTF8.GetBytes(ping)))
         using (var stdout = new MemoryStream())
         {
@@ -137,9 +133,9 @@ public sealed class McpStdioBridgeTests
                 [McpStdioBridge.UrlVariable] = "https://example.invalid/mcp",
                 [McpStdioBridge.TokenVariable] = "synthetic-env-token",
             };
-            var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, handler3, TestContext.Current.CancellationToken);
+            var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, t3.SendAsync, TestContext.Current.CancellationToken);
             Assert.Equal(1, code);
-            Assert.Empty(handler3.Received);
+            Assert.Empty(t3.Received);
         }
     }
 
@@ -188,7 +184,7 @@ public sealed class McpStdioBridgeTests
             [McpStdioBridge.TokenVariable] = "synthetic-redirect-token",
         };
 
-        var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, handler: null, ct);
+        var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, transport: null, ct);
         await gatewayTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
         redirectTarget.Stop();
         await targetTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
@@ -204,9 +200,78 @@ public sealed class McpStdioBridgeTests
     }
 
     [Fact]
+    public async Task Default_socket_client_handles_200_and_chunked_responses_over_loopback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var gateway = new TcpListener(IPAddress.Loopback, 0);
+        gateway.Start();
+        var port = ((IPEndPoint)gateway.LocalEndpoint).Port;
+        string? seenRequest = null;
+        var serverTask = Task.Run(async () =>
+        {
+            using var client = await gateway.AcceptTcpClientAsync(ct);
+            using var stream = client.GetStream();
+            var buf = new byte[4096];
+            var received = new MemoryStream();
+            var headerEnd = -1;
+            var contentLength = 0;
+            while (true)
+            {
+                var n = await stream.ReadAsync(buf, ct);
+                if (n == 0) break;
+                received.Write(buf, 0, n);
+                var text = Encoding.UTF8.GetString(received.GetBuffer(), 0, (int)received.Length);
+                if (headerEnd < 0)
+                {
+                    var idx = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                    if (idx >= 0)
+                    {
+                        headerEnd = idx + 4;
+                        foreach (var line in text[..idx].Split("\r\n"))
+                        {
+                            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)
+                                && int.TryParse(line["Content-Length:".Length..].Trim(), out var len))
+                            {
+                                contentLength = len;
+                            }
+                        }
+                    }
+                }
+                if (headerEnd >= 0 && received.Length >= headerEnd + contentLength) break;
+            }
+            seenRequest = Encoding.UTF8.GetString(received.GetBuffer(), 0, (int)received.Length);
+            var payload = """{"jsonrpc":"2.0","id":42,"result":{"ok":true}}""";
+            var hexLen = payload.Length.ToString("X", System.Globalization.CultureInfo.InvariantCulture);
+            var resp = $"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{hexLen}\r\n{payload}\r\n0\r\n\r\n";
+            await stream.WriteAsync(Encoding.UTF8.GetBytes(resp), ct);
+            await stream.FlushAsync(ct);
+            client.Client.Shutdown(SocketShutdown.Send);
+        }, ct);
+
+        using var stdin = new MemoryStream(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":42,"method":"ping"}""" + "\n"));
+        using var stdout = new MemoryStream();
+        var env = new Dictionary<string, string>
+        {
+            [McpStdioBridge.UrlVariable] = $"http://127.0.0.1:{port}/mcp",
+            [McpStdioBridge.TokenVariable] = "tok-chunked",
+        };
+
+        var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, transport: null, ct);
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.Equal(0, code);
+        Assert.NotNull(seenRequest);
+        Assert.Contains("Authorization: Bearer tok-chunked\r\n", seenRequest, StringComparison.Ordinal);
+        Assert.Contains("POST /mcp HTTP/1.1\r\n", seenRequest, StringComparison.Ordinal);
+        var output = Encoding.UTF8.GetString(stdout.ToArray()).Trim();
+        Assert.Contains("\"id\":42", output, StringComparison.Ordinal);
+        Assert.Contains("\"ok\":true", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Emits_jsonrpc_error_when_gateway_returns_3xx_status_for_request()
     {
-        var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.TemporaryRedirect));
+        var transport = new FakeTransport(_ => new LoopbackHttpResponse(307, ""));
         using var stdin = new MemoryStream(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":9,"method":"tools/list"}""" + "\n"));
         using var stdout = new MemoryStream();
         var env = new Dictionary<string, string>
@@ -215,10 +280,10 @@ public sealed class McpStdioBridgeTests
             [McpStdioBridge.TokenVariable] = "placeholder",
         };
 
-        var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, handler, TestContext.Current.CancellationToken);
+        var code = await McpStdioBridge.RunAsync(["--mcp"], env, stdin, stdout, transport.SendAsync, TestContext.Current.CancellationToken);
 
         Assert.Equal(0, code);
-        Assert.Single(handler.Received);
+        Assert.Single(transport.Received);
         var output = Encoding.UTF8.GetString(stdout.ToArray()).Trim();
         using var doc = JsonDocument.Parse(output);
         Assert.Equal(9, doc.RootElement.GetProperty("id").GetInt32());
@@ -228,12 +293,24 @@ public sealed class McpStdioBridgeTests
     }
 
     [Fact]
-    public void Default_http_handler_disables_proxy_and_auto_redirect()
+    public void TryParseLoopbackHttpEndpoint_accepts_loopback_http_and_rejects_non_loopback()
     {
-        using var handler = McpStdioBridge.CreateDefaultHandler();
+        Assert.True(McpStdioBridge.TryParseLoopbackHttpEndpoint("http://127.0.0.1:45678/mcp", out var v4));
+        Assert.Equal(IPAddress.Loopback, v4.Address);
+        Assert.Equal(45678, v4.Port);
+        Assert.Equal("/mcp", v4.PathAndQuery);
 
-        Assert.False(handler.UseProxy);
-        Assert.False(handler.AllowAutoRedirect);
+        Assert.True(McpStdioBridge.TryParseLoopbackHttpEndpoint("http://[::1]:8080/mcp?x=1", out var v6));
+        Assert.Equal(IPAddress.IPv6Loopback, v6.Address);
+        Assert.Equal(8080, v6.Port);
+        Assert.Equal("/mcp?x=1", v6.PathAndQuery);
+
+        Assert.True(McpStdioBridge.TryParseLoopbackHttpEndpoint("http://localhost:9000/mcp", out var lh));
+        Assert.Equal(IPAddress.Loopback, lh.Address);
+
+        Assert.False(McpStdioBridge.TryParseLoopbackHttpEndpoint("http://192.168.1.1:8080/mcp", out _));
+        Assert.False(McpStdioBridge.TryParseLoopbackHttpEndpoint("https://127.0.0.1:8080/mcp", out _));
+        Assert.False(McpStdioBridge.TryParseLoopbackHttpEndpoint("http://example.invalid/mcp", out _));
     }
 
     [Fact]
@@ -249,17 +326,14 @@ public sealed class McpStdioBridgeTests
 
         Assert.Equal("item-win-1", sigEnv.ItemId);
 
-        var handler = new FakeHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = new StringContent("""{"jsonrpc":"2.0","id":1,"result":{"ok":true}}""", Encoding.UTF8, "application/json"),
-        });
+        var transport = new FakeTransport(_ => new LoopbackHttpResponse(200, """{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"""));
         using var stdin = new MemoryStream(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":1,"method":"ping"}""" + "\n"));
         using var stdout = new MemoryStream();
 
-        var code = await McpStdioBridge.RunAsync(["--mcp"], sigEnv.All, stdin, stdout, handler, TestContext.Current.CancellationToken);
+        var code = await McpStdioBridge.RunAsync(["--mcp"], sigEnv.All, stdin, stdout, transport.SendAsync, TestContext.Current.CancellationToken);
 
         Assert.Equal(0, code);
-        var received = Assert.Single(handler.Received);
+        var received = Assert.Single(transport.Received);
         Assert.Equal("Bearer synthetic-win-token", received.Auth);
     }
 }

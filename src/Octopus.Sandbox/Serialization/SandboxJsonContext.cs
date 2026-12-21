@@ -376,6 +376,7 @@ internal sealed class OpenSandboxExecRequest
 #endregion
 
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(DockerVersionResponse))]

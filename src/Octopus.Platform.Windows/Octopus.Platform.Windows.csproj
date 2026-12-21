@@ -1,10 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <IsAotCompatible>true</IsAotCompatible>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../Octopus.Core/Octopus.Core.csproj" />
         <ProjectReference Include="../Octopus.Platform/Octopus.Platform.csproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <!-- Ship only the native WebView2Loader.dll per Windows RID; COM interop stays pure AOT-safe vtable P/Invoke. -->
+        <PackageReference Include="Microsoft.Web.WebView2" IncludeAssets="native" />
     </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Octopus.Platform.Tests" />

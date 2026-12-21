@@ -35,4 +35,6 @@ public enum ProjectChangeKind
     ProjectSandbox,
     /// <summary>A project's named Run/Test command configurations changed.</summary>
     RunConfigurations,
+    /// <summary>A remembered dock layout was restored after remote item rehydration; live dock controllers should re-apply it.</summary>
+    LayoutRestored,
 }

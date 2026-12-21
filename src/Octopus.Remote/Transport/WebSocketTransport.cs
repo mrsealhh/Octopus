@@ -35,8 +35,7 @@ public sealed class WebSocketTransport(WebSocket socket, IDisposable? owner = nu
             var target = string.IsNullOrEmpty(address.AbsolutePath) || address.AbsolutePath == "/"
                 ? new UriBuilder(address) { Path = Path }.Uri
                 : address;
-            RelayHttp.ConfigureWebSocket(client.Options, target);
-            await client.ConnectAsync(target, cancellationToken).ConfigureAwait(false);
+            await RelayHttp.ConnectWebSocketAsync(client, target, cancellationToken).ConfigureAwait(false);
             return new WebSocketTransport(client);
         }
         catch
@@ -60,9 +59,17 @@ public sealed class WebSocketTransport(WebSocket socket, IDisposable? owner = nu
 
     public async ValueTask<byte[]?> ReceiveAsync(int maxLength, CancellationToken cancellationToken = default)
     {
+        using var pooled = await ReceivePooledAsync(maxLength, cancellationToken).ConfigureAwait(false);
+        if (!pooled.HasValue) return null;
+        return pooled.Length == 0 ? [] : pooled.Span.ToArray();
+    }
+
+    public async ValueTask<RentedBuffer> ReceivePooledAsync(int maxLength, CancellationToken cancellationToken = default)
+    {
         var buffer = ArrayPool<byte>.Shared.Rent(Math.Min(maxLength, 16 * 1024));
         var capacity = Math.Min(buffer.Length, maxLength);
         var length = 0;
+        var transferred = false;
         try
         {
             while (true)
@@ -74,16 +81,21 @@ public sealed class WebSocketTransport(WebSocket socket, IDisposable? owner = nu
                 }
                 catch (Exception e) when (e is WebSocketException or SocketException or IOException or ObjectDisposedException or InvalidOperationException)
                 {
-                    return null; // the other side went away without a closing handshake
+                    return RentedBuffer.None; // the other side went away without a closing handshake
                 }
-                if (result.MessageType == WebSocketMessageType.Close) return null;
+                if (result.MessageType == WebSocketMessageType.Close) return RentedBuffer.None;
                 if (result.MessageType != WebSocketMessageType.Binary)
                 {
                     socket.Abort();
                     throw new IOException("Only binary messages are expected.");
                 }
                 length += result.Count;
-                if (result.EndOfMessage) return buffer.AsSpan(0, length).ToArray();
+                if (result.EndOfMessage)
+                {
+                    if (length == 0) return RentedBuffer.Empty;
+                    transferred = true;
+                    return RentedBuffer.FromPooled(buffer, 0, length);
+                }
                 if (length == capacity)
                 {
                     if (capacity >= maxLength)
@@ -102,7 +114,7 @@ public sealed class WebSocketTransport(WebSocket socket, IDisposable? owner = nu
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            if (!transferred) ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
@@ -215,7 +227,12 @@ public sealed class WebSocketListener : IAsyncDisposable
             var response = $"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n";
             await stream.WriteAsync(Encoding.ASCII.GetBytes(response), deadline.Token).ConfigureAwait(false);
             Stream effectiveStream = remainder is { Length: > 0 } ? new PrefixedStream(remainder, stream) : stream;
-            var socket = WebSocket.CreateFromStream(effectiveStream, new WebSocketCreationOptions { IsServer = true, KeepAliveInterval = KeepAlive });
+            var socket = WebSocket.CreateFromStream(effectiveStream, new WebSocketCreationOptions
+            {
+                IsServer = true,
+                KeepAliveInterval = KeepAlive,
+                KeepAliveTimeout = KeepAlive,
+            });
             var accepted = new AcceptedTransport(new WebSocketTransport(socket, client), remote);
             if (!_ready.Writer.TryWrite(accepted)) await accepted.Transport.DisposeAsync().ConfigureAwait(false); // nobody is accepting fast enough
         }

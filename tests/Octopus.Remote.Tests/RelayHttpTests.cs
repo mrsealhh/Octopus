@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Quic;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Runtime.Versioning;
 using System.Security.Authentication;
@@ -580,6 +581,273 @@ public class RelayHttpTests
         {
             RelayHttp.WebSocketCertificateValidationCallback = previous;
         }
+    }
+
+    [Fact]
+    public void CreateCustomRootsChainPolicy_configures_custom_root_trust_without_revocation_checks()
+    {
+        using var certs = TestCertificateChain.Create("octoterm.si");
+        var roots = RelayHttp.LoadPemCertificates(certs.Root.ExportCertificatePem());
+
+        var policy1 = RelayHttp.CreateCustomRootsChainPolicy(roots);
+        var policy2 = RelayHttp.CreateCustomRootsChainPolicy(roots);
+
+        Assert.NotSame(policy1, policy2);
+        Assert.Equal(X509ChainTrustMode.CustomRootTrust, policy1.TrustMode);
+        Assert.Equal(X509RevocationMode.NoCheck, policy1.RevocationMode);
+        Assert.Equal(X509RevocationFlag.ExcludeRoot, policy1.RevocationFlag);
+        Assert.Single(policy1.CustomTrustStore);
+        Assert.Equal(certs.Root.Thumbprint, policy1.CustomTrustStore[0].Thumbprint);
+    }
+
+    [Fact]
+    public void CreateWebSocketChainPolicyHandler_configures_chain_policy_without_validation_callback_and_preserves_proxy_rules()
+    {
+        using var certs = TestCertificateChain.Create("octoterm.si");
+        var roots = RelayHttp.LoadPemCertificates(certs.Root.ExportCertificatePem());
+        var policy = RelayHttp.CreateCustomRootsChainPolicy(roots);
+
+        using var defaultSocket = new ClientWebSocket();
+        using var remoteHandler = RelayHttp.CreateWebSocketChainPolicyHandler(
+            defaultSocket.Options,
+            new Uri("wss://octoterm.si/v1/host"),
+            policy);
+        Assert.Same(policy, remoteHandler.SslOptions.CertificateChainPolicy);
+        Assert.Null(remoteHandler.SslOptions.RemoteCertificateValidationCallback);
+        Assert.Null(defaultSocket.Options.RemoteCertificateValidationCallback);
+        Assert.True(remoteHandler.UseProxy);
+
+        using var loopbackSocket = new ClientWebSocket();
+        using var loopbackHandler = RelayHttp.CreateWebSocketChainPolicyHandler(
+            loopbackSocket.Options,
+            new Uri("wss://127.0.0.1:8443/v1/host"),
+            policy);
+        Assert.IsType<RelayHttp.LoopbackBypassProxy>(loopbackHandler.Proxy);
+
+        using var directSocket = new ClientWebSocket();
+        directSocket.Options.Proxy = null;
+        using var directHandler = RelayHttp.CreateWebSocketChainPolicyHandler(
+            directSocket.Options,
+            new Uri("wss://octoterm.si/v1/host"),
+            policy);
+        Assert.False(directHandler.UseProxy);
+
+        var customProxy = new WebProxy(new Uri("http://127.0.0.1:8888"));
+        using var customProxySocket = new ClientWebSocket();
+        customProxySocket.Options.Proxy = customProxy;
+        using var customProxyHandler = RelayHttp.CreateWebSocketChainPolicyHandler(
+            customProxySocket.Options,
+            new Uri("wss://octoterm.si/v1/host"),
+            policy);
+        Assert.Same(customProxy, customProxyHandler.Proxy);
+        Assert.Null(customProxySocket.Options.Proxy);
+    }
+
+    [Fact]
+    public void ConfigureQuic_prefers_chain_policy_factory_and_leaves_validation_callback_null()
+    {
+        var previousFactory = RelayHttp.WebSocketCertificateChainPolicyFactory;
+        var previousCallback = RelayHttp.WebSocketCertificateValidationCallback;
+        try
+        {
+            using var certs = TestCertificateChain.Create("relay.example.com");
+            var roots = RelayHttp.LoadPemCertificates(certs.Root.ExportCertificatePem());
+            RelayHttp.WebSocketCertificateValidationCallback = static (_, _, _, _) => false;
+            RelayHttp.WebSocketCertificateChainPolicyFactory = () => RelayHttp.CreateCustomRootsChainPolicy(roots);
+
+            var quicSsl = GetQuicRelaySslOptions(new Uri("quic://relay.example.com:8443"));
+            Assert.NotNull(quicSsl.CertificateChainPolicy);
+            Assert.Equal(X509ChainTrustMode.CustomRootTrust, quicSsl.CertificateChainPolicy!.TrustMode);
+            Assert.Null(quicSsl.RemoteCertificateValidationCallback);
+        }
+        finally
+        {
+            RelayHttp.WebSocketCertificateChainPolicyFactory = previousFactory;
+            RelayHttp.WebSocketCertificateValidationCallback = previousCallback;
+        }
+    }
+
+    [Fact]
+    public async Task ConnectWebSocketAsync_with_chain_policy_factory_trusts_custom_root_without_validation_callback_and_rejects_untrusted_root()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var previousFactory = RelayHttp.WebSocketCertificateChainPolicyFactory;
+        var previousCallback = RelayHttp.WebSocketCertificateValidationCallback;
+        using var serverCerts = CreateServerCertificateChainWithPrivateKey("localhost");
+        using var wrongRoot = TestCertificateChain.Create("other.example.com");
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var target = new Uri($"wss://localhost:{port}/v1/test");
+
+        try
+        {
+            var trustedRoots = RelayHttp.LoadPemCertificates(serverCerts.Root.ExportCertificatePem());
+            var factoryCalls = 0;
+            RelayHttp.WebSocketCertificateValidationCallback = null;
+            RelayHttp.WebSocketCertificateChainPolicyFactory = () =>
+            {
+                Interlocked.Increment(ref factoryCalls);
+                return RelayHttp.CreateCustomRootsChainPolicy(trustedRoots);
+            };
+
+            var echoServer = AcceptAndEchoOneTlsWebSocketAsync(listener, serverCerts.LeafWithKey, serverCerts.Intermediate, ct);
+            using (var socket = new ClientWebSocket())
+            {
+                await RelayHttp.ConnectWebSocketAsync(socket, target, ct);
+                Assert.Null(socket.Options.RemoteCertificateValidationCallback);
+                Assert.Equal(1, factoryCalls);
+
+                var payload = Encoding.UTF8.GetBytes("android-9-chain-policy-ok");
+                await socket.SendAsync(payload, WebSocketMessageType.Binary, endOfMessage: true, ct);
+                var buffer = new byte[64];
+                var received = await socket.ReceiveAsync(buffer, ct);
+                Assert.Equal(WebSocketMessageType.Binary, received.MessageType);
+                Assert.Equal(payload, buffer[..received.Count]);
+                await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", ct);
+            }
+            await echoServer;
+
+            var untrustedRoots = RelayHttp.LoadPemCertificates(wrongRoot.Root.ExportCertificatePem());
+            RelayHttp.WebSocketCertificateChainPolicyFactory = () => RelayHttp.CreateCustomRootsChainPolicy(untrustedRoots);
+
+            var rejectedServer = AcceptAndEchoOneTlsWebSocketAsync(listener, serverCerts.LeafWithKey, serverCerts.Intermediate, ct);
+            using (var untrustedSocket = new ClientWebSocket())
+            {
+                var error = await Assert.ThrowsAnyAsync<WebSocketException>(() => RelayHttp.ConnectWebSocketAsync(untrustedSocket, target, ct));
+                Assert.Contains("SSL", RelayHttp.DescribeError(error), StringComparison.OrdinalIgnoreCase);
+            }
+            await rejectedServer;
+        }
+        finally
+        {
+            RelayHttp.WebSocketCertificateChainPolicyFactory = previousFactory;
+            RelayHttp.WebSocketCertificateValidationCallback = previousCallback;
+        }
+    }
+
+    private static async Task AcceptAndEchoOneTlsWebSocketAsync(
+        TcpListener listener,
+        X509Certificate2 leafWithKey,
+        X509Certificate2 intermediate,
+        CancellationToken cancellationToken)
+    {
+        using var tcp = await listener.AcceptTcpClientAsync(cancellationToken);
+        await using var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
+        var requestBytes = new byte[4096];
+        var read = 0;
+        try
+        {
+            await ssl.AuthenticateAsServerAsync(
+                new SslServerAuthenticationOptions
+                {
+                    ServerCertificateContext = SslStreamCertificateContext.Create(leafWithKey, [intermediate]),
+                    ClientCertificateRequired = false,
+                },
+                cancellationToken);
+
+            // Under TLS 1.3 (notably Windows Schannel), AuthenticateAsServerAsync can complete before the
+            // client's certificate-rejection alert arrives, surfacing that alert on the first ReadAsync.
+            while (read < requestBytes.Length)
+            {
+                var chunk = await ssl.ReadAsync(requestBytes.AsMemory(read), cancellationToken);
+                if (chunk == 0) return;
+                read += chunk;
+                if (requestBytes.AsSpan(0, read).IndexOf("\r\n\r\n"u8) >= 0) break;
+            }
+        }
+        catch (Exception e) when (e is AuthenticationException or IOException)
+        {
+            return;
+        }
+
+        var lines = Encoding.ASCII.GetString(requestBytes, 0, read).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        string? secKey = null;
+        foreach (var line in lines)
+        {
+            if (line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase))
+            {
+                secKey = line["Sec-WebSocket-Key:".Length..].Trim();
+                break;
+            }
+        }
+        Assert.False(string.IsNullOrWhiteSpace(secKey));
+
+#pragma warning disable CA5350 // RFC 6455 requires SHA-1 for Sec-WebSocket-Accept
+        var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(secKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+#pragma warning restore CA5350
+        var upgrade = $"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n";
+        await ssl.WriteAsync(Encoding.ASCII.GetBytes(upgrade), cancellationToken);
+
+        using var ws = WebSocket.CreateFromStream(ssl, new WebSocketCreationOptions { IsServer = true });
+        var buf = new byte[64];
+        var incoming = await ws.ReceiveAsync(buf, cancellationToken);
+        await ws.SendAsync(buf.AsMemory(0, incoming.Count), incoming.MessageType, incoming.EndOfMessage, cancellationToken);
+        var close = await ws.ReceiveAsync(buf, cancellationToken);
+        if (close.MessageType == WebSocketMessageType.Close)
+        {
+            await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "ok", cancellationToken);
+        }
+    }
+
+    private sealed class ServerTestCertificateChain(X509Certificate2 root, X509Certificate2 intermediate, X509Certificate2 leafWithKey) : IDisposable
+    {
+        public X509Certificate2 Root { get; } = root;
+        public X509Certificate2 Intermediate { get; } = intermediate;
+        public X509Certificate2 LeafWithKey { get; } = leafWithKey;
+
+        public void Dispose()
+        {
+            LeafWithKey.Dispose();
+            Intermediate.Dispose();
+            Root.Dispose();
+        }
+    }
+
+    private static ServerTestCertificateChain CreateServerCertificateChainWithPrivateKey(string dnsName)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        using var rootKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var rootRequest = new CertificateRequest($"CN=Octopus Test Root ({dnsName})", rootKey, HashAlgorithmName.SHA256);
+        rootRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        rootRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(rootRequest.PublicKey, false));
+        using var rootWithKey = rootRequest.CreateSelfSigned(now.AddDays(-1), now.AddDays(30));
+
+        using var intermediateKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var intermediateRequest = new CertificateRequest($"CN=Octopus Test Intermediate ({dnsName})", intermediateKey, HashAlgorithmName.SHA256);
+        intermediateRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
+        intermediateRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
+        intermediateRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(intermediateRequest.PublicKey, false));
+        intermediateRequest.CertificateExtensions.Add(
+            X509AuthorityKeyIdentifierExtension.CreateFromCertificate(rootWithKey, includeKeyIdentifier: true, includeIssuerAndSerial: false));
+        var serial1 = RandomNumberGenerator.GetBytes(16);
+        serial1[0] = (byte)((serial1[0] & 0x7F) | 0x01);
+        using var intermediatePublic = intermediateRequest.Create(rootWithKey, now.AddHours(-12), now.AddDays(20), serial1);
+        using var intermediateWithKey = intermediatePublic.CopyWithPrivateKey(intermediateKey);
+
+        using var leafKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var leafRequest = new CertificateRequest($"CN={dnsName}", leafKey, HashAlgorithmName.SHA256);
+        leafRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        leafRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        leafRequest.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, false));
+        leafRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(leafRequest.PublicKey, false));
+        leafRequest.CertificateExtensions.Add(
+            X509AuthorityKeyIdentifierExtension.CreateFromCertificate(intermediatePublic, includeKeyIdentifier: true, includeIssuerAndSerial: false));
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName(dnsName);
+        leafRequest.CertificateExtensions.Add(san.Build());
+        var serial2 = RandomNumberGenerator.GetBytes(16);
+        serial2[0] = (byte)((serial2[0] & 0x7F) | 0x01);
+        using var leafPublic = leafRequest.Create(intermediateWithKey, now.AddHours(-6), now.AddDays(10), serial2);
+        using var leafCombined = leafPublic.CopyWithPrivateKey(leafKey);
+
+        return new ServerTestCertificateChain(
+            X509CertificateLoader.LoadCertificate(rootWithKey.RawData),
+            X509CertificateLoader.LoadCertificate(intermediatePublic.RawData),
+            X509CertificateLoader.LoadPkcs12(leafCombined.Export(X509ContentType.Pfx), password: null));
     }
 
     private static X509Certificate2 CreateSelfSignedServerCertificate(string hostOrIp)

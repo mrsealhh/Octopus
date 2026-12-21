@@ -1,0 +1,140 @@
+@using global::Octopus.Core.Bots
+
+@{
+    var isZh = AwBotUiHelpers.IsZh;
+    var filtered = GetFilteredApps(isZh);
+}
+
+<div class="octo-connector-catalog-shell" data-slot="connector-catalog-view" data-lang="@LangVersion" data-rev="@Revision">
+    <!-- Left Category Rail matching ConnectorCatalogView.axaml -->
+    <div class="octo-connector-cat-rail">
+        @foreach (var cat in BotCatalog.ConnectorCategories)
+        {
+            var capturedCat = cat;
+            var active = string.Equals(SelectedCategoryId, capturedCat.Id, StringComparison.OrdinalIgnoreCase);
+            <div @key="@capturedCat.Id"
+                 class="@(active ? "octo-bot-row selected" : "octo-bot-row")"
+                 @onclick="@(() => SelectedCategoryId = capturedCat.Id)">
+                <text style="flex: 1; font-size: 12px;">@(isZh ? capturedCat.NameZh : capturedCat.NameEn)</text>
+            </div>
+        }
+    </div>
+
+    <!-- Right Search & App Catalog -->
+    <div class="octo-connector-list-col">
+        <div class="octo-row-between">
+            <text class="octo-settings-title" style="font-size: 16px;">@AwBotUiHelpers.L(AppLangResourceKind.BotRightTabConnectors)</text>
+            <div style="width: 240px;">
+                <AwA.Arc.SearchField Value="@Query"
+                                     ValueChanged="@(v => Query = v)"
+                                     Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotConnectorCatalogSearch)"
+                                     Size="ControlSize.Small" />
+            </div>
+        </div>
+
+        <div class="octo-col" style="flex: 1; min-height: 0; overflow-y: auto; gap: 6px;">
+            @if (filtered.Count == 0)
+            {
+                <div class="octo-bot-right-empty">
+                    <text style="font-size: 12px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotChatsEmpty)</text>
+                </div>
+            }
+            else
+            {
+                @foreach (var item in filtered)
+                {
+                    var captured = item;
+                    var connected = _connectedIds.Contains(captured.Id);
+                    <div @key="@captured.Id" class="octo-bot-card-surface" style="padding: 9px 11px;">
+                        <div class="octo-row-between" style="gap: 10px;">
+                            <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0;">
+                                <ConnectorIconView AppId="@captured.Id" Size="30" CornerRadius="7" IconPadding="5" FallbackText="@captured.BadgeText" />
+                                <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
+                                    <div class="octo-row-inline" style="gap: 6px;">
+                                        <text style="font-size: 13px; font-weight: 600;">@captured.DisplayName(isZh)</text>
+                                        @if (connected)
+                                        {
+                                            <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwBotUiHelpers.L(AppLangResourceKind.BotConnectorCatalogAdded)</AwA.Arc.Badge>
+                                        }
+                                    </div>
+                                    <text class="octo-settings-row-desc">@(isZh ? captured.DescriptionZh : captured.DescriptionEn)</text>
+                                </div>
+                            </div>
+                            <AwA.Arc.Button Variant="@(connected ? ButtonVariant.Secondary : ButtonVariant.Primary)"
+                                            Size="ControlSize.Small"
+                                            OnClick="@(_ => ToggleConnect(captured.Id))">
+                                @(connected ? AwBotUiHelpers.L(AppLangResourceKind.BotConnectorRemove) : AwBotUiHelpers.L(AppLangResourceKind.BotConnectorCatalogAdd))
+                            </AwA.Arc.Button>
+                        </div>
+                    </div>
+                }
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    public IReadOnlyCollection<string>? ConnectedAppIds { get; set; }
+    public Action<string, bool>? OnConnectorToggled { get; set; }
+
+    [State]
+    private string _selectedCategoryId = "all";
+
+    [State]
+    private string _query = "";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    private readonly HashSet<string> _connectedIds = new(StringComparer.OrdinalIgnoreCase);
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        _connectedIds.Clear();
+        if (ConnectedAppIds is not null)
+        {
+            foreach (var id in ConnectedAppIds)
+            {
+                _connectedIds.Add(id);
+            }
+        }
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private IReadOnlyList<ConnectorAppDefinition> GetFilteredApps(bool isZh) =>
+    [
+        .. BotCatalog.ConnectorApps.Where(c =>
+            (string.Equals(SelectedCategoryId, "all", StringComparison.OrdinalIgnoreCase)
+                || (string.Equals(SelectedCategoryId, "composio", StringComparison.OrdinalIgnoreCase) && c.ViaComposio)
+                || string.Equals(c.CategoryId, SelectedCategoryId, StringComparison.OrdinalIgnoreCase))
+            && (string.IsNullOrWhiteSpace(Query)
+                || c.Name.Contains(Query, StringComparison.OrdinalIgnoreCase)
+                || (c.NameZh?.Contains(Query, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (isZh ? c.DescriptionZh : c.DescriptionEn).Contains(Query, StringComparison.OrdinalIgnoreCase))),
+    ];
+
+    private void ToggleConnect(string appId)
+    {
+        var nowConnected = !_connectedIds.Contains(appId);
+        if (nowConnected)
+        {
+            _connectedIds.Add(appId);
+        }
+        else
+        {
+            _connectedIds.Remove(appId);
+        }
+
+        Revision++;
+        OnConnectorToggled?.Invoke(appId, nowConnected);
+    }
+}

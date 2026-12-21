@@ -67,8 +67,20 @@ public sealed class WindowsUpdateInstaller : IUpdateInstaller
             $"/DIR=\"{Location}\"",
             $"/LOG=\"{Path.Combine(request.WorkDirectory, "setup.log")}\"",
         };
-        if (request.Relaunch) arguments.Add("/RELAUNCH=1");
         var argumentList = string.Join(", ", arguments.Select(UpdateHelper.PsQuote));
+        // Relaunch from this helper script rather than Inno Setup's [Run] section (#332): Inno Setup 6.3+ enables
+        // ProcessRedirectionTrustPolicy (RedirectionGuard), which child processes inherit and which makes pnpm/Node
+        // fail with Win32 ERROR_UNTRUSTED_MOUNT_POINT (os error 448) when traversing user-owned junctions.
+        var relaunchBlock = request.Relaunch
+            ? $$"""
+                    Write-Log 'relaunching Octopus'
+                    try {
+                        Start-Process -FilePath {{UpdateHelper.PsQuote(Path.Combine(Location, "Octopus.exe"))}} -WorkingDirectory {{UpdateHelper.PsQuote(Location)}}
+                    } catch {
+                        Write-Log ('relaunch failed: ' + $_.Exception.Message)
+                    }
+            """
+            : "";
         return $$"""
             $ErrorActionPreference = 'Continue'
             $log = {{UpdateHelper.PsQuote(request.LogFile)}}
@@ -78,7 +90,12 @@ public sealed class WindowsUpdateInstaller : IUpdateInstaller
             Write-Log 'running the installer'
             try {
                 $p = Start-Process -FilePath {{UpdateHelper.PsQuote(setup)}} -ArgumentList @({{argumentList}}) -Wait -PassThru
-                if ($p.ExitCode -eq 0) { Write-Log 'result=ok' } else { Write-Log ('result=failed: setup exited with ' + $p.ExitCode) }
+                if ($p.ExitCode -eq 0) {
+                    Write-Log 'result=ok'
+            {{relaunchBlock}}
+                } else {
+                    Write-Log ('result=failed: setup exited with ' + $p.ExitCode)
+                }
             } catch {
                 Write-Log ('result=failed: ' + $_.Exception.Message)
             }

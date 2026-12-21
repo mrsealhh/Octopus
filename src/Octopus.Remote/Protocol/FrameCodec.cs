@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Compression;
 using Octopus.Remote.Security;
+using Octopus.Remote.Transport;
 
 namespace Octopus.Remote.Protocol;
 
@@ -56,11 +57,11 @@ public static class FrameCodec
         FrameCompressionKind compression = FrameCompressionKind.None,
         int threshold = DefaultThreshold)
     {
-        if (TryCompressPooled(header, payload, compression, threshold, SecureChannel.MaxMessageLength, out var compressed, out var compressedLength))
+        if (TryCompressPooled(header, payload, compression, threshold, SecureChannel.MaxMessageLength, 0, 0, out var compressed, out var compressedLength))
         {
             return (compressed, compressedLength);
         }
-        return PackRaw(header, payload);
+        return PackRaw(header, payload, 0, 0);
     }
 
     /// <summary>
@@ -75,16 +76,39 @@ public static class FrameCodec
         int threshold,
         int maxUncompressedLength,
         out byte[] buffer,
-        out int length)
+        out int length) =>
+        TryPackPooledWithEnvelope(header, payload, compression, threshold, maxUncompressedLength, 0, 0, out buffer, out length, out _);
+
+    /// <summary>
+    /// Packs a frame starting at <paramref name="prefixBytes"/> inside a rented buffer with at least <paramref name="suffixBytes"/>
+    /// of trailing room so <see cref="SecureChannel.SendInPlaceAsync"/> and <see cref="FramedStreamTransport"/> can encrypt
+    /// and frame in-place without renting or copying into intermediate buffers.
+    /// </summary>
+    internal static bool TryPackPooledWithEnvelope(
+        FrameHeader header,
+        ReadOnlySpan<byte> payload,
+        FrameCompressionKind compression,
+        int threshold,
+        int maxUncompressedLength,
+        int prefixBytes,
+        int suffixBytes,
+        out byte[] buffer,
+        out int length,
+        out bool compressed)
     {
-        if (TryCompressPooled(header, payload, compression, threshold, maxUncompressedLength, out buffer, out length)) return true;
+        if (TryCompressPooled(header, payload, compression, threshold, maxUncompressedLength, prefixBytes, suffixBytes, out buffer, out length))
+        {
+            compressed = true;
+            return true;
+        }
+        compressed = false;
         if (FrameHeader.Length + payload.Length > SecureChannel.MaxMessageLength)
         {
             buffer = [];
             length = 0;
             return false;
         }
-        (buffer, length) = PackRaw(header, payload);
+        (buffer, length) = PackRaw(header, payload, prefixBytes, suffixBytes);
         return true;
     }
 
@@ -94,6 +118,8 @@ public static class FrameCodec
         FrameCompressionKind compression,
         int threshold,
         int maxUncompressedLength,
+        int prefixBytes,
+        int suffixBytes,
         out byte[] buffer,
         out int length)
     {
@@ -110,28 +136,28 @@ public static class FrameCodec
         // Worth sending only when it saves bytes and the result still fits in one secure-channel message.
         var room = Math.Min(payload.Length - HeaderBytes - MinSavingsBytes, SecureChannel.MaxMessageLength - FrameHeader.Length - HeaderBytes);
         if (room <= 0) return false;
-        var candidate = ArrayPool<byte>.Shared.Rent(FrameHeader.Length + HeaderBytes + room);
-        if (!TryCompress(compression, payload, candidate.AsSpan(FrameHeader.Length + HeaderBytes, room), out var written))
+        var candidate = ArrayPool<byte>.Shared.Rent(prefixBytes + FrameHeader.Length + HeaderBytes + room + suffixBytes);
+        if (!TryCompress(compression, payload, candidate.AsSpan(prefixBytes + FrameHeader.Length + HeaderBytes, room), out var written))
         {
             ArrayPool<byte>.Shared.Return(candidate);
             return false;
         }
 
         var compressedHeader = header with { Flags = header.Flags | FrameFlags.Compressed };
-        compressedHeader.Write(candidate);
-        candidate[FrameHeader.Length] = (byte)compression;
-        BinaryPrimitives.WriteUInt32LittleEndian(candidate.AsSpan(FrameHeader.Length + 1, 4), (uint)payload.Length);
+        compressedHeader.Write(candidate.AsSpan(prefixBytes));
+        candidate[prefixBytes + FrameHeader.Length] = (byte)compression;
+        BinaryPrimitives.WriteUInt32LittleEndian(candidate.AsSpan(prefixBytes + FrameHeader.Length + 1, 4), (uint)payload.Length);
         buffer = candidate;
         length = FrameHeader.Length + HeaderBytes + written;
         return true;
     }
 
-    private static (byte[] Buffer, int Length) PackRaw(FrameHeader header, ReadOnlySpan<byte> payload)
+    private static (byte[] Buffer, int Length) PackRaw(FrameHeader header, ReadOnlySpan<byte> payload, int prefixBytes, int suffixBytes)
     {
         var total = FrameHeader.Length + payload.Length;
-        var buffer = ArrayPool<byte>.Shared.Rent(total);
-        header.Write(buffer);
-        payload.CopyTo(buffer.AsSpan(FrameHeader.Length));
+        var buffer = ArrayPool<byte>.Shared.Rent(prefixBytes + total + suffixBytes);
+        header.Write(buffer.AsSpan(prefixBytes));
+        payload.CopyTo(buffer.AsSpan(prefixBytes + FrameHeader.Length));
         return (buffer, total);
     }
 
@@ -146,6 +172,36 @@ public static class FrameCodec
     /// </remarks>
     public static byte[] Decompress(ReadOnlySpan<byte> payload, int maxLength = MaxDecompressedLength)
     {
+        var (kind, uncompressedLength) = ParseCompressedHeader(payload, maxLength);
+        if (uncompressedLength == 0) return [];
+        var output = new byte[uncompressedLength];
+        DecompressCore(kind, payload[HeaderBytes..], output);
+        return output;
+    }
+
+    /// <summary>
+    /// Decompresses a payload marked with <see cref="FrameFlags.Compressed"/> into a pooled <see cref="RentedBuffer"/>.
+    /// Throws <see cref="IOException"/> when the header is malformed, the declared length exceeds <paramref name="maxLength"/>,
+    /// or decompression fails.
+    /// </summary>
+    public static RentedBuffer DecompressPooled(ReadOnlySpan<byte> payload, int maxLength = MaxDecompressedLength)
+    {
+        var (kind, uncompressedLength) = ParseCompressedHeader(payload, maxLength);
+        if (uncompressedLength == 0) return RentedBuffer.Empty;
+        var output = RentedBuffer.Rent(uncompressedLength);
+        try
+        {
+            DecompressCore(kind, payload[HeaderBytes..], output.Span);
+            return output.Take(0, uncompressedLength);
+        }
+        finally
+        {
+            output.Dispose();
+        }
+    }
+
+    private static (FrameCompressionKind Kind, int UncompressedLength) ParseCompressedHeader(ReadOnlySpan<byte> payload, int maxLength)
+    {
         if (payload.Length < HeaderBytes) throw new IOException("A compressed frame payload is too short.");
         var kind = (FrameCompressionKind)payload[0];
         var uncompressedLength = BinaryPrimitives.ReadUInt32LittleEndian(payload.Slice(1, 4));
@@ -153,10 +209,11 @@ public static class FrameCodec
         {
             throw new IOException($"A compressed frame declares {uncompressedLength} bytes, exceeding the {maxLength} limit.");
         }
-        if (uncompressedLength == 0) return [];
+        return (kind, (int)uncompressedLength);
+    }
 
-        var compressed = payload[HeaderBytes..];
-        var output = new byte[uncompressedLength];
+    private static void DecompressCore(FrameCompressionKind kind, ReadOnlySpan<byte> compressed, Span<byte> output)
+    {
         switch (kind)
         {
             case FrameCompressionKind.Zstandard:
@@ -164,14 +221,14 @@ public static class FrameCodec
                 {
                     throw new IOException("A Zstandard-compressed frame failed to decompress.");
                 }
-                return output;
+                return;
 
             case FrameCompressionKind.Brotli:
                 if (!BrotliDecoder.TryDecompress(compressed, output, out var brotliWritten) || brotliWritten != output.Length)
                 {
                     throw new IOException("A Brotli-compressed frame failed to decompress.");
                 }
-                return output;
+                return;
 
             case FrameCompressionKind.Deflate:
             {
@@ -183,7 +240,7 @@ public static class FrameCodec
                     using var deflate = new DeflateStream(input, CompressionMode.Decompress);
                     deflate.ReadExactly(output);
                     if (deflate.ReadByte() != -1) throw new IOException("A Deflate-compressed frame has trailing data.");
-                    return output;
+                    return;
                 }
                 catch (Exception e) when (e is InvalidDataException or EndOfStreamException)
                 {

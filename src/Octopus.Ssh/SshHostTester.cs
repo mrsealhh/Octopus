@@ -12,6 +12,8 @@ public enum SshTestOutcome
     AuthenticationNeeded,
     /// <summary>A mosh host whose server has no <c>mosh-server</c> program installed.</summary>
     MoshServerMissing,
+    /// <summary>SSH connected and authenticated, but the remote host rejected or failed the test command.</summary>
+    CommandRejected,
     /// <summary>The host could not be reached, or refused the connection.</summary>
     Failed,
 }
@@ -79,7 +81,12 @@ public sealed class SshHostTester(IProcessRunner runner) : ISshHostTester
         AddOption(args, "-J", draft.ProxyJump);
         var host = string.IsNullOrWhiteSpace(draft.HostName) ? draft.Alias.Trim() : draft.HostName.Trim();
         // mosh starts its server through ssh, and needs the program on the host.
-        args.AddRange(["--", host, draft.Protocol == SshHostProtocol.Mosh ? "command -v mosh-server" : "exit 0"]);
+        var command = draft.Protocol == SshHostProtocol.Mosh
+            ? "command -v mosh-server"
+            : string.IsNullOrWhiteSpace(draft.TestCommand)
+                ? "exit 0"
+                : draft.TestCommand.Trim();
+        args.AddRange(["--", host, command]);
         return args;
     }
 
@@ -99,11 +106,17 @@ public sealed class SshHostTester(IProcessRunner runner) : ISshHostTester
             return new SshTestResult(SshTestOutcome.Failed, "Timed out");
         }
         var detail = LastLine(result.StandardError);
+        if (detail.Length == 0)
+        {
+            detail = LastLine(result.StandardOutput);
+        }
         if (result.ExitCode == 0)
         {
             return new SshTestResult(SshTestOutcome.Connected);
         }
-        if (detail.Contains("Permission denied", StringComparison.Ordinal))
+        if (detail.Contains("Permission denied", StringComparison.Ordinal)
+            || detail.Contains("Authentication failed", StringComparison.OrdinalIgnoreCase)
+            || detail.Contains("Too many authentication failures", StringComparison.OrdinalIgnoreCase))
         {
             return new SshTestResult(SshTestOutcome.AuthenticationNeeded, detail);
         }
@@ -111,6 +124,12 @@ public sealed class SshHostTester(IProcessRunner runner) : ISshHostTester
         if (draft.Protocol == SshHostProtocol.Mosh && result.ExitCode == 1 && detail.Length == 0)
         {
             return new SshTestResult(SshTestOutcome.MoshServerMissing);
+        }
+        // OpenSSH itself exits 255 on transport/handshake/auth errors; any other non-zero exit code means SSH
+        // authenticated and the remote command (or a server forced-command wrapper) returned failure.
+        if (draft.Protocol == SshHostProtocol.Ssh && result.ExitCode is > 0 and not 255)
+        {
+            return new SshTestResult(SshTestOutcome.CommandRejected, detail.Length > 0 ? detail : $"exit {result.ExitCode}");
         }
         return new SshTestResult(SshTestOutcome.Failed, detail.Length > 0 ? detail : $"ssh exited with {result.ExitCode}");
     }

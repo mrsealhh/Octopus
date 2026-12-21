@@ -12,6 +12,7 @@ namespace Octopus.Ssh;
 /// <param name="ProxyJump">The jump host as written in the file, or null.</param>
 /// <param name="Protocol">How the terminal of the host connects; <see cref="SshHostProtocol.Ssh"/> unless the host's block says otherwise.</param>
 /// <param name="Editable">True when the host has a block of its own in ~/.ssh/config (not in an included file, not shared with other aliases): only then can the app change or remove it.</param>
+/// <param name="TestCommand">Optional remote command run by "Test connection" instead of <c>exit 0</c>, for restricted accounts that only allow specific commands.</param>
 public sealed record SshHost(
     string Alias,
     string HostName,
@@ -20,7 +21,8 @@ public sealed record SshHost(
     string? IdentityFile,
     string? ProxyJump,
     SshHostProtocol Protocol = SshHostProtocol.Ssh,
-    bool Editable = false)
+    bool Editable = false,
+    string? TestCommand = null)
 {
     /// <summary>The draft that has this host's fields, for editing.</summary>
     public SshHostDraft ToDraft() => new(
@@ -30,7 +32,8 @@ public sealed record SshHost(
         Port?.ToString(System.Globalization.CultureInfo.InvariantCulture),
         IdentityFile,
         ProxyJump,
-        Protocol);
+        Protocol,
+        TestCommand);
 }
 
 /// <summary>

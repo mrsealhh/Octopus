@@ -1,0 +1,379 @@
+@namespace Octopus.App.AgentLauncher
+@using Octopus.Agents
+@using Octopus.App.Plugins
+@using Octopus.App.Services
+@using Octopus.App.Shell
+@using Octopus.Core.Agents
+@using Octopus.Core.Mcp
+@using Octopus.Core.Settings
+@using Octopus.Storage
+
+<div class="octopus-launcher-popover" data-slot="launcher-menu-view">
+    <div class="octopus-launcher-first" data-slot="launcher-first-level">
+        @if (!string.IsNullOrWhiteSpace(WorkspaceScopeText))
+        {
+            <div class="octopus-launcher-scope-banner">
+                <Icon Document="@(IsTargetWorktree ? ArcIcons.GitBranch : ArcIcons.Folder)" Size="12px" />
+                <text style="font-size: var(--arc-type-xs, 11px); color: var(--arc-text-secondary); white-space: nowrap; overflow: hidden; flex: 1;">@WorkspaceScopeText</text>
+            </div>
+            <div class="octopus-menu-divider"></div>
+        }
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-new-terminal"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnNewTerminal?.Invoke())">
+            <Icon Document="@AwShellIcons.SquareTerminal" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.NewTerminal)</text>
+            <text class="octopus-launcher-shortcut">@NewTerminalHint</text>
+        </div>
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-open-file"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnOpenFile?.Invoke())">
+            <Icon Document="@ArcIcons.FileText" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.OpenFileMenu)</text>
+        </div>
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-new-web-preview"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnNewWebPreview?.Invoke())">
+            <Icon Document="@ArcIcons.Globe" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.NewWebPreview)</text>
+        </div>
+
+        <div class="octopus-menu-divider"></div>
+
+        @if (PinnedPresets is { Count: > 0 } presets)
+        {
+            <text class="octopus-launcher-section-heading">@AppLangResources.Get(AppLangResourceKind.ProvidersPinnedHeading)</text>
+            @foreach (var preset in presets)
+            {
+                var capturedPreset = preset;
+                <div @key="@($"preset:{capturedPreset.Id}")"
+                     class="octopus-launcher-row"
+                     style="height: auto; min-height: var(--octopus-launcher-row-height, 26px); padding: 3px 4px 3px 8px; gap: 6px;"
+                     data-slot="launcher-pinned-preset"
+                     data-preset-id="@capturedPreset.Id"
+                     @onpointerenter="CollapseSubPanel"
+                     @onclick="@(() => HandleLaunchPinnedPreset(capturedPreset))">
+                    <AgentIcon AgentId="@capturedPreset.AgentId" AgentName="@capturedPreset.AgentName" Size="15" />
+                    <div style="display: flex; flex-direction: column; flex: 1; min-width: 0;">
+                        <text class="octopus-launcher-row-label">@capturedPreset.Title</text>
+                        @if (!string.IsNullOrWhiteSpace(capturedPreset.Subtitle))
+                        {
+                            <text style="font-size: 10px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@capturedPreset.Subtitle</text>
+                        }
+                    </div>
+                    @if (OnUnpinPreset is not null)
+                    {
+                        <div class="octopus-launcher-chevron"
+                             data-action="launcher-unpin-preset"
+                             data-preset-id="@capturedPreset.Id"
+                             aria-label="@AppLangResources.Get(AppLangResourceKind.AccountRemove)"
+                             @onpointerdown="@(e => e.StopPropagation())"
+                             @onclick="@(e => { e.StopPropagation(); OnUnpinPreset?.Invoke(capturedPreset.Id); })">
+                            <Icon Document="@ArcIcons.X" Size="11px" />
+                        </div>
+                    }
+                </div>
+            }
+            <div class="octopus-menu-divider"></div>
+            <text class="octopus-launcher-section-heading">@AppLangResources.Get(AppLangResourceKind.SettingsNavAgents)</text>
+        }
+
+        @if (EffectiveAgents.Count == 0)
+        {
+            <div style="padding: 6px 8px; display: flex; flex-direction: column; gap: 2px;">
+                <text style="font-size: var(--arc-type-sm, 12px); color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.NoAgentsFound)</text>
+                <text style="font-size: var(--arc-type-xs, 11px); color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.NoAgentsFoundHint)</text>
+            </div>
+        }
+        else
+        {
+            @foreach (var item in EffectiveAgents)
+            {
+                var captured = item;
+                var isExpanded = string.Equals(ExpandedAgentId, captured.Id, StringComparison.Ordinal);
+                <div @key="@captured.Id"
+                     class="@(isExpanded ? "octopus-launcher-row active" : "octopus-launcher-row")"
+                     style="gap: 5px; padding: 0 4px 0 8px;"
+                     data-slot="launcher-agent-row"
+                     data-agent-id="@captured.Id"
+                     @onpointerenter="@(() => ExpandAgent(captured))"
+                     @onclick="@(() => OnPickAgent?.Invoke(captured.Id))">
+                    <AgentIcon AgentId="@captured.Id" AgentName="@captured.Name" Size="15" />
+                    <text class="octopus-launcher-row-label" style="margin-left: 2px;">@captured.Name</text>
+
+                    @if (!string.IsNullOrWhiteSpace(captured.SourceBadge))
+                    {
+                        <span class="octopus-launcher-badge accent" style="padding: 1px 4px; font-size: 9.5px; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@captured.SourceBadge</span>
+                    }
+
+                    @if (captured.SupportsAcp)
+                    {
+                        <span class="octopus-launcher-badge" style="padding: 1px 4px; font-size: 9.5px;">ACP</span>
+                    }
+
+                    @if (captured.IsDefault)
+                    {
+                        <span class="octopus-launcher-badge accent" style="padding: 1px 4px; font-size: 9.5px;">@AppLangResources.Get(AppLangResourceKind.DefaultBadge)</span>
+                    }
+
+                    <div class="octopus-launcher-chevron"
+                         data-action="launcher-expand-agent"
+                         data-agent-id="@captured.Id"
+                         aria-label="@AppLangResources.Get(AppLangResourceKind.ShowLaunchOptions)"
+                         @onpointerdown="@(e => e.StopPropagation())"
+                         @onclick="@(e => { e.StopPropagation(); ToggleExpandAgent(captured); })">
+                        <Icon Document="@ArcIcons.ChevronRight" Size="13px" />
+                    </div>
+                </div>
+            }
+        }
+
+        @if (PluginViews is { Count: > 0 } views)
+        {
+            <div class="octopus-menu-divider"></div>
+            @foreach (var view in views)
+            {
+                var capturedView = view;
+                <div @key="@capturedView.ViewId"
+                     class="octopus-launcher-row"
+                     data-slot="launcher-plugin-view"
+                     data-view-id="@capturedView.ViewId"
+                     @onpointerenter="CollapseSubPanel"
+                     @onclick="@(() => OnOpenPluginView?.Invoke(capturedView.ViewId, capturedView.Title))">
+                    <Icon Document="@AwPluginIconCatalog.Resolve(capturedView.IconName)" Size="14px" />
+                    <text class="octopus-launcher-row-label">@capturedView.Title</text>
+                </div>
+            }
+        }
+
+        <div class="octopus-menu-divider"></div>
+
+        @if (CanCreateBranchWorkspace)
+        {
+            <div class="octopus-launcher-row"
+                 style="color: var(--arc-accent-strong);"
+                 data-action="launcher-new-branch"
+                 @onpointerenter="CollapseSubPanel"
+                 @onclick="@(() => OnNewBranchWorkspace?.Invoke())">
+                <Icon Document="@ArcIcons.GitBranch" Size="14px" />
+                <text class="octopus-launcher-row-label" style="color: var(--arc-accent-strong);">@AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranchMenu)</text>
+            </div>
+        }
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-rescan-agents"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnRescanAgents?.Invoke())">
+            <Icon Document="@ArcIcons.RefreshCw" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.LauncherRescanAgents)</text>
+        </div>
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-manage-providers"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnOpenProviderSettings?.Invoke())">
+            <Icon Document="@ArcIcons.Server" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.ProvidersManageMenu)</text>
+        </div>
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-agent-settings"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnOpenAgentSettings?.Invoke())">
+            <Icon Document="@ArcIcons.Settings" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.AgentSettingsMenu)</text>
+        </div>
+    </div>
+
+    @if (ExpandedAgent is { } activeSubAgent)
+    {
+        <div class="octopus-launcher-sub" data-slot="launcher-sub-panel">
+            <AwAgentLaunchPanel @key="@activeSubAgent.Id"
+                                SelectedAgentId="@activeSubAgent.Id"
+                                SelectedAgentName="@activeSubAgent.Name"
+                                IsSandboxActive="@IsSandboxActive"
+                                SandboxNotice="@SandboxNotice"
+                                Embedded="true"
+                                AgentCatalog="@AgentCatalog"
+                                AccountStore="@AccountStore"
+                                ProviderStore="@ProviderStore"
+                                SettingsStore="@SettingsStore"
+                                ProjectService="@ProjectService"
+                                AvailableMcpServers="@AvailableMcpServers"
+                                OnOpenProviderSettings="@OnOpenProviderSettings"
+                                OnOpenMcpSettings="@OnOpenMcpSettings"
+                                OnPinPreset="@OnPinPreset"
+                                OnLaunchSpecRequested="@HandleSubPanelLaunchSpec" />
+        </div>
+    }
+</div>
+
+@code {
+    public IReadOnlyList<AwLauncherAgentItem>? Agents { get; set; }
+
+    public IReadOnlyList<AwLauncherPinnedPresetItem>? PinnedPresets { get; set; }
+
+    public IReadOnlyList<AwLauncherPluginViewItem>? PluginViews { get; set; }
+
+    public IAgentCatalog? AgentCatalog { get; set; }
+
+    public IAccountStore? AccountStore { get; set; }
+
+    public IProviderStore? ProviderStore { get; set; }
+
+    public ISettingsStore? SettingsStore { get; set; }
+
+    public IProjectService? ProjectService { get; set; }
+
+    public IReadOnlyList<McpServerRecord>? AvailableMcpServers { get; set; }
+
+    public bool IsSandboxActive { get; set; }
+
+    public string? SandboxNotice { get; set; }
+
+    public string? WorkspaceScopeText { get; set; }
+
+    public bool IsTargetWorktree { get; set; }
+
+    public bool CanCreateBranchWorkspace { get; set; } = true;
+
+    public Action? OnNewTerminal { get; set; }
+
+    public Action? OnOpenFile { get; set; }
+
+    public Action? OnNewWebPreview { get; set; }
+
+    public Action<string>? OnPickAgent { get; set; }
+
+    public Action<string, string, string, string>? OnLaunchConfiguredAgent { get; set; }
+
+    public Action<AwAgentLaunchSpec>? OnLaunchAgentSpec { get; set; }
+
+    public Action<AwLauncherPinnedPresetItem>? OnLaunchPinnedPreset { get; set; }
+
+    public Action<string>? OnUnpinPreset { get; set; }
+
+    public Action<PinnedLaunchPreset>? OnPinPreset { get; set; }
+
+    public Action<string, string>? OnOpenPluginView { get; set; }
+
+    public Action? OnNewBranchWorkspace { get; set; }
+
+    public Action? OnRescanAgents { get; set; }
+
+    public Action? OnOpenProviderSettings { get; set; }
+
+    public Action? OnOpenMcpSettings { get; set; }
+
+    public Action? OnOpenAgentSettings { get; set; }
+
+    public Action<bool>? OnExpandedChanged { get; set; }
+
+    [State]
+    private string _expandedAgentId = "";
+
+    public string CurrentExpandedAgentId => ExpandedAgentId;
+
+    public void ExpandAgentById(string? agentId) => SetExpandedAgentId(agentId ?? "");
+
+    private static readonly IReadOnlyList<AwLauncherAgentItem> FallbackAgents =
+    [
+        new("claude", "Claude Code", SupportsAcp: true, IsDefault: true),
+        new("codex", "Codex CLI", SupportsAcp: true),
+        new("agy", "Antigravity CLI", SupportsAcp: true),
+        new("opencode", "OpenCode", SupportsAcp: true),
+        new("gemini", "Gemini CLI", SupportsAcp: true),
+    ];
+
+    private IReadOnlyList<AwLauncherAgentItem> EffectiveAgents =>
+        Agents is { Count: > 0 } provided ? provided : FallbackAgents;
+
+    private AwLauncherAgentItem? ExpandedAgent =>
+        string.IsNullOrEmpty(ExpandedAgentId)
+            ? null
+            : EffectiveAgents.FirstOrDefault(a => string.Equals(a.Id, ExpandedAgentId, StringComparison.OrdinalIgnoreCase));
+
+    private static string NewTerminalHint => OperatingSystem.IsMacOS() ? "⌘T" : "Ctrl+T";
+
+    protected override void OnMount()
+    {
+        AwShellStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+    }
+
+    private void SetExpandedAgentId(string nextId)
+    {
+        var normalized = string.IsNullOrWhiteSpace(nextId) ? "" : nextId.Trim();
+        if (string.Equals(ExpandedAgentId, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var wasExpanded = !string.IsNullOrEmpty(ExpandedAgentId);
+        ExpandedAgentId = normalized;
+        var isExpanded = !string.IsNullOrEmpty(normalized);
+        if (wasExpanded != isExpanded)
+        {
+            OnExpandedChanged?.Invoke(isExpanded);
+        }
+    }
+
+    private void ExpandAgent(AwLauncherAgentItem agent) => SetExpandedAgentId(agent.Id);
+
+    private void ToggleExpandAgent(AwLauncherAgentItem agent) =>
+        SetExpandedAgentId(string.Equals(ExpandedAgentId, agent.Id, StringComparison.Ordinal) ? "" : agent.Id);
+
+    private void CollapseSubPanel() => SetExpandedAgentId("");
+
+    private void HandleLaunchPinnedPreset(AwLauncherPinnedPresetItem preset)
+    {
+        if (OnLaunchPinnedPreset is not null)
+        {
+            OnLaunchPinnedPreset(preset);
+            return;
+        }
+
+        string? accountId = null;
+        if (!string.IsNullOrWhiteSpace(preset.BackendRef)
+            && AgentBackendRefs.TryParseAccount(preset.BackendRef, out var parsedAcc))
+        {
+            accountId = parsedAcc;
+        }
+
+        HandleSubPanelLaunchSpec(new AwAgentLaunchSpec(
+            ProjectId: ProjectService?.Current?.Id ?? "default-project",
+            AgentId: preset.AgentId,
+            ModelId: preset.ModelId,
+            Effort: preset.Effort,
+            Fast: null,
+            Permission: null,
+            BackendRef: string.IsNullOrWhiteSpace(preset.BackendRef) ? null : preset.BackendRef,
+            AccountId: accountId,
+            Prompt: null,
+            Surface: AgentSurface.Gui));
+    }
+
+    private void HandleSubPanelLaunchSpec(AwAgentLaunchSpec spec)
+    {
+        if (OnLaunchAgentSpec is not null)
+        {
+            OnLaunchAgentSpec(spec);
+            return;
+        }
+
+        if (OnLaunchConfiguredAgent is not null)
+        {
+            var surface = spec.Surface == AgentSurface.Terminal ? "terminal" : "gui";
+            OnLaunchConfiguredAgent(spec.ProjectId, spec.AgentId, spec.ModelId ?? "", surface);
+            return;
+        }
+
+        OnPickAgent?.Invoke(spec.AgentId);
+    }
+}

@@ -289,11 +289,7 @@ public static class RemoteMarkdownImageUri
     /// <summary>Sniffs an HTTP content type from image header bytes or file extension.</summary>
     public static string? GuessContentType(ReadOnlySpan<byte> h, string path)
     {
-        if (h.Length >= 8 && h[0] == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G' && h[4] == 0x0D && h[5] == 0x0A && h[6] == 0x1A && h[7] == 0x0A) return "image/png";
-        if (h.Length >= 3 && h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF) return "image/jpeg";
-        if (h.Length >= 6 && h[0] == 'G' && h[1] == 'I' && h[2] == 'F' && h[3] == '8' && (h[4] == '7' || h[4] == '9') && h[5] == 'a') return "image/gif";
-        if (h.Length >= 12 && h[0] == 'R' && h[1] == 'I' && h[2] == 'F' && h[3] == 'F' && h[8] == 'W' && h[9] == 'E' && h[10] == 'B' && h[11] == 'P') return "image/webp";
-        if (h.Length >= 2 && h[0] == 'B' && h[1] == 'M') return "image/bmp";
+        if (ImageMimeSniffer.Sniff(h) is { } sniffed) return sniffed;
         if (h.Length >= 6 && h[0] == 0 && h[1] == 0 && h[2] == 1 && h[3] == 0 && h[5] == 0 && h[4] is >= 1 and <= 64) return "image/x-icon";
 
         return Path.GetExtension(path).ToLowerInvariant() switch

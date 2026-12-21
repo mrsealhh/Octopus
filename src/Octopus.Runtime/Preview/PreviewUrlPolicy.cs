@@ -9,6 +9,8 @@ public enum PreviewUrlDecisionKind
     Allow,
     /// <summary>Valid external HTTP(S) URL; must open in the system browser instead of the WebView.</summary>
     External,
+    /// <summary>User-initiated local <c>file://</c> URI resolved through the contained local preview server.</summary>
+    LocalFile,
     /// <summary>Explicitly denied scheme or invalid URL; never loaded in WebView or auto-opened.</summary>
     Deny,
 }
@@ -107,6 +109,171 @@ public static class PreviewUrlPolicy
             PreviewUrlDecisionKind.External,
             uri,
             $"External origin '{uri.Host}' opens in the system browser.");
+    }
+
+    /// <summary>
+    /// Evaluates user-entered address-bar input for the built-in browser (<see cref="WebPreviewTabViewModel"/>).
+    /// Allows any valid <c>http://</c>/<c>https://</c> address (public domains, LAN IPs, localhost) and classifies
+    /// explicit <c>file://</c> URIs as <see cref="PreviewUrlDecisionKind.LocalFile"/>. Never used for page-initiated
+    /// redirects or Agent auto-preview, which must continue to use <see cref="Evaluate(string?)"/>.
+    /// </summary>
+    public static PreviewUrlDecision EvaluateUserBrowserInput(string? rawInput)
+    {
+        if (string.IsNullOrWhiteSpace(rawInput))
+        {
+            return new PreviewUrlDecision(PreviewUrlDecisionKind.Deny, null, "URL is empty.");
+        }
+
+        var trimmed = rawInput.Trim();
+        if (trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var fileUri) || !fileUri.IsFile)
+            {
+                return new PreviewUrlDecision(PreviewUrlDecisionKind.Deny, null, "Invalid file:// URI.");
+            }
+            return new PreviewUrlDecision(PreviewUrlDecisionKind.LocalFile, fileUri);
+        }
+
+        if (HasExplicitDeniedSchemePrefix(trimmed, out var deniedScheme))
+        {
+            return new PreviewUrlDecision(
+                PreviewUrlDecisionKind.Deny,
+                null,
+                $"Scheme '{deniedScheme}:' is blocked in Web Preview.");
+        }
+
+        var normalized = NormalizeBrowserInput(trimmed);
+        if (!Uri.TryCreate(normalized, UriKind.Absolute, out var uri))
+        {
+            return new PreviewUrlDecision(PreviewUrlDecisionKind.Deny, null, "Invalid URL.");
+        }
+
+        var scheme = uri.Scheme.ToLowerInvariant();
+        if (scheme is not ("http" or "https"))
+        {
+            return new PreviewUrlDecision(
+                PreviewUrlDecisionKind.Deny,
+                null,
+                $"Unsupported scheme '{scheme}:'. Only HTTP, HTTPS, and user-entered file:// URIs are permitted.");
+        }
+
+        if (string.IsNullOrWhiteSpace(uri.Host))
+        {
+            return new PreviewUrlDecision(PreviewUrlDecisionKind.Deny, null, "URL must include a host.");
+        }
+
+        return new PreviewUrlDecision(PreviewUrlDecisionKind.Allow, uri);
+    }
+
+    /// <summary>
+    /// Validates a user-entered <c>file://</c> URI and verifies the target file exists and is readable.
+    /// Rejects non-local UNC hosts and directories with clear failure reasons.
+    /// </summary>
+    public static bool TryResolveLocalFileUri(Uri fileUri, out string? localPath, out string? errorReason)
+    {
+        localPath = null;
+        errorReason = null;
+        if (fileUri is null || !fileUri.IsAbsoluteUri || !fileUri.IsFile)
+        {
+            errorReason = "Invalid file:// URI.";
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(fileUri.Host)
+            && !fileUri.IsLoopback
+            && !fileUri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            errorReason = $"Remote file:// host '{fileUri.Host}' is not supported.";
+            return false;
+        }
+
+        var candidate = fileUri.LocalPath;
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            errorReason = "Invalid local file path.";
+            return false;
+        }
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(candidate);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            errorReason = ex.Message;
+            return false;
+        }
+
+        if (Directory.Exists(fullPath))
+        {
+            errorReason = $"Path is a directory, not a file: {fullPath}";
+            return false;
+        }
+
+        if (!File.Exists(fullPath))
+        {
+            errorReason = $"File not found: {fullPath}";
+            return false;
+        }
+
+        try
+        {
+            using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            errorReason = ex.Message;
+            return false;
+        }
+
+        localPath = fullPath;
+        return true;
+    }
+
+    /// <summary>
+    /// Normalizes shorthand browser address-bar input (e.g. <c>localhost:5173</c>, <c>192.168.1.10:8080/api</c>,
+    /// or <c>docs.example.com/guide</c>) while leaving explicit schemes untouched.
+    /// </summary>
+    public static string NormalizeBrowserInput(string? rawInput)
+    {
+        if (string.IsNullOrWhiteSpace(rawInput))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = rawInput.Trim();
+        if (trimmed.Contains("://", StringComparison.Ordinal) || HasSchemePrefix(trimmed))
+        {
+            return trimmed;
+        }
+
+        var loopbackOrHosted = NormalizeUserInput(trimmed);
+        if (!string.Equals(loopbackOrHosted, trimmed, StringComparison.Ordinal))
+        {
+            return loopbackOrHosted;
+        }
+
+        var slashIdx = trimmed.IndexOf('/');
+        var authority = slashIdx >= 0 ? trimmed[..slashIdx] : trimmed;
+        var colonIdx = authority.LastIndexOf(':');
+        var hasNumericPort = colonIdx > 0
+            && colonIdx + 1 < authority.Length
+            && !authority.Contains(']', StringComparison.Ordinal)
+            && int.TryParse(authority[(colonIdx + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out _);
+        var hostOnly = hasNumericPort ? authority[..colonIdx] : authority;
+
+        if (hasNumericPort || System.Net.IPAddress.TryParse(hostOnly, out _))
+        {
+            return "http://" + trimmed;
+        }
+
+        if (authority.Contains('.', StringComparison.Ordinal) && !authority.Contains(' ', StringComparison.Ordinal))
+        {
+            return "https://" + trimmed;
+        }
+
+        return trimmed;
     }
 
     /// <summary>

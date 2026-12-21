@@ -1,0 +1,150 @@
+@{
+    var rowClass = Stacked ? "octo-settings-row stacked" : "octo-settings-row";
+    var controlClass = BuildControlClass();
+}
+
+<div class="@rowClass" data-slot="settings-row">
+    <div class="octo-settings-row-info">
+        <div class="octo-settings-row-title">
+            <text>@Header</text>
+            @if (!string.IsNullOrWhiteSpace(BadgeText))
+            {
+                <AwA.Arc.Badge Variant="@BadgeVariant">@BadgeText</AwA.Arc.Badge>
+            }
+            @if (!string.IsNullOrWhiteSpace(Tip))
+            {
+                <AwSettingHelpTip Tip="@Tip" />
+            }
+        </div>
+        @if (!string.IsNullOrWhiteSpace(Description))
+        {
+            <text class="octo-settings-row-desc">@Description</text>
+        }
+    </div>
+    <div class="@controlClass">
+        @Children
+    </div>
+</div>
+
+@code {
+    public string Header { get; set; } = "";
+
+    public string? Description { get; set; }
+
+    public string? Tip { get; set; }
+
+    public string? BadgeText { get; set; }
+
+    public BadgeVariant BadgeVariant { get; set; } = BadgeVariant.Secondary;
+
+    public bool Stacked { get; set; }
+
+    public global::AwAUI.UI.NodeList? Children { get; set; }
+
+    private string BuildControlClass()
+    {
+        if (Stacked)
+        {
+            return "octo-settings-row-control stacked";
+        }
+
+        if (Children is null || Children.Count == 0)
+        {
+            return "octo-settings-row-control";
+        }
+
+        // Bare full-width Arc form controls inside a flex-shrink:0 auto-width control container
+        // collapse to intrinsic padding/border and overflow their parent. Give them an explicit
+        // bounded width unless the caller already wrapped them in a fixed-width container.
+        var hasBareInput = false;
+        var hasBareSelect = false;
+
+        foreach (var child in Children)
+        {
+            if (child is global::AwA.Arc.Input
+                or global::AwA.Arc.PasswordField
+                or global::AwA.Arc.Textarea
+                or global::AwA.Arc.Slider)
+            {
+                hasBareInput = true;
+                break;
+            }
+
+            if (child is global::AwA.Arc.Select)
+            {
+                hasBareSelect = true;
+            }
+            else if (child is global::AwAUI.UI.Div div
+                     && !HasExplicitPixelWidth(div.Style.ToString())
+                     && ContainsArcField(div.Children))
+            {
+                hasBareInput = true;
+                break;
+            }
+        }
+
+        if (hasBareInput)
+        {
+            return "octo-settings-row-control has-input";
+        }
+
+        return hasBareSelect ? "octo-settings-row-control has-select" : "octo-settings-row-control";
+    }
+
+    private static bool HasExplicitPixelWidth(string? style)
+    {
+        if (string.IsNullOrWhiteSpace(style))
+        {
+            return false;
+        }
+
+        var idx = style.IndexOf("width", StringComparison.OrdinalIgnoreCase);
+        while (idx >= 0)
+        {
+            var isMinOrMax = idx > 0 && style[idx - 1] == '-';
+            if (!isMinOrMax)
+            {
+                var colon = style.IndexOf(':', idx);
+                if (colon > idx)
+                {
+                    var semi = style.IndexOf(';', colon);
+                    var val = (semi > colon ? style[(colon + 1)..semi] : style[(colon + 1)..]).Trim();
+                    if (val.EndsWith("px", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            idx = style.IndexOf("width", idx + 5, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private static bool ContainsArcField(global::AwAUI.UI.NodeList? nodes)
+    {
+        if (nodes is null || nodes.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var node in nodes)
+        {
+            if (node is global::AwA.Arc.Input
+                or global::AwA.Arc.PasswordField
+                or global::AwA.Arc.Textarea
+                or global::AwA.Arc.Slider)
+            {
+                return true;
+            }
+
+            if (node is global::AwAUI.UI.Div nested && ContainsArcField(nested.Children))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

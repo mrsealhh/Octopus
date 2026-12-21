@@ -1,0 +1,182 @@
+{
+  "schema": 1,
+  "id": "octopus.git-gutter",
+  "name": "Git Gutter",
+  "version": "1.1.0",
+  "description": "Displays live Git change bars (added, modified, deleted) in the code editor gutter with inline hunk preview, undoable revert, single-hunk staging, file-header controls, and keyboard hunk navigation.",
+  "publisher": "Octopus",
+  "icon": "lucide:git-commit-vertical",
+  "license": "MIT",
+  "engines": {
+    "api": 0,
+    "engine": ">=2.8.0"
+  },
+  "main": "main.js",
+  "builtin": true,
+  "activation": [
+    "onEditor"
+  ],
+  "permissions": {
+    "git": "read",
+    "textEditor": [
+      "decorate",
+      "write"
+    ],
+    "clipboard": [
+      "write"
+    ],
+    "agents": {
+      "sessions": {
+        "draft": true,
+        "optional": true
+      }
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "id": "octopus.git-gutter.nextHunk",
+        "title": "Next Git Hunk",
+        "icon": "lucide:chevron-down",
+        "category": "Git",
+        "localized": {
+          "zh-CN": {
+            "title": "跳转到下一个 Git 变更块",
+            "category": "Git"
+          }
+        }
+      },
+      {
+        "id": "octopus.git-gutter.prevHunk",
+        "title": "Previous Git Hunk",
+        "icon": "lucide:chevron-up",
+        "category": "Git",
+        "localized": {
+          "zh-CN": {
+            "title": "跳转到上一个 Git 变更块",
+            "category": "Git"
+          }
+        }
+      },
+      {
+        "id": "octopus.git-gutter.previewHunk",
+        "title": "Preview Git Hunk",
+        "icon": "lucide:eye",
+        "category": "Git",
+        "localized": {
+          "zh-CN": {
+            "title": "预览当前 Git 变更块",
+            "category": "Git"
+          }
+        }
+      },
+      {
+        "id": "octopus.git-gutter.revertHunk",
+        "title": "Revert Git Hunk",
+        "icon": "lucide:undo-2",
+        "category": "Git",
+        "localized": {
+          "zh-CN": {
+            "title": "撤销当前 Git 变更块",
+            "category": "Git"
+          }
+        }
+      },
+      {
+        "id": "octopus.git-gutter.stageHunk",
+        "title": "Stage Git Hunk",
+        "icon": "lucide:plus-circle",
+        "category": "Git",
+        "localized": {
+          "zh-CN": {
+            "title": "暂存当前 Git 变更块",
+            "category": "Git"
+          }
+        }
+      },
+      {
+        "id": "octopus.git-gutter.toggleBase",
+        "title": "Toggle Git Gutter Base (HEAD / INDEX)",
+        "icon": "lucide:git-compare",
+        "category": "Git",
+        "localized": {
+          "zh-CN": {
+            "title": "切换 Git 对比基准（HEAD / INDEX）",
+            "category": "Git"
+          }
+        }
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "octopus.git-gutter.nextHunk",
+        "mac": "Alt+F5",
+        "other": "Alt+F5",
+        "when": "octopus.git-gutter.hasHunks"
+      },
+      {
+        "command": "octopus.git-gutter.prevHunk",
+        "mac": "Shift+Alt+F5",
+        "other": "Shift+Alt+F5",
+        "when": "octopus.git-gutter.hasHunks"
+      }
+    ],
+    "slots": [
+      {
+        "id": "octopus.git-gutter.fileHeader",
+        "slot": "file.header.actions",
+        "order": 40
+      }
+    ],
+    "configuration": {
+      "properties": {
+        "octopus.git-gutter.enabled": {
+          "type": "bool",
+          "default": true,
+          "label": "Enable Git gutter markers",
+          "description": "Show live Git diff indicators beside line numbers in code editors.",
+          "localized": {
+            "zh-CN": {
+              "label": "启用 Git 侧边栏变更标记",
+              "description": "在代码编辑器行号右侧实时显示 Git 行级增删改标记。"
+            }
+          }
+        },
+        "octopus.git-gutter.base": {
+          "type": "enum",
+          "default": "HEAD",
+          "options": [
+            "HEAD",
+            "INDEX"
+          ],
+          "label": "Comparison base",
+          "description": "Compare the editor buffer against HEAD (all uncommitted changes) or INDEX (unstaged changes only).",
+          "localized": {
+            "zh-CN": {
+              "label": "对比基准",
+              "description": "选择对比 HEAD（全部未提交改动）或 INDEX（仅未暂存改动）。"
+            }
+          }
+        },
+        "octopus.git-gutter.showUntracked": {
+          "type": "bool",
+          "default": false,
+          "label": "Highlight untracked files",
+          "description": "Mark every line of newly created untracked files as added.",
+          "localized": {
+            "zh-CN": {
+              "label": "标记未跟踪的新文件",
+              "description": "将尚未 git add 的新文件所有行显示为绿色新增条。"
+            }
+          }
+        }
+      }
+    }
+  },
+  "localized": {
+    "zh-CN": {
+      "name": "Git 编辑器行变更指示器",
+      "description": "在代码编辑器侧边栏实时显示 Git 新增/修改竖条与删除箭头标记，支持文件头快捷切换、快捷键跳转、原地预览旧代码、撤销、右键快暂存与发送到 AI 分析。"
+    }
+  }
+}

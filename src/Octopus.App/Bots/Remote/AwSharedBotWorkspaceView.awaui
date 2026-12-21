@@ -1,0 +1,12 @@
+@using global::Octopus.Core.Bots
+
+<div class="octo-bots-workspace" data-slot="shared-bot-workspace">
+    <AwRemoteBotConversationView Bot="@Bot" OnConfigureRemoteChannel="@OnConfigureRemoteChannel" />
+</div>
+
+@code {
+    public BotDefinition? Bot { get; set; }
+    public Action? OnConfigureRemoteChannel { get; set; }
+
+    protected override void OnMount() => AwBotsStyles.EnsureRegistered();
+}

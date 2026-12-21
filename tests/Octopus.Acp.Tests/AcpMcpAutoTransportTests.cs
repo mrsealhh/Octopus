@@ -128,4 +128,75 @@ public sealed class AcpMcpAutoTransportTests
         Assert.Single(v2);
         Assert.Equal("stdio", v2[0]!["type"]?.GetValue<string>());
     }
+
+    [Fact]
+    public void SerializeMcpServersWithReport_TracksLoadedSkippedUnsupportedAndInvalidServers()
+    {
+        var servers = new List<AcpMcpServerConfig>
+        {
+            new()
+            {
+                Name = "ok-stdio",
+                Transport = "stdio",
+                Command = "/usr/bin/mcp-ok",
+                Enabled = true,
+            },
+            new()
+            {
+                Name = "remote-http",
+                Transport = "http",
+                Url = "https://mcp.example.com/rpc",
+                Enabled = true,
+            },
+            new()
+            {
+                Name = "remote-sse",
+                Transport = "sse",
+                Url = "https://mcp.example.com/sse",
+                Enabled = true,
+            },
+            new()
+            {
+                Name = "broken-stdio",
+                Transport = "stdio",
+                Command = "",
+                Enabled = true,
+            },
+            new()
+            {
+                Name = "auto-fallback",
+                Transport = "auto",
+                Url = "http://127.0.0.1:5000/mcp",
+                Command = "/usr/bin/bridge",
+                Enabled = true,
+            },
+        };
+
+        var (serialized, report) = AcpProtocolParser.SerializeMcpServersWithReport(
+            servers,
+            new AcpMcpCapabilities { Http = false, Sse = false },
+            AcpProtocolConstants.MaxSupportedVersion);
+
+        Assert.Equal(2, serialized.Count);
+        Assert.Equal(5, report.Count);
+
+        var ok = Assert.Single(report, r => r.Name == "ok-stdio");
+        Assert.Equal(AcpMcpAttachmentState.Loaded, ok.State);
+        Assert.Equal("stdio", ok.EffectiveTransport);
+
+        var http = Assert.Single(report, r => r.Name == "remote-http");
+        Assert.Equal(AcpMcpAttachmentState.SkippedUnsupportedTransport, http.State);
+        Assert.Contains("HTTP", http.Reason ?? "", StringComparison.OrdinalIgnoreCase);
+
+        var sse = Assert.Single(report, r => r.Name == "remote-sse");
+        Assert.Equal(AcpMcpAttachmentState.SkippedUnsupportedTransport, sse.State);
+        Assert.Contains("SSE", sse.Reason ?? "", StringComparison.OrdinalIgnoreCase);
+
+        var broken = Assert.Single(report, r => r.Name == "broken-stdio");
+        Assert.Equal(AcpMcpAttachmentState.SkippedInvalidConfig, broken.State);
+
+        var fallback = Assert.Single(report, r => r.Name == "auto-fallback");
+        Assert.Equal(AcpMcpAttachmentState.Loaded, fallback.State);
+        Assert.Equal("stdio", fallback.EffectiveTransport);
+    }
 }

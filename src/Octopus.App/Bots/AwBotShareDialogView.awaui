@@ -1,0 +1,322 @@
+@using global::System.Text
+@using global::System.Text.Json
+@using global::AwAUI.Platform
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Bots
+@using global::Octopus.Storage
+
+@{
+    var effectiveBot = EffectiveBot;
+    var bundle = BuildCurrentBundle(effectiveBot);
+    var displayName = !string.IsNullOrWhiteSpace(BotName)
+        ? BotName
+        : effectiveBot?.Name ?? string.Empty;
+    var securityClean = bundle is null || bundle.SecurityFindings.Count == 0;
+}
+
+<div class="octo-bot-dialog-card" data-slot="bot-share-dialog" data-lang="@LangVersion" data-rev="@Revision">
+    <div class="octo-bot-form-header">
+        <text class="octo-bot-form-title">
+            @(string.IsNullOrWhiteSpace(displayName)
+                ? AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare)
+                : $"{AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare)} · {displayName}")
+        </text>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <AwA.Arc.Alert Tone="@(securityClean ? AlertTone.Info : AlertTone.Warning)"
+                   Title="@(securityClean
+                       ? AwBotUiHelpers.L(AppLangResourceKind.BotShareSecurityClean)
+                       : AwBotUiHelpers.Format(AppLangResourceKind.BotShareSecurityWarning, bundle!.SecurityFindings.Count))"
+                   Description="@AwBotUiHelpers.L(AppLangResourceKind.BotShareFooterHint)" />
+
+    @if (bundle is not null)
+    {
+        <div class="octo-bot-group-box inset-seps" data-slot="bot-share-summary">
+            <div class="octo-bot-group-row">
+                <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsSoul)</text>
+                <text style="font-size: 12px;">
+                    @(bundle.SoulLineCount > 0
+                        ? AwBotUiHelpers.Format(AppLangResourceKind.BotShareLinesCount, bundle.SoulLineCount)
+                        : AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNone))
+                </text>
+            </div>
+            <div class="octo-bot-group-sep" />
+            <div class="octo-bot-group-row">
+                <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsSkills)</text>
+                <text style="font-size: 12px;">@(bundle.SkillCount > 0 ? $"{bundle.SkillCount}" : AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNone))</text>
+            </div>
+            <div class="octo-bot-group-sep" />
+            <div class="octo-bot-group-row">
+                <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotShareAutomations)</text>
+                <text style="font-size: 12px;">@(bundle.ScheduleCount > 0 ? $"{bundle.ScheduleCount}" : AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNone))</text>
+            </div>
+            <div class="octo-bot-group-sep" />
+            <div class="octo-bot-group-row">
+                <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsTools)</text>
+                <text style="font-size: 12px;">@(bundle.ConnectorCount > 0 ? $"{bundle.ConnectorCount}" : AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNone))</text>
+            </div>
+            <div class="octo-bot-group-sep" />
+            <div class="octo-bot-group-row">
+                <text>@AwBotUiHelpers.L(AppLangResourceKind.BotShareIncludeMemory)</text>
+                <AwA.Arc.Switch Checked="@IncludeMemory" CheckedChanged="@(v => { IncludeMemory = v; CopyNotice = ""; })" />
+            </div>
+        </div>
+
+        <div class="octo-col" style="gap: 4px;" data-slot="bot-share-uri-preview">
+            <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotShareCopyLink)</text>
+            <div class="octo-settings-card-muted" style="padding: 6px 8px; max-height: 54px; overflow: hidden;">
+                <text class="octo-settings-mono" style="font-size: 11px; word-break: break-all;">@bundle.ShareUri</text>
+            </div>
+        </div>
+    }
+
+    <div class="octo-col" style="gap: 4px;">
+        <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotShareSetupNotes)</text>
+        <AwA.Arc.Textarea Value="@SetupNotes"
+                          ValueChanged="HandleSetupNotesChanged"
+                          Rows="3"
+                          Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotShareSetupNotesPlaceholder)" />
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(CopyNotice))
+    {
+        <AwA.Arc.Badge Variant="BadgeVariant.Success">@CopyNotice</AwA.Arc.Badge>
+    }
+
+    <div class="octo-bot-form-footer" style="flex-wrap: wrap;">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        <div class="octo-row-inline" style="gap: 6px;">
+            @if (bundle is not null)
+            {
+                <div data-action="share-export-json">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                    Size="ControlSize.Small"
+                                    OnClick="@(_ => HandleExportJson(bundle))">
+                        <Icon Document="@ArcIcons.Download" Size="12px" />
+                        <span>@(AwBotUiHelpers.IsZh ? "导出 JSON" : "Export JSON")</span>
+                    </AwA.Arc.Button>
+                </div>
+            }
+            <div data-action="share-copy-link">
+                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => HandleCopyShareLink(bundle))">
+                    <Icon Document="@ArcIcons.Copy" Size="12px" />
+                    <span>@(bundle is not null ? AwBotUiHelpers.L(AppLangResourceKind.BotShareCopyLink) : AwBotUiHelpers.L(AppLangResourceKind.BotShareCopyConfig))</span>
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    public AwBotRuntimeBridge? Bridge { get; set; }
+    public BotDefinition? Bot { get; set; }
+    public string? BotId { get; set; }
+    public string BotName { get; set; } = "";
+    public Action<string>? OnExport { get; set; }
+    public Action<BotShareBundle>? OnShareBundleExported { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _setupNotes = "";
+
+    [State]
+    private bool _includeMemory;
+
+    [State]
+    private string _copyNotice = "";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    private AwBotRuntimeBridge? EffectiveBridge =>
+        Bridge ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwBotRuntimeBridge>() : null);
+
+    private BotDefinition? EffectiveBot =>
+        Bot
+        ?? (!string.IsNullOrWhiteSpace(BotId)
+            ? EffectiveBridge?.Bots.FirstOrDefault(b => string.Equals(b.Id, BotId, StringComparison.Ordinal))
+            : null)
+        ?? EffectiveBridge?.SelectedBot;
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        if (EffectiveBot is { SetupNotes.Length: > 0 } bot)
+        {
+            SetupNotes = bot.SetupNotes!;
+        }
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void HandleSetupNotesChanged(string value)
+    {
+        SetupNotes = value;
+        CopyNotice = "";
+    }
+
+    private BotShareBundle? BuildCurrentBundle(BotDefinition? bot)
+    {
+        if (bot is null)
+        {
+            return null;
+        }
+
+        if (EffectiveBridge is { } bridge)
+        {
+            return bridge.ExportShareBundle(bot.Id, includeMemory: IncludeMemory);
+        }
+
+        var payload = new BotSharePayload
+        {
+            Version = 1,
+            Name = bot.Name,
+            AgentId = bot.AgentId,
+            Model = bot.Model,
+            Color = bot.Color,
+            Icon = bot.Icon,
+            TemplateId = bot.TemplateId,
+            PermissionMode = bot.PermissionMode,
+            LookAroundEnabled = bot.LookAroundEnabled,
+            LookAroundIntervalHours = bot.LookAroundIntervalHours,
+            TidyUpMemoryEnabled = bot.TidyUpMemoryEnabled,
+            StaleAfterDays = bot.StaleAfterDays,
+            SetupNotes = string.IsNullOrWhiteSpace(SetupNotes) ? bot.SetupNotes : SetupNotes.Trim(),
+            SoulMarkdown = string.IsNullOrWhiteSpace(bot.Soul) ? null : bot.Soul,
+            Connectors =
+            [
+                .. bot.Connectors
+                    .Where(static c => c.Enabled)
+                    .Select(static c => new BotShareConnectorDto
+                    {
+                        AppId = c.AppId,
+                        DisplayName = c.DisplayName,
+                        Url = c.Url,
+                        Transport = c.Transport,
+                        AuthMode = c.AuthMode,
+                        VariableValue = c.VariableValue,
+                    }),
+            ],
+        };
+        var uri = BotShareCodec.Encode(payload);
+        var json = JsonSerializer.Serialize(payload, OctopusJsonContext.FileTypeInfo<BotSharePayload>());
+        var findings = BotShareCodec.ScanPayloadForSecrets(payload);
+        var soulLines = string.IsNullOrWhiteSpace(payload.SoulMarkdown)
+            ? 0
+            : payload.SoulMarkdown.Split('\n').Count(static l => !string.IsNullOrWhiteSpace(l));
+        var schedules = bot.Schedules.Count + (bot.LookAroundEnabled ? 1 : 0) + (bot.TidyUpMemoryEnabled ? 1 : 0);
+        return new BotShareBundle(payload, uri, json, findings, soulLines, 0, schedules, payload.Connectors.Count, HasMemory: false);
+    }
+
+    private void HandleCopyShareLink(BotShareBundle? current)
+    {
+        var bot = EffectiveBot;
+        if (bot is not null && EffectiveBridge is { } bridge)
+        {
+            current = bridge.ExportShareBundle(bot.Id, includeMemory: IncludeMemory, setupNotes: SetupNotes);
+        }
+
+        if (current is not null)
+        {
+            var platform = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null;
+            if (platform is { Clipboard.IsSupported: true })
+            {
+                _ = platform.Clipboard.SetTextAsync(current.ShareUri);
+            }
+
+            CopyNotice = AwBotUiHelpers.L(AppLangResourceKind.BotShareCopyLinkCopied);
+            OnShareBundleExported?.Invoke(current);
+            if (EffectiveBridge is null)
+            {
+                OnExport?.Invoke(current.ShareUri);
+            }
+
+            Revision++;
+            return;
+        }
+
+        OnExport?.Invoke(SetupNotes);
+    }
+
+    private void HandleExportJson(BotShareBundle bundle)
+    {
+        var bot = EffectiveBot;
+        if (bot is not null && EffectiveBridge is { } bridge)
+        {
+            bundle = bridge.ExportShareBundle(bot.Id, includeMemory: IncludeMemory, setupNotes: SetupNotes) ?? bundle;
+        }
+
+        var platform = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null;
+        if (platform is { StoragePicker.IsSupported: true })
+        {
+            _ = ExportJsonFileAsync(platform, bundle);
+            return;
+        }
+
+        if (platform is { Clipboard.IsSupported: true })
+        {
+            _ = platform.Clipboard.SetTextAsync(bundle.Json);
+        }
+
+        CopyNotice = AwBotUiHelpers.L(AppLangResourceKind.BotShareCopied);
+        OnShareBundleExported?.Invoke(bundle);
+        Revision++;
+    }
+
+    private async Task ExportJsonFileAsync(AwPlatformServices platform, BotShareBundle bundle)
+    {
+        try
+        {
+            var file = await platform.StoragePicker.SaveFileAsync(new FilePickerOptions
+            {
+                Title = AwBotUiHelpers.IsZh ? "导出 Bot 配置 (JSON)" : "Export Bot Bundle (JSON)",
+                FileTypes = { new FilePickerFileType("Bot Bundle JSON") { Patterns = { "*.json" } } },
+            }).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(file?.Path))
+            {
+                await File.WriteAllTextAsync(
+                    file.Path,
+                    bundle.Json,
+                    new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)).ConfigureAwait(false);
+                PostToUi(platform, () =>
+                {
+                    CopyNotice = AwBotUiHelpers.IsZh
+                        ? $"已导出到 {Path.GetFileName(file.Path)}"
+                        : $"Exported to {Path.GetFileName(file.Path)}";
+                    OnShareBundleExported?.Invoke(bundle);
+                    Revision++;
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private static void PostToUi(AwPlatformServices platform, Action action)
+    {
+        if (!platform.Dispatcher.CheckAccess())
+        {
+            platform.Dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+}

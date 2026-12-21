@@ -1,0 +1,1199 @@
+@using System.Globalization
+@using global::Octopus.Core.Sandboxes
+@using global::Octopus.Platform
+@using global::Octopus.Sandbox
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-sandboxes-page" data-lang="@LangVersion" data-rev="@Revision" data-profile-count="@_profiles.Count">
+    @if (!IsEditing)
+    {
+        <!-- ==================== MAIN LIST VIEW ==================== -->
+        <div class="octo-settings-page-header">
+            <div class="octo-col" style="gap: 4px; flex: 1; min-width: 0;">
+                <text class="octo-settings-title">@AwSettingsText.Bi("沙盒执行环境", "Sandbox Environments")</text>
+                <text class="octo-settings-subtitle">
+                    @AwSettingsText.Bi(
+                        "自行配置多后端容器与自建云端沙盒（Docker、Podman、Apple Container、Remote Docker、OpenSandbox）。在项目开启沙盒后，支持每个 Git Worktree 独立运行在专属容器中。",
+                        "Configure multi-backend container and self-hosted cloud sandboxes (Docker, Podman, Apple Container, Remote Docker, OpenSandbox). Supports per-worktree isolated containers.")
+                </text>
+            </div>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => StartAdd())">
+                <Icon Document="@ArcIcons.Plus" Size="13px" />
+                <span>@AwSettingsText.Bi("新建沙盒配置", "New Profile")</span>
+            </AwA.Arc.Button>
+        </div>
+
+        <!-- Local Container Runtimes Detection Card -->
+        <div class="octo-settings-card" data-slot="sandbox-runtimes-card">
+            <div class="octo-row-between">
+                <div class="octo-row-inline">
+                    <Icon Document="@ArcIcons.Cpu" Size="15px" />
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("本机容器运行时", "Local Container Runtimes")</text>
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@IsDetectingRuntimes" Disabled="@IsDetectingRuntimes" OnClick="OnDetectRuntimes">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                    <span>@AwSettingsText.Bi("重新探测", "Rescan")</span>
+                </AwA.Arc.Button>
+            </div>
+            <div class="octo-row-inline" style="flex-wrap: wrap; gap: 8px;">
+                @foreach (var rt in _runtimes)
+                {
+                    var captured = rt;
+                    <div @key="@captured.Kind"
+                         title="@captured.Detail"
+                         style="display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 6px 10px; border-radius: var(--arc-radius-control, 8px); background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle);">
+                        <text style="font-weight: 500; font-size: var(--arc-type-sm);">@captured.DisplayName</text>
+                        <AwA.Arc.Badge Variant="@(captured.Available ? BadgeVariant.Success : BadgeVariant.Outline)">
+                            @captured.BadgeText
+                        </AwA.Arc.Badge>
+                    </div>
+                }
+            </div>
+        </div>
+
+        @if (_profiles.Count == 0)
+        {
+            <!-- Empty State matching 08-09-settings-sandboxes.dark.png -->
+            <div class="octo-settings-card" style="padding: 28px 24px;" data-slot="sandboxes-empty-state">
+                <div class="octo-col" style="align-items: center; text-align: center; gap: 8px;">
+                    <Icon Document="@ArcIcons.Box" Size="24px" />
+                    <text style="font-weight: 600; font-size: var(--arc-type-base); color: var(--arc-foreground);">
+                        @AwSettingsText.Bi("尚未配置沙盒模板", "No sandbox profiles configured")
+                    </text>
+                    <text class="octo-settings-row-desc" style="max-width: 480px;">
+                        @AwSettingsText.Bi(
+                            "点击下方预设一键创建，或点击右上角「新建沙盒配置」自定义本机 Docker / Podman / Apple Container 或自建 OpenSandbox 云端集群。",
+                            "Use a preset below to get started in one click, or click 'New Profile' to configure Docker / Podman / Apple Container or a self-hosted OpenSandbox cluster.")
+                    </text>
+                    <div class="octo-row-inline" style="flex-wrap: wrap; justify-content: center; margin-top: 6px; gap: 8px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => QuickCreateDocker())">
+                            @AwSettingsText.Bi("一键创建本机 Docker 沙盒", "Create Local Docker Sandbox")
+                        </AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => QuickCreateOffline())">
+                            @AwSettingsText.Bi("一键创建断网安全沙盒", "Create Offline Hardened Sandbox")
+                        </AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => QuickOpenSandboxEditor())">
+                            @AwSettingsText.Bi("接入自建 OpenSandbox 云端", "Connect Self-Hosted OpenSandbox")
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            </div>
+        }
+        else
+        {
+            <!-- Default Policy Quick Controls -->
+            <AwSettingsGroup Header="@AwSettingsText.Bi("默认沙盒策略", "Default Sandbox Policy")">
+                <AwSettingsRow Header="@AwSettingsText.Bi("默认基础镜像", "Default Base Image")">
+                    <div style="width: 260px;">
+                        <AwA.Arc.Input Value="@DefaultImage" ValueChanged="OnDefaultImageChanged" Placeholder="@SandboxProfile.DefaultImage" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("网络访问策略", "Network Policy")">
+                    <AwA.Arc.SegmentedControl Value="@NetworkPolicy" ValueChanged="OnNetworkPolicyChanged" Options="@NetworkOptions" Size="ControlSize.Small" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("内存上限 (GB)", "Memory Limit (GB)")">
+                    <AwA.Arc.NumberField Value="@MemoryLimitGb" ValueChanged="OnMemoryLimitChanged" Min="1" Max="64" Step="1" Size="ControlSize.Small" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("隔离敏感宿主凭证目录", "Block Sensitive Host Credentials")"
+                               Description="@AwSettingsText.Bi("禁止容器挂载 ~/.ssh、~/.aws、~/.kube、~/.octopus 及系统钥匙串。", "Refuses mounting ~/.ssh, ~/.aws, ~/.kube, ~/.octopus, and OS keychains.")">
+                    <AwA.Arc.Switch Checked="@BlockSensitiveMounts" CheckedChanged="OnBlockSensitiveMountsChanged" />
+                </AwSettingsRow>
+            </AwSettingsGroup>
+
+            <!-- Configured Profiles List -->
+            <div class="octo-col" style="gap: 10px;">
+                <text class="octo-settings-group-header">
+                    @AwSettingsText.Bi($"已配置沙盒模板（{_profiles.Count}）", $"Configured Sandbox Profiles ({_profiles.Count})")
+                </text>
+                @foreach (var profile in _profiles)
+                {
+                    var captured = profile;
+                    var isDefault = string.Equals(captured.Id, DefaultProfileId, StringComparison.Ordinal);
+                    var caps = SandboxProviderCapabilities.For(captured.ProviderKind);
+                    var hasTest = _testResults.TryGetValue(captured.Id, out var testResult);
+                    var isTesting = string.Equals(TestingProfileId, captured.Id, StringComparison.Ordinal);
+                    <div @key="@captured.Id" class="octo-settings-card" data-slot="sandbox-profile-row" data-profile-id="@captured.Id">
+                        <div class="octo-row-between" style="align-items: flex-start;">
+                            <div class="octo-col" style="gap: 4px; flex: 1; min-width: 0;">
+                                <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                    <text style="font-weight: 600;">@captured.Name</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@FormatProvider(captured.ProviderKind)</AwA.Arc.Badge>
+                                    @if (isDefault)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.SettingsDefaultBadge)</AwA.Arc.Badge>
+                                    }
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">
+                                        @(caps.SupportsPerWorktreeSandbox
+                                            ? AppLangResources.Get(AppLangResourceKind.SandboxWorktreeModePerWorktree)
+                                            : AppLangResources.Get(AppLangResourceKind.SandboxWorktreeModeShared))
+                                    </AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-settings-mono">@FormatProfileSummary(captured)</text>
+                            </div>
+                            <div class="octo-row-inline" style="flex-shrink: 0;">
+                                @if (!isDefault)
+                                {
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => SetDefaultProfile(captured.Id))">
+                                        @AppLangResources.Get(AppLangResourceKind.SettingsSetDefault)
+                                    </AwA.Arc.Button>
+                                }
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@isTesting" Disabled="@isTesting" OnClick="@(_ => TestProfile(captured))">
+                                    @AwSettingsText.Bi("测试", "Test")
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => StartEdit(captured))">
+                                    @AwSettingsText.Bi("编辑", "Edit")
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => DuplicateProfile(captured))">
+                                    @AwSettingsText.Bi("复制", "Duplicate")
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveProfile(captured.Id))">
+                                    <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                                </AwA.Arc.Button>
+                            </div>
+                        </div>
+                        @if (hasTest && !string.IsNullOrWhiteSpace(testResult))
+                        {
+                            <AwA.Arc.Alert Tone="AlertTone.Info" Title="@testResult" />
+                        }
+                    </div>
+                }
+            </div>
+        }
+    }
+    else
+    {
+        <!-- ==================== PROFILE EDITOR VIEW ==================== -->
+        <div class="octo-settings-page-header" data-slot="sandbox-profile-editor">
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelEdit())">
+                    <Icon Document="@ArcIcons.ArrowLeft" Size="14px" />
+                    <span>@AwSettingsText.Bi("返回", "Back")</span>
+                </AwA.Arc.Button>
+                <text class="octo-settings-title">
+                    @(string.IsNullOrEmpty(EditingProfileId)
+                        ? AwSettingsText.Bi("新建沙盒配置", "New Sandbox Profile")
+                        : AwSettingsText.Bi("编辑沙盒配置", "Edit Sandbox Profile"))
+                </text>
+            </div>
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@IsTestingEditor" Disabled="@IsTestingEditor" OnClick="OnTestEditor">
+                    @AwSettingsText.Bi("测试连接", "Test Connection")
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSaveEditor">
+                    @AppLangResources.Get(AppLangResourceKind.Save)
+                </AwA.Arc.Button>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(EditorStatusMessage))
+        {
+            <AwA.Arc.Alert Tone="@(EditorStatusIsError ? AlertTone.Danger : AlertTone.Info)"
+                           Title="@EditorStatusMessage"
+                           Dismissible="true"
+                           OnDismiss="@(() => EditorStatusMessage = "")" />
+        }
+
+        <div class="octo-settings-card" style="gap: 12px;">
+            <div class="octo-row-inline" style="gap: 12px;">
+                <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                    <text class="octo-settings-group-header">@AwSettingsText.Bi("模板名称", "Profile Name")</text>
+                    <AwA.Arc.Input Value="@EditName" ValueChanged="@(v => EditName = v)" Placeholder="@AwSettingsText.Bi("例如：Local Docker", "e.g. Local Docker")" Size="ControlSize.Small" />
+                </div>
+                <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                    <text class="octo-settings-group-header">@AwSettingsText.Bi("沙盒后端", "Sandbox Backend")</text>
+                    <AwA.Arc.Select Value="@EditProvider" ValueChanged="@(v => EditProvider = v)" Options="@ProviderOptions" Size="ControlSize.Small" />
+                </div>
+            </div>
+
+            @if (EditProvider == nameof(SandboxProviderKind.OctopusCloud))
+            {
+                <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@AppLangResources.Get(AppLangResourceKind.SandboxCloudNoPerWorktreeNotice)" />
+            }
+
+            @if (EditProvider == nameof(SandboxProviderKind.RemoteDocker))
+            {
+                <div class="octo-col" style="gap: 4px;">
+                    <text class="octo-settings-group-header">@AwSettingsText.Bi("SSH 主机别名", "SSH Host Alias")</text>
+                    <AwA.Arc.Input Value="@EditSshHost" ValueChanged="@(v => EditSshHost = v)" Placeholder="dev-server" Size="ControlSize.Small" />
+                </div>
+            }
+
+            @if (NeedsEndpoint)
+            {
+                <div class="octo-col" style="gap: 4px;">
+                    <text class="octo-settings-group-header">@AwSettingsText.Bi("端点地址（可选）", "Endpoint (optional)")</text>
+                    <AwA.Arc.Input Value="@EditEndpoint" ValueChanged="@(v => EditEndpoint = v)" Placeholder="@EndpointPlaceholder" Size="ControlSize.Small" />
+                </div>
+            }
+
+            @if (EditProvider == nameof(SandboxProviderKind.OpenSandbox))
+            {
+                <div class="octo-row-inline" style="gap: 12px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("租户 / 资源池（可选）", "Tenant / Pool (optional)")</text>
+                        <AwA.Arc.Input Value="@EditCloudPool" ValueChanged="@(v => EditCloudPool = v)" Placeholder="default" Size="ControlSize.Small" />
+                    </div>
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("API 密钥（存入系统钥匙串）", "API Key (stored in OS keychain)")</text>
+                        <AwA.Arc.PasswordField Value="@EditApiKey" ValueChanged="@(v => EditApiKey = v)" Placeholder="OPEN-SANDBOX-API-KEY" Size="ControlSize.Small" />
+                    </div>
+                </div>
+            }
+
+            @if (EditProvider != nameof(SandboxProviderKind.OctopusCloud))
+            {
+                <div class="octo-row-inline" style="gap: 12px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("容器镜像", "Container Image")</text>
+                        <AwA.Arc.Input Value="@EditImage" ValueChanged="@(v => EditImage = v)" Placeholder="@SandboxProfile.DefaultImage" Size="ControlSize.Small" />
+                    </div>
+                    <div class="octo-col" style="width: 180px; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("容器 Shell", "Container Shell")</text>
+                        <AwA.Arc.Input Value="@EditShell" ValueChanged="@(v => EditShell = v)" Placeholder="@SandboxProfile.DefaultShell" Size="ControlSize.Small" />
+                    </div>
+                </div>
+
+                <div class="octo-row-inline" style="flex-wrap: wrap; gap: 6px;">
+                    @foreach (var preset in ImagePresets)
+                    {
+                        var capturedPreset = preset;
+                        <AwA.Arc.Button @key="@capturedPreset" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => EditImage = capturedPreset)">
+                            @capturedPreset
+                        </AwA.Arc.Button>
+                    }
+                </div>
+
+                <div class="octo-row-inline" style="gap: 12px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("网络策略", "Network Policy")</text>
+                        <AwA.Arc.Select Value="@EditNetworkPolicy" ValueChanged="@(v => EditNetworkPolicy = v)" Options="@NetworkSelectOptions" Size="ControlSize.Small" />
+                    </div>
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("Git 挂载模式", "Git Mount Mode")</text>
+                        <AwA.Arc.Select Value="@EditGitMountMode" ValueChanged="@(v => EditGitMountMode = v)" Options="@GitMountOptions" Size="ControlSize.Small" />
+                    </div>
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("生命周期", "Lifecycle")</text>
+                        <AwA.Arc.Select Value="@EditLifecyclePolicy" ValueChanged="@(v => EditLifecyclePolicy = v)" Options="@LifecycleOptions" Size="ControlSize.Small" />
+                    </div>
+                </div>
+
+                <div class="octo-row-inline" style="gap: 12px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("CPU 配额 (milli)", "CPU Quota (milli)")</text>
+                        <AwA.Arc.Input Value="@EditCpuMilli" ValueChanged="@(v => EditCpuMilli = v)" Placeholder="2000" Size="ControlSize.Small" />
+                    </div>
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("内存上限 (MB)", "Memory Limit (MB)")</text>
+                        <AwA.Arc.Input Value="@EditMemoryMb" ValueChanged="@(v => EditMemoryMb = v)" Placeholder="4096" Size="ControlSize.Small" />
+                    </div>
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("最大进程数 (PIDs)", "PIDs Limit")</text>
+                        <AwA.Arc.Input Value="@EditPidsLimit" ValueChanged="@(v => EditPidsLimit = v)" Placeholder="512" Size="ControlSize.Small" />
+                    </div>
+                </div>
+
+                <div class="octo-row-inline" style="gap: 12px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("自动暴露端口", "Exposed Ports")</text>
+                        <AwA.Arc.Input Value="@EditPorts" ValueChanged="@(v => EditPorts = v)" Placeholder="3000, 5173, 8080" Size="ControlSize.Small" />
+                    </div>
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                        <text class="octo-settings-group-header">@AwSettingsText.Bi("透传环境变量白名单", "Env Allowlist")</text>
+                        <AwA.Arc.Input Value="@EditEnvAllowlist" ValueChanged="@(v => EditEnvAllowlist = v)" Placeholder="HTTP_PROXY, HTTPS_PROXY, NO_PROXY" Size="ControlSize.Small" />
+                    </div>
+                </div>
+
+                <div class="octo-col" style="gap: 4px;">
+                    <text class="octo-settings-group-header">@AwSettingsText.Bi("出口域名白名单（仅限出口模式生效）", "Allowed Egress Domains (EgressOnly mode)")</text>
+                    <AwA.Arc.Input Value="@EditAllowedDomains" ValueChanged="@(v => EditAllowedDomains = v)" Placeholder="github.com, *.npmjs.org, api.anthropic.com, api.openai.com" Size="ControlSize.Small" />
+                </div>
+
+                <div class="octo-row-between" style="padding: 6px 0;">
+                    <div class="octo-col" style="gap: 2px;">
+                        <text style="font-size: var(--arc-type-sm); font-weight: 500;">@AwSettingsText.Bi("隔离敏感宿主凭证目录", "Block Sensitive Host Credentials")</text>
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("默认启用 CapDrop ALL、no-new-privileges，并禁止挂载 ~/.ssh、~/.aws、~/.kube、~/.octopus。", "Enables CapDrop ALL, no-new-privileges, and blocks ~/.ssh, ~/.aws, ~/.kube, ~/.octopus mounts.")</text>
+                    </div>
+                    <AwA.Arc.Switch Checked="@EditBlockSensitiveMounts" CheckedChanged="@(v => EditBlockSensitiveMounts = v)" />
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private sealed record RuntimeStatusItem(
+        SandboxProviderKind Kind,
+        string DisplayName,
+        bool Available,
+        string BadgeText,
+        string Detail);
+
+    private static readonly string[] ImagePresets =
+    [
+        "ghcr.io/aidotnet/octopus-sandbox:latest",
+        "node:22-bookworm",
+        "ubuntu:24.04",
+        "python:3.12-bookworm",
+    ];
+
+    public ISettingsStore? Settings { get; set; }
+
+    public ISandboxStore? SandboxStore { get; set; }
+
+    public ISandboxManager? SandboxManager { get; set; }
+
+    public ISecretStore? SecretStore { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _defaultImage = SandboxProfile.DefaultImage;
+
+    [State]
+    private string _networkPolicy = nameof(SandboxNetworkPolicy.Allow);
+
+    [State]
+    private double _memoryLimitGb = SandboxResourceLimits.DefaultMemoryMb / 1024.0;
+
+    [State]
+    private bool _blockSensitiveMounts = true;
+
+    [State]
+    private string _defaultProfileId = "";
+
+    [State]
+    private bool _isEditing;
+
+    [State]
+    private string _editingProfileId = "";
+
+    [State]
+    private string _editName = "";
+
+    [State]
+    private string _editProvider = nameof(SandboxProviderKind.Docker);
+
+    [State]
+    private string _editEndpoint = "";
+
+    [State]
+    private string _editSshHost = "";
+
+    [State]
+    private string _editCloudPool = "";
+
+    [State]
+    private string _editApiKey = "";
+
+    [State]
+    private string _editImage = SandboxProfile.DefaultImage;
+
+    [State]
+    private string _editShell = SandboxProfile.DefaultShell;
+
+    [State]
+    private string _editNetworkPolicy = nameof(SandboxNetworkPolicy.Allow);
+
+    [State]
+    private string _editGitMountMode = nameof(SandboxGitMountMode.WorktreeGitEnabled);
+
+    [State]
+    private string _editLifecyclePolicy = nameof(SandboxLifecyclePolicy.Ephemeral);
+
+    [State]
+    private string _editCpuMilli = SandboxResourceLimits.DefaultCpuMilli.ToString(CultureInfo.InvariantCulture);
+
+    [State]
+    private string _editMemoryMb = SandboxResourceLimits.DefaultMemoryMb.ToString(CultureInfo.InvariantCulture);
+
+    [State]
+    private string _editPidsLimit = SandboxResourceLimits.DefaultPidsLimit.ToString(CultureInfo.InvariantCulture);
+
+    [State]
+    private string _editPorts = "";
+
+    [State]
+    private string _editEnvAllowlist = "";
+
+    [State]
+    private string _editAllowedDomains = "";
+
+    [State]
+    private bool _editBlockSensitiveMounts = true;
+
+    [State]
+    private string _editorStatusMessage = "";
+
+    [State]
+    private bool _editorStatusIsError;
+
+    [State]
+    private bool _isTestingEditor;
+
+    [State]
+    private bool _isDetectingRuntimes;
+
+    [State]
+    private string _testingProfileId = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<SandboxProfile> _profiles = [];
+    private readonly List<RuntimeStatusItem> _runtimes = [];
+    private readonly Dictionary<string, string> _testResults = new(StringComparer.Ordinal);
+    private ISandboxStore? _subscribedStore;
+    private bool _mounted;
+
+    public IReadOnlyList<SandboxProfile> Profiles => _profiles;
+
+    public int ProfileCount => _profiles.Count;
+
+    private ISandboxStore? EffectiveSandboxStore => AwSettingsServices.Resolve(SandboxStore);
+
+    private ISandboxManager? EffectiveSandboxManager => AwSettingsServices.Resolve(SandboxManager);
+
+    private ISecretStore? EffectiveSecretStore => AwSettingsServices.Resolve(SecretStore);
+
+    private bool NeedsEndpoint =>
+        EditProvider is nameof(SandboxProviderKind.Docker)
+            or nameof(SandboxProviderKind.Podman)
+            or nameof(SandboxProviderKind.RemoteDocker)
+            or nameof(SandboxProviderKind.OpenSandbox);
+
+    private string EndpointPlaceholder => EditProvider switch
+    {
+        nameof(SandboxProviderKind.OpenSandbox) => "http://localhost:5237",
+        nameof(SandboxProviderKind.RemoteDocker) => "tcp://host:2376",
+        nameof(SandboxProviderKind.Podman) => "unix:///run/podman/podman.sock",
+        _ => "unix:///var/run/docker.sock",
+    };
+
+    private IReadOnlyList<SegmentedOption> NetworkOptions =>
+    [
+        new(nameof(SandboxNetworkPolicy.Allow), AppLangResources.Get(AppLangResourceKind.SandboxNetworkAllow)),
+        new(nameof(SandboxNetworkPolicy.EgressOnly), AppLangResources.Get(AppLangResourceKind.SandboxNetworkEgressOnly)),
+        new(nameof(SandboxNetworkPolicy.Deny), AppLangResources.Get(AppLangResourceKind.SandboxNetworkDeny)),
+    ];
+
+    private IReadOnlyList<SelectOption> NetworkSelectOptions =>
+    [
+        new(nameof(SandboxNetworkPolicy.Allow), AppLangResources.Get(AppLangResourceKind.SandboxNetworkAllow)),
+        new(nameof(SandboxNetworkPolicy.EgressOnly), AppLangResources.Get(AppLangResourceKind.SandboxNetworkEgressOnly)),
+        new(nameof(SandboxNetworkPolicy.Deny), AppLangResources.Get(AppLangResourceKind.SandboxNetworkDeny)),
+    ];
+
+    private IReadOnlyList<SelectOption> GitMountOptions =>
+    [
+        new(nameof(SandboxGitMountMode.WorktreeGitEnabled), AppLangResources.Get(AppLangResourceKind.SandboxGitWorktreeEnabled)),
+        new(nameof(SandboxGitMountMode.HostGitOnly), AppLangResources.Get(AppLangResourceKind.SandboxGitHostOnly)),
+    ];
+
+    private IReadOnlyList<SelectOption> LifecycleOptions =>
+    [
+        new(nameof(SandboxLifecyclePolicy.Ephemeral), AppLangResources.Get(AppLangResourceKind.SandboxLifecycleEphemeral)),
+        new(nameof(SandboxLifecyclePolicy.Reusable), AppLangResources.Get(AppLangResourceKind.SandboxLifecycleReusable)),
+    ];
+
+    private IReadOnlyList<SelectOption> ProviderOptions =>
+    [
+        new(nameof(SandboxProviderKind.Docker), "Docker"),
+        new(nameof(SandboxProviderKind.Podman), "Podman"),
+        new(nameof(SandboxProviderKind.AppleContainer), AppLangResources.Get(AppLangResourceKind.SandboxProviderAppleContainer)),
+        new(nameof(SandboxProviderKind.RemoteDocker), AppLangResources.Get(AppLangResourceKind.SandboxProviderRemoteDocker)),
+        new(nameof(SandboxProviderKind.OpenSandbox), AppLangResources.Get(AppLangResourceKind.SandboxProviderOpenSandbox)),
+    ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        SeedDefaultRuntimes();
+        _subscribedStore = EffectiveSandboxStore;
+        if (_subscribedStore is not null)
+        {
+            _subscribedStore.Changed += OnStoreChanged;
+        }
+
+        SyncFromStore();
+        if (EffectiveSandboxManager is not null)
+        {
+            _ = DetectRuntimesAsync();
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedStore is not null)
+        {
+            _subscribedStore.Changed -= OnStoreChanged;
+            _subscribedStore = null;
+        }
+    }
+
+    public void SyncFromStore()
+    {
+        _profiles.Clear();
+        if (EffectiveSandboxStore is { Current: { } doc })
+        {
+            _profiles.AddRange(doc.Profiles);
+            var active = ResolveDefaultProfile(doc);
+            if (active is not null)
+            {
+                DefaultProfileId = active.Id;
+                DefaultImage = string.IsNullOrWhiteSpace(active.Image) ? SandboxProfile.DefaultImage : active.Image;
+                NetworkPolicy = active.NetworkPolicy.ToString();
+                MemoryLimitGb = Math.Clamp(Math.Round(active.Resources.MemoryMb / 1024.0), 1, 64);
+                BlockSensitiveMounts = active.MountPolicy.BlockSensitiveHostPaths;
+            }
+            else
+            {
+                DefaultProfileId = "";
+            }
+        }
+
+        Revision++;
+    }
+
+    public void SetDefaultImage(string image) => OnDefaultImageChanged(image);
+
+    public void SetNetworkPolicy(SandboxNetworkPolicy policy) => OnNetworkPolicyChanged(policy.ToString());
+
+    public void SetMemoryLimitGb(double gb) => OnMemoryLimitChanged(gb);
+
+    public void SetBlockSensitiveMounts(bool block) => OnBlockSensitiveMountsChanged(block);
+
+    public bool AddProfile(string name, SandboxProviderKind provider, string image)
+    {
+        var trimmedName = name?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(trimmedName))
+        {
+            return false;
+        }
+
+        var profile = new SandboxProfile
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = trimmedName,
+            ProviderKind = provider,
+            Image = string.IsNullOrWhiteSpace(image) ? SandboxProfile.DefaultImage : image.Trim(),
+            NetworkPolicy = ParseNetworkPolicy(NetworkPolicy),
+            Resources = new SandboxResourceLimits
+            {
+                MemoryMb = (int)Math.Clamp(Math.Round(MemoryLimitGb), 1, 64) * 1024,
+            },
+            MountPolicy = new SandboxMountPolicy
+            {
+                BlockSensitiveHostPaths = BlockSensitiveMounts,
+            },
+        };
+
+        SaveProfileToStore(profile, isUpdate: false);
+        IsEditing = false;
+        return true;
+    }
+
+    public void SetDefaultProfile(string profileId)
+    {
+        if (EffectiveSandboxStore is { } store)
+        {
+            store.Update(doc => doc.DefaultProfileId = profileId);
+            SyncFromStore();
+            return;
+        }
+
+        DefaultProfileId = profileId;
+        Revision++;
+    }
+
+    public void RemoveProfile(string profileId)
+    {
+        _testResults.Remove(profileId);
+        if (EffectiveSandboxStore is { } store)
+        {
+            store.Update(doc =>
+            {
+                doc.Profiles.RemoveAll(p => string.Equals(p.Id, profileId, StringComparison.Ordinal));
+                if (string.Equals(doc.DefaultProfileId, profileId, StringComparison.Ordinal))
+                {
+                    doc.DefaultProfileId = doc.Profiles.FirstOrDefault()?.Id;
+                }
+            });
+            SyncFromStore();
+            return;
+        }
+
+        _profiles.RemoveAll(p => string.Equals(p.Id, profileId, StringComparison.Ordinal));
+        if (string.Equals(DefaultProfileId, profileId, StringComparison.Ordinal))
+        {
+            DefaultProfileId = _profiles.FirstOrDefault()?.Id ?? "";
+        }
+
+        Revision++;
+    }
+
+    private void SeedDefaultRuntimes()
+    {
+        _runtimes.Clear();
+        var notDetected = AwSettingsText.Bi("未检测到", "Not detected");
+        _runtimes.Add(new RuntimeStatusItem(SandboxProviderKind.Docker, "Docker", false, notDetected, ""));
+        _runtimes.Add(new RuntimeStatusItem(SandboxProviderKind.Podman, "Podman", false, notDetected, ""));
+        if (OperatingSystem.IsMacOS())
+        {
+            _runtimes.Add(new RuntimeStatusItem(SandboxProviderKind.AppleContainer, "Apple Container (macOS)", false, notDetected, ""));
+        }
+    }
+
+    private void OnDetectRuntimes(global::AwAUI.UI.PointerEvent e) => _ = DetectRuntimesAsync();
+
+    private async Task DetectRuntimesAsync()
+    {
+        if (IsDetectingRuntimes)
+        {
+            return;
+        }
+
+        IsDetectingRuntimes = true;
+        try
+        {
+            var manager = EffectiveSandboxManager;
+            var targets = new List<(SandboxProviderKind Kind, string Name)>
+            {
+                (SandboxProviderKind.Docker, "Docker"),
+                (SandboxProviderKind.Podman, "Podman"),
+            };
+            if (OperatingSystem.IsMacOS())
+            {
+                targets.Add((SandboxProviderKind.AppleContainer, "Apple Container (macOS)"));
+            }
+
+            var updated = new List<RuntimeStatusItem>(targets.Count);
+            foreach (var (kind, name) in targets)
+            {
+                if (manager?.GetProvider(kind) is { } provider)
+                {
+                    try
+                    {
+                        var result = await provider.DetectAsync().ConfigureAwait(false);
+                        var badge = result.Available
+                            ? (string.IsNullOrWhiteSpace(result.Version) ? AwSettingsText.Bi("可用", "Available") : result.Version!)
+                            : AwSettingsText.Bi("未检测到", "Not detected");
+                        updated.Add(new RuntimeStatusItem(kind, name, result.Available, badge, result.Detail ?? ""));
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException)
+                    {
+                        updated.Add(new RuntimeStatusItem(kind, name, false, AwSettingsText.Bi("未检测到", "Not detected"), ex.Message));
+                    }
+                }
+                else
+                {
+                    updated.Add(new RuntimeStatusItem(kind, name, false, AwSettingsText.Bi("未检测到", "Not detected"), ""));
+                }
+            }
+
+            if (_mounted)
+            {
+                _runtimes.Clear();
+                _runtimes.AddRange(updated);
+                Revision++;
+            }
+        }
+        finally
+        {
+            if (_mounted)
+            {
+                IsDetectingRuntimes = false;
+            }
+        }
+    }
+
+    private void QuickCreateDocker()
+    {
+        var profile = new SandboxProfile
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = AwSettingsText.Bi("本机 Docker 沙盒", "Local Docker Sandbox"),
+            ProviderKind = SandboxProviderKind.Docker,
+            Image = SandboxProfile.DefaultImage,
+            NetworkPolicy = SandboxNetworkPolicy.Allow,
+            LifecyclePolicy = SandboxLifecyclePolicy.Reusable,
+        };
+        SaveProfileToStore(profile, isUpdate: false);
+    }
+
+    private void QuickCreateOffline()
+    {
+        var profile = new SandboxProfile
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = AwSettingsText.Bi("断网安全沙盒", "Offline Hardened Sandbox"),
+            ProviderKind = SandboxProviderKind.Docker,
+            Image = SandboxProfile.DefaultImage,
+            NetworkPolicy = SandboxNetworkPolicy.Deny,
+            LifecyclePolicy = SandboxLifecyclePolicy.Ephemeral,
+            MountPolicy = new SandboxMountPolicy
+            {
+                GitMountMode = SandboxGitMountMode.HostGitOnly,
+                BlockSensitiveHostPaths = true,
+            },
+        };
+        SaveProfileToStore(profile, isUpdate: false);
+    }
+
+    private void QuickOpenSandboxEditor()
+    {
+        StartAdd(SandboxProviderKind.OpenSandbox);
+        EditName = "OpenSandbox";
+        EditEndpoint = "http://localhost:5237";
+    }
+
+    private void StartAdd(SandboxProviderKind initialProvider = SandboxProviderKind.Docker)
+    {
+        EditingProfileId = "";
+        EditName = "";
+        EditProvider = initialProvider.ToString();
+        EditEndpoint = "";
+        EditSshHost = "";
+        EditCloudPool = "";
+        EditApiKey = "";
+        EditImage = SandboxProfile.DefaultImage;
+        EditShell = SandboxProfile.DefaultShell;
+        EditNetworkPolicy = nameof(SandboxNetworkPolicy.Allow);
+        EditGitMountMode = nameof(SandboxGitMountMode.WorktreeGitEnabled);
+        EditLifecyclePolicy = nameof(SandboxLifecyclePolicy.Ephemeral);
+        EditCpuMilli = SandboxResourceLimits.DefaultCpuMilli.ToString(CultureInfo.InvariantCulture);
+        EditMemoryMb = SandboxResourceLimits.DefaultMemoryMb.ToString(CultureInfo.InvariantCulture);
+        EditPidsLimit = SandboxResourceLimits.DefaultPidsLimit.ToString(CultureInfo.InvariantCulture);
+        EditPorts = "";
+        EditEnvAllowlist = "";
+        EditAllowedDomains = "";
+        EditBlockSensitiveMounts = true;
+        EditorStatusMessage = "";
+        EditorStatusIsError = false;
+        IsEditing = true;
+    }
+
+    private void StartEdit(SandboxProfile profile)
+    {
+        EditingProfileId = profile.Id;
+        EditName = profile.Name;
+        EditProvider = profile.ProviderKind.ToString();
+        EditEndpoint = profile.Endpoint ?? "";
+        EditSshHost = profile.SshHost ?? "";
+        EditCloudPool = profile.CloudPool ?? "";
+        EditApiKey = "";
+        EditImage = string.IsNullOrWhiteSpace(profile.Image) ? SandboxProfile.DefaultImage : profile.Image;
+        EditShell = string.IsNullOrWhiteSpace(profile.Shell) ? SandboxProfile.DefaultShell : profile.Shell;
+        EditNetworkPolicy = profile.NetworkPolicy.ToString();
+        EditGitMountMode = profile.MountPolicy.GitMountMode.ToString();
+        EditLifecyclePolicy = profile.LifecyclePolicy.ToString();
+        EditCpuMilli = profile.Resources.CpuMilli.ToString(CultureInfo.InvariantCulture);
+        EditMemoryMb = profile.Resources.MemoryMb.ToString(CultureInfo.InvariantCulture);
+        EditPidsLimit = profile.Resources.PidsLimit.ToString(CultureInfo.InvariantCulture);
+        EditPorts = string.Join(", ", profile.ExposedPorts);
+        EditEnvAllowlist = string.Join(", ", profile.EnvAllowlist);
+        EditAllowedDomains = string.Join(", ", profile.AllowedDomains);
+        EditBlockSensitiveMounts = profile.MountPolicy.BlockSensitiveHostPaths;
+        EditorStatusMessage = "";
+        EditorStatusIsError = false;
+        IsEditing = true;
+    }
+
+    private void CancelEdit()
+    {
+        IsEditing = false;
+        EditorStatusMessage = "";
+    }
+
+    private void DuplicateProfile(SandboxProfile source)
+    {
+        var copy = new SandboxProfile
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = $"{source.Name} (Copy)",
+            ProviderKind = source.ProviderKind,
+            Endpoint = source.Endpoint,
+            SshHost = source.SshHost,
+            CloudPool = source.CloudPool,
+            Image = source.Image,
+            Shell = source.Shell,
+            NetworkPolicy = source.NetworkPolicy,
+            LifecyclePolicy = source.LifecyclePolicy,
+            AllowedDomains = [.. source.AllowedDomains],
+            EnvAllowlist = [.. source.EnvAllowlist],
+            ExposedPorts = [.. source.ExposedPorts],
+            Resources = new SandboxResourceLimits
+            {
+                CpuMilli = source.Resources.CpuMilli,
+                MemoryMb = source.Resources.MemoryMb,
+                PidsLimit = source.Resources.PidsLimit,
+                IdleStopMinutes = source.Resources.IdleStopMinutes,
+            },
+            MountPolicy = new SandboxMountPolicy
+            {
+                ContainerWorkdir = source.MountPolicy.ContainerWorkdir,
+                GitMountMode = source.MountPolicy.GitMountMode,
+                BlockSensitiveHostPaths = source.MountPolicy.BlockSensitiveHostPaths,
+            },
+        };
+        SaveProfileToStore(copy, isUpdate: false);
+    }
+
+    private void OnSaveEditor(global::AwAUI.UI.PointerEvent e)
+    {
+        var trimmedName = EditName.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedName))
+        {
+            EditorStatusIsError = true;
+            EditorStatusMessage = AwSettingsText.Bi("请输入沙盒模板名称。", "Please enter a profile name.");
+            return;
+        }
+
+        var kind = ParseProviderKind(EditProvider);
+        var isUpdate = !string.IsNullOrEmpty(EditingProfileId);
+        var id = isUpdate ? EditingProfileId : Guid.NewGuid().ToString("N")[..12];
+
+        var profile = new SandboxProfile
+        {
+            Id = id,
+            Name = trimmedName,
+            ProviderKind = kind,
+            Endpoint = string.IsNullOrWhiteSpace(EditEndpoint) ? null : EditEndpoint.Trim(),
+            SshHost = string.IsNullOrWhiteSpace(EditSshHost) ? null : EditSshHost.Trim(),
+            CloudPool = string.IsNullOrWhiteSpace(EditCloudPool) ? null : EditCloudPool.Trim(),
+            HasSecret = !string.IsNullOrWhiteSpace(EditApiKey),
+            Image = string.IsNullOrWhiteSpace(EditImage) ? SandboxProfile.DefaultImage : EditImage.Trim(),
+            Shell = string.IsNullOrWhiteSpace(EditShell) ? SandboxProfile.DefaultShell : EditShell.Trim(),
+            NetworkPolicy = ParseNetworkPolicy(EditNetworkPolicy),
+            LifecyclePolicy = Enum.TryParse<SandboxLifecyclePolicy>(EditLifecyclePolicy, ignoreCase: true, out var lc) ? lc : SandboxLifecyclePolicy.Ephemeral,
+            ExposedPorts = ParsePorts(EditPorts),
+            EnvAllowlist = ParseCsv(EditEnvAllowlist),
+            AllowedDomains = ParseCsv(EditAllowedDomains),
+            Resources = new SandboxResourceLimits
+            {
+                CpuMilli = ParseNonNegativeInt(EditCpuMilli, SandboxResourceLimits.DefaultCpuMilli),
+                MemoryMb = ParseNonNegativeInt(EditMemoryMb, SandboxResourceLimits.DefaultMemoryMb),
+                PidsLimit = ParseNonNegativeInt(EditPidsLimit, SandboxResourceLimits.DefaultPidsLimit),
+            },
+            MountPolicy = new SandboxMountPolicy
+            {
+                GitMountMode = Enum.TryParse<SandboxGitMountMode>(EditGitMountMode, ignoreCase: true, out var gm) ? gm : SandboxGitMountMode.WorktreeGitEnabled,
+                BlockSensitiveHostPaths = EditBlockSensitiveMounts,
+            },
+        };
+
+        if (!string.IsNullOrWhiteSpace(EditApiKey) && EffectiveSecretStore is { } secrets)
+        {
+            _ = secrets.SetAsync(global::Octopus.Sandbox.SandboxManager.SecretService, SandboxProfile.SecretKeyFor(id), EditApiKey.Trim());
+        }
+
+        SaveProfileToStore(profile, isUpdate);
+        IsEditing = false;
+    }
+
+    private void OnTestEditor(global::AwAUI.UI.PointerEvent e) => _ = TestEditorAsync();
+
+    private async Task TestEditorAsync()
+    {
+        if (IsTestingEditor)
+        {
+            return;
+        }
+
+        IsTestingEditor = true;
+        EditorStatusMessage = "";
+        EditorStatusIsError = false;
+        try
+        {
+            var kind = ParseProviderKind(EditProvider);
+            if (EffectiveSandboxManager?.GetProvider(kind) is not { } provider)
+            {
+                EditorStatusIsError = true;
+                EditorStatusMessage = AwSettingsText.Bi("当前运行环境未注册该沙盒后端驱动。", "Sandbox provider driver is not registered in this runtime.");
+                return;
+            }
+
+            var endpoint = string.IsNullOrWhiteSpace(EditEndpoint) ? null : EditEndpoint.Trim();
+            var apiKey = string.IsNullOrWhiteSpace(EditApiKey) ? null : EditApiKey.Trim();
+            var sshHost = string.IsNullOrWhiteSpace(EditSshHost) ? null : EditSshHost.Trim();
+            var result = await provider.DetectAsync(endpoint, apiKey, sshHost).ConfigureAwait(false);
+            if (_mounted)
+            {
+                EditorStatusIsError = !result.Available;
+                EditorStatusMessage = result.Available
+                    ? AwSettingsText.Bi($"连接成功：{result.Version ?? FormatProvider(kind)}", $"Connected: {result.Version ?? FormatProvider(kind)}")
+                    : (string.IsNullOrWhiteSpace(result.Detail) ? AwSettingsText.Bi("未能连接到沙盒后端。", "Could not connect to sandbox backend.") : result.Detail!);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException)
+        {
+            if (_mounted)
+            {
+                EditorStatusIsError = true;
+                EditorStatusMessage = ex.Message;
+            }
+        }
+        finally
+        {
+            if (_mounted)
+            {
+                IsTestingEditor = false;
+            }
+        }
+    }
+
+    private void TestProfile(SandboxProfile profile) => _ = TestProfileAsync(profile);
+
+    private async Task TestProfileAsync(SandboxProfile profile)
+    {
+        TestingProfileId = profile.Id;
+        try
+        {
+            if (EffectiveSandboxManager?.GetProvider(profile.ProviderKind) is not { } provider)
+            {
+                _testResults[profile.Id] = AwSettingsText.Bi("未检测到该后端驱动", "Provider driver unavailable");
+                Revision++;
+                return;
+            }
+
+            string? apiKey = null;
+            if (profile.HasSecret && EffectiveSecretStore is { } secrets)
+            {
+                apiKey = await secrets.GetAsync(global::Octopus.Sandbox.SandboxManager.SecretService, SandboxProfile.SecretKeyFor(profile.Id)).ConfigureAwait(false);
+            }
+
+            var result = await provider.DetectAsync(profile.Endpoint, apiKey, profile.SshHost).ConfigureAwait(false);
+            if (_mounted)
+            {
+                _testResults[profile.Id] = result.Available
+                    ? AwSettingsText.Bi($"可用 · {result.Version ?? FormatProvider(profile.ProviderKind)}", $"Available · {result.Version ?? FormatProvider(profile.ProviderKind)}")
+                    : (string.IsNullOrWhiteSpace(result.Detail) ? AwSettingsText.Bi("不可用", "Unavailable") : result.Detail!);
+                Revision++;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException)
+        {
+            if (_mounted)
+            {
+                _testResults[profile.Id] = ex.Message;
+                Revision++;
+            }
+        }
+        finally
+        {
+            if (_mounted)
+            {
+                TestingProfileId = "";
+            }
+        }
+    }
+
+    private void SaveProfileToStore(SandboxProfile profile, bool isUpdate)
+    {
+        if (EffectiveSandboxStore is { } store)
+        {
+            store.Update(doc =>
+            {
+                if (isUpdate)
+                {
+                    var idx = doc.Profiles.FindIndex(p => string.Equals(p.Id, profile.Id, StringComparison.Ordinal));
+                    if (idx >= 0)
+                    {
+                        doc.Profiles[idx] = profile;
+                    }
+                    else
+                    {
+                        doc.Profiles.Add(profile);
+                    }
+                }
+                else
+                {
+                    doc.Profiles.Add(profile);
+                }
+
+                if (string.IsNullOrWhiteSpace(doc.DefaultProfileId))
+                {
+                    doc.DefaultProfileId = profile.Id;
+                }
+            });
+            SyncFromStore();
+            return;
+        }
+
+        if (isUpdate)
+        {
+            var idx = _profiles.FindIndex(p => string.Equals(p.Id, profile.Id, StringComparison.Ordinal));
+            if (idx >= 0)
+            {
+                _profiles[idx] = profile;
+            }
+            else
+            {
+                _profiles.Add(profile);
+            }
+        }
+        else
+        {
+            _profiles.Add(profile);
+        }
+
+        if (string.IsNullOrWhiteSpace(DefaultProfileId))
+        {
+            DefaultProfileId = profile.Id;
+        }
+
+        Revision++;
+    }
+
+    private void OnStoreChanged(object? sender, EventArgs e) => SyncFromStore();
+
+    private void OnLanguageChanged(object? sender, string _)
+    {
+        LangVersion++;
+        SeedDefaultRuntimes();
+    }
+
+    private void OnDefaultImageChanged(string value)
+    {
+        DefaultImage = value;
+        var trimmed = string.IsNullOrWhiteSpace(value) ? SandboxProfile.DefaultImage : value.Trim();
+        UpdateDefaultProfile(p => p.Image = trimmed);
+    }
+
+    private void OnNetworkPolicyChanged(string value)
+    {
+        var parsed = ParseNetworkPolicy(value);
+        NetworkPolicy = parsed.ToString();
+        UpdateDefaultProfile(p => p.NetworkPolicy = parsed);
+    }
+
+    private void OnMemoryLimitChanged(double value)
+    {
+        var clampedGb = Math.Clamp(Math.Round(value), 1, 64);
+        MemoryLimitGb = clampedGb;
+        var memoryMb = (int)clampedGb * 1024;
+        UpdateDefaultProfile(p => p.Resources.MemoryMb = memoryMb);
+    }
+
+    private void OnBlockSensitiveMountsChanged(bool value)
+    {
+        BlockSensitiveMounts = value;
+        UpdateDefaultProfile(p => p.MountPolicy.BlockSensitiveHostPaths = value);
+    }
+
+    private void UpdateDefaultProfile(Action<SandboxProfile> mutate)
+    {
+        if (EffectiveSandboxStore is not { } store)
+        {
+            return;
+        }
+
+        store.Update(doc =>
+        {
+            var target = ResolveDefaultProfile(doc);
+            if (target is null)
+            {
+                target = new SandboxProfile
+                {
+                    Id = Guid.NewGuid().ToString("N")[..12],
+                    Name = "Default",
+                    ProviderKind = SandboxProviderKind.Docker,
+                    Image = string.IsNullOrWhiteSpace(DefaultImage) ? SandboxProfile.DefaultImage : DefaultImage.Trim(),
+                    NetworkPolicy = ParseNetworkPolicy(NetworkPolicy),
+                    Resources = new SandboxResourceLimits
+                    {
+                        MemoryMb = (int)Math.Clamp(Math.Round(MemoryLimitGb), 1, 64) * 1024,
+                    },
+                    MountPolicy = new SandboxMountPolicy
+                    {
+                        BlockSensitiveHostPaths = BlockSensitiveMounts,
+                    },
+                };
+                doc.Profiles.Add(target);
+                doc.DefaultProfileId = target.Id;
+            }
+
+            mutate(target);
+        });
+        SyncFromStore();
+    }
+
+    private static SandboxProfile? ResolveDefaultProfile(SandboxesDocument doc)
+    {
+        if (!string.IsNullOrWhiteSpace(doc.DefaultProfileId))
+        {
+            var match = doc.Profiles.FirstOrDefault(p => string.Equals(p.Id, doc.DefaultProfileId, StringComparison.Ordinal));
+            if (match is not null)
+            {
+                return match;
+            }
+        }
+
+        return doc.Profiles.FirstOrDefault();
+    }
+
+    private static SandboxProviderKind ParseProviderKind(string? value) =>
+        Enum.TryParse<SandboxProviderKind>(value, ignoreCase: true, out var parsed)
+            ? parsed
+            : SandboxProviderKind.Docker;
+
+    private static SandboxNetworkPolicy ParseNetworkPolicy(string? value) =>
+        Enum.TryParse<SandboxNetworkPolicy>(value, ignoreCase: true, out var parsed)
+            ? parsed
+            : string.Equals(value, "Internal", StringComparison.OrdinalIgnoreCase)
+                ? SandboxNetworkPolicy.EgressOnly
+                : SandboxNetworkPolicy.Allow;
+
+    private static string FormatProvider(SandboxProviderKind kind) => kind switch
+    {
+        SandboxProviderKind.Docker => "Docker",
+        SandboxProviderKind.Podman => "Podman",
+        SandboxProviderKind.AppleContainer => AppLangResources.Get(AppLangResourceKind.SandboxProviderAppleContainer),
+        SandboxProviderKind.RemoteDocker => AppLangResources.Get(AppLangResourceKind.SandboxProviderRemoteDocker),
+        SandboxProviderKind.OpenSandbox => AppLangResources.Get(AppLangResourceKind.SandboxProviderOpenSandbox),
+        SandboxProviderKind.OctopusCloud => AppLangResources.Get(AppLangResourceKind.SandboxProviderOctopusCloud),
+        _ => kind.ToString(),
+    };
+
+    private static string FormatProfileSummary(SandboxProfile profile)
+    {
+        var memGb = Math.Max(0.5, profile.Resources.MemoryMb / 1024.0);
+        var cpu = profile.Resources.CpuMilli > 0 ? $"{profile.Resources.CpuMilli / 1000.0:0.#} vCPU" : "∞ CPU";
+        return $"{profile.Image} · {profile.NetworkPolicy} · {cpu} · {memGb:0.#} GB · {profile.LifecyclePolicy}";
+    }
+
+    private static int ParseNonNegativeInt(string? value, int fallback) =>
+        int.TryParse(value?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed >= 0
+            ? parsed
+            : fallback;
+
+    private static List<int> ParsePorts(string? value)
+    {
+        var list = new List<int>();
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return list;
+        }
+
+        foreach (var part in value.Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (int.TryParse(part, NumberStyles.None, CultureInfo.InvariantCulture, out var port) && port is >= 1 and <= 65535 && !list.Contains(port))
+            {
+                list.Add(port);
+            }
+        }
+
+        return list;
+    }
+
+    private static List<string> ParseCsv(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? []
+            : [.. value.Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.Ordinal)];
+}

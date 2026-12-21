@@ -1,0 +1,762 @@
+@using global::Octopus.Agents
+@using global::Octopus.Agents.Providers
+@using global::Octopus.Core.Agents
+@using global::Octopus.Platform
+@using global::Octopus.Storage
+@using Octopus.App.Composition
+@using Octopus.App.Platform
+
+<div class="octo-settings-card octo-settings-dialog-surface"
+     style="width: 560px; max-width: 94vw;"
+     data-slot="provider-import-dialog"
+     data-lang="@LangVersion"
+     data-rev="@Revision"
+     tabindex="0"
+     @onkeydown="OnKeyDown"
+     @onclick="@(e => e.StopPropagation())">
+    <div class="octo-row-between">
+        <div class="octo-row-inline">
+            <Icon Document="@ArcIcons.Link2" Size="16px" />
+            <text style="font-size: var(--arc-type-lg); font-weight: 600;">
+                @AwSettingsText.Bi("从链接导入模型提供商 (OPIP v1)", "Import Model Provider (OPIP v1)")
+            </text>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        Rest="@(new AttributeDictionary { ["data-action"] = "provider-import-close" })"
+                        OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(ParseError))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ParseError" Dismissible="true" OnDismiss="@(() => ParseError = "")" />
+    }
+
+    @if (_payload is null)
+    {
+        <!-- Step 1: Paste octopus://provider/import deep link or OPIP v1 JSON -->
+        <div class="octo-col" style="gap: 10px;" data-slot="provider-import-input-step">
+            <text class="octo-settings-row-desc">
+                @AwSettingsText.Bi(
+                    "粘贴来自 New API、中转站控制台或团队成员分享的 octopus://provider/import 链接，或直接粘贴 OPIP v1 JSON。",
+                    "Paste an octopus://provider/import deep link from New API, a relay dashboard, or a teammate, or paste raw OPIP v1 JSON.")
+            </text>
+            <AwA.Arc.Textarea Value="@DraftInputText"
+                              ValueChanged="@(v => DraftInputText = v)"
+                              Rows="4"
+                              Placeholder="octopus://provider/import?v=1&name=...&protocol=anthropic&baseUrl=https://...&apiKey=sk-..." />
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+                    @AppLangResources.Get(AppLangResourceKind.Cancel)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                Size="ControlSize.Small"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "provider-import-parse" })"
+                                OnClick="OnParseClicked">
+                    @AwSettingsText.Bi("解析并预览", "Parse & Preview")
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+    else if (_payload is { } payload)
+    {
+        <!-- Anti-Phishing Target Host Verification Banner -->
+        <div class="octo-settings-card-muted" data-slot="provider-import-host-banner">
+            <div class="octo-row-between">
+                <div class="octo-row-inline">
+                    <Icon Document="@ArcIcons.Globe" Size="15px" />
+                    <div class="octo-col" style="gap: 1px;">
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("目标 API 主机（请核实域名防钓鱼）", "Target API Host (Verify Domain)")</text>
+                        <text class="octo-settings-mono" style="font-weight: 600;">@TargetHostSummary</text>
+                    </div>
+                </div>
+                <div class="octo-row-inline">
+                    @if (!string.IsNullOrWhiteSpace(payload.Source))
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@payload.Source</AwA.Arc.Badge>
+                    }
+                    <AwA.Arc.Badge Variant="@(HasInsecureHttp ? BadgeVariant.Danger : BadgeVariant.Success)">
+                        @(HasInsecureHttp ? "HTTP" : "HTTPS")
+                    </AwA.Arc.Badge>
+                </div>
+            </div>
+        </div>
+
+        @if (HasInsecureHttp)
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Danger"
+                           Title="@AwSettingsText.Bi("明文 HTTP 端点风险警告", "Insecure HTTP Endpoint Warning")"
+                           Description="@AwSettingsText.Bi("该链接包含非加密 HTTP 地址，API 密钥可能被中间人窃取。", "This link uses plaintext HTTP; your API key may be intercepted.")" />
+        }
+
+        <!-- Masked/Redacted API Key Display -->
+        <div class="octo-settings-card" data-slot="provider-import-credentials">
+            <div class="octo-row-between">
+                <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.ProvidersApiKeyLabel)</text>
+                @if (!string.IsNullOrEmpty(RawApiKey))
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealApiKey = !RevealApiKey)">
+                        @(RevealApiKey ? AppLangResources.Get(AppLangResourceKind.AccountDevicesHide) : AppLangResources.Get(AppLangResourceKind.AccountDevicesShow))
+                    </AwA.Arc.Button>
+                }
+            </div>
+            <text class="octo-settings-mono" data-slot="masked-api-key">
+                @(RevealApiKey ? RawApiKey : MaskedApiKey)
+            </text>
+            <div class="octo-row-inline">
+                <Icon Document="@ArcIcons.Lock" Size="12px" />
+                <text class="octo-settings-row-desc">
+                    @AppLangResources.Get(AppLangResourceKind.ProvidersApiKeySavedHint)
+                </text>
+            </div>
+        </div>
+
+        <!-- Protocol Endpoints List -->
+        <AwSettingsGroup Header="@AwSettingsText.Bi($"协议端点清单（{payload.Items.Count}）", $"Protocol Endpoints ({payload.Items.Count})")">
+            @foreach (var item in payload.Items)
+            {
+                var captured = item;
+                var itemKey = KeyOf(captured);
+                var selected = _selectedKeys.Contains(itemKey);
+                <div @key="@itemKey" class="octo-settings-row" data-slot="provider-import-item">
+                    <div class="octo-row-inline" style="flex: 1; min-width: 0;">
+                        <AwA.Arc.Checkbox Checked="@selected" CheckedChanged="@(v => ToggleItem(captured, v))" />
+                        <div class="octo-col" style="gap: 2px; min-width: 0;">
+                            <div class="octo-row-inline">
+                                <text style="font-weight: 600;">@captured.Name</text>
+                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@ProviderProtocolNames.DisplayLabel(captured.Protocol)</AwA.Arc.Badge>
+                                @if (captured.Models.Count > 0)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi($"{captured.Models.Count} 模型", $"{captured.Models.Count} models")</AwA.Arc.Badge>
+                                }
+                            </div>
+                            <text class="octo-settings-mono">@captured.BaseUrl</text>
+                        </div>
+                    </div>
+                </div>
+            }
+        </AwSettingsGroup>
+
+        <!-- Post-Import Toggles -->
+        <AwSettingsGroup>
+            <AwSettingsRow Header="@AwSettingsText.Bi("导入后自动拉取远端模型列表", "Fetch remote models after import")">
+                <AwA.Arc.Switch Checked="@FetchModels" CheckedChanged="@(v => FetchModels = v)" />
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersPinPreset)">
+                <AwA.Arc.Switch Checked="@PinToLauncher" CheckedChanged="@(v => PinToLauncher = v)" />
+            </AwSettingsRow>
+        </AwSettingsGroup>
+
+        @if (!string.IsNullOrWhiteSpace(StatusMessage))
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusMessage" />
+        }
+
+        <div class="octo-row-between">
+            <div>
+                @if (Payload is null && string.IsNullOrWhiteSpace(ImportUriText))
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetToInput">
+                        <Icon Document="@ArcIcons.ArrowLeft" Size="13px" />
+                        <span>@AwSettingsText.Bi("重新输入链接", "Edit Link")</span>
+                    </AwA.Arc.Button>
+                }
+            </div>
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+                    @AppLangResources.Get(AppLangResourceKind.Cancel)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                Size="ControlSize.Small"
+                                IsLoading="@IsFetchingModels"
+                                Disabled="@IsFetchingModels"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "provider-import-confirm" })"
+                                OnClick="OnConfirmImport">
+                    @AwSettingsText.Bi("确认导入", "Confirm Import")
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    public string ImportUriText { get; set; } = "";
+
+    public ProviderImportPayload? Payload { get; set; }
+
+    public IProviderStore? ProviderStore { get; set; }
+
+    public ISecretStore? SecretStore { get; set; }
+
+    public IModelProviderService? ModelProviderService { get; set; }
+
+    public IAgentCatalog? AgentCatalog { get; set; }
+
+    public IAgentScanner? AgentScanner { get; set; }
+
+    public Action<ProviderImportPayload>? OnImported { get; set; }
+
+    public Action<IReadOnlyList<ModelProviderRecord>>? OnProvidersPersisted { get; set; }
+
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _draftInputText = "";
+
+    [State]
+    private bool _revealApiKey;
+
+    [State]
+    private bool _fetchModels = true;
+
+    [State]
+    private bool _pinToLauncher = true;
+
+    [State]
+    private bool _isFetchingModels;
+
+    [State]
+    private string _parseError = "";
+
+    [State]
+    private string _statusMessage = "";
+
+    [State]
+    private int _revision;
+
+    private ProviderImportPayload? _payload;
+    private readonly HashSet<string> _selectedKeys = new(StringComparer.Ordinal);
+    private bool _mounted;
+
+    private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
+
+    private ISecretStore? EffectiveSecretStore => AwSettingsServices.Resolve(SecretStore);
+
+    private IModelProviderService? EffectiveProviderService => AwSettingsServices.Resolve(ModelProviderService);
+
+    private IAgentCatalog? EffectiveAgentCatalog => AwSettingsServices.Resolve(AgentCatalog);
+
+    private IAgentScanner? EffectiveAgentScanner => AwSettingsServices.Resolve(AgentScanner);
+
+    public bool HasParsedPayload => _payload is not null;
+
+    public bool IsFetchModelsEnabled => FetchModels;
+
+    public bool IsPinToLauncherEnabled => PinToLauncher;
+
+    public Task? LastModelFetchTask { get; private set; }
+
+    public string RawApiKey => _payload?.Items.FirstOrDefault(i => !string.IsNullOrEmpty(i.ApiKey))?.ApiKey ?? "";
+
+    public string MaskedApiKey => MaskSecret(RawApiKey);
+
+    public string TargetHostSummary =>
+        _payload?.Items.Select(i => i.TargetHost).FirstOrDefault(h => !string.IsNullOrWhiteSpace(h))
+        ?? _payload?.Items.Select(i => i.BaseUrl).FirstOrDefault()
+        ?? "unknown";
+
+    public bool HasInsecureHttp => _payload?.Items.Any(i => i.IsInsecureHttp) ?? false;
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        LoadInitialPayload();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    public static string MaskSecret(string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            return "(none)";
+        }
+
+        var trimmed = secret.Trim();
+        if (trimmed.Length <= 8)
+        {
+            return new string('•', trimmed.Length);
+        }
+
+        return $"{trimmed[..4]}••••••••{trimmed[^4..]}";
+    }
+
+    public bool ParseInput(string? rawInput = null)
+    {
+        var text = rawInput ?? DraftInputText;
+        DraftInputText = text ?? "";
+        _selectedKeys.Clear();
+        StatusMessage = "";
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            _payload = null;
+            ParseError = AwSettingsText.Bi("请粘贴 octopus://provider/import 链接或 OPIP v1 JSON。", "Paste an octopus://provider/import link or OPIP v1 JSON.");
+            Revision++;
+            return false;
+        }
+
+        if (ProviderImportLink.TryParseString(text, out var parsed, out var err) && parsed is not null)
+        {
+            ApplyPayload(parsed);
+            return true;
+        }
+
+        _payload = null;
+        ParseError = err ?? AwSettingsText.Bi("无法解析该导入链接。", "Invalid octopus://provider/import payload.");
+        Revision++;
+        return false;
+    }
+
+    public IReadOnlyList<ModelProviderRecord> ConfirmImport()
+    {
+        if (_payload is null)
+        {
+            ParseError = AwSettingsText.Bi("请先解析有效的导入链接。", "Parse a valid import link first.");
+            return [];
+        }
+
+        var selectedItems = _payload.Items
+            .Where(item => _selectedKeys.Contains(KeyOf(item)))
+            .ToList();
+        if (selectedItems.Count == 0)
+        {
+            ParseError = AwSettingsText.Bi("请至少选择一个协议端点。", "Select at least one protocol endpoint.");
+            return [];
+        }
+
+        ParseError = "";
+        var (persisted, fetchTargets) = PersistSelectedItems(selectedItems, _payload.Source);
+        StatusMessage = FetchModels && EffectiveProviderService is not null && fetchTargets.Count > 0
+            ? AwSettingsText.Bi(
+                $"已安全导入 {persisted.Count} 个模型提供商，正在拉取远端模型列表…",
+                $"Imported {persisted.Count} model provider(s); fetching remote models…")
+            : AwSettingsText.Bi($"已安全导入 {persisted.Count} 个模型提供商。", $"Imported {persisted.Count} model provider(s).");
+
+        if (FetchModels && EffectiveProviderService is { } providerService && fetchTargets.Count > 0)
+        {
+            LastModelFetchTask = FetchRemoteModelsForImportedAsync(providerService, fetchTargets, PinToLauncher);
+        }
+        else
+        {
+            LastModelFetchTask = null;
+        }
+
+        OnProvidersPersisted?.Invoke(persisted);
+        OnImported?.Invoke(new ProviderImportPayload
+        {
+            Version = _payload.Version,
+            Source = _payload.Source,
+            HomepageUrl = _payload.HomepageUrl,
+            IsAutoProtocolFanOut = _payload.IsAutoProtocolFanOut,
+            Items = selectedItems,
+        });
+        Revision++;
+        return persisted;
+    }
+
+    private void LoadInitialPayload()
+    {
+        _selectedKeys.Clear();
+        if (Payload is not null)
+        {
+            ApplyPayload(Payload);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ImportUriText))
+        {
+            DraftInputText = ImportUriText;
+            ParseInput(ImportUriText);
+            return;
+        }
+
+        _payload = null;
+        ParseError = "";
+        Revision++;
+    }
+
+    private void ApplyPayload(ProviderImportPayload payload)
+    {
+        _payload = payload;
+        ParseError = "";
+        _selectedKeys.Clear();
+        foreach (var item in payload.Items.Where(static i => i.SelectedByDefault))
+        {
+            _selectedKeys.Add(KeyOf(item));
+        }
+
+        if (_selectedKeys.Count == 0 && payload.Items.Count > 0)
+        {
+            _selectedKeys.Add(KeyOf(payload.Items[0]));
+        }
+
+        Revision++;
+    }
+
+    private (List<ModelProviderRecord> Created, List<(ModelProviderRecord Record, string? ApiKey, IReadOnlyList<string> PinAgents)> FetchTargets) PersistSelectedItems(
+        List<ProviderImportItem> items,
+        string? source)
+    {
+        var created = new List<ModelProviderRecord>(items.Count);
+        var fetchTargets = new List<(ModelProviderRecord Record, string? ApiKey, IReadOnlyList<string> PinAgents)>(items.Count);
+        var store = EffectiveProviderStore;
+        var secrets = EffectiveSecretStore;
+        var service = EffectiveProviderService;
+
+        foreach (var item in items)
+        {
+            var trimmedKey = string.IsNullOrWhiteSpace(item.ApiKey) ? null : item.ApiKey.Trim();
+            var record = new ModelProviderRecord
+            {
+                Id = Guid.NewGuid().ToString("N")[..12],
+                Name = string.IsNullOrWhiteSpace(item.Name) ? (item.TargetHost ?? item.Protocol.ToString()) : item.Name.Trim(),
+                Protocol = item.Protocol,
+                BaseUrl = item.BaseUrl.Trim(),
+                AuthEnvPreference = item.AuthEnvPreference,
+                Headers = new Dictionary<string, string>(item.Headers, StringComparer.Ordinal),
+                Enabled = true,
+                IsolateConfigDir = item.IsolateConfigDir,
+                AllowRemoteTunnel = item.AllowRemoteTunnel,
+                EnableAutoModeServer = item.EnableAutoModeServer,
+                ExternalId = item.ExternalId,
+                Source = source ?? "deep-link",
+                Models = [.. item.Models.Select(static m => new ManagedModelSpec
+                {
+                    Id = m.Id,
+                    DisplayName = m.DisplayName,
+                    Enabled = m.Enabled,
+                    Tier = m.Tier,
+                    SupportedEfforts = m.SupportedEfforts is null ? null : [.. m.SupportedEfforts],
+                    ContextWindow = m.ContextWindow,
+                })],
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+
+            if (store is not null)
+            {
+                store.Update(doc =>
+                {
+                    var existingIdx = !string.IsNullOrWhiteSpace(record.ExternalId)
+                        ? doc.Providers.FindIndex(p => string.Equals(p.ExternalId, record.ExternalId, StringComparison.Ordinal))
+                        : -1;
+                    if (existingIdx >= 0)
+                    {
+                        record.Id = doc.Providers[existingIdx].Id;
+                        record.CreatedAt = doc.Providers[existingIdx].CreatedAt;
+                        doc.Providers[existingIdx] = record;
+                    }
+                    else
+                    {
+                        doc.Providers.Add(record);
+                    }
+                });
+
+                if (secrets is not null && trimmedKey is not null)
+                {
+                    _ = secrets.SetAsync(global::Octopus.Agents.Providers.ModelProviderService.SecretServiceName, record.Id, trimmedKey);
+                }
+            }
+            else if (service is not null)
+            {
+                _ = service.SaveAsync(record, trimmedKey);
+            }
+
+            if (PinToLauncher)
+            {
+                PinProviderToLauncher(record, item.PinAgents, store, service);
+            }
+
+            created.Add(record);
+            fetchTargets.Add((record, trimmedKey, item.PinAgents));
+        }
+
+        return (created, fetchTargets);
+    }
+
+    private void PinProviderToLauncher(
+        ModelProviderRecord record,
+        IReadOnlyList<string> requestedAgents,
+        IProviderStore? store,
+        IModelProviderService? service)
+    {
+        var targetAgents = ResolveTargetAgentsForPin(record.Protocol, requestedAgents);
+        var defaultModel = record.Models.FirstOrDefault(static m => m.Enabled)?.Id;
+        var backendRef = AgentBackendRefs.Provider(record.Id);
+
+        foreach (var agentId in targetAgents)
+        {
+            var preset = new PinnedLaunchPreset
+            {
+                Id = Guid.NewGuid().ToString("N")[..12],
+                AgentId = agentId,
+                BackendRef = backendRef,
+                ModelId = defaultModel,
+            };
+
+            if (service is not null)
+            {
+                service.PinPreset(preset);
+            }
+            else if (store is not null)
+            {
+                store.Update(doc =>
+                {
+                    var dup = doc.PinnedPresets.FirstOrDefault(p =>
+                        string.Equals(p.AgentId, preset.AgentId, StringComparison.Ordinal)
+                        && string.Equals(p.BackendRef, preset.BackendRef, StringComparison.Ordinal)
+                        && string.Equals(p.ModelId ?? "", preset.ModelId ?? "", StringComparison.Ordinal));
+                    if (dup is null)
+                    {
+                        doc.PinnedPresets.Add(preset);
+                    }
+                });
+            }
+        }
+    }
+
+    private List<string> ResolveTargetAgentsForPin(ProviderProtocol protocol, IReadOnlyList<string> requestedAgents)
+    {
+        var targets = new List<string>();
+        var catalog = EffectiveAgentCatalog;
+        if (catalog is not null)
+        {
+            var compatibleDefs = catalog.Definitions
+                .Where(d => d.ProviderSupport?.SupportsProtocol(protocol) == true)
+                .ToList();
+
+            if (requestedAgents.Count > 0)
+            {
+                foreach (var req in requestedAgents)
+                {
+                    var match = compatibleDefs.FirstOrDefault(d => string.Equals(d.Id, req, StringComparison.OrdinalIgnoreCase));
+                    if (match is not null && !targets.Contains(match.Id, StringComparer.OrdinalIgnoreCase))
+                    {
+                        targets.Add(match.Id);
+                    }
+                }
+            }
+
+            if (targets.Count == 0 && compatibleDefs.Count > 0)
+            {
+                var scanner = EffectiveAgentScanner;
+                var preferred = scanner is not null
+                    ? compatibleDefs.FirstOrDefault(d => scanner.Find(d.Id) is not null) ?? compatibleDefs[0]
+                    : compatibleDefs[0];
+                targets.Add(preferred.Id);
+            }
+        }
+
+        if (targets.Count == 0 && requestedAgents.Count > 0)
+        {
+            foreach (var req in requestedAgents)
+            {
+                if (!string.IsNullOrWhiteSpace(req) && !targets.Contains(req.Trim(), StringComparer.OrdinalIgnoreCase))
+                {
+                    targets.Add(req.Trim());
+                }
+            }
+        }
+
+        if (targets.Count == 0)
+        {
+            targets.Add(protocol switch
+            {
+                ProviderProtocol.Anthropic => "claude",
+                ProviderProtocol.Gemini or ProviderProtocol.GeminiOfficialKey => "gemini",
+                _ => "codex",
+            });
+        }
+
+        return targets;
+    }
+
+    private async Task FetchRemoteModelsForImportedAsync(
+        IModelProviderService providerService,
+        List<(ModelProviderRecord Record, string? ApiKey, IReadOnlyList<string> PinAgents)> targets,
+        bool updatePinnedPresets)
+    {
+        RunOnUiThread(() =>
+        {
+            if (_mounted)
+            {
+                IsFetchingModels = true;
+            }
+        });
+
+        var totalDiscovered = 0;
+        var store = EffectiveProviderStore;
+        try
+        {
+            foreach (var (record, apiKey, pinAgents) in targets)
+            {
+                try
+                {
+                    var fetched = await providerService.FetchRemoteModelsAsync(record, apiKey).ConfigureAwait(false);
+                    if (fetched.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    var existingIds = new HashSet<string>(record.Models.Select(static m => m.Id), StringComparer.OrdinalIgnoreCase);
+                    var addedCount = 0;
+                    foreach (var spec in fetched)
+                    {
+                        if (record.Models.Count >= ProviderImportLink.MaxModelsPerProvider)
+                        {
+                            break;
+                        }
+
+                        if (!existingIds.Add(spec.Id))
+                        {
+                            continue;
+                        }
+
+                        record.Models.Add(new ManagedModelSpec
+                        {
+                            Id = spec.Id,
+                            DisplayName = spec.DisplayName,
+                            Enabled = spec.Enabled,
+                            Tier = spec.Tier,
+                            SupportedEfforts = spec.SupportedEfforts is { Count: > 0 } ? [.. spec.SupportedEfforts] : null,
+                            ContextWindow = spec.ContextWindow,
+                        });
+                        addedCount++;
+                    }
+
+                    totalDiscovered += fetched.Count;
+                    if (addedCount > 0)
+                    {
+                        if (store is not null)
+                        {
+                            store.Update(doc =>
+                            {
+                                var idx = doc.Providers.FindIndex(p => string.Equals(p.Id, record.Id, StringComparison.Ordinal));
+                                if (idx >= 0)
+                                {
+                                    doc.Providers[idx].Models = [.. record.Models];
+                                }
+                            });
+                        }
+                        else
+                        {
+                            await providerService.SaveAsync(record).ConfigureAwait(false);
+                        }
+
+                        if (updatePinnedPresets)
+                        {
+                            var firstModelId = record.Models.FirstOrDefault(static m => m.Enabled)?.Id;
+                            if (!string.IsNullOrWhiteSpace(firstModelId))
+                            {
+                                var backendRef = AgentBackendRefs.Provider(record.Id);
+                                if (store is not null)
+                                {
+                                    store.Update(doc =>
+                                    {
+                                        foreach (var preset in doc.PinnedPresets)
+                                        {
+                                            if (string.Equals(preset.BackendRef, backendRef, StringComparison.Ordinal)
+                                                && string.IsNullOrWhiteSpace(preset.ModelId))
+                                            {
+                                                preset.ModelId = firstModelId;
+                                            }
+                                        }
+                                    });
+                                }
+                                else
+                                {
+                                    PinProviderToLauncher(record, pinAgents, store: null, service: providerService);
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException or OperationCanceledException)
+                {
+                }
+            }
+        }
+        finally
+        {
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    IsFetchingModels = false;
+                    StatusMessage = totalDiscovered > 0
+                        ? AwSettingsText.Bi(
+                            $"已导入 {targets.Count} 个模型提供商，并同步 {totalDiscovered} 个远端模型。",
+                            $"Imported {targets.Count} model provider(s) and fetched {totalDiscovered} remote model(s).")
+                        : AwSettingsText.Bi(
+                            $"已安全导入 {targets.Count} 个模型提供商。",
+                            $"Imported {targets.Count} model provider(s).");
+                    Revision++;
+                }
+            });
+        }
+    }
+
+    private static void RunOnUiThread(Action action)
+    {
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnParseClicked(global::AwAUI.UI.PointerEvent _) => ParseInput();
+
+    private void OnResetToInput(global::AwAUI.UI.PointerEvent _)
+    {
+        _payload = null;
+        _selectedKeys.Clear();
+        ParseError = "";
+        StatusMessage = "";
+        Revision++;
+    }
+
+    private void ToggleItem(ProviderImportItem item, bool selected)
+    {
+        var key = KeyOf(item);
+        if (selected)
+        {
+            _selectedKeys.Add(key);
+        }
+        else
+        {
+            _selectedKeys.Remove(key);
+        }
+
+        Revision++;
+    }
+
+    private void OnConfirmImport(global::AwAUI.UI.PointerEvent _) => ConfirmImport();
+
+    private void OnKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        {
+            e.StopPropagation();
+            OnClose?.Invoke();
+        }
+    }
+
+    private static string KeyOf(ProviderImportItem item) =>
+        $"{item.Protocol}:{item.BaseUrl}:{item.Name}";
+}

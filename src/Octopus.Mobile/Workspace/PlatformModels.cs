@@ -2,35 +2,6 @@ using Octopus.Remote.Protocol;
 
 namespace Octopus.Mobile.Workspace;
 
-/// <summary>An unresolved ACP permission or plan approval card surfaced directly in the mobile Activity inbox.</summary>
-public sealed record RemotePendingApproval(
-    RemoteHost Host,
-    string ItemId,
-    string ProjectId,
-    string ProjectName,
-    string SessionTitle,
-    string? AgentId,
-    string EntryId,
-    string Kind,
-    string Title,
-    string? Detail,
-    string? Warning,
-    IReadOnlyList<RemoteApprovalOption> Options,
-    string? Risk = null,
-    string? Summary = null,
-    long? CreatedAtMs = null);
-
-public sealed record RemoteApprovalOption(string Id, string Label, string? Kind)
-{
-    public bool IsAllow => string.Equals(Kind, "allow_once", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(Kind, "allow_always", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(Kind, "allow", StringComparison.OrdinalIgnoreCase);
-
-    public bool IsReject => string.Equals(Kind, "reject_once", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(Kind, "reject_always", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(Kind, "reject", StringComparison.OrdinalIgnoreCase);
-}
-
 /// <summary>Multi-agent usage &amp; quota snapshot fetched from a Desktop host.</summary>
 public sealed record RemoteUsageSummary(
     DateTimeOffset UpdatedAt,
@@ -109,9 +80,10 @@ public sealed record RemoteTunnel(
     IReadOnlyList<string> RecentLog)
 {
     public bool IsRemote => string.Equals(Kind, "remote", StringComparison.OrdinalIgnoreCase);
+
     public string EndpointSummary => IsRemote
-        ? $"-R {BindAddress}:{ListenPort} → {TargetHost}:{TargetPort}"
-        : $"-L {BindAddress}:{ListenPort} → {TargetHost}:{TargetPort}";
+        ? $"-R {BindAddress}:{ListenPort} -> {TargetHost}:{TargetPort}"
+        : $"-L {BindAddress}:{ListenPort} -> {TargetHost}:{TargetPort}";
 }
 
 public sealed record CreateRemoteTunnelRequest(
@@ -194,26 +166,9 @@ public sealed record RemoteCleanupResult(int RemovedCount, int SkippedCount, str
 /// <summary>Mapping helpers between wire DTOs and mobile workspace models.</summary>
 internal static class PlatformModelMapper
 {
-    public static RemotePendingApproval Map(RemoteHost host, PendingApprovalMessage m) => new(
-        host,
-        m.ItemId,
-        m.ProjectId,
-        m.ProjectName,
-        m.SessionTitle,
-        m.AgentId,
-        m.EntryId,
-        m.Kind,
-        m.Title,
-        m.Detail,
-        m.Warning,
-        [.. m.Options.Select(o => new RemoteApprovalOption(o.Id, o.Label, o.Detail))],
-        m.Risk,
-        m.Summary,
-        m.CreatedAtMs);
-
     public static RemoteUsageSummary Map(HostUsageSummaryMessage m) => new(
         m.UpdatedAt,
-        [.. m.Agents.Select(a => new RemoteAgentUsageCard(
+        [.. m.Agents.Select(static a => new RemoteAgentUsageCard(
             a.AgentId,
             a.AgentName,
             a.Account,
@@ -227,10 +182,11 @@ internal static class PlatformModelMapper
             a.SessionModel,
             a.CreditsBalance,
             a.CreditsUnlimited,
-            [.. a.Windows.Select(w => new RemoteUsageWindow(w.Id, w.Label, w.UsedPercent, w.ResetsAt, w.Reset, w.Tag))]))],
-        [.. m.Accounts.Select(ac => new RemoteAgentAccountSummary(ac.Id, ac.AgentId, ac.Label, ac.Identity, ac.PlanTier, ac.Origin, ac.IsActive))]);
+            [.. a.Windows.Select(static w => new RemoteUsageWindow(w.Id, w.Label, w.UsedPercent, w.ResetsAt, w.Reset, w.Tag))]))],
+        [.. m.Accounts.Select(static ac => new RemoteAgentAccountSummary(ac.Id, ac.AgentId, ac.Label, ac.Identity, ac.PlanTier, ac.Origin, ac.IsActive))]);
 
-    public static RemoteSshHost Map(SshHostMessage m) => new(m.Alias, m.HostName, m.User, m.Port, m.Protocol, m.Editable);
+    public static RemoteSshHost Map(SshHostMessage m) =>
+        new(m.Alias, m.HostName, m.User, m.Port, m.Protocol, m.Editable);
 
     public static RemoteTunnel Map(TunnelItemMessage m) => new(
         m.ProjectId,
@@ -273,13 +229,13 @@ internal static class PlatformModelMapper
         m.UseSystemProxy,
         m.CollabEnabled,
         m.AllowRemoteHosts,
-        [.. m.Agents.Select(a => new RemoteHostAgentSetting(a.Id, a.Name, a.Installed, a.Version, a.Enabled, a.DefaultModel, a.DefaultEffort, a.Surface, a.SupportsAcp))],
-        [.. m.Providers.Select(p => new RemoteHostProviderSummary(p.Id, p.Name, p.Protocol, p.BaseUrl, p.Enabled, p.HasSecret, p.ModelCount, p.AllowRemoteTunnel))],
+        [.. m.Agents.Select(static a => new RemoteHostAgentSetting(a.Id, a.Name, a.Installed, a.Version, a.Enabled, a.DefaultModel, a.DefaultEffort, a.Surface, a.SupportsAcp))],
+        [.. m.Providers.Select(static p => new RemoteHostProviderSummary(p.Id, p.Name, p.Protocol, p.BaseUrl, p.Enabled, p.HasSecret, p.ModelCount, p.AllowRemoteTunnel))],
         m.CleanupDeleteMerged,
         m.CleanupDeleteUnchanged,
         m.CleanupDeleteInactive,
         m.CleanupInactiveDays,
         m.CleanupCandidateCount,
         m.CleanupLastSummary,
-        [.. m.Plugins.Select(pl => new RemoteHostPluginSummary(pl.Id, pl.Name, pl.Version, pl.Source, pl.Enabled, pl.State, pl.LastError))]);
+        [.. m.Plugins.Select(static pl => new RemoteHostPluginSummary(pl.Id, pl.Name, pl.Version, pl.Source, pl.Enabled, pl.State, pl.LastError))]);
 }

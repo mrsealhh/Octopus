@@ -1,0 +1,1157 @@
+@using global::System.Globalization
+@using global::AwAUI.Platform
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Services
+@using global::Octopus.Core.Projects
+@using global::Octopus.Core.Settings
+@using global::Octopus.Core.Updates
+@using global::Octopus.Platform
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-general-page" data-lang="@LangVersion" data-rev="@Revision">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsGeneralTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsGeneralSubtitle)" />
+    </div>
+
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.Language)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsLanguageHint)">
+            <div style="width: 200px;">
+                <AwA.Arc.Select Value="@SelectedLanguage"
+                                ValueChanged="OnLanguageSelected"
+                                Options="@LanguageOptions"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsLaunchAtLogin)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsLaunchAtLoginHint)">
+            <AwA.Arc.Switch Checked="@LaunchAtLogin" CheckedChanged="OnLaunchAtLoginChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsStartInTray)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsStartInTrayHint)">
+            <AwA.Arc.Switch Checked="@StartInTray" Disabled="@(!TrayEnabled)" CheckedChanged="OnStartInTrayChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRestoreAgents)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRestoreAgentsHint)">
+            <AwA.Arc.Switch Checked="@RestoreItemsOnStartup" CheckedChanged="OnRestoreItemsChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsResumeAgents)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsResumeAgentsHint)">
+            <AwA.Arc.Switch Checked="@ResumeAgentsOnRestart" Disabled="@(!RestoreItemsOnStartup)" CheckedChanged="OnResumeAgentsChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAutoResumeInterruptedTurns)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAutoResumeInterruptedTurnsHint)">
+            <AwA.Arc.Switch Checked="@AutoResumeInterruptedTurns"
+                            Disabled="@(!(RestoreItemsOnStartup && ResumeAgentsOnRestart))"
+                            CheckedChanged="OnAutoResumeChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsPreventSleep)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepHint)">
+            <AwA.Arc.SegmentedControl Value="@PreventSleep"
+                                      ValueChanged="OnPreventSleepChanged"
+                                      Options="@PreventSleepOptions"
+                                      Size="ControlSize.Small" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTrayShow)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTrayShowHint)">
+            <AwA.Arc.Switch Checked="@TrayEnabled" CheckedChanged="OnTrayEnabledChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseAction)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseActionHint)">
+            <div style="width: 200px;">
+                <AwA.Arc.Select Value="@CloseAction"
+                                ValueChanged="OnCloseActionChanged"
+                                Options="@CloseActionOptions"
+                                Disabled="@(!TrayEnabled)"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotificationsGroup)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsSystemNotifications)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsSystemNotificationsHint)">
+            <AwA.Arc.Switch Checked="@SystemNotificationsEnabled" CheckedChanged="OnSystemNotificationsChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnTaskComplete)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnTaskCompleteHint)">
+            <AwA.Arc.Switch Checked="@NotifyOnTaskComplete" CheckedChanged="OnNotifyTaskCompleteChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnWaiting)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnWaitingHint)">
+            <AwA.Arc.Switch Checked="@NotifyOnWaiting" CheckedChanged="OnNotifyWaitingChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnlyWhenUnfocused)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnlyWhenUnfocusedHint)">
+            <AwA.Arc.Switch Checked="@NotifyOnlyWhenUnfocused"
+                            Disabled="@(!SystemNotificationsEnabled)"
+                            CheckedChanged="OnNotifyUnfocusedChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyPlaySound)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyPlaySoundHint)">
+            <AwA.Arc.Switch Checked="@NotifyPlaySound"
+                            Disabled="@(!SystemNotificationsEnabled)"
+                            CheckedChanged="OnNotifyPlaySoundChanged" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsCacheGroup)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCacheUsage)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCacheUsageHint)">
+            <div class="octo-row-inline">
+                <div class="octo-col" style="gap: 1px; align-items: flex-end;">
+                    <text style="font-size: var(--arc-type-sm); font-weight: 500; color: var(--arc-foreground);">@CacheSummary</text>
+                    <text class="octo-settings-row-desc">@CacheDetail</text>
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                OnClick="OnRefreshCache">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                OnClick="OnClearCache">
+                    @AppLangResources.Get(AppLangResourceKind.SettingsCacheClear)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                OnClick="OnOpenDataDirectory">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                    <span>@AwSettingsText.Bi("打开数据目录", "Open Data Dir")</span>
+                </AwA.Arc.Button>
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCacheLimit)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCacheLimitHint)">
+            <div style="width: 160px;">
+                <AwA.Arc.Select Value="@ImageCacheMaxMb"
+                                ValueChanged="OnCacheLimitChanged"
+                                Options="@CacheLimitOptions"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsBackupGroupHeader)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsBackupRowHeader)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsBackupRowTip)">
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@IsBackupBusy" Disabled="@IsBackupBusy" OnClick="OnExportBackup">
+                    <Icon Document="@ArcIcons.Download" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsBackupExport)</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsBackupBusy" Disabled="@IsBackupBusy" OnClick="OnImportBackup">
+                    <Icon Document="@ArcIcons.Upload" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsBackupImport)</span>
+                </AwA.Arc.Button>
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.TeamConfigExportRowHeader)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.TeamConfigExportRowTip)">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@IsTeamExportBusy" Disabled="@IsTeamExportBusy" OnClick="OnExportTeamConfig">
+                <Icon Document="@ArcIcons.Share2" Size="13px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.TeamConfigExportAction)</span>
+            </AwA.Arc.Button>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportSettingsHeader)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.ExternalImportSettingsTip)">
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "external-import-orca" })"
+                                OnClick="OnImportOrca">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.ExternalImportFromOrca)</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "external-import-t3code" })"
+                                OnClick="OnImportT3Code">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.ExternalImportFromT3Code)</span>
+                </AwA.Arc.Button>
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    @if (_pendingBackupInspection is { } inspection)
+    {
+        <div class="octo-settings-card" style="border-color: var(--arc-accent); gap: 10px;" data-slot="general-backup-restore-preview">
+            <div class="octo-row-between">
+                <div class="octo-row-inline">
+                    <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.SettingsBackupPreviewTitle)</text>
+                    @if (inspection.ChecksumValid)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.SettingsBackupSha256Verified)</AwA.Arc.Badge>
+                    }
+                    else
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Danger">@AwSettingsText.Bi("校验失败", "Invalid Checksum")</AwA.Arc.Badge>
+                    }
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseBackupPreview())">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+
+            <text class="octo-settings-mono">@_pendingBackupPath</text>
+
+            @if (!inspection.IsValid)
+            {
+                <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@(inspection.ValidationError ?? AwSettingsText.Bi("无效的备份文件。", "Invalid backup archive."))" />
+            }
+            else
+            {
+                <text class="octo-settings-row-desc">
+                    @AwSettingsText.Bi(
+                        $"来源：{inspection.SourceDeviceName ?? "Unknown"} · 项目 {inspection.Counts.Projects} · 提供商 {inspection.Counts.Providers} · MCP {inspection.Counts.McpServers} · 插件 {inspection.Counts.Plugins} · 沙盒 {inspection.Counts.Sandboxes}",
+                        $"Source: {inspection.SourceDeviceName ?? "Unknown"} · Projects {inspection.Counts.Projects} · Providers {inspection.Counts.Providers} · MCP {inspection.Counts.McpServers} · Plugins {inspection.Counts.Plugins} · Sandboxes {inspection.Counts.Sandboxes}")
+                </text>
+
+                <div class="octo-row-between">
+                    <text style="font-size: var(--arc-type-sm); font-weight: 500;">@AppLangResources.Get(AppLangResourceKind.SettingsBackupRestoreMode)</text>
+                    <AwA.Arc.SegmentedControl Value="@RestoreModeKey" ValueChanged="@(v => RestoreModeKey = v)" Options="@RestoreModeOptions" Size="ControlSize.Small" />
+                </div>
+
+                @if (RestoreModeKey == "overwrite")
+                {
+                    <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@AppLangResources.Get(AppLangResourceKind.SettingsBackupOverwriteWarning)" />
+                }
+
+                @if (inspection.ReauthorizationItems.Count > 0)
+                {
+                    <div class="octo-col" style="gap: 4px;">
+                        <text class="octo-settings-section-label">@($"{AppLangResources.Get(AppLangResourceKind.SettingsBackupReauthTitle)} ({inspection.ReauthorizationItems.Count})")</text>
+                        @foreach (var item in inspection.ReauthorizationItems.Take(6))
+                        {
+                            <text @key="@($"{item.Category}:{item.Id}")" class="octo-settings-row-desc">@($"• [{item.Category}] {item.DisplayName} — {item.Reason}")</text>
+                        }
+                    </div>
+                }
+
+                <div class="octo-row-between">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseBackupPreview())">
+                        @AppLangResources.Get(AppLangResourceKind.Cancel)
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="@(RestoreModeKey == "overwrite" ? ButtonVariant.Danger : ButtonVariant.Primary)"
+                                    Size="ControlSize.Small"
+                                    IsLoading="@IsBackupBusy"
+                                    Disabled="@IsBackupBusy"
+                                    OnClick="OnConfirmRestoreBackup">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsBackupRestoreConfirm)
+                    </AwA.Arc.Button>
+                </div>
+            }
+        </div>
+    }
+
+    @if (_lastRestoreResult is { Success: true } restored && (restored.ReauthorizationItems.Count > 0 || restored.MachineLocalPaths.Count > 0))
+    {
+        <div class="octo-settings-card-muted" style="gap: 8px;" data-slot="general-backup-reauth-checklist">
+            <div class="octo-row-between">
+                <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.SettingsBackupChecklistTitle)</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _lastRestoreResult = null; Revision++; })">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+            @foreach (var reauth in restored.ReauthorizationItems)
+            {
+                <text @key="@($"{reauth.Category}:{reauth.Id}")" class="octo-settings-row-desc">@($"• [{reauth.Category}] {reauth.DisplayName}: {reauth.Reason}")</text>
+            }
+            @foreach (var localPath in restored.MachineLocalPaths.Take(6))
+            {
+                <text @key="@($"{localPath.Section}:{localPath.Path}")" class="octo-settings-mono">@($"• [{localPath.Section}] {localPath.ItemName}: {localPath.Path}")</text>
+            }
+        </div>
+    }
+
+    @if (_teamExportPreview is { } teamPrev)
+    {
+        <div class="octo-settings-card" style="border-color: var(--arc-accent); gap: 10px;" data-slot="general-team-config-preview">
+            <div class="octo-row-between">
+                <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.TeamConfigExportPreviewTitle)</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _teamExportPreview = null; _teamExportProject = null; Revision++; })">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+            <text class="octo-settings-mono">@teamPrev.TargetPath</text>
+            <text class="octo-settings-row-desc">
+                @AwSettingsText.Bi(
+                    $"MCP {teamPrev.McpServerCount} · 运行配置 {teamPrev.RunConfigCount} · 智能体默认 {teamPrev.AgentDefaultCount} · 已脱敏密钥 {teamPrev.StrippedSecretCount} · 已清理路径 {teamPrev.StrippedPathCount}",
+                    $"MCP {teamPrev.McpServerCount} · Run configs {teamPrev.RunConfigCount} · Agent defaults {teamPrev.AgentDefaultCount} · Stripped secrets {teamPrev.StrippedSecretCount} · Stripped paths {teamPrev.StrippedPathCount}")
+            </text>
+            <div class="octo-settings-pre">@teamPrev.PreviewJson</div>
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { _teamExportPreview = null; _teamExportProject = null; Revision++; })">
+                    @AppLangResources.Get(AppLangResourceKind.Cancel)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsTeamExportBusy" Disabled="@IsTeamExportBusy" OnClick="OnConfirmWriteTeamConfig">
+                    @AppLangResources.Get(AppLangResourceKind.TeamConfigExportConfirm)
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(StatusBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Info" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
+    }
+</div>
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+
+    public IConfigBackupService? ConfigBackupService { get; set; }
+
+    public IAutoStartService? AutoStartService { get; set; }
+
+    public ITeamConfigService? TeamConfigService { get; set; }
+
+    public IProjectService? ProjectService { get; set; }
+
+    public string? ProjectRoot { get; set; }
+
+    public Action<string>? OnLanguageChanged { get; set; }
+
+    public Action<string>? OnExternalImportRequested { get; set; }
+
+    public Action? OnExportBackupRequested { get; set; }
+
+    public Action? OnImportBackupRequested { get; set; }
+
+    public Action? OnExportTeamConfigRequested { get; set; }
+
+    public Action? OnClearCacheRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _selectedLanguage = AppLangResources.CurrentLanguage;
+
+    [State]
+    private bool _launchAtLogin;
+
+    [State]
+    private bool _startInTray;
+
+    [State]
+    private bool _restoreItemsOnStartup = true;
+
+    [State]
+    private bool _resumeAgentsOnRestart;
+
+    [State]
+    private bool _autoResumeInterruptedTurns;
+
+    [State]
+    private string _preventSleep = PreventSleepModes.Off;
+
+    [State]
+    private bool _trayEnabled = true;
+
+    [State]
+    private string _closeAction = TrayCloseActions.Ask;
+
+    [State]
+    private string _updateMode = UpdateSettingValues.Auto;
+
+    [State]
+    private string _updateChannel = UpdateSettingValues.Stable;
+
+    [State]
+    private bool _systemNotificationsEnabled = true;
+
+    [State]
+    private bool _notifyOnTaskComplete = true;
+
+    [State]
+    private bool _notifyOnWaiting = true;
+
+    [State]
+    private bool _notifyOnlyWhenUnfocused = true;
+
+    [State]
+    private bool _notifyPlaySound = true;
+
+    [State]
+    private string _imageCacheMaxMb = "512";
+
+    [State]
+    private long _cacheBytes;
+
+    [State]
+    private string _statusBanner = "";
+
+    [State]
+    private bool _isBackupBusy;
+
+    [State]
+    private bool _isTeamExportBusy;
+
+    [State]
+    private string _restoreModeKey = "merge";
+
+    [State]
+    private int _revision;
+
+    private string? _pendingBackupPath;
+    private BackupInspectionResult? _pendingBackupInspection;
+    private BackupRestoreResult? _lastRestoreResult;
+    private Project? _teamExportProject;
+    private TeamConfigExportPreview? _teamExportPreview;
+    private bool _mounted;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IConfigBackupService? EffectiveBackupService => AwSettingsServices.Resolve(ConfigBackupService);
+
+    private IAutoStartService? EffectiveAutoStart => AwSettingsServices.Resolve(AutoStartService);
+
+    private ITeamConfigService? EffectiveTeamConfig => AwSettingsServices.Resolve(TeamConfigService);
+
+    private IProjectService? EffectiveProjects => AwSettingsServices.Resolve(ProjectService);
+
+    private AwPlatformServices? EffectivePlatform => AwSettingsServices.Resolve<AwPlatformServices>(null);
+
+    private IAppPaths? EffectivePaths => AwSettingsServices.Resolve<IAppPaths>(null);
+
+    private IFileOpener? EffectiveFileOpener => AwSettingsServices.Resolve<IFileOpener>(null);
+
+    private IReadOnlyList<SegmentedOption> RestoreModeOptions =>
+    [
+        new("merge", AwSettingsText.Bi("合并（保留现有项）", "Merge (Keep Existing)")),
+        new("overwrite", AwSettingsText.Bi("覆盖（替换为备份）", "Overwrite")),
+    ];
+
+    private string CacheSummary =>
+        AwSettingsText.Bi(
+            $"已用 {AwSettingsText.FormatBytes(CacheBytes)} / 上限 {ImageCacheMaxMb} MB",
+            $"{AwSettingsText.FormatBytes(CacheBytes)} used / {ImageCacheMaxMb} MB cap");
+
+    private string CacheDetail =>
+        AwSettingsText.Bi(
+            $"图片 {AwSettingsText.FormatBytes(CacheBytes)} · 远程文件 0 B · 内存 0 B",
+            $"Images {AwSettingsText.FormatBytes(CacheBytes)} · Remote 0 B · Memory 0 B");
+
+    private static readonly IReadOnlyList<SelectOption> LanguageOptions =
+    [
+        new("zh-CN", "简体中文"),
+        new("en-US", "English"),
+    ];
+
+    private static readonly IReadOnlyList<SelectOption> CacheLimitOptions =
+    [
+        new("128", "128 MB"),
+        new("256", "256 MB"),
+        new("512", "512 MB"),
+        new("1024", "1 GB"),
+    ];
+
+    private IReadOnlyList<SegmentedOption> PreventSleepOptions =>
+    [
+        new(PreventSleepModes.On, AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepOn)),
+        new(PreventSleepModes.Agent, AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepAgent)),
+        new(PreventSleepModes.Off, AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepOff)),
+    ];
+
+    private IReadOnlyList<SelectOption> CloseActionOptions =>
+    [
+        new(TrayCloseActions.Ask, AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseAsk)),
+        new(TrayCloseActions.MinimizeToTray, AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseMinimize)),
+        new(TrayCloseActions.Quit, AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseQuit)),
+    ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        SyncFromStore();
+        RefreshCacheUsage();
+        AppLangResources.LanguageChanged += HandleGlobalLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= HandleGlobalLanguageChanged;
+    }
+
+    public void SetLanguage(string language) => OnLanguageSelected(language);
+
+    public void SetCloseAction(string action) => OnCloseActionChanged(action);
+
+    public void SetUpdateMode(string mode) => OnUpdateModeChanged(mode);
+
+    public void SetUpdateChannel(string channel) => OnUpdateChannelChanged(channel);
+
+    private void SyncFromStore()
+    {
+        if (EffectiveSettings is not { } store)
+        {
+            SelectedLanguage = AppLangResources.CurrentLanguage;
+            return;
+        }
+
+        var current = store.Current;
+        SelectedLanguage = string.IsNullOrWhiteSpace(current.Appearance.Language)
+            ? AppLangResources.CurrentLanguage
+            : current.Appearance.Language;
+        LaunchAtLogin = EffectiveAutoStart is { IsSupported: true } autoStart
+            ? autoStart.IsEnabled()
+            : current.Startup.LaunchAtLogin;
+        StartInTray = current.Startup.StartInTray;
+        RestoreItemsOnStartup = current.Terminal.RestoreItemsOnStartup;
+        ResumeAgentsOnRestart = current.Terminal.ResumeAgentsOnRestart;
+        AutoResumeInterruptedTurns = current.Terminal.AutoResumeInterruptedTurns;
+        PreventSleep = current.Power.EffectivePreventSleep();
+        TrayEnabled = current.Tray.Enabled;
+        CloseAction = current.Tray.EffectiveCloseAction();
+        UpdateMode = string.IsNullOrWhiteSpace(current.Updates.Mode) ? UpdateSettingValues.Auto : current.Updates.Mode;
+        UpdateChannel = string.IsNullOrWhiteSpace(current.Updates.Channel) ? UpdateSettingValues.Stable : current.Updates.Channel;
+        SystemNotificationsEnabled = current.Notifications.SystemNotificationsEnabled;
+        NotifyOnTaskComplete = current.Notifications.NotifyOnTaskComplete;
+        NotifyOnWaiting = current.Notifications.NotifyOnWaiting;
+        NotifyOnlyWhenUnfocused = current.Notifications.OnlyWhenUnfocused;
+        NotifyPlaySound = current.Notifications.PlaySound;
+        ImageCacheMaxMb = current.Cache.ImageCacheMaxMb.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void RefreshCacheUsage()
+    {
+        var cacheDir = EffectivePaths?.CacheDirectory;
+        if (string.IsNullOrWhiteSpace(cacheDir) || !Directory.Exists(cacheDir))
+        {
+            CacheBytes = 0;
+            return;
+        }
+
+        try
+        {
+            long total = 0;
+            foreach (var file in Directory.EnumerateFiles(cacheDir, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    total += new FileInfo(file).Length;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+
+            CacheBytes = total;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            CacheBytes = 0;
+        }
+    }
+
+    private void HandleGlobalLanguageChanged(object? sender, string language)
+    {
+        SelectedLanguage = language;
+        LangVersion++;
+    }
+
+    private void OnLanguageSelected(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        AppLangResources.SetLanguage(value);
+        SelectedLanguage = AppLangResources.CurrentLanguage;
+        EffectiveSettings?.Update(s => s.Appearance.Language = SelectedLanguage);
+        LangVersion++;
+        OnLanguageChanged?.Invoke(SelectedLanguage);
+    }
+
+    private void OnLaunchAtLoginChanged(bool value)
+    {
+        var applied = value;
+        if (EffectiveAutoStart is { IsSupported: true } autoStart)
+        {
+            if (!autoStart.SetEnabled(value))
+            {
+                applied = autoStart.IsEnabled();
+                StatusBanner = AwSettingsText.Bi("操作系统拒绝更改开机自启动状态。", "The operating system declined the launch-at-login change.");
+            }
+        }
+
+        LaunchAtLogin = applied;
+        EffectiveSettings?.Update(s => s.Startup.LaunchAtLogin = applied);
+    }
+
+    private void OnStartInTrayChanged(bool value)
+    {
+        StartInTray = value;
+        EffectiveSettings?.Update(s => s.Startup.StartInTray = value);
+    }
+
+    private void OnRestoreItemsChanged(bool value)
+    {
+        RestoreItemsOnStartup = value;
+        EffectiveSettings?.Update(s => s.Terminal.RestoreItemsOnStartup = value);
+    }
+
+    private void OnResumeAgentsChanged(bool value)
+    {
+        ResumeAgentsOnRestart = value;
+        EffectiveSettings?.Update(s => s.Terminal.ResumeAgentsOnRestart = value);
+    }
+
+    private void OnAutoResumeChanged(bool value)
+    {
+        AutoResumeInterruptedTurns = value;
+        EffectiveSettings?.Update(s => s.Terminal.AutoResumeInterruptedTurns = value);
+    }
+
+    private void OnPreventSleepChanged(string value)
+    {
+        if (!PreventSleepModes.IsKnown(value))
+        {
+            return;
+        }
+
+        PreventSleep = value;
+        EffectiveSettings?.Update(s => s.Power.PreventSleep = value);
+    }
+
+    private void OnTrayEnabledChanged(bool value)
+    {
+        TrayEnabled = value;
+        EffectiveSettings?.Update(s => s.Tray.Enabled = value);
+    }
+
+    private void OnCloseActionChanged(string value)
+    {
+        CloseAction = value;
+        EffectiveSettings?.Update(s =>
+        {
+            s.Tray.CloseAction = value;
+            s.Tray.CloseToTray = value == TrayCloseActions.MinimizeToTray;
+        });
+    }
+
+    private void OnUpdateModeChanged(string value)
+    {
+        UpdateMode = value;
+        EffectiveSettings?.Update(s => s.Updates.Mode = value);
+    }
+
+    private void OnUpdateChannelChanged(string value)
+    {
+        UpdateChannel = value;
+        EffectiveSettings?.Update(s => s.Updates.Channel = value);
+    }
+
+    private void OnSystemNotificationsChanged(bool value)
+    {
+        SystemNotificationsEnabled = value;
+        EffectiveSettings?.Update(s => s.Notifications.SystemNotificationsEnabled = value);
+    }
+
+    private void OnNotifyTaskCompleteChanged(bool value)
+    {
+        NotifyOnTaskComplete = value;
+        EffectiveSettings?.Update(s => s.Notifications.NotifyOnTaskComplete = value);
+    }
+
+    private void OnNotifyWaitingChanged(bool value)
+    {
+        NotifyOnWaiting = value;
+        EffectiveSettings?.Update(s => s.Notifications.NotifyOnWaiting = value);
+    }
+
+    private void OnNotifyUnfocusedChanged(bool value)
+    {
+        NotifyOnlyWhenUnfocused = value;
+        EffectiveSettings?.Update(s => s.Notifications.OnlyWhenUnfocused = value);
+    }
+
+    private void OnNotifyPlaySoundChanged(bool value)
+    {
+        NotifyPlaySound = value;
+        EffectiveSettings?.Update(s => s.Notifications.PlaySound = value);
+    }
+
+    private void OnCacheLimitChanged(string value)
+    {
+        if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var mb))
+        {
+            return;
+        }
+
+        ImageCacheMaxMb = value;
+        EffectiveSettings?.Update(s => s.Cache.ImageCacheMaxMb = mb);
+    }
+
+    private void OnRefreshCache(global::AwAUI.UI.PointerEvent _) => RefreshCacheUsage();
+
+    private void OnClearCache(global::AwAUI.UI.PointerEvent _)
+    {
+        OnClearCacheRequested?.Invoke();
+        var cacheDir = EffectivePaths?.CacheDirectory;
+        if (!string.IsNullOrWhiteSpace(cacheDir) && Directory.Exists(cacheDir))
+        {
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(cacheDir, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        File.Delete(file);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        RefreshCacheUsage();
+        StatusBanner = AwSettingsText.Bi("缓存已清空。", "Cache cleared.");
+    }
+
+    private void OnOpenDataDirectory(global::AwAUI.UI.PointerEvent _)
+    {
+        var dataDir = EffectivePaths?.DataDirectory;
+        if (string.IsNullOrWhiteSpace(dataDir))
+        {
+            StatusBanner = AwSettingsText.Bi("默认数据目录：~/.octopus", "Default data directory: ~/.octopus");
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(dataDir);
+            EffectiveFileOpener?.Reveal(dataDir);
+            StatusBanner = AwSettingsText.Bi($"数据目录：{dataDir}", $"Data directory: {dataDir}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusBanner = ex.Message;
+        }
+    }
+
+    private void OnExportBackup(global::AwAUI.UI.PointerEvent e)
+    {
+        if (OnExportBackupRequested is not null)
+        {
+            OnExportBackupRequested.Invoke();
+            return;
+        }
+
+        if (EffectiveBackupService is { } backup)
+        {
+            _ = ExportBackupAsync(backup);
+            return;
+        }
+
+        EffectiveSettings?.Flush();
+        StatusBanner = AwSettingsText.Bi("已刷新配置到数据目录，可随时备份 settings.json。", "Flushed settings to disk for backup.");
+    }
+
+    private async Task ExportBackupAsync(IConfigBackupService backup)
+    {
+        if (IsBackupBusy)
+        {
+            return;
+        }
+
+        IsBackupBusy = true;
+        try
+        {
+            string? destination = null;
+            if (EffectivePlatform is { StoragePicker.IsSupported: true } platform)
+            {
+                var picked = await platform.StoragePicker.SaveFileAsync(new FilePickerOptions
+                {
+                    Title = AppLangResources.Get(AppLangResourceKind.SettingsBackupExport),
+                    FileTypes =
+                    {
+                        new FilePickerFileType("Octopus Backup")
+                        {
+                            Patterns = { "*.zip", "*.octopus-backup" },
+                        },
+                    },
+                }).ConfigureAwait(false);
+                destination = picked?.Path;
+                if (string.IsNullOrWhiteSpace(destination))
+                {
+                    return;
+                }
+            }
+            else if (EffectivePaths is { DataDirectory: { Length: > 0 } dataDir })
+            {
+                var backupsDir = Path.Combine(dataDir, "backups");
+                Directory.CreateDirectory(backupsDir);
+                destination = Path.Combine(backupsDir, $"octopus-backup-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
+            }
+
+            if (string.IsNullOrWhiteSpace(destination))
+            {
+                AwSettingsUiThread.Post(() => StatusBanner = AwSettingsText.Bi("无法确定备份保存路径。", "Unable to determine backup destination path."));
+                return;
+            }
+
+            if (!destination.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+                && !destination.EndsWith(".octopus-backup", StringComparison.OrdinalIgnoreCase))
+            {
+                destination += ".zip";
+            }
+
+            var result = await backup.ExportBackupAsync(destination).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                StatusBanner = result.Success
+                    ? AwSettingsText.Bi(
+                        $"已导出配置备份到 {Path.GetFileName(result.FilePath)}（已剥离 {result.Manifest?.RedactedItems.Count ?? 0} 项密钥引用）。",
+                        $"Exported configuration backup to {Path.GetFileName(result.FilePath)} ({result.Manifest?.RedactedItems.Count ?? 0} secret references redacted).")
+                    : (result.Error ?? AwSettingsText.Bi("导出备份失败。", "Failed to export backup."));
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    StatusBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsBackupBusy = false;
+                }
+            });
+        }
+    }
+
+    private void OnImportBackup(global::AwAUI.UI.PointerEvent e)
+    {
+        if (OnImportBackupRequested is not null)
+        {
+            OnImportBackupRequested.Invoke();
+            return;
+        }
+
+        if (EffectiveBackupService is { } backup)
+        {
+            _ = PickAndInspectBackupAsync(backup);
+            return;
+        }
+
+        StatusBanner = AwSettingsText.Bi("请通过备份文件导入配置。", "Select a backup archive to restore.");
+    }
+
+    private async Task PickAndInspectBackupAsync(IConfigBackupService backup)
+    {
+        if (IsBackupBusy)
+        {
+            return;
+        }
+
+        if (EffectivePlatform is not { StoragePicker.IsSupported: true } platform)
+        {
+            StatusBanner = AwSettingsText.Bi("当前环境不支持系统文件选择器。", "System file picker is unavailable in this environment.");
+            return;
+        }
+
+        IsBackupBusy = true;
+        try
+        {
+            var picked = await platform.StoragePicker.OpenFileAsync(new FilePickerOptions
+            {
+                Title = AppLangResources.Get(AppLangResourceKind.SettingsBackupImport),
+                FileTypes =
+                {
+                    new FilePickerFileType("Octopus Backup")
+                    {
+                        Patterns = { "*.zip", "*.octopus-backup" },
+                    },
+                },
+            }).ConfigureAwait(false);
+            if (picked is null || string.IsNullOrWhiteSpace(picked.Path))
+            {
+                return;
+            }
+
+            var inspection = await backup.InspectBackupAsync(picked.Path).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                _pendingBackupPath = picked.Path;
+                _pendingBackupInspection = inspection;
+                RestoreModeKey = "merge";
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    StatusBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsBackupBusy = false;
+                }
+            });
+        }
+    }
+
+    private void CloseBackupPreview()
+    {
+        _pendingBackupPath = null;
+        _pendingBackupInspection = null;
+        Revision++;
+    }
+
+    private void OnConfirmRestoreBackup(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveBackupService is { } backup && !string.IsNullOrWhiteSpace(_pendingBackupPath))
+        {
+            _ = RestoreBackupAsync(backup, _pendingBackupPath, RestoreModeKey == "overwrite" ? BackupRestoreMode.Overwrite : BackupRestoreMode.Merge);
+        }
+    }
+
+    private async Task RestoreBackupAsync(IConfigBackupService backup, string archivePath, BackupRestoreMode mode)
+    {
+        if (IsBackupBusy)
+        {
+            return;
+        }
+
+        IsBackupBusy = true;
+        try
+        {
+            var result = await backup.RestoreBackupAsync(archivePath, mode).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                if (result.Success)
+                {
+                    _pendingBackupPath = null;
+                    _pendingBackupInspection = null;
+                    _lastRestoreResult = result;
+                    SyncFromStore();
+                    StatusBanner = AwSettingsText.Bi(
+                        $"配置已按「{(mode == BackupRestoreMode.Overwrite ? "覆盖" : "合并")}」模式恢复。",
+                        $"Configuration restored ({mode}).");
+                    Revision++;
+                }
+                else
+                {
+                    StatusBanner = result.Error ?? AwSettingsText.Bi("恢复配置失败。", "Failed to restore configuration.");
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    StatusBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsBackupBusy = false;
+                }
+            });
+        }
+    }
+
+    private void OnExportTeamConfig(global::AwAUI.UI.PointerEvent e)
+    {
+        if (OnExportTeamConfigRequested is not null)
+        {
+            OnExportTeamConfigRequested.Invoke();
+            return;
+        }
+
+        if (EffectiveTeamConfig is { } teamConfig)
+        {
+            _ = PreviewTeamConfigAsync(teamConfig);
+            return;
+        }
+
+        StatusBanner = AwSettingsText.Bi("将在当前项目下生成 .octopus/team.json 团队配置。", "Exports team config to .octopus/team.json in the active project.");
+    }
+
+    private Project? ResolveActiveLocalProject()
+    {
+        if (EffectiveProjects?.Current is { } current && ProjectLocation.IsOnThisComputer(current))
+        {
+            return current;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ProjectRoot) && Directory.Exists(ProjectRoot))
+        {
+            return new Project
+            {
+                Id = "active-root",
+                Name = Path.GetFileName(ProjectRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+                Path = ProjectRoot,
+            };
+        }
+
+        return EffectiveProjects?.Projects.FirstOrDefault(ProjectLocation.IsOnThisComputer);
+    }
+
+    private async Task PreviewTeamConfigAsync(ITeamConfigService teamConfig)
+    {
+        var project = ResolveActiveLocalProject();
+        if (project is null)
+        {
+            StatusBanner = AppLangResources.Get(AppLangResourceKind.TeamConfigExportNoLocalProject);
+            return;
+        }
+
+        IsTeamExportBusy = true;
+        try
+        {
+            var preview = await teamConfig.PreviewExportAsync(project).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                _teamExportProject = project;
+                _teamExportPreview = preview;
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    StatusBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsTeamExportBusy = false;
+                }
+            });
+        }
+    }
+
+    private void OnConfirmWriteTeamConfig(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveTeamConfig is { } teamConfig && _teamExportProject is { } project)
+        {
+            _ = WriteTeamConfigAsync(teamConfig, project);
+        }
+    }
+
+    private async Task WriteTeamConfigAsync(ITeamConfigService teamConfig, Project project)
+    {
+        IsTeamExportBusy = true;
+        try
+        {
+            var result = await teamConfig.ExportAsync(project).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                if (result.Success)
+                {
+                    _teamExportPreview = null;
+                    _teamExportProject = null;
+                    StatusBanner = AppLangResources.Format(AppLangResourceKind.TeamConfigExportSuccess, result.TargetPath);
+                    Revision++;
+                }
+                else
+                {
+                    StatusBanner = result.Error ?? AwSettingsText.Bi("导出团队配置失败。", "Failed to export team configuration.");
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    StatusBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsTeamExportBusy = false;
+                }
+            });
+        }
+    }
+
+    private void OnImportOrca(global::AwAUI.UI.PointerEvent _) =>
+        OnExternalImportRequested?.Invoke("orca");
+
+    private void OnImportT3Code(global::AwAUI.UI.PointerEvent _) =>
+        OnExternalImportRequested?.Invoke("t3code");
+}

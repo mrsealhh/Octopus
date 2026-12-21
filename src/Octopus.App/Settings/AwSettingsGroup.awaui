@@ -1,0 +1,17 @@
+<div class="octo-settings-group" data-slot="settings-group">
+    @if (!string.IsNullOrWhiteSpace(Header))
+    {
+        <text class="@(Card ? "octo-settings-section-label" : "octo-settings-group-header")">@Header</text>
+    }
+    <div class="@(Card ? "octo-settings-group-body card" : "octo-settings-group-body")">
+        @Children
+    </div>
+</div>
+
+@code {
+    public string? Header { get; set; }
+
+    public bool Card { get; set; }
+
+    public global::AwAUI.UI.NodeList? Children { get; set; }
+}

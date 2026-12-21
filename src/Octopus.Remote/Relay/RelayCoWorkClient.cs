@@ -255,7 +255,10 @@ internal sealed class CoWorkRechargeOrderResponseDto
     public DateTimeOffset? ExpiresAt { get; set; }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(CoWorkStatusDto))]
 [JsonSerializable(typeof(CoWorkTeamsDto))]
 [JsonSerializable(typeof(CoWorkSelectTeamRequestDto))]

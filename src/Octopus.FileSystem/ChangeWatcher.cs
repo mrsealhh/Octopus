@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Octopus.FileSystem;
 
 /// <summary>
@@ -9,18 +11,22 @@ internal sealed class ChangeWatcher : IDisposable
 {
     /// <summary>A steady stream of writes (a build) still reports after this long.</summary>
     private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(5);
+    private const int MaxTrackedChangedPaths = 64;
 
     private readonly string _root;
     private readonly Action _onChange;
     private readonly Action<bool>? _onTypedChange;
+    private readonly Action<IReadOnlyList<string>, bool>? _onPathChanges;
     private readonly TimeSpan _debounce;
-    private readonly FileSystemWatcher? _watcher;
+    private readonly IDisposable? _watcher;
     private readonly Func<string, bool>? _filter;
     private readonly Timer _timer;
     private readonly Lock _gate = new();
     private DateTime _firstPending;
     private bool _pending;
     private bool _gitMetadataChanged;
+    private HashSet<string>? _changedPaths;
+    private bool _changedPathsOverflowed;
     private bool _disposed;
 
     public ChangeWatcher(
@@ -29,53 +35,83 @@ internal sealed class ChangeWatcher : IDisposable
         TimeSpan debounce,
         bool recursive = true,
         Func<string, bool>? filter = null,
-        Action<bool>? onTypedChange = null)
+        Action<bool>? onTypedChange = null,
+        Action<IReadOnlyList<string>, bool>? onPathChanges = null)
     {
         _filter = filter;
-        _root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (_root.Length == 0) _root = Path.DirectorySeparatorChar.ToString();
+        _root = RepoFileWatcher.NormalizeRoot(root) ?? root;
         _onChange = onChange;
         _onTypedChange = onTypedChange;
+        _onPathChanges = onPathChanges;
         _debounce = debounce;
         _timer = new Timer(static s => ((ChangeWatcher)s!).Flush(), this, Timeout.Infinite, Timeout.Infinite);
-        try
+        if (recursive)
         {
-            _watcher = new FileSystemWatcher(_root)
-            {
-                IncludeSubdirectories = recursive,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
-                InternalBufferSize = recursive ? 64 * 1024 : 8 * 1024,
-            };
-            _watcher.Created += (_, e) => Add(e.FullPath);
-            _watcher.Deleted += (_, e) => Add(e.FullPath);
-            // Windows reports a folder as changed whenever something inside it is written; for .git itself that is noise
-            // (its creation and deletion still count, through Created/Deleted).
-            _watcher.Changed += (_, e) =>
-            {
-                if (!e.FullPath.AsSpan().TrimEnd(Separators).EndsWith(".git", StringComparison.Ordinal)) Add(e.FullPath);
-            };
-            _watcher.Renamed += (_, e) =>
-            {
-                Add(e.OldFullPath);
-                Add(e.FullPath);
-            };
-            _watcher.Error += (_, _) => Schedule(gitMeta: true);
-            _watcher.EnableRaisingEvents = true;
+            _watcher = RepoFileWatcher.TrySubscribe(_root, OnRepoEvent, _ => Schedule(gitMeta: true), includeChanged: true);
         }
-        catch (Exception)
+        else
         {
-            // A folder that cannot be watched simply never reports.
-            _watcher?.Dispose();
-            _watcher = null;
+            FileSystemWatcher? localWatcher = null;
+            try
+            {
+                localWatcher = new FileSystemWatcher(_root)
+                {
+                    IncludeSubdirectories = false,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                    InternalBufferSize = 8 * 1024,
+                };
+                localWatcher.Created += (_, e) => Add(e.FullPath);
+                localWatcher.Deleted += (_, e) => Add(e.FullPath);
+                // Windows reports a folder as changed whenever something inside it is written; for .git itself that is noise
+                // (its creation and deletion still count, through Created/Deleted).
+                localWatcher.Changed += (_, e) =>
+                {
+                    if (!e.FullPath.AsSpan().TrimEnd(Separators).EndsWith(".git", StringComparison.Ordinal)) Add(e.FullPath);
+                };
+                localWatcher.Renamed += (_, e) =>
+                {
+                    Add(e.OldFullPath);
+                    Add(e.FullPath);
+                };
+                localWatcher.Error += (_, _) => Schedule(gitMeta: true);
+                localWatcher.EnableRaisingEvents = true;
+                _watcher = localWatcher;
+            }
+            catch (Exception)
+            {
+                // A folder that cannot be watched simply never reports.
+                localWatcher?.Dispose();
+                _watcher = null;
+            }
+        }
+    }
+
+    private void OnRepoEvent(RepoFileEvent fileEvent)
+    {
+        switch (fileEvent.Kind)
+        {
+            case RepoFileChangeKind.Created:
+            case RepoFileChangeKind.Deleted:
+                Add(fileEvent.FullPath);
+                break;
+            case RepoFileChangeKind.Changed:
+                // Windows reports a folder as changed whenever something inside it is written; for .git itself that is noise
+                // (its creation and deletion still count, through Created/Deleted).
+                if (!fileEvent.FullPath.AsSpan().TrimEnd(Separators).EndsWith(".git", StringComparison.Ordinal)) Add(fileEvent.FullPath);
+                break;
+            case RepoFileChangeKind.Renamed:
+                if (fileEvent.OldFullPath is not null) Add(fileEvent.OldFullPath);
+                Add(fileEvent.FullPath);
+                break;
         }
     }
 
     private void Add(string path)
     {
-        if (Classify(path, out var gitMeta)) Schedule(gitMeta);
+        if (Classify(path, out var gitMeta)) Schedule(gitMeta, path);
     }
 
-    private void Schedule(bool gitMeta = false)
+    private void Schedule(bool gitMeta = false, string? changedPath = null)
     {
         lock (_gate)
         {
@@ -87,6 +123,27 @@ internal sealed class ChangeWatcher : IDisposable
                 _firstPending = now;
             }
             _gitMetadataChanged |= gitMeta;
+            if (_onPathChanges is not null && !_changedPathsOverflowed)
+            {
+                if (string.IsNullOrEmpty(changedPath))
+                {
+                    _changedPathsOverflowed = true;
+                    _changedPaths = null;
+                }
+                else
+                {
+                    _changedPaths ??= new HashSet<string>(StringComparer.Ordinal);
+                    if (_changedPaths.Count >= MaxTrackedChangedPaths && !_changedPaths.Contains(changedPath))
+                    {
+                        _changedPathsOverflowed = true;
+                        _changedPaths = null;
+                    }
+                    else
+                    {
+                        _changedPaths.Add(changedPath);
+                    }
+                }
+            }
             var wait = _debounce;
             var left = _firstPending + MaxWait - now;
             if (left < wait) wait = left > TimeSpan.Zero ? left : TimeSpan.Zero;
@@ -137,36 +194,40 @@ internal sealed class ChangeWatcher : IDisposable
         }
     }
 
-    private static bool IsNoisyDirectory(ReadOnlySpan<char> segment) =>
-        segment.Equals("node_modules", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals("obj", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals("bin", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals("dist", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals("build", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals("__pycache__", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals(".vs", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals(".gradle", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals(".cache", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals(".next", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals(".nuxt", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals(".venv", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals("vendor", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals("Pods", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals("target", StringComparison.OrdinalIgnoreCase);
+    private static readonly FrozenSet<string> NoisyDirectories = FrozenSet.ToFrozenSet(
+        [
+            "node_modules", "obj", "bin", "dist", "build", "__pycache__",
+            ".vs", ".gradle", ".cache", ".next", ".nuxt", ".venv",
+            "vendor", "Pods", "target",
+        ],
+        StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> NoisyDirectoryLookup =
+        NoisyDirectories.GetAlternateLookup<ReadOnlySpan<char>>();
+
+    private static bool IsNoisyDirectory(ReadOnlySpan<char> segment) => NoisyDirectoryLookup.Contains(segment);
 
     private void Flush()
     {
         bool gitMeta;
+        IReadOnlyList<string> changedPaths = [];
         lock (_gate)
         {
             if (_disposed || !_pending) return;
             _pending = false;
             gitMeta = _gitMetadataChanged;
             _gitMetadataChanged = false;
+            if (_onPathChanges is not null && !_changedPathsOverflowed && _changedPaths is { Count: > 0 })
+            {
+                changedPaths = [.. _changedPaths];
+            }
+            _changedPaths = null;
+            _changedPathsOverflowed = false;
         }
         try
         {
-            if (_onTypedChange is not null) _onTypedChange(gitMeta);
+            if (_onPathChanges is not null) _onPathChanges(changedPaths, gitMeta);
+            else if (_onTypedChange is not null) _onTypedChange(gitMeta);
             else _onChange();
         }
         catch (Exception)

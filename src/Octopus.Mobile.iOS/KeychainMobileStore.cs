@@ -4,11 +4,10 @@ using Security;
 namespace Octopus.Mobile.iOS;
 
 /// <summary>
-/// The phone's secrets (its device key, its sign-in) in the iOS keychain, readable only by this app and only on this
-/// phone (ThisDeviceOnly: not in a backup, not moved to a new phone, which pairs again as a new device). Ordinary
-/// files (the paired hosts) are in <see cref="DataDirectory"/>.
+/// Stores sensitive mobile credentials in the iOS Keychain (<c>AfterFirstUnlockThisDeviceOnly</c>),
+/// keeping device keys non-migratable across device backups while ordinary data lives in <see cref="DataDirectory"/>.
 /// </summary>
-public sealed class KeychainMobileStore : IMobileStore
+public sealed class KeychainMobileStore : IMobileRemoteStore
 {
     private const string Service = "com.aidotnet.octopus.mobile";
 
@@ -22,16 +21,18 @@ public sealed class KeychainMobileStore : IMobileStore
 
     private static SecRecord Query(string name) => new(SecKind.GenericPassword) { Service = Service, Account = name };
 
-    public Task<string?> GetSecretAsync(string name)
+    public Task<string?> GetSecretAsync(string name, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var found = SecKeyChain.QueryAsData(Query(name), wantPersistentReference: false, out var status);
         if (status == SecStatusCode.ItemNotFound || found is null) return Task.FromResult<string?>(null);
         if (status != SecStatusCode.Success) throw new IOException($"The keychain did not give the secret {name}: {status}.");
         return Task.FromResult<string?>(found.ToString(NSStringEncoding.UTF8));
     }
 
-    public Task SetSecretAsync(string name, string? value)
+    public Task SetSecretAsync(string name, string? value, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (value is null)
         {
             var removed = SecKeyChain.Remove(Query(name));
@@ -39,10 +40,11 @@ public sealed class KeychainMobileStore : IMobileStore
             {
                 throw new IOException($"The keychain did not remove the secret {name}: {removed}.");
             }
+
             return Task.CompletedTask;
         }
 
-        // Update in place first so a transient Keychain failure never leaves an existing secret deleted.
+        // Update in place first so a transient Keychain failure never deletes an existing secret.
         var data = NSData.FromString(value, NSStringEncoding.UTF8);
         var updated = SecKeyChain.Update(Query(name), new SecRecord
         {
@@ -72,7 +74,12 @@ public sealed class KeychainMobileStore : IMobileStore
             if (retried == SecStatusCode.Success) return Task.CompletedTask;
             throw new IOException($"The keychain did not update the secret {name}: {retried}.");
         }
-        if (added != SecStatusCode.Success) throw new IOException($"The keychain did not keep the secret {name}: {added}.");
+
+        if (added != SecStatusCode.Success)
+        {
+            throw new IOException($"The keychain did not keep the secret {name}: {added}.");
+        }
+
         return Task.CompletedTask;
     }
 }

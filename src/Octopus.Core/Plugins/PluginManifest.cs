@@ -25,6 +25,8 @@ public sealed class PluginManifest
     public bool Builtin { get; init; }
     /// <summary>Explicit activation events. Contribution-derived events are not listed here.</summary>
     public IReadOnlyList<string> Activation { get; init; } = [];
+    /// <summary>Other plugin ids that should be activated before this plugin runs (<c>extensionDependencies</c>).</summary>
+    public IReadOnlyList<string> ExtensionDependencies { get; init; } = [];
     public PluginPermissions Permissions { get; init; } = PluginPermissions.None;
     public PluginContributions Contributes { get; init; } = PluginContributions.Empty;
     public PluginLocalized Localized { get; init; } = PluginLocalized.Empty;

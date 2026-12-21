@@ -18,6 +18,9 @@ internal sealed class RemoteBotTimeline
     public string? Error { get; private set; }
     public AcpComposerMessage Composer { get; private set; } = new();
     public int QueuedCount { get; private set; }
+    public AcpTelemetryMessage? Telemetry { get; private set; }
+    public bool CanFork { get; private set; }
+    public bool CanListSessions { get; private set; }
 
     public void Reset()
     {
@@ -41,6 +44,9 @@ internal sealed class RemoteBotTimeline
         Error = snapshot.ErrorText;
         Composer = snapshot.Composer;
         QueuedCount = snapshot.QueuedCount;
+        Telemetry = snapshot.Telemetry;
+        CanFork = snapshot.CanFork;
+        CanListSessions = snapshot.CanListSessions;
         var pending = _early.OrderBy(u => u.Sequence).ToList();
         _early.Clear();
         foreach (var update in pending)
@@ -75,14 +81,14 @@ internal sealed class RemoteBotTimeline
         foreach (var entry in update.Upserts)
         {
             _removed.Remove(entry.Id);
-            var index = Entries.FindIndex(e => e.Id == entry.Id);
+            var index = FindEntryIndex(entry.Id);
             if (index >= 0)
             {
                 Entries[index] = entry;
             }
             else
             {
-                var after = Entries.FindIndex(e => e.Id == entry.AfterId);
+                var after = entry.AfterId is null ? -1 : FindEntryIndex(entry.AfterId);
                 // A dirty entry before the loaded window is not a new turn at the bottom. Keep its newest
                 // content until its history page supplies the ordering context.
                 if (HasEarlier && after < 0)
@@ -97,7 +103,7 @@ internal sealed class RemoteBotTimeline
         foreach (var delta in update.BlockDeltas ?? [])
         {
             if (_removed.Contains(delta.EntryId)) continue;
-            var index = Entries.FindIndex(e => e.Id == delta.EntryId);
+            var index = FindEntryIndex(delta.EntryId);
             var entry = index >= 0 ? Entries[index] : _unplaced.GetValueOrDefault(delta.EntryId);
             if (ApplyBlockDelta(entry, delta) is not { } next)
             {
@@ -117,6 +123,7 @@ internal sealed class RemoteBotTimeline
         if (update.ErrorText is not null) Error = update.ErrorText;
         if (update.Composer is not null) Composer = update.Composer;
         if (update.QueuedCount is { } queued) QueuedCount = queued;
+        if (update.Telemetry is not null) Telemetry = update.Telemetry;
         return true;
     }
 
@@ -162,6 +169,24 @@ internal sealed class RemoteBotTimeline
             next.Text = blocks.LastOrDefault(b => b.Kind == AcpBlockKinds.Markdown && !string.IsNullOrWhiteSpace(b.Text))?.Text;
         }
         return next;
+    }
+
+    public AcpEntryMessage? FindEntry(string entryId)
+    {
+        var index = FindEntryIndex(entryId);
+        return index >= 0 ? Entries[index] : null;
+    }
+
+    private int FindEntryIndex(string entryId)
+    {
+        for (var i = Entries.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(Entries[i].Id, entryId, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+        return -1;
     }
 
     public void Prepend(AcpHistoryMessage page)

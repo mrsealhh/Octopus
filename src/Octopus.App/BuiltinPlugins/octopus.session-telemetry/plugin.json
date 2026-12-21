@@ -2,11 +2,11 @@
   "schema": 1,
   "id": "octopus.session-telemetry",
   "name": "Session Telemetry",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Displays live tokens per second (TPS), prompt cache hit rate, token breakdown, and context window metrics for the active agent session in the bottom status bar.",
   "publisher": "Octopus",
   "icon": "lucide:zap",
-  "engines": { "api": 0, "engine": ">=2.0.0" },
+  "engines": { "api": 0, "engine": ">=2.7.0" },
   "main": "main.js",
   "builtin": true,
   "localized": {
@@ -16,7 +16,23 @@
     }
   },
   "activation": ["onStartup"],
+  "permissions": {
+    "clipboard": ["write"],
+    "notifications": true
+  },
   "contributes": {
+    "commands": [
+      {
+        "id": "octopus.session-telemetry.copyDiagnostics",
+        "title": "Copy session telemetry diagnostics",
+        "category": "Session Telemetry",
+        "localized": {
+          "zh-CN": {
+            "title": "复制会话性能遥测诊断信息"
+          }
+        }
+      }
+    ],
     "statusBar": [
       {
         "id": "octopus.session-telemetry.metrics",
@@ -66,6 +82,18 @@
             "zh-CN": {
               "label": "显示会话总 Token",
               "description": "在状态栏文字末尾附带当前会话累计 Token 总量。"
+            }
+          }
+        },
+        "octopus.session-telemetry.showContext": {
+          "type": "bool",
+          "default": false,
+          "label": "Show context window usage",
+          "description": "Display context window occupancy percentage in the status bar.",
+          "localized": {
+            "zh-CN": {
+              "label": "显示上下文窗口占用",
+              "description": "在状态栏显示当前会话的上下文窗口占用百分比。"
             }
           }
         }

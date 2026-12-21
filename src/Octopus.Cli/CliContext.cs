@@ -2,8 +2,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp;
 using Octopus.Agents;
+using Octopus.App.Bots;
+using Octopus.App.Common;
+using Octopus.App.Services;
 using Octopus.Cli.Runtime;
 using Octopus.Runtime.Headless;
+using Octopus.Runtime.Import;
 using Octopus.FileSystem;
 using Octopus.Git;
 using Octopus.Platform;
@@ -43,6 +47,8 @@ internal sealed class CliContext : IAsyncDisposable
     public IAppPaths Paths => _services.GetRequiredService<IAppPaths>();
     public ISettingsStore Settings => _services.GetRequiredService<ISettingsStore>();
     public IProjectStore Projects => _services.GetRequiredService<IProjectStore>();
+    public IProjectService ProjectService => _services.GetRequiredService<IProjectService>();
+    public IExternalImportService ExternalImport => _services.GetRequiredService<IExternalImportService>();
     public IProjectScheduleStore Schedules => _services.GetRequiredService<IProjectScheduleStore>();
     public ISecretStore Secrets => _services.GetRequiredService<ISecretStore>();
     public IShellResolver Shells => _services.GetRequiredService<IShellResolver>();
@@ -63,7 +69,12 @@ internal sealed class CliContext : IAsyncDisposable
         RegisterPlatform(services, global.DataDirectory);
 
         // Register only JSON-backed stores (deliberately omitting SQLite SessionStatsStore to keep NativeAOT lean).
+        services.AddSingleton(new PathComparer(ignoreCase: OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()));
         services.AddSingleton<IProjectStore, JsonProjectStore>();
+        services.AddSingleton<IProjectService, ProjectService>();
+        services.AddSingleton<IBotStore, JsonBotStore>();
+        services.AddSingleton<BotHomeManager>();
+        services.AddSingleton<IBotService, BotService>();
         services.AddSingleton<IProjectScheduleStore>(sp => new JsonProjectScheduleStore(sp.GetRequiredService<IAppPaths>(), enableWatcher: false));
         services.AddSingleton<ISettingsStore, JsonSettingsStore>();
         services.AddSingleton<IAccountStore, JsonAccountStore>();
@@ -71,6 +82,14 @@ internal sealed class CliContext : IAsyncDisposable
         services.AddSingleton<IConfigBackupService, ConfigBackupService>();
         services.AddSingleton<IFileTreeService, FileTreeService>();
         services.AddSingleton<IGitService, GitService>();
+        services.AddSingleton<IExternalImportService>(sp => new ExternalImportService(
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<IExternalToolPaths>(),
+            sp.GetRequiredService<PathComparer>(),
+            sp.GetRequiredService<IGitService>(),
+            sp.GetRequiredService<IBotService>(),
+            sp.GetService<TimeProvider>()));
         services.AddOctopusAgents();
         services.AddOctopusAcp();
         services.AddOctopusTerminal();

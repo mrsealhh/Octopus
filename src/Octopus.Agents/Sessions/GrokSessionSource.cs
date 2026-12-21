@@ -117,11 +117,12 @@ public sealed class GrokSessionSource : ISessionSource
                         && (promptIndex is null || openUserPromptIndex is null || promptIndex == openUserPromptIndex);
                     if (canAppend)
                     {
-                        openUser!.Text += text;
+                        openUser!.AppendText(text);
                     }
                     else
                     {
-                        openUser = new TurnBuilder(SessionTurnRole.User, envelopeTime) { Text = text };
+                        openUser = new TurnBuilder(SessionTurnRole.User, envelopeTime);
+                        openUser.AppendText(text);
                         openUserPromptIndex = promptIndex;
                         turns.Add(openUser);
                     }
@@ -136,11 +137,12 @@ public sealed class GrokSessionSource : ISessionSource
                     if (string.IsNullOrEmpty(text)) return;
                     if (openAssistant is not null)
                     {
-                        openAssistant.Text += text;
+                        openAssistant.AppendText(text);
                     }
                     else
                     {
-                        openAssistant = new TurnBuilder(SessionTurnRole.Assistant, envelopeTime) { Text = text };
+                        openAssistant = new TurnBuilder(SessionTurnRole.Assistant, envelopeTime);
+                        openAssistant.AppendText(text);
                         turns.Add(openAssistant);
                     }
                     break;
@@ -188,12 +190,11 @@ public sealed class GrokSessionSource : ISessionSource
         var result = new List<SessionTurn>(turns.Count);
         foreach (var builder in turns)
         {
-            if (builder.Role is SessionTurnRole.User or SessionTurnRole.Assistant)
+            var trimText = builder.Role is SessionTurnRole.User or SessionTurnRole.Assistant;
+            if (builder.Build(trimText) is { } turn)
             {
-                if (string.IsNullOrWhiteSpace(builder.Text)) continue;
-                builder.Text = builder.Text.Trim();
+                result.Add(turn);
             }
-            result.Add(builder.Build());
         }
         return result;
     }
@@ -701,9 +702,12 @@ public sealed class GrokSessionSource : ISessionSource
         var builder = new TurnBuilder(SessionTurnRole.Tool, time)
         {
             ToolName = name,
-            Text = text,
             Files = ExtractToolFiles(update, kind, name, rawInput, firstLoc),
         };
+        if (text.Length > 0)
+        {
+            builder.SetText(text);
+        }
 
         if (ExtractToolOutput(update) is { Length: > 0 } output)
         {
@@ -724,19 +728,19 @@ public sealed class GrokSessionSource : ISessionSource
         var rawInput = TryProp(update, "rawInput") ?? TryProp(update, "args");
         var firstLoc = FirstLocationPath(update);
 
-        if (string.IsNullOrEmpty(existing.Text))
+        if (!existing.HasText)
         {
             if (rawInput is { ValueKind: JsonValueKind.Object } inputObj)
             {
-                existing.Text = SummarizeArgs(inputObj);
+                existing.SetText(SummarizeArgs(inputObj));
             }
             else if (rawInput is { ValueKind: JsonValueKind.String } inputStr && inputStr.GetString() is { Length: > 0 } str)
             {
-                existing.Text = OneLine(str, MaxToolInputLength);
+                existing.SetText(OneLine(str, MaxToolInputLength));
             }
             else if (firstLoc is not null)
             {
-                existing.Text = OneLine(firstLoc, MaxToolInputLength);
+                existing.SetText(OneLine(firstLoc, MaxToolInputLength));
             }
         }
 
@@ -1175,12 +1179,31 @@ public sealed class GrokSessionSource : ISessionSource
 
     private sealed class TurnBuilder(SessionTurnRole role, DateTimeOffset? time)
     {
+        private readonly StringBuilder _text = new();
+
         public SessionTurnRole Role => role;
-        public string Text { get; set; } = "";
+        public bool HasText => _text.Length > 0;
         public string? ToolName { get; set; }
         public string? Output { get; set; }
         public IReadOnlyList<string>? Files { get; set; }
 
-        public SessionTurn Build() => new(role, Text, time, ToolName, Output, Files);
+        public void AppendText(string text) => _text.Append(text);
+
+        public void SetText(string text)
+        {
+            _text.Clear();
+            _text.Append(text);
+        }
+
+        public SessionTurn? Build(bool trimText)
+        {
+            var text = _text.ToString();
+            if (trimText)
+            {
+                if (string.IsNullOrWhiteSpace(text)) return null;
+                text = text.Trim();
+            }
+            return new SessionTurn(role, text, time, ToolName, Output, Files);
+        }
     }
 }

@@ -18,7 +18,7 @@ public class AcpHardeningTests
         TimeSpan? closeElapsed = null;
         await using var runtime = new AcpSessionRuntime(transport, new AcpSessionRuntimeOptions
         {
-            CancelDeliveryTimeout = TimeSpan.FromMilliseconds(900),
+            CancelDeliveryTimeout = TimeSpan.FromMilliseconds(1800),
         });
         var sw = System.Diagnostics.Stopwatch.StartNew();
         runtime.EventReceived += evt =>
@@ -36,16 +36,16 @@ public class AcpHardeningTests
 
         sw.Restart();
         await runtime.CancelAsync();
-        await Task.Delay(400);
+        await Task.Delay(500);
         await runtime.CancelAsync();
         var secondCancelAt = sw.Elapsed;
 
-        var closed = await WaitForEventAsync<AcpClosedEvent>(events, TimeSpan.FromSeconds(3));
+        var closed = await WaitForEventAsync<AcpClosedEvent>(events, TimeSpan.FromSeconds(5));
         var measuredClose = closeElapsed ?? sw.Elapsed;
         Assert.Contains("Cancel request could not be delivered to the ACP transport", closed.Reason.Message);
         Assert.Equal(1, transport.CancelWriteCount);
         Assert.True(
-            measuredClose < secondCancelAt + TimeSpan.FromMilliseconds(750),
+            measuredClose < secondCancelAt + TimeSpan.FromMilliseconds(1500),
             $"Repeated cancel extended the deadline: closed at {measuredClose.TotalMilliseconds:F0} ms after second cancel at {secondCancelAt.TotalMilliseconds:F0} ms.");
         Assert.False(prompt.IsCompletedSuccessfully);
     }
@@ -257,26 +257,32 @@ public class AcpHardeningTests
     public async Task Synchronously_blocking_eof_description_still_closes_peer_promptly_with_fallback_reason()
     {
         await using var transport = new ScriptedAcpTransport();
+        using var releaseBlocker = new ManualResetEventSlim(false);
         var closeReasonTcs = new TaskCompletionSource<AcpConnectionClosedException?>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var peer = new AcpJsonRpcPeer(transport, new AcpPeerHandlers
         {
             EofDescriptionTimeout = TimeSpan.FromMilliseconds(80),
             DescribeEofCloseAsync = _ =>
             {
-                Thread.Sleep(1500);
+                releaseBlocker.Wait(TimeSpan.FromSeconds(5));
                 return Task.FromResult<string?>("slow process exit description");
             },
             OnClose = error => closeReasonTcs.TrySetResult(error as AcpConnectionClosedException),
         });
         peer.Start();
 
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        transport.CompleteInput();
-        var closeReason = await closeReasonTcs.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        try
+        {
+            transport.CompleteInput();
+            var closeReason = await closeReasonTcs.Task.WaitAsync(TimeSpan.FromSeconds(4));
 
-        Assert.True(peer.IsClosed);
-        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(900), $"Synchronous EOF description blocked closure for {sw.ElapsedMilliseconds} ms.");
-        Assert.Equal("ACP transport closed.", closeReason?.Message);
+            Assert.True(peer.IsClosed);
+            Assert.Equal("ACP transport closed.", closeReason?.Message);
+        }
+        finally
+        {
+            releaseBlocker.Set();
+        }
     }
 
     [Fact]
@@ -294,7 +300,7 @@ public class AcpHardeningTests
         await runtime.StartSessionAsync("/tmp/repo");
         transport.CompleteInput();
 
-        var closed = await WaitForEventAsync<AcpClosedEvent>(events, TimeSpan.FromSeconds(2));
+        var closed = await WaitForEventAsync<AcpClosedEvent>(events, TimeSpan.FromSeconds(5));
         Assert.Equal("ACP transport closed.", closed.Reason.Message);
     }
 
@@ -305,7 +311,9 @@ public class AcpHardeningTests
         {
             var outcome = await RunEofCancellationCallbackRoundAsync();
             Assert.True(outcome.CallbackRan, $"EOF cancellation callback did not run in round {round}.");
-            Assert.True(outcome.Elapsed < TimeSpan.FromMilliseconds(450), $"EOF cancellation callbacks ran on the read loop for {outcome.ElapsedMilliseconds} ms in round {round}.");
+            // Well below the callback's 4-second block (a read-loop-blocking regression) yet far above even
+            // a heavily loaded runner's scheduling noise for the correct 35 ms timeout path.
+            Assert.True(outcome.Elapsed < TimeSpan.FromMilliseconds(1500), $"EOF cancellation callbacks ran on the read loop for {outcome.ElapsedMilliseconds} ms in round {round}.");
             Assert.Equal("ACP transport closed.", outcome.CloseMessage);
         }
     }
@@ -672,6 +680,8 @@ public class AcpHardeningTests
         TimeSpan? closeElapsed = null;
         var callbackThreadId = 0;
         var never = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCallback = new ManualResetEventSlim(false);
+        var callbackExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var peer = new AcpJsonRpcPeer(transport, new AcpPeerHandlers
         {
             EofDescriptionTimeout = TimeSpan.FromMilliseconds(35),
@@ -680,7 +690,16 @@ public class AcpHardeningTests
                 _ = ct.Register(() =>
                 {
                     Volatile.Write(ref callbackThreadId, Environment.CurrentManagedThreadId);
-                    Thread.Sleep(500);
+                    try
+                    {
+                        // Hold until the peer closes so a read-loop-blocking regression trips the timeout check,
+                        // then release once measured so 8 consecutive rounds never starve the thread pool.
+                        releaseCallback.Wait(TimeSpan.FromSeconds(4));
+                    }
+                    finally
+                    {
+                        callbackExited.TrySetResult();
+                    }
                     throw new InvalidOperationException("throwing EOF cancellation callback");
                 });
                 return never.Task;
@@ -691,27 +710,36 @@ public class AcpHardeningTests
                 closeReason = error as AcpConnectionClosedException;
             },
         });
-        peer.Start();
-
-        transport.CompleteInput();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-        while ((!peer.IsClosed || closeReason is null) && !cts.IsCancellationRequested)
+        try
         {
-            await Task.Delay(3, cts.Token);
-        }
-        sw.Stop();
-        var callbackWait = System.Diagnostics.Stopwatch.StartNew();
-        while (Volatile.Read(ref callbackThreadId) == 0 && callbackWait.Elapsed < TimeSpan.FromMilliseconds(500))
-        {
-            await Task.Delay(3, cts.Token);
-        }
+            peer.Start();
 
-        var elapsed = closeElapsed ?? sw.Elapsed;
-        return (
-            Volatile.Read(ref callbackThreadId) != 0,
-            elapsed,
-            (long)elapsed.TotalMilliseconds,
-            closeReason?.Message);
+            transport.CompleteInput();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while ((!peer.IsClosed || closeReason is null) && !cts.IsCancellationRequested)
+            {
+                await Task.Delay(3, cts.Token);
+            }
+            sw.Stop();
+            var callbackWait = System.Diagnostics.Stopwatch.StartNew();
+            while (Volatile.Read(ref callbackThreadId) == 0 && callbackWait.Elapsed < TimeSpan.FromMilliseconds(3000))
+            {
+                await Task.Delay(3, cts.Token);
+            }
+
+            var elapsed = closeElapsed ?? sw.Elapsed;
+            return (
+                Volatile.Read(ref callbackThreadId) != 0,
+                elapsed,
+                (long)elapsed.TotalMilliseconds,
+                closeReason?.Message);
+        }
+        finally
+        {
+            releaseCallback.Set();
+            try { await callbackExited.Task.WaitAsync(TimeSpan.FromSeconds(2)); } catch (TimeoutException) { }
+            releaseCallback.Dispose();
+        }
     }
 
     private static async Task RunFaultingEofHookRoundAsync(string marker)

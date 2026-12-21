@@ -92,6 +92,7 @@ public class QrCodeTests
         var hints = new Dictionary<DecodeHintType, object>
         {
             [DecodeHintType.TRY_HARDER] = true,
+            [DecodeHintType.PURE_BARCODE] = true,
             [DecodeHintType.CHARACTER_SET] = "UTF-8",
         };
         var result = reader.decode(bitmap, hints);

@@ -1,0 +1,81 @@
+@using Octopus.App.Localization
+
+@{
+    var thumbImage = ThumbnailImage;
+}
+
+@if (thumbImage is not null)
+{
+    <div class="@(OnPreviewImage is not null ? "aw-attachment-thumb clickable" : "aw-attachment-thumb")"
+         data-slot="attachment-thumbnail-card"
+         data-attachment-id="@Attachment.Id"
+         title="@Attachment.Tooltip"
+         @onclick="HandlePreviewClick">
+        <Image Source="@thumbImage"
+               Alt="@Attachment.Label"
+               Class="@("aw-attachment-thumb-img")" />
+
+        <div class="aw-attachment-thumb-caption">
+            <text style="font-size: 9px; color: #FFFFFF;">@Attachment.Label</text>
+        </div>
+
+        @if (Attachment.CanRemove)
+        {
+            <span class="aw-attachment-thumb-remove"
+                  data-slot="attachment-thumb-remove"
+                  title="@AppLangResources.Get(AppLangResourceKind.AccountRemove)"
+                  @onclick="HandleRemoveClick">
+                <Icon Document="@ArcIcons.X" Size="10px" />
+            </span>
+        }
+    </div>
+}
+else
+{
+    <span class="aw-attachment-plain-chip"
+          data-slot="attachment-plain-chip"
+          data-attachment-id="@Attachment.Id"
+          title="@Attachment.Tooltip">
+        <Icon Document="@(Attachment.IsImage ? ArcIcons.FileImage : ArcIcons.FileText)" Size="11px" />
+        <text class="aw-attachment-plain-chip-label">@Attachment.Label</text>
+        @if (Attachment.CanRemove)
+        {
+            <span style="display: inline-flex; align-items: center; cursor: pointer;"
+                  data-slot="attachment-thumb-remove"
+                  title="@AppLangResources.Get(AppLangResourceKind.AccountRemove)"
+                  @onclick="HandleRemoveClick">
+                <Icon Document="@ArcIcons.X" Size="10px" />
+            </span>
+        }
+    </span>
+}
+
+@code {
+    public AwAttachmentChip Attachment { get; set; } = new("empty", string.Empty);
+
+    public Action<string>? OnRemove { get; set; }
+
+    public Action<AwAttachmentChip>? OnPreviewImage { get; set; }
+
+    private ImageSource? ThumbnailImage =>
+        Attachment.IsImage ? AwAgentGuiStyles.TryLoadAttachmentImage(Attachment.FullPath) : null;
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+    }
+
+    private void HandlePreviewClick(PointerEvent e)
+    {
+        if (ThumbnailImage is not null)
+        {
+            OnPreviewImage?.Invoke(Attachment);
+        }
+    }
+
+    private void HandleRemoveClick(PointerEvent e)
+    {
+        e.StopPropagation();
+        OnRemove?.Invoke(Attachment.Id);
+    }
+}

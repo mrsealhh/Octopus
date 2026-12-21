@@ -1,4 +1,5 @@
 using System.IO.Enumeration;
+using System.Security;
 
 namespace Octopus.FileSystem;
 
@@ -158,49 +159,85 @@ public sealed class LocalFolderBrowser : IFolderBrowser
 
     private readonly Func<IReadOnlyList<FolderBrowseProject>>? _existingProjects;
     private readonly IEqualityComparer<string> _pathComparer;
+    private readonly WindowsDriveRootEnumerator _windowsRoots;
 
     public LocalFolderBrowser(
         string hostDisplayName,
         Func<IReadOnlyList<FolderBrowseProject>>? existingProjects = null,
         IEqualityComparer<string>? pathComparer = null)
+        : this(hostDisplayName, existingProjects, pathComparer, WindowsDriveRootEnumerator.Default)
+    {
+    }
+
+    internal LocalFolderBrowser(
+        string hostDisplayName,
+        Func<IReadOnlyList<FolderBrowseProject>>? existingProjects,
+        IEqualityComparer<string>? pathComparer,
+        WindowsDriveRootEnumerator windowsRoots)
     {
         HostDisplayName = hostDisplayName;
         _existingProjects = existingProjects;
         _pathComparer = pathComparer ?? (OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+        _windowsRoots = windowsRoots;
     }
 
     public string HostDisplayName { get; }
     public bool CanCreateFolder => true;
 
-    public Task<FolderBrowsePage> BrowseAsync(string? path = null, bool listRoots = false, bool fallbackToParent = false, CancellationToken cancellationToken = default) =>
-        Task.Run(() => BrowseCore(path, listRoots, fallbackToParent, cancellationToken), cancellationToken);
-
-    public Task<string> CreateFolderAsync(string parentPath, string name, CancellationToken cancellationToken = default) =>
-        Task.Run(() => CreateFolderCore(parentPath, name), cancellationToken);
-
-    private FolderBrowsePage BrowseCore(string? path, bool listRoots, bool fallbackToParent, CancellationToken cancellationToken)
+    public async Task<FolderBrowsePage> BrowseAsync(string? path = null, bool listRoots = false, bool fallbackToParent = false, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var separator = Path.DirectorySeparatorChar.ToString();
-        var roots = EnumerateRoots();
+        // Snapshot existing projects on the caller's thread before offloading disk I/O so UI-owned lists are not iterated concurrently.
         var projects = _existingProjects?.Invoke();
-        var projectSet = projects is null
-            ? null
-            : new HashSet<string>(projects.Select(p => NormalizeForCompare(p.Path)), _pathComparer);
+        var rootsTask = EnumerateRootsAsync(cancellationToken);
 
-        // Windows virtual root ("This PC" drive list).
         if (listRoots && OperatingSystem.IsWindows())
         {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var roots = await rootsTask.ConfigureAwait(false);
             return new FolderBrowsePage(
                 CurrentPath: "",
                 ParentPath: null,
-                Separator: separator,
+                Separator: Path.DirectorySeparatorChar.ToString(),
                 HomePath: home,
                 Entries: roots,
                 Roots: roots,
                 ExistingProjects: projects);
         }
+
+        var listing = await Task.Run(() => BrowseDirectoryCore(path, listRoots, fallbackToParent, projects, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var resolvedRoots = await rootsTask.ConfigureAwait(false);
+        if (listing is null)
+        {
+            return new FolderBrowsePage(
+                CurrentPath: "",
+                ParentPath: null,
+                Separator: Path.DirectorySeparatorChar.ToString(),
+                HomePath: "",
+                Entries: resolvedRoots,
+                Roots: resolvedRoots,
+                ExistingProjects: projects);
+        }
+
+        return listing with { Roots = resolvedRoots };
+    }
+
+    public Task<string> CreateFolderAsync(string parentPath, string name, CancellationToken cancellationToken = default) =>
+        Task.Run(() => CreateFolderCore(parentPath, name), cancellationToken);
+
+    private FolderBrowsePage? BrowseDirectoryCore(
+        string? path,
+        bool listRoots,
+        bool fallbackToParent,
+        IReadOnlyList<FolderBrowseProject>? projects,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var separator = Path.DirectorySeparatorChar.ToString();
+        var projectSet = projects is null
+            ? null
+            : new HashSet<string>(projects.Select(p => NormalizeForCompare(p.Path)), _pathComparer);
 
         string target;
         if (listRoots)
@@ -209,7 +246,15 @@ public sealed class LocalFolderBrowser : IFolderBrowser
         }
         else if (string.IsNullOrWhiteSpace(path))
         {
-            target = home;
+            if (string.IsNullOrWhiteSpace(home) || !Directory.Exists(home))
+            {
+                if (OperatingSystem.IsWindows()) return null;
+                target = "/";
+            }
+            else
+            {
+                target = home;
+            }
         }
         else
         {
@@ -218,7 +263,7 @@ public sealed class LocalFolderBrowser : IFolderBrowser
             {
                 target = Path.GetFullPath(expanded);
             }
-            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or SecurityException)
             {
                 if (!fallbackToParent) throw new IOException(e.Message, e);
                 target = home;
@@ -232,6 +277,11 @@ public sealed class LocalFolderBrowser : IFolderBrowser
                 throw new DirectoryNotFoundException($"The folder '{target}' does not exist.");
             }
             target = FindExistingAncestor(target, home);
+            if (string.IsNullOrWhiteSpace(target) || !Directory.Exists(target))
+            {
+                if (OperatingSystem.IsWindows()) return null;
+                target = "/";
+            }
         }
 
         target = NormalizeDisplayPath(target);
@@ -244,7 +294,7 @@ public sealed class LocalFolderBrowser : IFolderBrowser
             Separator: separator,
             HomePath: home,
             Entries: entries,
-            Roots: roots,
+            Roots: [],
             ExistingProjects: projects);
     }
 
@@ -288,7 +338,7 @@ public sealed class LocalFolderBrowser : IFolderBrowser
         {
             Directory.CreateDirectory(target);
         }
-        catch (UnauthorizedAccessException e)
+        catch (Exception e) when (e is UnauthorizedAccessException or SecurityException)
         {
             throw new IOException(e.Message, e);
         }
@@ -319,42 +369,21 @@ public sealed class LocalFolderBrowser : IFolderBrowser
             entries.Sort(static (a, b) => NaturalStringComparer.Instance.Compare(a.Name, b.Name));
             return entries;
         }
-        catch (UnauthorizedAccessException e)
+        catch (Exception e) when (e is UnauthorizedAccessException or SecurityException)
         {
             throw new IOException(e.Message, e);
         }
     }
 
-    private static IReadOnlyList<FolderBrowseEntry> EnumerateRoots()
+    private Task<IReadOnlyList<FolderBrowseEntry>> EnumerateRootsAsync(CancellationToken cancellationToken)
     {
         if (!OperatingSystem.IsWindows())
         {
-            return [new FolderBrowseEntry("/", "/", IsHidden: false, Kind: FolderEntryKind.Drive)];
+            return Task.FromResult<IReadOnlyList<FolderBrowseEntry>>(
+                [new FolderBrowseEntry("/", "/", IsHidden: false, Kind: FolderEntryKind.Drive)]);
         }
 
-        var list = new List<FolderBrowseEntry>();
-        try
-        {
-            foreach (var drive in DriveInfo.GetDrives())
-            {
-                try
-                {
-                    if (!drive.IsReady) continue;
-                    var root = drive.RootDirectory.FullName;
-                    var label = string.IsNullOrWhiteSpace(drive.VolumeLabel)
-                        ? root.TrimEnd('\\')
-                        : $"{root.TrimEnd('\\')} ({drive.VolumeLabel})";
-                    list.Add(new FolderBrowseEntry(label, root, IsHidden: false, Kind: FolderEntryKind.Drive));
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                }
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-        }
-        return list;
+        return _windowsRoots.EnumerateAsync(cancellationToken);
     }
 
     private static string FindExistingAncestor(string path, string fallback)
@@ -397,4 +426,210 @@ public sealed class LocalFolderBrowser : IFolderBrowser
 
     private static string NormalizeForCompare(string path) =>
         Path.TrimEndingDirectorySeparator(path);
+}
+
+internal sealed record WindowsDriveCandidate(string RootPath, DriveType DriveType);
+
+internal readonly record struct WindowsDriveProbeResult(bool IsReady, string? VolumeLabel);
+
+/// <summary>
+/// Probes Windows logical drives in parallel with a short timeout and brief cache so disconnected network drives,
+/// cloud/WebDAV virtual mounts, or sleeping devices cannot stall folder browsing indefinitely.
+/// </summary>
+internal sealed class WindowsDriveRootEnumerator
+{
+    public static readonly TimeSpan DefaultProbeTimeout = TimeSpan.FromMilliseconds(400);
+    public static readonly TimeSpan DefaultCacheTtl = TimeSpan.FromSeconds(15);
+
+    private sealed class ProbeEntry
+    {
+        private long _completedTicks;
+        private int _timedOut;
+
+        public Task<WindowsDriveProbeResult> Task { get; private set; } = System.Threading.Tasks.Task.FromResult(default(WindowsDriveProbeResult));
+        public long CompletedTicks => Volatile.Read(ref _completedTicks);
+        public bool HasTimedOut => Volatile.Read(ref _timedOut) != 0;
+
+        public void Start(Func<WindowsDriveProbeResult> probe, TimeProvider timeProvider)
+        {
+            Task = System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    return probe();
+                }
+                catch (Exception)
+                {
+                    // Isolate individual broken/inaccessible drives (IOException, UnauthorizedAccessException,
+                    // SecurityException, COMException, etc.) so healthy drives and the active folder still load.
+                    return new WindowsDriveProbeResult(false, null);
+                }
+                finally
+                {
+                    Volatile.Write(ref _completedTicks, timeProvider.GetTimestamp());
+                }
+            });
+        }
+
+        public void MarkTimedOut() => Volatile.Write(ref _timedOut, 1);
+    }
+
+    public static WindowsDriveRootEnumerator Default { get; } = new(
+        GetSystemDriveCandidates,
+        ProbeSystemDrive,
+        DefaultProbeTimeout,
+        DefaultCacheTtl,
+        TimeProvider.System);
+
+    private readonly Func<IReadOnlyList<WindowsDriveCandidate>> _getCandidates;
+    private readonly Func<WindowsDriveCandidate, WindowsDriveProbeResult> _probe;
+    private readonly TimeSpan _probeTimeout;
+    private readonly TimeSpan _cacheTtl;
+    private readonly TimeProvider _timeProvider;
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, ProbeEntry> _probes = new(StringComparer.OrdinalIgnoreCase);
+
+    public WindowsDriveRootEnumerator(
+        Func<IReadOnlyList<WindowsDriveCandidate>> getCandidates,
+        Func<WindowsDriveCandidate, WindowsDriveProbeResult> probe,
+        TimeSpan probeTimeout,
+        TimeSpan cacheTtl,
+        TimeProvider? timeProvider = null)
+    {
+        _getCandidates = getCandidates;
+        _probe = probe;
+        _probeTimeout = probeTimeout;
+        _cacheTtl = cacheTtl;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    public async Task<IReadOnlyList<FolderBrowseEntry>> EnumerateAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        IReadOnlyList<WindowsDriveCandidate> candidates;
+        try
+        {
+            candidates = _getCandidates();
+        }
+        catch (Exception)
+        {
+            // Drive enumeration is a quick-access convenience; never fail directory browsing if the OS rejects it.
+            return [];
+        }
+
+        if (candidates.Count == 0) return [];
+
+        var resolved = new (WindowsDriveCandidate Candidate, ProbeEntry Entry)[candidates.Count];
+        List<Task>? pendingToWait = null;
+
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var candidate = candidates[i];
+            var entry = GetOrStartProbe(candidate);
+            resolved[i] = (candidate, entry);
+            if (!entry.Task.IsCompleted && !entry.HasTimedOut)
+            {
+                pendingToWait ??= [];
+                pendingToWait.Add(entry.Task);
+            }
+        }
+
+        if (pendingToWait is { Count: > 0 })
+        {
+            using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var allDone = Task.WhenAll(pendingToWait);
+            var delay = Task.Delay(_probeTimeout, _timeProvider, delayCts.Token);
+            var winner = await Task.WhenAny(allDone, delay).ConfigureAwait(false);
+            delayCts.Cancel();
+            if (winner == delay)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+
+        var list = new List<FolderBrowseEntry>(candidates.Count);
+        foreach (var (candidate, entry) in resolved)
+        {
+            var root = candidate.RootPath;
+            if (entry.Task.IsCompletedSuccessfully)
+            {
+                var result = entry.Task.Result;
+                if (!result.IsReady) continue;
+                var label = string.IsNullOrWhiteSpace(result.VolumeLabel)
+                    ? root.TrimEnd('\\')
+                    : $"{root.TrimEnd('\\')} ({result.VolumeLabel})";
+                list.Add(new FolderBrowseEntry(label, root, IsHidden: false, Kind: FolderEntryKind.Drive));
+            }
+            else if (!entry.Task.IsCompleted)
+            {
+                // A disconnected network/cloud drive or sleeping device can stall Win32 volume queries for tens of
+                // seconds; mark it timed out so subsequent navigations neither stall nor spawn duplicate stuck probes.
+                entry.MarkTimedOut();
+                if (candidate.DriveType is DriveType.Fixed or DriveType.Network)
+                {
+                    list.Add(new FolderBrowseEntry(root.TrimEnd('\\'), root, IsHidden: false, Kind: FolderEntryKind.Drive));
+                }
+            }
+        }
+
+        return list;
+    }
+
+    private ProbeEntry GetOrStartProbe(WindowsDriveCandidate candidate)
+    {
+        lock (_gate)
+        {
+            if (_probes.TryGetValue(candidate.RootPath, out var existing))
+            {
+                if (!existing.Task.IsCompleted)
+                {
+                    return existing;
+                }
+                var completedTicks = existing.CompletedTicks;
+                if (completedTicks != 0 && _timeProvider.GetElapsedTime(completedTicks) < _cacheTtl)
+                {
+                    return existing;
+                }
+            }
+
+            var created = new ProbeEntry();
+            created.Start(() => _probe(candidate), _timeProvider);
+            _probes[candidate.RootPath] = created;
+            return created;
+        }
+    }
+
+    private static IReadOnlyList<WindowsDriveCandidate> GetSystemDriveCandidates()
+    {
+        var candidates = new List<WindowsDriveCandidate>();
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                var driveType = drive.DriveType;
+                if (driveType == DriveType.NoRootDirectory) continue;
+                candidates.Add(new WindowsDriveCandidate(drive.RootDirectory.FullName, driveType));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException)
+            {
+            }
+        }
+        return candidates;
+    }
+
+    private static WindowsDriveProbeResult ProbeSystemDrive(WindowsDriveCandidate candidate)
+    {
+        var drive = new DriveInfo(candidate.RootPath);
+        if (!drive.IsReady) return new WindowsDriveProbeResult(false, null);
+        string? label = null;
+        try
+        {
+            label = drive.VolumeLabel;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or SecurityException)
+        {
+        }
+        return new WindowsDriveProbeResult(true, label);
+    }
 }

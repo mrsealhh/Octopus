@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Octopus.Core.Agents;
 using Octopus.Platform;
+using Octopus.Platform.Unix;
 
 namespace Octopus.Agents;
 
@@ -105,6 +106,7 @@ public sealed partial class AgentScanner : IAgentScanner
                     ? await _loginEnvironment.RefreshAsync(cancellationToken).ConfigureAwait(false)
                     : await _loginEnvironment.GetAsync(cancellationToken).ConfigureAwait(false);
                 var path = WithSearchDirectories(GetPath(env), _searchDirectories(env));
+                var directoryIndex = CanUseDirectoryIndex() ? DirectoryIndex.Build(path) : null;
                 var definitions = _catalog.Definitions.ToList();
                 var found = new AgentInstallation?[definitions.Count];
                 Dictionary<string, AgentInstallation> cachedById;
@@ -123,7 +125,7 @@ public sealed partial class AgentScanner : IAgentScanner
                     async (i, ct) =>
                     {
                         cachedById.TryGetValue(definitions[i].Id, out var cached);
-                        found[i] = await ProbeAsync(definitions[i], env, path, cached, ct).ConfigureAwait(false);
+                        found[i] = await ProbeAsync(definitions[i], env, path, directoryIndex, cached, ct).ConfigureAwait(false);
                     })
                     .ConfigureAwait(false);
 
@@ -179,10 +181,68 @@ public sealed partial class AgentScanner : IAgentScanner
         return extra.Count == 0 ? path : string.Join(Path.PathSeparator, new[] { path ?? "" }.Concat(extra).Where(p => p.Length > 0));
     }
 
+    private bool CanUseDirectoryIndex() =>
+        _locator is UnixExecutableLocator
+        || string.Equals(_locator.GetType().FullName, "Octopus.Platform.Windows.WindowsExecutableLocator", StringComparison.Ordinal);
+
+    private IReadOnlyList<string> FindCandidates(
+        string name,
+        DirectoryIndex? directoryIndex,
+        List<string>? ownDirectories,
+        string? searchPath)
+    {
+        if (directoryIndex is null || string.IsNullOrEmpty(name) || name.AsSpan().IndexOfAny('/', '\\') >= 0)
+        {
+            return _locator.FindAll(name, searchPath);
+        }
+
+        List<string>? matches = null;
+        HashSet<string>? seen = null;
+        directoryIndex.Find(name, ref matches, ref seen);
+
+        if (ownDirectories is { Count: > 0 })
+        {
+            List<string>? unindexedDirs = null;
+            for (var i = 0; i < ownDirectories.Count; i++)
+            {
+                var dir = ownDirectories[i];
+                if (!directoryIndex.ContainsDirectory(dir))
+                {
+                    unindexedDirs ??= [];
+                    unindexedDirs.Add(dir);
+                }
+            }
+            if (unindexedDirs is not null)
+            {
+                var extraPath = string.Join(Path.PathSeparator, unindexedDirs);
+                var extraMatches = _locator.FindAll(name, extraPath);
+                if (extraMatches.Count > 0)
+                {
+                    var isWindows = OperatingSystem.IsWindows();
+                    seen ??= new HashSet<string>(isWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+                    matches ??= [];
+                    for (var i = 0; i < extraMatches.Count; i++)
+                    {
+                        var candidate = extraMatches[i];
+                        var key = isWindows ? Path.GetFullPath(candidate) : UnixFile.ResolveRealPath(candidate);
+                        if (seen.Add(key))
+                        {
+                            matches.Add(candidate);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (matches is null) return [];
+        return matches;
+    }
+
     private async Task<AgentInstallation?> ProbeAsync(
         AgentDefinition def,
         IReadOnlyDictionary<string, string> loginEnv,
         string? path,
+        DirectoryIndex? directoryIndex,
         AgentInstallation? cached,
         CancellationToken ct)
     {
@@ -193,18 +253,39 @@ public sealed partial class AgentScanner : IAgentScanner
         }
 
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var env = new Dictionary<string, string>(loginEnv, pathComparer);
-        foreach (var (k, v) in detect.ProbeEnv)
+        IReadOnlyDictionary<string, string> env;
+        if (detect.ProbeEnv.Count > 0)
         {
-            env[k] = v;
+            var merged = new Dictionary<string, string>(loginEnv, pathComparer);
+            foreach (var (k, v) in detect.ProbeEnv)
+            {
+                merged[k] = v;
+            }
+            env = merged;
+        }
+        else
+        {
+            env = loginEnv;
         }
 
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var ownDirectories = detect.ExtraDirs
-            .Select(d => AgentSearchPaths.Expand(d, home, key => env.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : Environment.GetEnvironmentVariable(key)))
-            .Where(d => d.Length > 0 && Directory.Exists(d))
-            .ToList();
-        var searchPath = WithSearchDirectories(path, ownDirectories);
+        List<string>? ownDirectories = null;
+        if (detect.ExtraDirs.Count > 0)
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            foreach (var d in detect.ExtraDirs)
+            {
+                var expanded = AgentSearchPaths.Expand(
+                    d,
+                    home,
+                    key => env.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : Environment.GetEnvironmentVariable(key));
+                if (expanded.Length > 0 && Directory.Exists(expanded))
+                {
+                    ownDirectories ??= [];
+                    ownDirectories.Add(expanded);
+                }
+            }
+        }
+        var searchPath = ownDirectories is { Count: > 0 } ? WithSearchDirectories(path, ownDirectories) : path;
         var tried = new HashSet<string>(pathComparer);
 
         foreach (var name in detect.Executables)
@@ -212,7 +293,7 @@ public sealed partial class AgentScanner : IAgentScanner
             IReadOnlyList<string> candidates;
             try
             {
-                candidates = _locator.FindAll(name, searchPath);
+                candidates = FindCandidates(name, directoryIndex, ownDirectories, searchPath);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -249,7 +330,8 @@ public sealed partial class AgentScanner : IAgentScanner
                 ProcessResult result;
                 try
                 {
-                    result = await _runner.RunAsync(candidate, detect.VersionArgs, WithRuntimeNextToIt(env, candidate, searchPath), null, ProbeTimeout, ct)
+                    var probeEnv = WithRuntimeNextToIt(env, pathComparer, candidate, searchPath);
+                    result = await _runner.RunAsync(candidate, detect.VersionArgs, probeEnv, null, ProbeTimeout, ct)
                         .ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -303,9 +385,13 @@ public sealed partial class AgentScanner : IAgentScanner
     /// The environment for one probe, with the full search path. A script that starts with <c>env node</c> finds the
     /// Node that sits in its own directory (nvm, fnm, volta), which the login shell's PATH may not list.
     /// </summary>
-    private static Dictionary<string, string> WithRuntimeNextToIt(Dictionary<string, string> env, string candidate, string? searchPath)
+    private static Dictionary<string, string> WithRuntimeNextToIt(
+        IReadOnlyDictionary<string, string> env,
+        StringComparer comparer,
+        string candidate,
+        string? searchPath)
     {
-        var copy = new Dictionary<string, string>(env, env.Comparer);
+        var copy = new Dictionary<string, string>(env, comparer);
         var directory = Path.GetDirectoryName(candidate);
         var pathKey = copy.Keys.FirstOrDefault(k => string.Equals(k, "PATH", StringComparison.OrdinalIgnoreCase)) ?? "PATH";
         var parts = new List<string>();
@@ -393,6 +479,167 @@ public sealed partial class AgentScanner : IAgentScanner
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // The cache is an optimisation only.
+        }
+    }
+
+    private readonly record struct IndexedFile(int DirOrder, string FullPath);
+
+    /// <summary>
+    /// Single-pass filename index built once per scan over every unique directory in PATH + search paths so probing
+    /// dozens of agents avoids thousands of repeated per-directory <c>stat</c>/<c>File.Exists</c> syscalls.
+    /// </summary>
+    private sealed class DirectoryIndex
+    {
+        private const string DefaultWindowsPathExt = ".COM;.EXE;.BAT;.CMD";
+
+        private readonly Dictionary<string, List<IndexedFile>> _byName;
+        private readonly HashSet<string> _indexedDirs;
+        private readonly string[] _windowsExtensions;
+        private readonly bool _isWindows;
+
+        private DirectoryIndex(
+            Dictionary<string, List<IndexedFile>> byName,
+            HashSet<string> indexedDirs,
+            string[] windowsExtensions,
+            bool isWindows)
+        {
+            _byName = byName;
+            _indexedDirs = indexedDirs;
+            _windowsExtensions = windowsExtensions;
+            _isWindows = isWindows;
+        }
+
+        public static DirectoryIndex Build(string? pathVariable)
+        {
+            var isWindows = OperatingSystem.IsWindows();
+            var comparer = isWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            var byName = new Dictionary<string, List<IndexedFile>>(comparer);
+            var indexedDirs = new HashSet<string>(comparer);
+            var windowsExtensions = isWindows ? ReadWindowsPathExt() : [];
+
+            if (!string.IsNullOrEmpty(pathVariable))
+            {
+                var parts = pathVariable.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+                var dirOrder = 0;
+                for (var i = 0; i < parts.Length; i++)
+                {
+                    var dir = isWindows ? parts[i].Trim().Trim('"') : parts[i];
+                    if (dir.Length == 0) continue;
+                    var key = NormalizeDirKey(dir);
+                    if (!indexedDirs.Add(key)) continue;
+
+                    var currentOrder = dirOrder++;
+                    if (!Directory.Exists(dir)) continue;
+
+                    try
+                    {
+                        foreach (var file in Directory.EnumerateFiles(dir))
+                        {
+                            var fileName = Path.GetFileName(file);
+                            if (string.IsNullOrEmpty(fileName)) continue;
+                            if (!byName.TryGetValue(fileName, out var list))
+                            {
+                                list = [];
+                                byName[fileName] = list;
+                            }
+                            list.Add(new IndexedFile(currentOrder, file));
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+                    {
+                    }
+                }
+            }
+
+            return new DirectoryIndex(byName, indexedDirs, windowsExtensions, isWindows);
+        }
+
+        public bool ContainsDirectory(string directory) => _indexedDirs.Contains(NormalizeDirKey(directory));
+
+        public void Find(string name, ref List<string>? matches, ref HashSet<string>? seen)
+        {
+            if (!_isWindows)
+            {
+                if (!_byName.TryGetValue(name, out var entries)) return;
+                for (var i = 0; i < entries.Count; i++)
+                {
+                    var candidate = entries[i].FullPath;
+                    if (!UnixFile.IsExecutableFile(candidate)) continue;
+                    seen ??= new HashSet<string>(StringComparer.Ordinal);
+                    if (seen.Add(UnixFile.ResolveRealPath(candidate)))
+                    {
+                        matches ??= [];
+                        matches.Add(candidate);
+                    }
+                }
+                return;
+            }
+
+            var names = WindowsNamesToTry(name);
+            List<(int DirOrder, int ExtOrder, string FullPath)>? hits = null;
+            for (var extOrder = 0; extOrder < names.Length; extOrder++)
+            {
+                if (!_byName.TryGetValue(names[extOrder], out var entries)) continue;
+                hits ??= [];
+                for (var j = 0; j < entries.Count; j++)
+                {
+                    hits.Add((entries[j].DirOrder, extOrder, entries[j].FullPath));
+                }
+            }
+            if (hits is null) return;
+            if (hits.Count > 1)
+            {
+                hits.Sort(static (a, b) =>
+                {
+                    var cmp = a.DirOrder.CompareTo(b.DirOrder);
+                    return cmp != 0 ? cmp : a.ExtOrder.CompareTo(b.ExtOrder);
+                });
+            }
+
+            seen ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            matches ??= [];
+            for (var i = 0; i < hits.Count; i++)
+            {
+                var candidate = hits[i].FullPath;
+                if (seen.Add(Path.GetFullPath(candidate)))
+                {
+                    matches.Add(candidate);
+                }
+            }
+        }
+
+        private string[] WindowsNamesToTry(string name)
+        {
+            var extension = Path.GetExtension(name);
+            if (extension.Length > 0)
+            {
+                for (var i = 0; i < _windowsExtensions.Length; i++)
+                {
+                    if (string.Equals(_windowsExtensions[i], extension, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return [name];
+                    }
+                }
+            }
+            var candidates = new string[_windowsExtensions.Length];
+            for (var i = 0; i < _windowsExtensions.Length; i++)
+            {
+                candidates[i] = name + _windowsExtensions[i];
+            }
+            return candidates;
+        }
+
+        private static string[] ReadWindowsPathExt()
+        {
+            var pathExt = Environment.GetEnvironmentVariable("PATHEXT");
+            if (string.IsNullOrWhiteSpace(pathExt)) pathExt = DefaultWindowsPathExt;
+            return pathExt.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        }
+
+        private static string NormalizeDirKey(string dir)
+        {
+            var trimmed = dir.TrimEnd('/', '\\');
+            return trimmed.Length > 0 ? trimmed : dir;
         }
     }
 }

@@ -1,0 +1,769 @@
+@using global::System.Collections.Concurrent
+@using global::System.Globalization
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Bots
+
+@{
+    var group = Group;
+    var svc = EffectiveGroupService;
+    var liveGroup = group is not null && svc is not null ? svc.FindGroup(group.Id) : null;
+    var effectiveThreadId = ResolveEffectiveThreadId(liveGroup);
+    var roomPage = liveGroup is not null && svc is not null
+        ? svc.ReadRoom(liveGroup.Id, effectiveThreadId)
+        : null;
+    var isWorking = liveGroup is not null && svc is not null && svc.IsGroupWorking(liveGroup.Id);
+    var effectivePermissionMode = liveGroup?.PermissionMode ?? "";
+    var activeGroupTitle = liveGroup?.Name ?? group?.Name ?? "";
+    var effectiveMembers = ResolveEffectiveMembers(liveGroup);
+}
+
+<div class="octo-bots-workspace" data-slot="bot-group-room" data-lang="@LangVersion" data-rev="@Revision">
+    @if (group is null)
+    {
+        <div class="octo-bots-workspace-empty" data-slot="bot-group-room-empty">
+            <div class="octo-bots-empty-hero-icon">
+                <Icon Document="@ArcIcons.MessageSquare" Size="22px" />
+            </div>
+            <text style="font-size: 15px; font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightEmptyTitle)</text>
+            <text style="font-size: 12px; color: var(--arc-text-muted); max-width: 320px;">
+                @AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightEmptyDescription)
+            </text>
+        </div>
+    }
+    else
+    {
+        <div class="octo-bots-center">
+            <div class="octo-bots-topbar">
+                <div class="octo-row-inline" style="gap: 8px; min-width: 0; flex: 1;">
+                    <div class="octo-group-avatar-cluster">
+                        @if (effectiveMembers.Count == 0)
+                        {
+                            <Icon Document="@ArcIcons.Users" Size="12px" />
+                        }
+                        else if (effectiveMembers.Count == 1)
+                        {
+                            <div class="octo-group-avatar-tile-single" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(effectiveMembers[0].Color)};")">
+                                @AwBotUiHelpers.GetInitial(effectiveMembers[0].Name)
+                            </div>
+                        }
+                        else
+                        {
+                            @foreach (var member in effectiveMembers.Take(4))
+                            {
+                                <div @key="@member.Id" class="octo-group-avatar-tile" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(member.Color)};")">
+                                    @AwBotUiHelpers.GetInitial(member.Name)
+                                </div>
+                            }
+                        }
+                    </div>
+                    <text style="font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@activeGroupTitle</text>
+                    <text style="font-size: 12px; color: var(--arc-text-muted);">/</text>
+                    @if (liveGroup is not null)
+                    {
+                        <div style="min-width: 120px; max-width: 210px;" data-slot="group-thread-selector">
+                            <AwA.Arc.Select Value="@(effectiveThreadId ?? "")"
+                                            ValueChanged="@(tid => SelectThread(liveGroup.Id, tid))"
+                                            Options="@BuildThreadOptions(liveGroup)"
+                                            Size="ControlSize.Small" />
+                        </div>
+                        <div class="octo-bots-icon-btn"
+                             data-action="group-new-thread"
+                             title="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupNewThread)"
+                             @onclick="@(() => HandleCreateThread(liveGroup.Id))">
+                            <Icon Document="@ArcIcons.Plus" Size="13px" />
+                        </div>
+                    }
+                    else
+                    {
+                        <text style="font-size: 12.5px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupMainRoom)</text>
+                    }
+                </div>
+
+                <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
+                    @if (liveGroup is not null && isWorking)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Danger"
+                                        Size="ControlSize.Small"
+                                        OnClick="@(_ => HandleStopAll(liveGroup.Id, effectiveThreadId))">
+                            <Icon Document="@AwBotIcons.StopSquare" Size="11px" />
+                            <span>@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRoomStopAll)</span>
+                        </AwA.Arc.Button>
+                    }
+                    <div class="@(ShowInspector ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
+                         @onclick="@(() => ShowInspector = !ShowInspector)">
+                        <Icon Document="@ArcIcons.PanelRight" Size="14px" />
+                    </div>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(RoomError))
+            {
+                <div style="padding: 8px 16px 0 16px;">
+                    <AwA.Arc.Alert Tone="AlertTone.Danger"
+                                   Title="@RoomError"
+                                   Dismissible="true"
+                                   OnDismiss="@(() => RoomError = "")" />
+                </div>
+            }
+
+            <div class="octo-bot-chat-stream" data-slot="bot-group-messages">
+                @if (roomPage is not null && liveGroup is not null && svc is not null)
+                {
+                    @if (roomPage.Approvals.Count > 0)
+                    {
+                        <div class="octo-col" style="gap: 6px;" data-slot="group-pending-approvals">
+                            @foreach (var approval in roomPage.Approvals)
+                            {
+                                var capturedApproval = approval;
+                                <div @key="@capturedApproval.ApprovalId" class="octo-bot-card" style="border-color: var(--arc-warning);">
+                                    <div class="octo-row-between" style="gap: 8px;">
+                                        <div class="octo-row-inline" style="gap: 6px; min-width: 0;">
+                                            <div class="octo-bot-avatar" style="@($"width:20px;height:20px;font-size:10px;background-color:{AwBotUiHelpers.NormalizeColor(capturedApproval.BotColor)};")">
+                                                @AwBotUiHelpers.GetInitial(capturedApproval.BotName)
+                                            </div>
+                                            <text style="font-weight: 600; font-size: 12px;">@capturedApproval.BotName</text>
+                                            <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupApprovalNeedsYou)</AwA.Arc.Badge>
+                                        </div>
+                                        <text style="font-size: 12px; color: var(--arc-foreground);">@capturedApproval.Title</text>
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(capturedApproval.Detail))
+                                    {
+                                        <text class="octo-settings-row-desc">@capturedApproval.Detail</text>
+                                    }
+                                    <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                                        @foreach (var opt in capturedApproval.Options)
+                                        {
+                                            var capturedOpt = opt;
+                                            <AwA.Arc.Button @key="@capturedOpt.OptionId"
+                                                            Variant="ButtonVariant.Secondary"
+                                                            Size="ControlSize.Small"
+                                                            OnClick="@(_ => HandleRespondApproval(svc, capturedApproval.ApprovalId, capturedOpt.OptionId))">
+                                                @capturedOpt.Name
+                                            </AwA.Arc.Button>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    @if (roomPage.Messages.Count == 0)
+                    {
+                        <div class="octo-bots-workspace-empty" data-slot="bot-group-messages-empty">
+                            <div class="octo-bots-empty-hero-icon">
+                                <Icon Document="@ArcIcons.MessageSquare" Size="22px" />
+                            </div>
+                            <text style="font-size: 15px; font-weight: 600; margin-top: 2px;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRoomEmptyTitle)</text>
+                            <text style="font-size: 12px; color: var(--arc-text-muted); max-width: 340px;">
+                                @AwBotUiHelpers.L(AppLangResourceKind.BotGroupRoomEmptyDescription)
+                            </text>
+                        </div>
+                    }
+                    else
+                    {
+                        @foreach (var message in roomPage.Messages)
+                        {
+                            var capturedMsg = message;
+                            <div @key="@capturedMsg.Id" class="octo-col" style="gap: 6px;">
+                                <div class="@(capturedMsg.IsOwner ? "octo-bot-bubble user" : "octo-bot-bubble")">
+                                    <div class="octo-row-between" style="gap: 8px;">
+                                        <text style="font-weight: 600; font-size: var(--arc-type-xs);">
+                                            @(capturedMsg.IsOwner
+                                                ? (AwBotUiHelpers.IsZh ? "你" : "You")
+                                                : (capturedMsg.AuthorBotName ?? capturedMsg.RequesterBotName ?? "Bot"))
+                                        </text>
+                                        <text class="octo-settings-mono">@capturedMsg.CreatedAt.LocalDateTime.ToString("HH:mm", CultureInfo.InvariantCulture)</text>
+                                    </div>
+                                    <text>@capturedMsg.Text</text>
+                                    @if (capturedMsg.PausedByHopLimit)
+                                    {
+                                        <div class="octo-row-inline" style="gap: 8px; padding-top: 4px;">
+                                            <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupHopLimitNotice)</text>
+                                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                            Size="ControlSize.Small"
+                                                            OnClick="@(_ => HandleContinueHandoff(svc, liveGroup.Id, capturedMsg.Id))">
+                                                @AwBotUiHelpers.L(AppLangResourceKind.BotGroupHopLimitContinue)
+                                            </AwA.Arc.Button>
+                                        </div>
+                                    }
+                                </div>
+
+                                @foreach (var turn in capturedMsg.Turns)
+                                {
+                                    var capturedTurn = turn;
+                                    var livePreview = GetTurnBodyText(svc, capturedTurn);
+                                    var isTurnActive = capturedTurn.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running;
+                                    <div @key="@capturedTurn.OperationId" class="octo-bot-bubble" data-slot="group-turn-bubble" data-turn-status="@capturedTurn.Status.ToString().ToLowerInvariant()">
+                                        <div class="octo-row-between" style="gap: 8px;">
+                                            <div class="octo-row-inline" style="gap: 6px; min-width: 0;">
+                                                <div class="octo-bot-avatar" style="@($"width:18px;height:18px;font-size:10px;background-color:{AwBotUiHelpers.NormalizeColor(capturedTurn.BotColor)};")">
+                                                    @AwBotUiHelpers.GetInitial(capturedTurn.BotName)
+                                                </div>
+                                                <text style="font-weight: 600; font-size: var(--arc-type-xs);">@capturedTurn.BotName</text>
+                                                <AwA.Arc.Badge Variant="@ResolveTurnBadgeVariant(capturedTurn.Status)">
+                                                    @FormatTurnStatus(capturedTurn.Status)
+                                                </AwA.Arc.Badge>
+                                            </div>
+                                            <div class="octo-row-inline" style="gap: 4px;">
+                                                @if (isTurnActive)
+                                                {
+                                                    <div class="octo-bots-icon-btn"
+                                                         data-action="group-turn-stop"
+                                                         title="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnStop)"
+                                                         @onclick="@(() => HandleStopBot(svc, liveGroup.Id, effectiveThreadId, capturedTurn.BotId))">
+                                                        <Icon Document="@AwBotIcons.StopSquare" Size="11px" />
+                                                    </div>
+                                                }
+                                                else if (capturedTurn.Status is BotGroupTurnStatus.Failed or BotGroupTurnStatus.Stopped)
+                                                {
+                                                    <div class="octo-bots-icon-btn"
+                                                         data-action="group-turn-retry"
+                                                         title="@AwBotUiHelpers.L(AppLangResourceKind.ExplorerRefresh)"
+                                                         @onclick="@(() => HandleRetryTurn(svc, liveGroup.Id, capturedMsg.Id, capturedTurn.OperationId))">
+                                                        <Icon Document="@ArcIcons.RefreshCw" Size="11px" />
+                                                    </div>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(capturedTurn.ChatId))
+                                                {
+                                                    <div class="octo-bots-icon-btn"
+                                                         data-action="group-turn-inspect"
+                                                         title="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnInspect)"
+                                                         @onclick="@(() => svc.OpenMemberSessionInspector(capturedTurn.BotId, capturedTurn.ChatId))">
+                                                        <Icon Document="@ArcIcons.ExternalLink" Size="11px" />
+                                                    </div>
+                                                }
+                                            </div>
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(livePreview))
+                                        {
+                                            <text style="white-space: pre-wrap;">@livePreview</text>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(capturedTurn.Error))
+                                        {
+                                            <text style="font-size: 11.5px; color: var(--arc-danger);">@capturedTurn.Error</text>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    }
+                }
+                else if (_messages.Count == 0)
+                {
+                    <div class="octo-bots-workspace-empty" data-slot="bot-group-messages-empty">
+                        <div class="octo-bots-empty-hero-icon">
+                            <Icon Document="@ArcIcons.MessageSquare" Size="22px" />
+                        </div>
+                        <text style="font-size: 15px; font-weight: 600; margin-top: 2px;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRoomEmptyTitle)</text>
+                        <text style="font-size: 12px; color: var(--arc-text-muted); max-width: 340px;">
+                            @AwBotUiHelpers.L(AppLangResourceKind.BotGroupRoomEmptyDescription)
+                        </text>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var msg in _messages)
+                    {
+                        <div @key="@msg.Id" class="@(msg.Role == "user" ? "octo-bot-bubble user" : "octo-bot-bubble")">
+                            <div class="octo-row-between">
+                                <text style="font-weight: 600; font-size: var(--arc-type-xs);">@msg.SenderName</text>
+                                <text class="octo-settings-mono">@msg.Timestamp</text>
+                            </div>
+                            <text>@msg.Content</text>
+                        </div>
+                    }
+                }
+            </div>
+
+            <!-- Dark Rounded Group Composer Card (1:1 matching 07d-bot-group-room.dark.png) -->
+            <div class="octo-group-composer-shell">
+                @if (ShowMentionPicker && effectiveMembers.Count > 0)
+                {
+                    <div class="octo-group-mention-picker" data-slot="group-mention-picker">
+                        <div class="octo-bots-menu-item"
+                             data-action="mention-everyone"
+                             @onclick="@(() => InsertMentionToken("everyone"))">
+                            <Icon Document="@ArcIcons.Users" Size="12px" />
+                            <text>@($"@{AwBotUiHelpers.L(AppLangResourceKind.BotGroupComposerEveryone)}")</text>
+                        </div>
+                        @foreach (var member in effectiveMembers)
+                        {
+                            var capturedMember = member;
+                            <div @key="@capturedMember.Id"
+                                 class="octo-bots-menu-item"
+                                 data-action="mention-member"
+                                 data-member-id="@capturedMember.Id"
+                                 @onclick="@(() => InsertMention(capturedMember))">
+                                <div class="octo-bot-avatar" style="@($"width:16px;height:16px;font-size:9px;background-color:{AwBotUiHelpers.NormalizeColor(capturedMember.Color)};")">
+                                    @AwBotUiHelpers.GetInitial(capturedMember.Name)
+                                </div>
+                                <text>@($"@{capturedMember.Name}")</text>
+                            </div>
+                        }
+                    </div>
+                }
+
+                <div class="octo-group-composer-card">
+                    <AwA.Arc.Input Value="@DraftMessage"
+                                   ValueChanged="HandleDraftChanged"
+                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupComposerPlaceholder)"
+                                   Size="ControlSize.Small" />
+
+                    <div class="octo-row-between" style="gap: 8px;">
+                        <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;">
+                            <div class="octo-group-reply-badge"
+                                 style="cursor: pointer;"
+                                 data-action="toggle-mention-picker"
+                                 @onclick="@(() => ShowMentionPicker = !ShowMentionPicker)">
+                                <text>@(AwBotUiHelpers.IsZh ? "@ 提及成员" : "@ Mention")</text>
+                            </div>
+                            @if (liveGroup is not null && svc is not null)
+                            {
+                                <div style="min-width: 120px;">
+                                    <AwA.Arc.Select Value="@effectivePermissionMode"
+                                                    ValueChanged="@(m => HandlePermissionModeChanged(svc, liveGroup.Id, m))"
+                                                    Options="@GroupPermissionOptions"
+                                                    Size="ControlSize.Small" />
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="octo-row-inline" style="gap: 4px; color: var(--arc-text-muted); font-size: 12px;">
+                                    <Icon Document="@ArcIcons.Shield" Size="12px" />
+                                    <text>@(AwBotUiHelpers.IsZh ? "模式: 默认" : "Mode: Default")</text>
+                                </div>
+                            }
+                        </div>
+
+                        <div class="octo-row-inline" style="gap: 6px;">
+                            @if (liveGroup is not null && isWorking)
+                            {
+                                <div class="octo-bot-secondary-icon-btn"
+                                     data-action="group-stop-active"
+                                     title="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnStop)"
+                                     @onclick="@(() => HandleStopAll(liveGroup.Id, effectiveThreadId))">
+                                    <Icon Document="@AwBotIcons.StopSquare" Size="12px" />
+                                </div>
+                            }
+                            <div class="octo-bot-primary-btn"
+                                 data-action="group-send"
+                                 style="@(string.IsNullOrWhiteSpace(DraftMessage) ? "opacity:0.45;" : "")"
+                                 @onclick="OnSend">
+                                <Icon Document="@ArcIcons.ArrowUp" Size="13px" />
+                                <text>@AwBotUiHelpers.L(AppLangResourceKind.AgentGuiSend)</text>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        @if (ShowInspector)
+        {
+            <AwBotGroupRightPanelView Bridge="@EffectiveBridge"
+                                      GroupService="@EffectiveGroupService"
+                                      Group="@group"
+                                      Members="@effectiveMembers"
+                                      AvailableBots="@EffectiveAvailableBots"
+                                      ThreadId="@effectiveThreadId"
+                                      OnMentionMember="InsertMention"
+                                      OnInspectMember="HandleInspectMember"
+                                      OnGroupDeleted="@OnGroupDeleted" />
+        }
+    }
+</div>
+
+@code {
+    private readonly List<AwBotMessageItem> _messages = [];
+    private readonly ConcurrentDictionary<string, string> _streamingPreviews = new(StringComparer.Ordinal);
+    private IBotGroupService? _subscribedGroupService;
+    private AwBotRuntimeBridge? _subscribedBridge;
+
+    public AwBotRuntimeBridge? Bridge { get; set; }
+    public IBotGroupService? GroupService { get; set; }
+    public AwBotGroupEntry? Group { get; set; }
+    public IReadOnlyList<BotDefinition> Members { get; set; } = [];
+    public IReadOnlyList<BotDefinition>? AvailableBots { get; set; }
+    public string? ThreadId { get; set; }
+    public Action<string>? OnGroupDeleted { get; set; }
+    public Action<string>? OnInspectBot { get; set; }
+
+    [State]
+    private bool _showInspector = true;
+
+    [State]
+    private bool _showMentionPicker;
+
+    [State]
+    private string _activeThreadId = "";
+
+    [State]
+    private string _draftMessage = "";
+
+    [State]
+    private string _roomError = "";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    private AwBotRuntimeBridge? EffectiveBridge =>
+        Bridge ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwBotRuntimeBridge>() : null);
+
+    private IBotGroupService? EffectiveGroupService =>
+        GroupService ?? EffectiveBridge?.GroupService ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<IBotGroupService>() : null);
+
+    private IReadOnlyList<BotDefinition> EffectiveAvailableBots =>
+        AvailableBots is { Count: > 0 } explicitList
+            ? explicitList
+            : EffectiveBridge?.Bots ?? Members;
+
+    private IReadOnlyList<SelectOption> GroupPermissionOptions =>
+    [
+        new("", AwBotUiHelpers.IsZh ? "模式: 默认" : "Mode: Default"),
+        new(BotGroupPermissionModes.Auto, AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionAuto)),
+        new(BotGroupPermissionModes.AcceptEdits, AwBotUiHelpers.IsZh ? "自动接受编辑" : "Accept Edits"),
+        new(BotGroupPermissionModes.Ask, AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionAsk)),
+        new(BotGroupPermissionModes.ReadOnly, AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionReadOnly)),
+    ];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        if (!string.IsNullOrWhiteSpace(ThreadId))
+        {
+            ActiveThreadId = ThreadId!;
+        }
+
+        if (EffectiveGroupService is { } svc)
+        {
+            _subscribedGroupService = svc;
+            _subscribedGroupService.Changed += OnGroupServiceChanged;
+            _subscribedGroupService.StreamingUpdated += OnGroupStreamingUpdated;
+        }
+
+        if (EffectiveBridge is { } bridge)
+        {
+            _subscribedBridge = bridge;
+            _subscribedBridge.Changed += OnBridgeChanged;
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedGroupService is not null)
+        {
+            _subscribedGroupService.Changed -= OnGroupServiceChanged;
+            _subscribedGroupService.StreamingUpdated -= OnGroupStreamingUpdated;
+            _subscribedGroupService = null;
+        }
+
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed -= OnBridgeChanged;
+            _subscribedBridge = null;
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnBridgeChanged(object? sender, EventArgs e) => PostToUi(() => Revision++);
+
+    private void OnGroupServiceChanged(object? sender, BotGroupChangedEventArgs e)
+    {
+        if (Group is not null && e.GroupId is not null && !string.Equals(e.GroupId, Group.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        PostToUi(() => Revision++);
+    }
+
+    private void OnGroupStreamingUpdated(object? sender, BotGroupStreamingEventArgs e)
+    {
+        if (Group is not null && !string.Equals(e.GroupId, Group.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _streamingPreviews[e.OperationId] = e.PreviewText;
+        PostToUi(() => Revision++);
+    }
+
+    private string? ResolveEffectiveThreadId(BotGroupDefinition? liveGroup)
+    {
+        var candidate = !string.IsNullOrWhiteSpace(ActiveThreadId)
+            ? ActiveThreadId
+            : !string.IsNullOrWhiteSpace(ThreadId)
+                ? ThreadId
+                : null;
+        if (liveGroup is null || string.IsNullOrWhiteSpace(candidate))
+        {
+            return null;
+        }
+
+        return liveGroup.Threads.Any(t => string.Equals(t.Id, candidate, StringComparison.Ordinal))
+            ? candidate
+            : null;
+    }
+
+    private IReadOnlyList<BotDefinition> ResolveEffectiveMembers(BotGroupDefinition? liveGroup)
+    {
+        if (liveGroup is null)
+        {
+            return Members;
+        }
+
+        var available = EffectiveAvailableBots;
+        if (available.Count == 0)
+        {
+            return Members;
+        }
+
+        var ids = liveGroup.Members.Select(static m => m.BotId).ToHashSet(StringComparer.Ordinal);
+        return [.. available.Where(b => ids.Contains(b.Id))];
+    }
+
+    private static IReadOnlyList<SelectOption> BuildThreadOptions(BotGroupDefinition group)
+    {
+        var options = new List<SelectOption>(group.Threads.Count + 1)
+        {
+            new("", AwBotUiHelpers.L(AppLangResourceKind.BotGroupMainRoom)),
+        };
+        foreach (var thread in group.Threads)
+        {
+            var title = string.IsNullOrWhiteSpace(thread.Title)
+                ? AwBotUiHelpers.L(AppLangResourceKind.BotGroupUntitledThread)
+                : thread.Title!;
+            options.Add(new SelectOption(thread.Id, title));
+        }
+
+        return options;
+    }
+
+    private void SelectThread(string groupId, string threadId)
+    {
+        ActiveThreadId = threadId;
+        EffectiveGroupService?.SelectGroup(groupId, string.IsNullOrWhiteSpace(threadId) ? null : threadId);
+        Revision++;
+    }
+
+    private void HandleCreateThread(string groupId)
+    {
+        if (EffectiveGroupService is not { } svc)
+        {
+            return;
+        }
+
+        _ = CreateThreadAsync(svc, groupId);
+    }
+
+    private async Task CreateThreadAsync(IBotGroupService svc, string groupId)
+    {
+        try
+        {
+            var created = await svc.CreateThreadAsync(groupId).ConfigureAwait(false);
+            PostToUi(() =>
+            {
+                ActiveThreadId = created.Id;
+                svc.SelectGroup(groupId, created.Id);
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            PostToUi(() => RoomError = ex.Message);
+        }
+    }
+
+    private void HandleDraftChanged(string value)
+    {
+        DraftMessage = value;
+        if (value.EndsWith('@'))
+        {
+            ShowMentionPicker = true;
+        }
+        else if (ShowMentionPicker && !value.Contains('@'))
+        {
+            ShowMentionPicker = false;
+        }
+    }
+
+    private void InsertMention(BotDefinition member) => InsertMentionToken(member.Name);
+
+    private void InsertMentionToken(string token)
+    {
+        var current = DraftMessage;
+        var cleanToken = token.Trim();
+        if (cleanToken.Length == 0)
+        {
+            return;
+        }
+
+        if (current.EndsWith('@'))
+        {
+            DraftMessage = $"{current}{cleanToken} ";
+        }
+        else if (string.IsNullOrEmpty(current) || char.IsWhiteSpace(current[^1]))
+        {
+            DraftMessage = $"{current}@{cleanToken} ";
+        }
+        else
+        {
+            DraftMessage = $"{current} @{cleanToken} ";
+        }
+
+        ShowMentionPicker = false;
+        Revision++;
+    }
+
+    private void HandleInspectMember(BotDefinition member)
+    {
+        if (Group is { } grp && EffectiveGroupService is { } svc && svc.FindGroup(grp.Id) is { } liveGroup)
+        {
+            var roomMember = liveGroup.GetRoomMembers(ResolveEffectiveThreadId(liveGroup))
+                .FirstOrDefault(m => string.Equals(m.BotId, member.Id, StringComparison.Ordinal));
+            if (roomMember is not null && !string.IsNullOrWhiteSpace(roomMember.ChatId))
+            {
+                svc.OpenMemberSessionInspector(member.Id, roomMember.ChatId);
+            }
+        }
+
+        OnInspectBot?.Invoke(member.Id);
+    }
+
+    private void HandlePermissionModeChanged(IBotGroupService svc, string groupId, string mode)
+    {
+        var normalized = string.IsNullOrWhiteSpace(mode) ? null : mode;
+        _ = svc.SetPermissionModeAsync(groupId, normalized);
+        Revision++;
+    }
+
+    private void HandleStopAll(string groupId, string? threadId)
+    {
+        if (EffectiveGroupService is { } svc)
+        {
+            _ = svc.StopAsync(groupId, threadId);
+        }
+    }
+
+    private static void HandleStopBot(IBotGroupService svc, string groupId, string? threadId, string botId) =>
+        _ = svc.StopAsync(groupId, threadId, botId);
+
+    private static void HandleRetryTurn(IBotGroupService svc, string groupId, string messageId, string operationId) =>
+        _ = svc.RetryTurnAsync(groupId, messageId, operationId);
+
+    private static void HandleContinueHandoff(IBotGroupService svc, string groupId, string messageId) =>
+        _ = svc.ContinueHandoffAsync(groupId, messageId);
+
+    private void HandleRespondApproval(IBotGroupService svc, string approvalId, string? optionId)
+    {
+        svc.RespondApproval(approvalId, optionId);
+        Revision++;
+    }
+
+    private string? GetTurnBodyText(IBotGroupService svc, BotGroupTurn turn)
+    {
+        if (!string.IsNullOrWhiteSpace(turn.Reply))
+        {
+            return turn.Reply;
+        }
+
+        if (_streamingPreviews.TryGetValue(turn.OperationId, out var cached) && !string.IsNullOrWhiteSpace(cached))
+        {
+            return cached;
+        }
+
+        return svc.GetStreamingPreview(turn.OperationId);
+    }
+
+    private static BadgeVariant ResolveTurnBadgeVariant(BotGroupTurnStatus status) => status switch
+    {
+        BotGroupTurnStatus.Running => BadgeVariant.Accent,
+        BotGroupTurnStatus.Completed => BadgeVariant.Success,
+        BotGroupTurnStatus.Failed => BadgeVariant.Danger,
+        BotGroupTurnStatus.Stopped => BadgeVariant.Warning,
+        _ => BadgeVariant.Secondary,
+    };
+
+    private static string FormatTurnStatus(BotGroupTurnStatus status) => status switch
+    {
+        BotGroupTurnStatus.Queued => AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnQueued),
+        BotGroupTurnStatus.Running => AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnRunning),
+        BotGroupTurnStatus.Completed => AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnCompleted),
+        BotGroupTurnStatus.Stopped => AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnStopped),
+        BotGroupTurnStatus.Failed => AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnFailed),
+        _ => status.ToString(),
+    };
+
+    private void OnSend(global::AwAUI.UI.PointerEvent e)
+    {
+        var text = DraftMessage.Trim();
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        ShowMentionPicker = false;
+        RoomError = "";
+
+        if (Group is { } grp && EffectiveGroupService is { } svc && svc.FindGroup(grp.Id) is { } liveGroup)
+        {
+            var threadId = ResolveEffectiveThreadId(liveGroup);
+            DraftMessage = "";
+            _ = DispatchGroupMessageAsync(svc, liveGroup.Id, liveGroup.Revision, text, threadId);
+            return;
+        }
+
+        // Local echo fallback only when no live IBotGroupService is available (e.g. isolated component unit tests).
+        _messages.Add(new AwBotMessageItem(
+            Guid.NewGuid().ToString("N"),
+            AwBotUiHelpers.IsZh ? "你" : "You",
+            "user",
+            text,
+            DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)));
+        DraftMessage = "";
+        Revision++;
+    }
+
+    private async Task DispatchGroupMessageAsync(
+        IBotGroupService svc,
+        string groupId,
+        int revision,
+        string text,
+        string? threadId)
+    {
+        try
+        {
+            await svc.SendMessageAsync(groupId, revision, text, threadId).ConfigureAwait(false);
+            PostToUi(() => Revision++);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            PostToUi(() =>
+            {
+                RoomError = ex.Message;
+                Revision++;
+            });
+        }
+    }
+
+    private void PostToUi(Action action)
+    {
+        var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+}

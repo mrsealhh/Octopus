@@ -168,7 +168,7 @@ public sealed class ManagedModelSpec
     public string? DisplayName { get; set; }
     public bool Enabled { get; set; } = true;
     public ModelSlotTier Tier { get; set; } = ModelSlotTier.None;
-    /// <summary>Supported reasoning effort levels (e.g. <c>low</c>, <c>medium</c>, <c>high</c>, <c>xhigh</c>, <c>max</c>); null/empty allows all.</summary>
+    /// <summary>Supported reasoning effort levels (e.g. <c>low</c>, <c>medium</c>, <c>high</c>, <c>xhigh</c>, <c>max</c>, <c>ultra</c>, <c>persistent</c>); null/empty allows all.</summary>
     public List<string>? SupportedEfforts { get; set; }
     public int? ContextWindow { get; set; }
 
@@ -191,6 +191,8 @@ public sealed class PinnedLaunchPreset
 /// <summary>The content of <c>&lt;DataDirectory&gt;/providers.json</c>. Contains zero API keys or secrets.</summary>
 public sealed class ProvidersDocument
 {
+    public const int CurrentVersion = 2;
+
     public int Version { get; set; } = 1;
     public List<ModelProviderRecord> Providers { get; set; } = [];
     public List<PinnedLaunchPreset> PinnedPresets { get; set; } = [];

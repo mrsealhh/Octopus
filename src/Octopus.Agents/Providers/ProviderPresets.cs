@@ -59,8 +59,8 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "gpt-6.2-astra", DisplayName = "GPT-6.2 Astra", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
-                new ManagedModelSpec { Id = "gpt-5.6-luna", DisplayName = "GPT-5.6 Luna", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "gpt-6.3-astra", DisplayName = "GPT-6.3 Astra", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
+                new ManagedModelSpec { Id = "gpt-5.6-luna", DisplayName = "GPT-5.6 Luna", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
                 new ManagedModelSpec { Id = "o4-mini", DisplayName = "o4-mini", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"] },
             ],
             Category: ProviderPresetCategory.Official,
@@ -378,8 +378,8 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "gpt-6.2-astra", DisplayName = "GPT-6.2 Astra", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
-                new ManagedModelSpec { Id = "gpt-5.6-luna", DisplayName = "GPT-5.6 Luna", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high"] },
+                new ManagedModelSpec { Id = "gpt-6.3-astra", DisplayName = "GPT-6.3 Astra", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
+                new ManagedModelSpec { Id = "gpt-5.6-luna", DisplayName = "GPT-5.6 Luna", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
             ],
             Category: ProviderPresetCategory.Custom,
             Badge: "CO",

@@ -1,0 +1,247 @@
+@using global::AwAUI.Platform
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Bots
+
+<div class="octo-bot-dialog-card" data-slot="new-bot-dialog" data-lang="@LangVersion">
+    <div class="octo-bot-form-header">
+        <div class="octo-bot-form-header-copy">
+            <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogTitle)</text>
+            <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogDescription)</text>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <div class="octo-bot-form-body">
+        <div class="octo-bot-form-field">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogTemplateLabel)</text>
+            <AwA.Arc.SegmentedControl Value="@TemplateId" ValueChanged="OnTemplateChanged" Options="@TemplateOptions" Size="ControlSize.Small" />
+        </div>
+
+        <div class="octo-bot-form-field" data-field="bot-name">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogNameLabel)</text>
+            <AwA.Arc.Input Value="@BotName"
+                           ValueChanged="@(v => BotName = v)"
+                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotDialogNamePlaceholder)"
+                           Size="ControlSize.Small" />
+        </div>
+
+        <div class="octo-bot-form-grid-2">
+            <div class="octo-bot-form-field" data-field="bot-agent">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogAgentLabel)</text>
+                <AwA.Arc.Select Value="@AgentId"
+                                ValueChanged="@(v => AgentId = v)"
+                                Options="@EffectiveAgentOptions"
+                                Size="ControlSize.Small" />
+            </div>
+            <div class="octo-bot-form-field" data-field="bot-host">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogHostLabel)</text>
+                <AwA.Arc.Select Value="@HostDeviceKey"
+                                ValueChanged="@(v => HostDeviceKey = v)"
+                                Options="@EffectiveHostOptions"
+                                Size="ControlSize.Small" />
+            </div>
+        </div>
+
+        <div class="octo-bot-form-field" data-field="bot-working-dir">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
+            <div class="octo-bot-form-input-row">
+                <div class="octo-bot-form-input-grow">
+                    <AwA.Arc.Input Value="@WorkingDir"
+                                   ValueChanged="@(v => WorkingDir = v)"
+                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryPlaceholder)"
+                                   Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => HandleBrowseWorkingDir())">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+        </div>
+
+        <div class="octo-bot-form-surface">
+            <AwBotAvatarPickerView Initial="@AwBotUiHelpers.GetInitial(BotName)"
+                                   InitialColor="@AvatarColor"
+                                   InitialIcon="@AvatarIcon"
+                                   InitialImage="@AvatarImage"
+                                   OnColorChanged="@(c => AvatarColor = c)"
+                                   OnAvatarChanged="@(choice => { AvatarColor = choice.Color; AvatarIcon = choice.Icon ?? ""; AvatarImage = choice.Image ?? ""; })" />
+        </div>
+
+        <div class="octo-bot-form-field" data-field="bot-soul">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogSoulLabel)</text>
+            <AwA.Arc.Textarea Value="@Soul"
+                              ValueChanged="@(v => Soul = v)"
+                              Rows="3"
+                              Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotDialogSoulPlaceholder)" />
+        </div>
+
+        <div class="octo-bot-form-note">
+            <Icon Document="@ArcIcons.ShieldCheck" Size="13px" />
+            <text>@AwBotUiHelpers.L(AppLangResourceKind.BotDialogSafetyNote)</text>
+        </div>
+    </div>
+
+    <div class="octo-bot-form-footer">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnCreate">
+            @AwBotUiHelpers.L(AppLangResourceKind.BotDialogCreate)
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public IReadOnlyList<SelectOption>? AvailableHosts { get; set; }
+    public IReadOnlyList<SelectOption>? AvailableAgents { get; set; }
+    public Action<BotDefinition>? OnCreated { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _templateId = "blank";
+
+    [State]
+    private string _botName = "";
+
+    [State]
+    private string _agentId = "claude";
+
+    [State]
+    private string _hostDeviceKey = "local";
+
+    [State]
+    private string _workingDir = "";
+
+    [State]
+    private string _avatarColor = AwBotUiHelpers.DefaultAvatarColor;
+
+    [State]
+    private string _avatarIcon = "";
+
+    [State]
+    private string _avatarImage = "";
+
+    [State]
+    private string _soul = "";
+
+    [State]
+    private int _langVersion;
+
+    private IReadOnlyList<SegmentedOption> TemplateOptions =>
+    [
+        new("blank", AwBotUiHelpers.L(AppLangResourceKind.BotTemplateBlank)),
+        new("pr", AwBotUiHelpers.L(AppLangResourceKind.BotTemplatePr)),
+        new("ci", AwBotUiHelpers.L(AppLangResourceKind.BotTemplateCi)),
+        new("daily", AwBotUiHelpers.L(AppLangResourceKind.BotTemplateDaily)),
+    ];
+
+    private IReadOnlyList<SelectOption> EffectiveAgentOptions => AvailableAgents is { Count: > 0 }
+        ? AvailableAgents
+        : [
+            new("claude", "Claude Code"),
+            new("codex", "Codex CLI"),
+            new("gemini", "Gemini CLI"),
+            new("agy", "Antigravity CLI"),
+        ];
+
+    private IReadOnlyList<SelectOption> EffectiveHostOptions => AvailableHosts is { Count: > 0 }
+        ? AvailableHosts
+        : [
+            new("local", AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionLocal)),
+        ];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnTemplateChanged(string id)
+    {
+        TemplateId = id;
+        var tpl = BotCatalog.Templates.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (tpl is null || string.Equals(id, "blank", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        BotName = AwBotUiHelpers.IsZh ? tpl.DefaultName : tpl.EnglishName;
+        Soul = AwBotUiHelpers.IsZh ? tpl.DefaultSoulZh : tpl.DefaultSoulEn;
+        AvatarColor = tpl.Color;
+    }
+
+    private void HandleBrowseWorkingDir()
+    {
+        var platform = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null;
+        if (platform is not { StoragePicker.IsSupported: true })
+        {
+            return;
+        }
+
+        _ = BrowseWorkingDirAsync(platform);
+    }
+
+    private async Task BrowseWorkingDirAsync(AwPlatformServices platform)
+    {
+        try
+        {
+            var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+            {
+                Title = AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel),
+            }).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(folder?.Path))
+            {
+                var dispatcher = platform.Dispatcher;
+                if (!dispatcher.CheckAccess())
+                {
+                    dispatcher.Post(() => WorkingDir = folder.Path);
+                }
+                else
+                {
+                    WorkingDir = folder.Path;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+            // Picker cancelled or unavailable in headless test environments.
+        }
+    }
+
+    private void OnCreate(global::AwAUI.UI.PointerEvent _)
+    {
+        var name = string.IsNullOrWhiteSpace(BotName) ? "Bot" : BotName.Trim();
+        var homeChat = new BotChat
+        {
+            Kind = BotChatKind.Home,
+            Title = AwBotUiHelpers.L(AppLangResourceKind.BotRightTabHome),
+            Status = BotChatStatus.Idle,
+        };
+        var bot = new BotDefinition
+        {
+            Name = name,
+            Slug = name.ToLowerInvariant().Replace(' ', '-'),
+            AgentId = AgentId,
+            HostDeviceKey = HostDeviceKey,
+            WorkingDirectory = string.IsNullOrWhiteSpace(WorkingDir) ? null : WorkingDir.Trim(),
+            Color = AvatarColor,
+            Icon = string.IsNullOrWhiteSpace(AvatarIcon) ? null : AvatarIcon,
+            Image = string.IsNullOrWhiteSpace(AvatarImage) ? null : AvatarImage,
+            Soul = Soul,
+            TemplateId = TemplateId,
+            HomeChatId = homeChat.Id,
+            ActiveChatId = homeChat.Id,
+            Chats = [homeChat],
+        };
+        OnCreated?.Invoke(bot);
+    }
+}

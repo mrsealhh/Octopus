@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace Octopus.SignalForwarder;
@@ -47,5 +46,25 @@ internal sealed class SignalThrottle(string directory)
         return true;
     }
 
-    private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    /// <summary>
+    /// Fast, allocation-free 128-bit non-cryptographic digest for temp filenames and 2-second payload dedup.
+    /// Avoids pulling <c>System.Security.Cryptography</c> and platform crypto shims into the tiny NativeAOT forwarder.
+    /// </summary>
+    private static string Hash(string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        var h1 = 14695981039346656037UL;
+        var h2 = 7809847782465536322UL;
+        foreach (var b in bytes)
+        {
+            h1 = (h1 ^ b) * 1099511628211UL;
+            h2 = (h2 ^ (byte)(b ^ 0xA5)) * 1099511628211UL;
+        }
+
+        h1 ^= (ulong)bytes.Length * 0x9E3779B97F4A7C15UL;
+        h2 ^= (ulong)bytes.Length * 0xBF58476D1CE4E5B9UL;
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{h1:X16}{h2:X16}");
+    }
 }

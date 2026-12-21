@@ -9,23 +9,10 @@
     "executables": ["agoragentic-mcp"],
     "versionArgs": ["--version"],
     "versionRegex": "(\\d+\\.\\d+\\.\\d+)",
-    "installHints": [
-      { "kind": "npm", "command": "npm i -g agoragentic-mcp" }
-    ]
+    "installHints": []
   },
   "capabilities": {
     "extraArgs": true,
     "env": { "allowCustom": true }
-  },
-  "acp": {
-    "mode": "adapter",
-    "dialect": "generic",
-    "adapter": {
-      "registryId": "agoragentic-acp",
-      "executables": ["agoragentic-mcp"],
-      "args": ["--acp"],
-      "npxPackage": "agoragentic-mcp",
-      "npxArgs": ["--acp"]
-    }
   }
 }

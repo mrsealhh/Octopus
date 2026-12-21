@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xliff version="2.1" srcLang="en-US" trgLang="zh-CN" xmlns="urn:oasis:names:tc:xliff:document:2.0">
+  <file id="Octopus.Poc.Localization.PocLangResourceKind">
+    <unit id="AppTitle"><segment><source>Octopus AwAUI M0 Probe</source><target state="translated">Octopus AwAUI M0 能力探针</target></segment></unit>
+    <unit id="Subtitle"><segment><source>AwAUI 0.2.26 + AwAUI.Arc 0.1.15 · NativeAOT &amp; 6-Component Verification</source><target state="translated">AwAUI 0.2.26 + AwAUI.Arc 0.1.15 · NativeAOT 与六大核心组件验证</target></segment></unit>
+    <unit id="ToggleTheme"><segment><source>Toggle Light / Dark</source><target state="translated">切换明暗主题</target></segment></unit>
+    <unit id="ToggleLanguage"><segment><source>中文 / EN</source><target state="translated">中文 / EN</target></segment></unit>
+    <unit id="TabStreamMark"><segment><source>StreamMark</source><target state="translated">流式 Markdown</target></segment></unit>
+    <unit id="TabEditor"><segment><source>CodeEditor</source><target state="translated">代码编辑器</target></segment></unit>
+    <unit id="TabDiff"><segment><source>DiffEditor</source><target state="translated">差异对比</target></segment></unit>
+    <unit id="TabDock"><segment><source>Dock</source><target state="translated">分屏停靠</target></segment></unit>
+    <unit id="TabTerminal"><segment><source>Terminal</source><target state="translated">终端</target></segment></unit>
+    <unit id="TabWebViewMedia"><segment><source>WebView &amp; Media</source><target state="translated">WebView 与媒体</target></segment></unit>
+    <unit id="StatusSummary"><segment><source>Language: {0} · Accent: {1} · Video native: {2}</source><target state="translated">语言：{0} · 强调色：{1} · 视频原生后端：{2}</target></segment></unit>
+  </file>
+</xliff>

@@ -146,10 +146,27 @@ public sealed class PluginGrants
         return _legacyGrants.TryGetValue(key, out var legacyValue) ? legacyValue : null;
     }
 
+    /// <summary>True when the plugin currently holds <paramref name="key"/> at <paramref name="requiredLevel"/> or higher.</summary>
+    public bool HasLevel(string key, string requiredLevel)
+    {
+        if (!_declared.Contains(key)) return false;
+        var matching = Manifest.Permissions.Requests.Where(r => r.Key == key).ToList();
+        return matching.Any(r => IsGranted(r) && AccessCovers(r.Details.FirstOrDefault() ?? "granted", requiredLevel));
+    }
+
     /// <summary>Throws the error the plugin sees when it lacks <paramref name="key"/>.</summary>
     public void Require(string key)
     {
         if (!Has(key))
+        {
+            throw PluginApiException.Denied(key, canRequest: _declared.Contains(key) && !IsKeyFullyDenied(key));
+        }
+    }
+
+    /// <summary>Throws the error the plugin sees when it lacks <paramref name="key"/> at <paramref name="requiredLevel"/>.</summary>
+    public void RequireLevel(string key, string requiredLevel)
+    {
+        if (!HasLevel(key, requiredLevel))
         {
             throw PluginApiException.Denied(key, canRequest: _declared.Contains(key) && !IsKeyFullyDenied(key));
         }
@@ -760,6 +777,7 @@ public sealed class PluginGrants
         {
             return string.Equals(grantedAccess, "read", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(grantedAccess, "readwrite", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(grantedAccess, "write", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(grantedAccess, "granted", StringComparison.OrdinalIgnoreCase);
         }
         return string.Equals(grantedAccess, requestedAccess, StringComparison.OrdinalIgnoreCase)

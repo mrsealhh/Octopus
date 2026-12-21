@@ -25,14 +25,14 @@
 
 ## 什么是 ADE（智能体开发环境）？
 
-传统 IDE 为单人逐行写代码而设计，而 **Octopus** 是面向多 AI 智能体并行协作时代打造的开源跨平台 **ADE（Agentic Development Environment，智能体开发环境）** —— 内置 **62 款编码智能体**、**50 款真终端 ⇄ ACP 图形审批双模式**、一键 **Git Worktree 与多后端沙盒隔离**，并支持通过 iOS / Android 端到端加密随时远程接管。查看完整 [ADE 与 IDE 架构对比](https://octoterm.si/docs/concepts/ade) 或浏览 [62 款支持智能体目录](https://octoterm.si/agents)。
+传统 IDE 为单人逐行写代码而设计，而 **Octopus** 是面向多 AI 智能体并行协作时代打造的开源跨平台 **ADE（Agentic Development Environment，智能体开发环境）** —— 内置 **62 款编码智能体**、**49 款真终端 ⇄ ACP 图形审批双模式**、一键 **Git Worktree 与多后端沙盒隔离**，并支持通过 iOS / Android 端到端加密随时远程接管。查看完整 [ADE 与 IDE 架构对比](https://octoterm.si/docs/concepts/ade) 或浏览 [62 款支持智能体目录](https://octoterm.si/agents)。
 
 ## 核心一览
 
 | 维度 | Octopus 提供的能力 |
 | --- | --- |
 | **原生高性能** | 基于 .NET 11、Avalonia 12 与 NativeAOT 原生编译，覆盖 macOS / Windows / Linux —— 启动快、内存占用低，无浏览器内核开销。 |
-| **62 款智能体 · 双模式** | 自动探测 62 款主流编码智能体 CLI；其中 **50 款支持 ACP 图形界面**，可在真终端与图形对话间无缝切换，支持多订阅账户隔离。 |
+| **62 款智能体 · 双模式** | 自动探测 62 款主流编码智能体 CLI；其中 **49 款支持 ACP 图形界面**，可在真终端与图形对话间无缝切换，支持多订阅账户隔离。 |
 | **零知识远程接管** | 通过局域网直连、官方密文中转或自托管服务，在另一台电脑或 Android 手机端继续操控主机 —— 私钥永不出设备。 |
 | **插件与透明安全** | 内置 `Jaunt` 独立 JS 插件引擎与细粒度授权、92 天多账户用量账单导出，以及 ECDSA P-256 签名校验的自动更新。 |
 
@@ -49,7 +49,7 @@
 
 ### 62 款内置 AI 编码智能体与 ACP 图形界面
 - **双模式工作流（终端 ⇄ ACP GUI）**：
-  - 既可在原生终端中运行任意智能体 CLI，也可一键切换至 **ACP（Agent Client Protocol）图形界面**（内置 **50 款**智能体支持，涵盖原生 ACP 与官方适配器，另支持自定义智能体定义与可选 ACP Registry）。
+  - 既可在原生终端中运行任意智能体 CLI，也可一键切换至 **ACP（Agent Client Protocol）图形界面**（内置 **49 款**智能体支持，涵盖原生 ACP 与官方适配器，另支持自定义智能体定义与可选 ACP Registry）。
   - 提供统一工作时间线与停靠式活动托盘、可视化权限确认卡片与表单问答、可折叠工具调用与内联代码 Diff、提示词队列与**立即发送**、内置模型 / 服务商品牌图标、第三方 API 模型自动发现与切换，以及一键**在终端中继续**无缝接力。
 - **多订阅账户与会话管理**：
   - 支持为同一智能体配置多个订阅账户（按环境变量隔离独立目录并发运行，或按系统钥匙串保存 / 切换登录快照），可绑定项目专属账户或启动时按需选用。
@@ -59,7 +59,7 @@
   - 默认自动向命令行及 ACP 子进程注入系统代理（`HTTP_PROXY` / `HTTPS_PROXY`），且不会覆盖用户显式设置的代理变量。
 
 <details>
-<summary><strong>查看全部 62 款内置编码智能体（29 款原生 ACP · 21 款 ACP 适配器 · 12 款终端 CLI）</strong></summary>
+<summary><strong>查看全部 62 款内置编码智能体（29 款原生 ACP · 20 款 ACP 适配器 · 13 款终端 CLI）</strong></summary>
 
 #### 原生 ACP + 终端模式（29）
 
@@ -74,24 +74,24 @@
 | Qoder CLI | Qoder CLI CN | Qwen Code | Stakpak |
 | VT Code | | | |
 
-#### ACP 适配器 + 终端模式（21）
+#### ACP 适配器 + 终端模式（20）
 
 | | | | |
 | --- | --- | --- | --- |
-| Agoragentic | Amp | Claude Code | Codex CLI |
-| Cortex Code | Corust Agent | crow-cli | DeepAgents |
-| DimCode | Dirac | fast-agent | GLM Agent |
-| Harn | Kimchi | MiniMax Code | Minion Code |
-| Mistral Vibe | Nova | Pi | Poolside |
-| siGit Code | | | |
+| Amp | Claude Code | Codex CLI | Cortex Code |
+| Corust Agent | crow-cli | DeepAgents | DimCode |
+| Dirac | fast-agent | GLM Agent | Harn |
+| Kimchi | MiniMax Code | Minion Code | Mistral Vibe |
+| Nova | Pi | Poolside | siGit Code |
 
-#### 仅终端 CLI 模式（12）
+#### 仅终端 CLI 模式（13）
 
 | | | | |
 | --- | --- | --- | --- |
-| Aider | Codebuff | Comate CLI | Continue CLI |
-| Crush | ForgeCode | Jules Tools | Letta Code |
-| Nanocoder | OpenClaw | Trae Agent | Warp Oz CLI |
+| Agoragentic | Aider | Codebuff | Comate CLI |
+| Continue CLI | Crush | ForgeCode | Jules Tools |
+| Letta Code | Nanocoder | OpenClaw | Trae Agent |
+| Warp Oz CLI | | | |
 
 > 你也可以在「设置 → 智能体」中自由新增自定义智能体，或覆写启动命令、参数与环境变量。
 

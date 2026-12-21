@@ -13,7 +13,10 @@ namespace Octopus.Agents.Providers;
 public static partial class ModelEffortInference
 {
     /// <summary>Canonical effort levels editable per model in Settings → Model Providers.</summary>
-    public static IReadOnlyList<string> StandardLevels { get; } = ["low", "medium", "high", "xhigh", "max"];
+    public static IReadOnlyList<string> StandardLevels { get; } = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+
+    private static readonly string[] LegacyMaxCeiling = ["low", "medium", "high", "xhigh", "max"];
+    private static readonly string[] LegacyUltraCeiling = ["low", "medium", "high", "xhigh", "max", "ultra"];
 
     private static readonly Dictionary<string, int> EffortRank = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -26,7 +29,8 @@ public static partial class ModelEffortInference
         ["xhigh"] = 6,
         ["max"] = 7,
         ["ultra"] = 8,
-        ["auto"] = 9,
+        ["persistent"] = 9,
+        ["auto"] = 10,
     };
 
     private static readonly Lazy<Dictionary<string, IReadOnlyList<string>>> PresetEffortsById = new(() =>
@@ -204,6 +208,82 @@ public static partial class ModelEffortInference
         return null;
     }
 
+    /// <summary>
+    /// Resolves an effective context window size for a managed model, preferring an explicitly configured value
+    /// and falling back to known model-family defaults (matching Codex CLI's built-in catalog so <c>model_context_window</c>
+    /// and live <c>usage_update</c> notifications stay active).
+    /// </summary>
+    public static int ResolveEffectiveContextWindow(
+        string? modelId,
+        int? configuredContextWindow,
+        ProviderProtocol? protocol = null,
+        int fallback = 200_000) =>
+        configuredContextWindow is > 0
+            ? configuredContextWindow.Value
+            : InferContextWindow(modelId, protocol) ?? fallback;
+
+    /// <summary>Infers a known model family's default context window when upstream metadata omits it.</summary>
+    public static int? InferContextWindow(string? modelId, ProviderProtocol? protocol = null)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            return null;
+        }
+
+        var clean = StripTagAndDateSuffix(StripVendorPrefix(modelId).ToLowerInvariant());
+
+        // OpenAI GPT-5/6 & Codex family (aligned with Codex CLI built-in models.json)
+        if (clean is "gpt-6.2-sol" or "gpt-6.1-sol" or "gpt-6.1-terra")
+        {
+            return 500_000;
+        }
+        if (clean == "gpt-reserve" || clean.StartsWith("codex-auto-review", StringComparison.Ordinal))
+        {
+            return 272_000;
+        }
+        var gptMatch = GptVersionRegex().Match(clean);
+        if (gptMatch.Success && int.TryParse(gptMatch.Groups[1].Value, out var gptMajor))
+        {
+            if (gptMajor >= 5) return 272_000;
+            if (clean.StartsWith("gpt-4.1", StringComparison.Ordinal)) return 1_047_576;
+            if (clean.StartsWith("gpt-4o", StringComparison.Ordinal) || clean.StartsWith("gpt-4-", StringComparison.Ordinal)) return 128_000;
+        }
+        if (OpenAiOSeriesRegex().IsMatch(clean))
+        {
+            return 200_000;
+        }
+
+        // Anthropic Claude family
+        if (clean.Contains("claude", StringComparison.Ordinal) || clean is "fable" or "opus" or "sonnet" or "haiku")
+        {
+            return 200_000;
+        }
+
+        // Google Gemini family
+        if (clean.Contains("gemini", StringComparison.Ordinal))
+        {
+            return 1_048_576;
+        }
+
+        // Other major families
+        if (clean.Contains("grok-4", StringComparison.Ordinal) || clean.Contains("kimi", StringComparison.Ordinal))
+        {
+            return 256_000;
+        }
+        if (clean.Contains("qwen", StringComparison.Ordinal))
+        {
+            return 262_144;
+        }
+        if (clean.Contains("deepseek", StringComparison.Ordinal)
+            || clean.Contains("glm", StringComparison.Ordinal)
+            || clean.Contains("minimax", StringComparison.Ordinal))
+        {
+            return 128_000;
+        }
+
+        return null;
+    }
+
     /// <summary>Normalizes effort tokens (lowercasing, mapping common aliases, deduplicating, canonical ordering).</summary>
     public static List<string> NormalizeEfforts(IEnumerable<string>? raw)
     {
@@ -238,6 +318,7 @@ public static partial class ModelEffortInference
             "med" or "moderate" or "normal" => "medium",
             "min" => "minimal",
             "maximum" => "max",
+            "persist" => "persistent",
             _ => trimmed,
         };
     }
@@ -254,6 +335,72 @@ public static partial class ModelEffortInference
             updated++;
         }
         return updated;
+    }
+
+    /// <summary>
+    /// Upgrades a persisted <see cref="ManagedModelSpec.SupportedEfforts"/> list when it matches a legacy
+    /// inference ceiling (up to <c>max</c> or <c>ultra</c>) and the model now infers strictly higher effort tiers
+    /// (such as <c>ultra</c> on GPT-5.6/6.x or <c>persistent</c> on GPT-6.3+). Deliberate user restrictions
+    /// (e.g. <c>low/medium</c>) and unset (<c>null</c>) lists are left untouched.
+    /// </summary>
+    public static bool TryUpgradeLegacyEfforts(
+        string? modelId,
+        IReadOnlyList<string>? configuredEfforts,
+        ProviderProtocol? protocol,
+        out List<string> upgraded)
+    {
+        upgraded = [];
+        if (string.IsNullOrWhiteSpace(modelId) || configuredEfforts is not { Count: > 0 })
+        {
+            return false;
+        }
+
+        var normalized = NormalizeEfforts(configuredEfforts);
+        var isLegacyCeiling = normalized.SequenceEqual(LegacyMaxCeiling, StringComparer.OrdinalIgnoreCase)
+            || normalized.SequenceEqual(LegacyUltraCeiling, StringComparer.OrdinalIgnoreCase);
+        if (!isLegacyCeiling)
+        {
+            return false;
+        }
+
+        var inferred = InferEfforts(modelId, protocol);
+        if (inferred.Count <= normalized.Count)
+        {
+            return false;
+        }
+
+        var inferredSet = new HashSet<string>(inferred, StringComparer.OrdinalIgnoreCase);
+        if (!normalized.All(inferredSet.Contains))
+        {
+            return false;
+        }
+
+        upgraded = inferred;
+        return true;
+    }
+
+    /// <summary>
+    /// Migrates persisted provider model effort lists in <paramref name="document"/> from legacy ceilings to the
+    /// newly inferred effort tiers (e.g. adding <c>ultra</c> and <c>persistent</c> for existing GPT-5.6+/6.x configs).
+    /// </summary>
+    public static int MigrateLegacyModelEfforts(ProvidersDocument document)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var migrated = 0;
+        foreach (var provider in document.Providers)
+        {
+            if (provider?.Models is not { Count: > 0 }) continue;
+            foreach (var model in provider.Models)
+            {
+                if (model is null || string.IsNullOrWhiteSpace(model.Id)) continue;
+                if (TryUpgradeLegacyEfforts(model.Id, model.SupportedEfforts, provider.Protocol, out var upgraded))
+                {
+                    model.SupportedEfforts = upgraded;
+                    migrated++;
+                }
+            }
+        }
+        return migrated;
     }
 
     private static List<string> InferEffortsFromId(string? modelId, ProviderProtocol? protocol)
@@ -312,6 +459,14 @@ public static partial class ModelEffortInference
         if (IsLegacyNonReasoningGpt(clean))
         {
             return ["low", "medium"];
+        }
+        if (IsGptPersistentTier(clean))
+        {
+            return ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+        }
+        if (IsGptUltraTier(clean))
+        {
+            return ["low", "medium", "high", "xhigh", "max", "ultra"];
         }
         if (IsGptMaxTier(clean))
         {
@@ -565,6 +720,35 @@ public static partial class ModelEffortInference
         || clean.StartsWith("gpt-4-", StringComparison.Ordinal)
         || clean == "gpt-4"
         || clean.StartsWith("gpt-3.5", StringComparison.Ordinal);
+
+    private static bool IsOpenAiLuna(string clean) =>
+        clean.Contains("-luna", StringComparison.Ordinal);
+
+    private static bool IsGptPersistentTier(string clean)
+    {
+        if (IsOpenAiLuna(clean))
+        {
+            return false;
+        }
+        var m = GptVersionRegex().Match(clean);
+        if (!m.Success) return false;
+        if (!int.TryParse(m.Groups[1].Value, out var major)) return false;
+        var minor = m.Groups[2].Success && int.TryParse(m.Groups[2].Value, out var parsedMinor) ? parsedMinor : 0;
+        return major > 6 || (major == 6 && minor >= 3);
+    }
+
+    private static bool IsGptUltraTier(string clean)
+    {
+        if (IsOpenAiLuna(clean))
+        {
+            return false;
+        }
+        var m = GptVersionRegex().Match(clean);
+        if (!m.Success) return false;
+        if (!int.TryParse(m.Groups[1].Value, out var major)) return false;
+        var minor = m.Groups[2].Success && int.TryParse(m.Groups[2].Value, out var parsedMinor) ? parsedMinor : 0;
+        return major >= 6 || (major == 5 && minor >= 6);
+    }
 
     private static bool IsGptMaxTier(string clean)
     {

@@ -1,0 +1,1004 @@
+@using System.Collections.ObjectModel
+@using System.Collections.Specialized
+@using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Localization
+@using Octopus.Core.Common
+@using StreamMark.AwAUI.Extensions
+
+<div class="aw-agent-tab" data-slot="agent-gui-tab-view">
+    <AwAgentConversationHeaderView State="@State"
+                                   Actions="@HeaderActions"
+                                   OnActivateCollabParent="@OnActivateCollabParent"
+                                   OnOpenHistory="@OnOpenHistory"
+                                   OnRefreshHistorySessions="@OnRefreshHistorySessions"
+                                   OnSelectHistorySession="@OnSelectHistorySession"
+                                   OnCopySessionId="@OnCopySessionId"
+                                   OnLoadMoreHistory="@OnLoadMoreHistory"
+                                   OnHistoryScopeChanged="@OnHistoryScopeChanged"
+                                   OnExportConversation="@OnExportConversation"
+                                   OnCopyConversation="@OnCopyConversation"
+                                   OnOpenMcp="@OnOpenMcp"
+                                   OnOpenMcpSettings="@OnOpenMcpSettings"
+                                   OnOpenCollab="@OnOpenCollab"
+                                   OnForkSession="@OnForkSession"
+                                   OnOpenPlan="@OnOpenPlan"
+                                   OnNewSession="@OnNewSession"
+                                   OnDetachSession="@OnDetachSession"
+                                   OnOpenImpactedFileDiff="@OnOpenImpactedFileDiff"
+                                   OnOpenImpactedFilePath="@OnOpenImpactedFilePath"
+                                   OnContinueInTerminal="@OnContinueInTerminal" />
+
+    @if (State.HasForkBanner)
+    {
+        <div class="aw-fork-banner" data-slot="agent-fork-banner">
+            <span style="display: inline-flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; flex: 1;">
+                <Icon Document="@ArcIcons.GitBranch" Size="12px" />
+                <text style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@State.ForkBannerText</text>
+            </span>
+            <span class="aw-agent-banner-dismiss"
+                  data-slot="agent-fork-banner-dismiss"
+                  title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                  @onclick="@(_ => { State.ForkBannerText = null; Invalidate(); })">
+                <Icon Document="@ArcIcons.X" Size="11.5px" />
+            </span>
+        </div>
+    }
+
+    <div class="aw-agent-body" data-slot="agent-gui-body">
+        @if (State.IsAuthRequired || State.HasErrorBanner || (State.HasDiagnostics && State.ShowDiagnostics))
+        {
+            <div class="aw-agent-banners" data-slot="agent-gui-banners">
+                @if (State.IsAuthRequired)
+                {
+                    <div class="aw-agent-banner warning" data-slot="agent-auth-banner">
+                        <div class="aw-agent-banner-top" data-slot="agent-auth-banner-top">
+                            <span class="aw-agent-banner-icon warning">
+                                <Icon Document="@ArcIcons.TriangleAlert" Size="14px" />
+                            </span>
+                            <div class="aw-agent-banner-copy">
+                                <text class="aw-agent-banner-title">@AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredTitle)</text>
+                                <text class="aw-agent-banner-desc">@AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredHint)</text>
+                            </div>
+                            <span class="aw-agent-banner-dismiss"
+                                  data-slot="agent-auth-dismiss"
+                                  title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                                  @onclick="HandleDismissAuthBanner">
+                                <Icon Document="@ArcIcons.X" Size="12px" />
+                            </span>
+                        </div>
+                        @if (OnContinueInTerminal is not null || OnReconnect is not null || (State.HasDiagnostics && !State.HasErrorBanner))
+                        {
+                            <div class="aw-agent-banner-actions" data-slot="agent-auth-banner-actions">
+                                @if (OnContinueInTerminal is not null)
+                                {
+                                    <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnContinueInTerminal?.Invoke())">
+                                        <Icon Document="@ArcIcons.Terminal" Size="11.5px" />
+                                        <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)</text>
+                                    </ArcButton>
+                                }
+                                @if (OnReconnect is not null)
+                                {
+                                    <ArcButton Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke())">
+                                        <Icon Document="@ArcIcons.RefreshCw" Size="11.5px" />
+                                        <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)</text>
+                                    </ArcButton>
+                                }
+                                @if (State.HasDiagnostics && !State.HasErrorBanner)
+                                {
+                                    <div class="@(State.ShowDiagnostics ? "aw-agent-banner-diag-toggle active" : "aw-agent-banner-diag-toggle")"
+                                         data-slot="agent-error-diagnostics-toggle"
+                                         data-expanded="@(State.ShowDiagnostics ? "true" : "false")">
+                                        <ArcButton Variant="@(State.ShowDiagnostics ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                                   Size="ControlSize.Small"
+                                                   OnClick="HandleToggleDiagnostics">
+                                            <text style="margin-right: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)</text>
+                                            <Icon Document="@(State.ShowDiagnostics ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="11px" />
+                                        </ArcButton>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (State.HasErrorBanner)
+                {
+                    <div class="aw-agent-banner danger" data-slot="agent-error-banner">
+                        <div class="aw-agent-banner-top" data-slot="agent-error-banner-top">
+                            <span class="aw-agent-banner-icon danger">
+                                <Icon Document="@ArcIcons.CircleAlert" Size="14px" />
+                            </span>
+                            <div class="aw-agent-banner-copy">
+                                <text class="aw-agent-banner-desc" data-slot="agent-error-banner-text">@State.ErrorBanner</text>
+                            </div>
+                            <span class="aw-agent-banner-dismiss"
+                                  data-slot="agent-error-dismiss"
+                                  title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                                  @onclick="HandleDismissErrorBanner">
+                                <Icon Document="@ArcIcons.X" Size="12px" />
+                            </span>
+                        </div>
+                        @if (OnReconnect is not null || OnContinueInTerminal is not null || State.HasDiagnostics)
+                        {
+                            <div class="aw-agent-banner-actions" data-slot="agent-error-banner-actions">
+                                @if (OnReconnect is not null)
+                                {
+                                    <div data-slot="agent-error-reconnect">
+                                        <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke())">
+                                            <Icon Document="@ArcIcons.RefreshCw" Size="11px" />
+                                            <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)</text>
+                                        </ArcButton>
+                                    </div>
+                                }
+                                @if (OnContinueInTerminal is not null)
+                                {
+                                    <div data-slot="agent-error-terminal">
+                                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnContinueInTerminal?.Invoke())">
+                                            <Icon Document="@ArcIcons.Terminal" Size="11px" />
+                                            <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)</text>
+                                        </ArcButton>
+                                    </div>
+                                }
+                                @if (State.HasDiagnostics)
+                                {
+                                    <div class="@(State.ShowDiagnostics ? "aw-agent-banner-diag-toggle active" : "aw-agent-banner-diag-toggle")"
+                                         data-slot="agent-error-diagnostics-toggle"
+                                         data-expanded="@(State.ShowDiagnostics ? "true" : "false")">
+                                        <ArcButton Variant="@(State.ShowDiagnostics ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                                   Size="ControlSize.Small"
+                                                   OnClick="HandleToggleDiagnostics">
+                                            <text style="margin-right: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)</text>
+                                            <Icon Document="@(State.ShowDiagnostics ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="11px" />
+                                        </ArcButton>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (State.HasDiagnostics)
+                {
+                    <AwCollapsibleSection IsExpanded="@State.ShowDiagnostics"
+                                          LazyMount="true"
+                                          DataSlot="agent-diagnostics-collapse">
+                        <div class="aw-agent-diagnostics-drawer" data-slot="agent-diagnostics-drawer">
+                            <div class="aw-agent-diagnostics-header">
+                                <text style="font-size: 11px; font-weight: 600; color: var(--arc-text-secondary);">
+                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)
+                                </text>
+                                <div style="display: flex; flex-direction: row; align-items: center; gap: 4px;">
+                                    <CopyButton Text="@State.DiagnosticsText" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                                    <span class="aw-agent-banner-dismiss"
+                                          title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                                          @onclick="HandleToggleDiagnostics">
+                                        <Icon Document="@ArcIcons.X" Size="11.5px" />
+                                    </span>
+                                </div>
+                            </div>
+                            <div class="aw-agent-diagnostics-body" data-slot="agent-diagnostics-text">
+                                <text class="aw-agent-diagnostics-mono">@State.DiagnosticsText</text>
+                            </div>
+                        </div>
+                    </AwCollapsibleSection>
+                }
+            </div>
+        }
+
+        @if (State.ShowLoadingPlaceholder)
+        {
+            <div class="aw-agent-loading-placeholder" data-slot="agent-loading-placeholder">
+                <div class="aw-agent-loading-header">
+                    <ProgressRing Indeterminate="true" Size="20f" />
+                    <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="20" />
+                    <text class="aw-agent-loading-name">@State.AgentName</text>
+                </div>
+                <text class="aw-agent-loading-status" data-slot="agent-loading-status">
+                    @EffectiveLoadingStatusText
+                </text>
+                <div class="aw-skeleton-bars" data-slot="agent-loading-skeleton">
+                    <div class="aw-skeleton-bar" style="width: 84%;"></div>
+                    <div class="aw-skeleton-bar delay-1" style="width: 66%;"></div>
+                    <div class="aw-skeleton-bar delay-2" style="width: 48%;"></div>
+                </div>
+            </div>
+        }
+        else if (State.IsEmpty)
+        {
+            <AwAgentConversationEmptyView State="@State" OnQuickPromptSelected="HandleQuickPromptSelected" />
+        }
+        else
+        {
+            <AwAgentTimelineView State="@State"
+                                 MarkdownServices="@MarkdownServices"
+                                 PathExistsCheck="@PathExistsCheck"
+                                 OnLinkClicked="@OnLinkClicked"
+                                 OnEditTurn="HandleBeginEditTurn"
+                                 OnReusePrompt="HandleReusePrompt"
+                                 OnRetryTurn="@OnRetryTurn"
+                                 OnForkTurn="@OnForkTurn"
+                                 OnQuoteMessage="HandleQuoteMessage"
+                                 OnOpenDiff="@OnOpenDiff"
+                                 OnOpenScriptPreview="HandleOpenScriptPreview"
+                                 OnPreviewImage="HandleOpenImagePreview"
+                                 OnCopyMessageText="@OnCopyMessageText"
+                                 OnCopyFilePath="@OnCopyFilePath"
+                                 OnRevealFilePath="@OnRevealFilePath"
+                                 OnOpenFilePath="@OnOpenFilePath" />
+        }
+    </div>
+
+    <div class="aw-agent-dock" data-slot="agent-gui-dock">
+        @if (State.SelectedSubagent is { } selectedSubagent)
+        {
+            <AwCollapsibleSection IsExpanded="true"
+                                  LazyMount="false"
+                                  DataSlot="subagent-inspector-collapse">
+                <div class="aw-subagent-inspector"
+                     data-slot="subagent-inspector-drawer"
+                     data-subagent-id="@selectedSubagent.Id"
+                     data-running="@(selectedSubagent.IsRunning ? "true" : "false")">
+                    <div class="aw-subagent-inspector-header" data-slot="subagent-inspector-header">
+                        <div class="aw-subagent-inspector-title-group">
+                            <AgentIcon AgentId="@selectedSubagent.AgentId" AgentName="@selectedSubagent.Name" Size="14" />
+                            <text class="aw-subagent-inspector-name" data-slot="subagent-inspector-name">@selectedSubagent.Name</text>
+                            @if (!string.IsNullOrWhiteSpace(selectedSubagent.AgentId))
+                            {
+                                <span class="aw-acp-pill" data-slot="subagent-inspector-agent">
+                                    <text>@selectedSubagent.AgentId</text>
+                                </span>
+                            }
+                            <span class="@(selectedSubagent.IsRunning ? "aw-subagent-status-pill running" : "aw-subagent-status-pill")"
+                                  data-slot="subagent-inspector-status">
+                                @if (selectedSubagent.IsRunning)
+                                {
+                                    <ProgressRing Indeterminate="true" Size="10f" />
+                                }
+                                <text>@selectedSubagent.StatusText</text>
+                            </span>
+                            @if (!string.IsNullOrWhiteSpace(selectedSubagent.EffectiveDurationText))
+                            {
+                                <text class="aw-subagent-inspector-duration" data-slot="subagent-inspector-duration">@selectedSubagent.EffectiveDurationText</text>
+                            }
+                        </div>
+                        <div class="aw-subagent-inspector-actions">
+                            @if (selectedSubagent.HasTraceLines)
+                            {
+                                <CopyButton Text="@string.Join("\n", selectedSubagent.EffectiveTraceLines)"
+                                            Variant="ButtonVariant.Ghost"
+                                            Size="ControlSize.Small"
+                                            OnCopy="@(text => OnCopyMessageText?.Invoke(text))" />
+                            }
+                            <span class="aw-agent-banner-dismiss"
+                                  data-slot="subagent-inspector-close"
+                                  title="@AppLangResources.Get(AppLangResourceKind.CloseItem)"
+                                  @onclick="HandleCloseSubagentInspector">
+                                <Icon Document="@ArcIcons.X" Size="12px" />
+                            </span>
+                        </div>
+                    </div>
+                    <div class="aw-subagent-inspector-body" data-slot="subagent-inspector-trace">
+                        @if (selectedSubagent.HasTraceLines)
+                        {
+                            @for (var ti = 0; ti < selectedSubagent.EffectiveTraceLines.Count; ti++)
+                            {
+                                var line = selectedSubagent.EffectiveTraceLines[ti];
+                                <text @key="@($"st-{selectedSubagent.Id}-{ti}")" class="aw-subagent-trace-line">@line</text>
+                            }
+                        }
+                        else
+                        {
+                            <text class="aw-subagent-trace-empty">@SubagentTraceEmptyText</text>
+                        }
+                    </div>
+                </div>
+            </AwCollapsibleSection>
+        }
+
+        <AwActivityTrayView State="@State.ActivityTray"
+                            OnDismissBackgroundActivity="@OnDismissBackgroundActivity"
+                            OnClearBackgroundActivities="@OnClearBackgroundActivities"
+                            OnCopyDetail="@OnCopyMessageText"
+                            OnFocusTaskOwner="@OnFocusTaskOwner"
+                            OnSelectSubagent="HandleSelectSubagent" />
+
+        <AwAgentQueuedPromptsTrayView State="@State.QueuedPrompts"
+                                      OnResume="@OnResumeQueue"
+                                      OnClear="@OnClearQueue"
+                                      OnSendNow="@OnSendQueuedNow"
+                                      OnEditItem="HandleEditQueuedItem"
+                                      OnRemoveItem="@OnRemoveQueuedItem" />
+
+        @if (State.BubbledApprovals.Count > 0)
+        {
+            <div class="aw-bubbled-approvals" data-slot="agent-bubbled-approvals">
+                @foreach (var item in State.BubbledApprovals)
+                {
+                    var capturedItem = item;
+                    <div @key="@capturedItem.Id"
+                         class="aw-bubbled-approval-row"
+                         data-slot="agent-bubbled-approval-item"
+                         data-approval-id="@capturedItem.Id"
+                         data-child-session-id="@capturedItem.ChildSessionId">
+                        <div class="aw-bubbled-approval-copy">
+                            <div class="aw-bubbled-approval-head">
+                                <span class="aw-bubbled-approval-icon">
+                                    <Icon Document="@ArcIcons.Shield" Size="12px" />
+                                </span>
+                                @if (!string.IsNullOrWhiteSpace(capturedItem.ChildAgentName))
+                                {
+                                    <span class="aw-bubbled-approval-agent" data-slot="agent-bubbled-approval-agent">
+                                        <text>@capturedItem.ChildAgentName</text>
+                                    </span>
+                                }
+                                <text class="aw-bubbled-approval-title" data-slot="agent-bubbled-approval-title">@capturedItem.Title</text>
+                            </div>
+                            @if (capturedItem.HasDetail)
+                            {
+                                <text class="aw-bubbled-approval-detail" data-slot="agent-bubbled-approval-detail">@capturedItem.Detail</text>
+                            }
+                        </div>
+                        <div class="aw-bubbled-approval-actions" data-slot="agent-bubbled-approval-actions">
+                            <div data-slot="agent-bubbled-approval-approve" data-approval-id="@capturedItem.Id">
+                                <ArcButton Variant="ButtonVariant.Primary"
+                                           Size="ControlSize.Small"
+                                           OnClick="@(ev => { ev.StopPropagation(); HandleResolveBubbledApproval(capturedItem, approve: true); })">
+                                    @AppLangResources.Get(AppLangResourceKind.CollabBubbleAllow)
+                                </ArcButton>
+                            </div>
+                            <div data-slot="agent-bubbled-approval-deny" data-approval-id="@capturedItem.Id">
+                                <ArcButton Variant="ButtonVariant.Ghost"
+                                           Size="ControlSize.Small"
+                                           OnClick="@(ev => { ev.StopPropagation(); HandleResolveBubbledApproval(capturedItem, approve: false); })">
+                                    @AppLangResources.Get(AppLangResourceKind.CollabBubbleDeny)
+                                </ArcButton>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
+        <AwAgentComposerView State="@State.Composer"
+                             OnSend="HandleComposerSend"
+                             OnEnqueue="HandleComposerEnqueue"
+                             OnStop="@OnStop"
+                             OnCancelEditTurn="HandleCancelEditTurn"
+                             OnNavigateHistory="HandleNavigatePromptHistory"
+                             OnPickAttachment="@OnPickAttachment"
+                             OnOpenFanOutDispatch="@OnOpenFanOutDispatch"
+                             OnEditCustomAgent="@OnEditCustomAgent"
+                             OnCreateCustomAgent="@OnCreateCustomAgent"
+                             OnConfigureCustomAgents="@OnConfigureCustomAgents"
+                             OnVoiceRecordingChanged="@OnVoiceRecordingChanged"
+                             OnOpenSettings="@OnOpenSettings"
+                             OnRefreshModels="@OnRefreshModels"
+                             OnEngineTabSelected="@OnEngineTabSelected"
+                             OnBackendSelected="@OnBackendSelected"
+                             OnSwitchAgent="@OnSwitchAgent" />
+    </div>
+
+    <AwAgentScriptPreviewView State="@State.ScriptPreview" />
+
+    @if (_previewImageChip is { } previewChip && AwAgentGuiStyles.TryLoadAttachmentImage(previewChip.FullPath) is { } previewSource)
+    {
+        <div class="aw-image-lightbox-scrim"
+             data-slot="image-lightbox"
+             tabindex="0"
+             @onclick="HandleCloseImagePreview"
+             @onkeydown="HandleImageLightboxKeyDown">
+            <div class="aw-image-lightbox-dialog"
+                 data-slot="image-lightbox-dialog"
+                 @onclick="@(e => e.StopPropagation())">
+                <div class="aw-image-lightbox-header">
+                    <text class="aw-image-lightbox-title">@previewChip.Label</text>
+                    <span class="aw-image-lightbox-close"
+                          data-slot="image-lightbox-close"
+                          title="@AppLangResources.Get(AppLangResourceKind.CloseItem)"
+                          @onclick="HandleCloseImagePreview">
+                        <Icon Document="@ArcIcons.X" Size="14px" />
+                    </span>
+                </div>
+                <div class="aw-image-lightbox-body">
+                    <Image Source="@previewSource"
+                           Alt="@previewChip.Label"
+                           Class="@("aw-image-lightbox-img")" />
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    public AwAgentGuiTabState State { get; set; } = new();
+
+    public MarkdownServices? MarkdownServices { get; set; }
+
+    public global::AwAUI.UI.Node? HeaderActions { get; set; }
+
+    public Func<string, bool>? PathExistsCheck { get; set; }
+
+    public Action? OnActivateCollabParent { get; set; }
+
+    public Action? OnNewSession { get; set; }
+
+    public Action? OnContinueInTerminal { get; set; }
+
+    public Action? OnOpenHistory { get; set; }
+
+    public Action? OnRefreshHistorySessions { get; set; }
+
+    public Action<string>? OnSelectHistorySession { get; set; }
+
+    public Action<string>? OnCopySessionId { get; set; }
+
+    public Action? OnLoadMoreHistory { get; set; }
+
+    public Action<string>? OnHistoryScopeChanged { get; set; }
+
+    public Action? OnExportConversation { get; set; }
+
+    public Action? OnCopyConversation { get; set; }
+
+    public Action? OnOpenMcp { get; set; }
+
+    public Action? OnOpenMcpSettings { get; set; }
+
+    public Action? OnOpenCollab { get; set; }
+
+    public Action? OnForkSession { get; set; }
+
+    public Action? OnOpenPlan { get; set; }
+
+    public Action? OnDetachSession { get; set; }
+
+    public Action<AwImpactedFileItem>? OnOpenImpactedFileDiff { get; set; }
+
+    public Action<string>? OnOpenImpactedFilePath { get; set; }
+
+    public Action<AwTimelineMessageItem>? OnEditTurn { get; set; }
+
+    public Action<string, AwComposerSendPayload>? OnEditTurnSubmitted { get; set; }
+
+    public Action<AwComposerSendPayload>? OnEnqueuePrompt { get; set; }
+
+    public Action<AwTimelineMessageItem>? OnRetryTurn { get; set; }
+
+    public Action<AwTimelineMessageItem>? OnForkTurn { get; set; }
+
+    public Action<AwQuoteChip>? OnQuoteMessage { get; set; }
+
+    public Action? OnOpenSettings { get; set; }
+
+    public Action? OnRefreshModels { get; set; }
+
+    public Action<string>? OnEngineTabSelected { get; set; }
+
+    public Action<string, string>? OnBackendSelected { get; set; }
+
+    public Action? OnReconnect { get; set; }
+
+    public Action<string, string?>? OnSwitchAgent { get; set; }
+
+    public Action<string>? OnQuickPromptSelected { get; set; }
+
+    public Action<string>? OnLinkClicked { get; set; }
+
+    public Action<AwToolCallStep>? OnOpenDiff { get; set; }
+
+    public Action<string>? OnCopyMessageText { get; set; }
+
+    public Action<FilePathReference>? OnCopyFilePath { get; set; }
+
+    public Action<FilePathReference>? OnRevealFilePath { get; set; }
+
+    public Action<FilePathReference>? OnOpenFilePath { get; set; }
+
+    public Action<string>? OnDismissBackgroundActivity { get; set; }
+
+    public Action? OnClearBackgroundActivities { get; set; }
+
+    public Action<string>? OnFocusTaskOwner { get; set; }
+
+    public Action<AwSubagentActivityItem>? OnSelectSubagent { get; set; }
+
+    public Action? OnResumeQueue { get; set; }
+
+    public Action? OnClearQueue { get; set; }
+
+    public Action<AwQueuedPromptItem>? OnSendQueuedNow { get; set; }
+
+    public Action<string>? OnRemoveQueuedItem { get; set; }
+
+    public Action<AwComposerSendPayload>? OnSend { get; set; }
+
+    public Action? OnStop { get; set; }
+
+    public Action? OnPickAttachment { get; set; }
+
+    public Action? OnOpenFanOutDispatch { get; set; }
+
+    public Action<string>? OnEditCustomAgent { get; set; }
+
+    public Action? OnCreateCustomAgent { get; set; }
+
+    public Action? OnConfigureCustomAgents { get; set; }
+
+    public Action<bool>? OnVoiceRecordingChanged { get; set; }
+
+    private AwAgentGuiTabState? _subscribedState;
+    private ObservableCollection<string>? _subscribedSubagentTrace;
+    private AwAttachmentChip? _previewImageChip;
+    private bool _lastRenderedEmpty = true;
+
+    private static string SubagentTraceEmptyText =>
+        AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+            ? "等待子代理执行日志…"
+            : "Waiting for subagent trace output…";
+
+    private string EffectiveLoadingStatusText
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(State.LoadingStatusText))
+            {
+                return State.LoadingStatusText;
+            }
+
+            if (!string.IsNullOrWhiteSpace(State.StatusText))
+            {
+                return State.StatusText;
+            }
+
+            return AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
+        }
+    }
+
+    public bool IsImageLightboxOpen => _previewImageChip is not null;
+
+    public void OpenImagePreview(AwAttachmentChip chip)
+    {
+        if (chip is null || !chip.HasThumbnail)
+        {
+            return;
+        }
+
+        _previewImageChip = chip;
+        Invalidate();
+    }
+
+    public void CloseImagePreview()
+    {
+        if (_previewImageChip is null)
+        {
+            return;
+        }
+
+        _previewImageChip = null;
+        Invalidate();
+    }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        _lastRenderedEmpty = State.IsEmpty;
+        SyncStateSubscription();
+    }
+
+    protected override void OnUnmount()
+    {
+        UnsubscribeState();
+    }
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwAgentGuiTabView next
+        && ReferenceEquals(State, next.State)
+        && ReferenceEquals(MarkdownServices, next.MarkdownServices)
+        && ReferenceEquals(HeaderActions, next.HeaderActions)
+        && ReferenceEquals(PathExistsCheck, next.PathExistsCheck);
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwAgentGuiTabView)other;
+        State = next.State;
+        MarkdownServices = next.MarkdownServices;
+        HeaderActions = next.HeaderActions;
+        PathExistsCheck = next.PathExistsCheck;
+        OnActivateCollabParent = next.OnActivateCollabParent;
+        OnNewSession = next.OnNewSession;
+        OnContinueInTerminal = next.OnContinueInTerminal;
+        OnOpenHistory = next.OnOpenHistory;
+        OnRefreshHistorySessions = next.OnRefreshHistorySessions;
+        OnSelectHistorySession = next.OnSelectHistorySession;
+        OnCopySessionId = next.OnCopySessionId;
+        OnLoadMoreHistory = next.OnLoadMoreHistory;
+        OnHistoryScopeChanged = next.OnHistoryScopeChanged;
+        OnExportConversation = next.OnExportConversation;
+        OnCopyConversation = next.OnCopyConversation;
+        OnOpenMcp = next.OnOpenMcp;
+        OnOpenMcpSettings = next.OnOpenMcpSettings;
+        OnOpenCollab = next.OnOpenCollab;
+        OnForkSession = next.OnForkSession;
+        OnOpenPlan = next.OnOpenPlan;
+        OnDetachSession = next.OnDetachSession;
+        OnOpenImpactedFileDiff = next.OnOpenImpactedFileDiff;
+        OnOpenImpactedFilePath = next.OnOpenImpactedFilePath;
+        OnEditTurn = next.OnEditTurn;
+        OnEditTurnSubmitted = next.OnEditTurnSubmitted;
+        OnEnqueuePrompt = next.OnEnqueuePrompt;
+        OnRetryTurn = next.OnRetryTurn;
+        OnForkTurn = next.OnForkTurn;
+        OnQuoteMessage = next.OnQuoteMessage;
+        OnOpenSettings = next.OnOpenSettings;
+        OnRefreshModels = next.OnRefreshModels;
+        OnEngineTabSelected = next.OnEngineTabSelected;
+        OnBackendSelected = next.OnBackendSelected;
+        OnReconnect = next.OnReconnect;
+        OnSwitchAgent = next.OnSwitchAgent;
+        OnQuickPromptSelected = next.OnQuickPromptSelected;
+        OnLinkClicked = next.OnLinkClicked;
+        OnOpenDiff = next.OnOpenDiff;
+        OnCopyMessageText = next.OnCopyMessageText;
+        OnCopyFilePath = next.OnCopyFilePath;
+        OnRevealFilePath = next.OnRevealFilePath;
+        OnOpenFilePath = next.OnOpenFilePath;
+        OnDismissBackgroundActivity = next.OnDismissBackgroundActivity;
+        OnClearBackgroundActivities = next.OnClearBackgroundActivities;
+        OnFocusTaskOwner = next.OnFocusTaskOwner;
+        OnSelectSubagent = next.OnSelectSubagent;
+        OnResumeQueue = next.OnResumeQueue;
+        OnClearQueue = next.OnClearQueue;
+        OnSendQueuedNow = next.OnSendQueuedNow;
+        OnRemoveQueuedItem = next.OnRemoveQueuedItem;
+        OnSend = next.OnSend;
+        OnStop = next.OnStop;
+        OnPickAttachment = next.OnPickAttachment;
+        OnOpenFanOutDispatch = next.OnOpenFanOutDispatch;
+        OnEditCustomAgent = next.OnEditCustomAgent;
+        OnCreateCustomAgent = next.OnCreateCustomAgent;
+        OnConfigureCustomAgents = next.OnConfigureCustomAgents;
+        OnVoiceRecordingChanged = next.OnVoiceRecordingChanged;
+        if (IsMounted)
+        {
+            SyncStateSubscription();
+        }
+    }
+
+    private void SyncStateSubscription()
+    {
+        if (ReferenceEquals(_subscribedState, State))
+        {
+            SyncSubagentTraceSubscription();
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = State;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.Messages.CollectionChanged += HandleMessagesChanged;
+        _subscribedState.MessagesBatchCommitted += HandleMessagesBatchCommitted;
+        _subscribedState.BubbledApprovals.CollectionChanged += HandleDockCollectionChanged;
+        _subscribedState.ActivityTray.PropertyChanged += HandleActivityTrayChanged;
+        _subscribedState.ActivityTray.Subagents.CollectionChanged += HandleDockCollectionChanged;
+        SyncSubagentTraceSubscription();
+    }
+
+    private void UnsubscribeState()
+    {
+        UnsubscribeSubagentTrace();
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.Messages.CollectionChanged -= HandleMessagesChanged;
+        _subscribedState.MessagesBatchCommitted -= HandleMessagesBatchCommitted;
+        _subscribedState.BubbledApprovals.CollectionChanged -= HandleDockCollectionChanged;
+        _subscribedState.ActivityTray.PropertyChanged -= HandleActivityTrayChanged;
+        _subscribedState.ActivityTray.Subagents.CollectionChanged -= HandleDockCollectionChanged;
+        _subscribedState = null;
+    }
+
+    private void SyncSubagentTraceSubscription()
+    {
+        var trace = State.SelectedSubagent?.TraceLines;
+        if (ReferenceEquals(_subscribedSubagentTrace, trace))
+        {
+            return;
+        }
+
+        UnsubscribeSubagentTrace();
+        _subscribedSubagentTrace = trace;
+        if (_subscribedSubagentTrace is not null)
+        {
+            _subscribedSubagentTrace.CollectionChanged += HandleSubagentTraceChanged;
+        }
+    }
+
+    private void UnsubscribeSubagentTrace()
+    {
+        if (_subscribedSubagentTrace is null)
+        {
+            return;
+        }
+
+        _subscribedSubagentTrace.CollectionChanged -= HandleSubagentTraceChanged;
+        _subscribedSubagentTrace = null;
+    }
+
+    private void HandleActivityTrayChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AwActivityTrayState.SelectedSubagentId)
+            or nameof(AwActivityTrayState.SelectedSubagent)
+            or null
+            or "")
+        {
+            SyncSubagentTraceSubscription();
+            Invalidate();
+        }
+    }
+
+    private void HandleDockCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        SyncSubagentTraceSubscription();
+        Invalidate();
+    }
+
+    private void HandleSubagentTraceChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleSelectSubagent(AwSubagentActivityItem subagent)
+    {
+        SyncSubagentTraceSubscription();
+        OnSelectSubagent?.Invoke(subagent);
+        Invalidate();
+    }
+
+    private void HandleCloseSubagentInspector(PointerEvent e)
+    {
+        e.StopPropagation();
+        State.SelectedSubagentId = null;
+        UnsubscribeSubagentTrace();
+        Invalidate();
+    }
+
+    private void HandleResolveBubbledApproval(AwBubbledApprovalItem item, bool approve)
+    {
+        State.ResolveBubbledApproval(item.Id, approve);
+        Invalidate();
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AwAgentGuiTabState.IsAuthRequired)
+            or nameof(AwAgentGuiTabState.ErrorBanner)
+            or nameof(AwAgentGuiTabState.HasErrorBanner)
+            or nameof(AwAgentGuiTabState.DiagnosticsText)
+            or nameof(AwAgentGuiTabState.HasDiagnostics)
+            or nameof(AwAgentGuiTabState.ShowDiagnostics)
+            or nameof(AwAgentGuiTabState.IsLoadingHistory)
+            or nameof(AwAgentGuiTabState.IsBusy)
+            or nameof(AwAgentGuiTabState.LoadingStatusText)
+            or nameof(AwAgentGuiTabState.ShowLoadingPlaceholder)
+            or nameof(AwAgentGuiTabState.IsEmpty)
+            or nameof(AwAgentGuiTabState.ForkBannerText)
+            or nameof(AwAgentGuiTabState.HasForkBanner)
+            or nameof(AwAgentGuiTabState.AgentId)
+            or nameof(AwAgentGuiTabState.AgentName)
+            or nameof(AwAgentGuiTabState.SelectedSubagentId)
+            or nameof(AwAgentGuiTabState.SelectedSubagent)
+            or nameof(AwAgentGuiTabState.HasBubbledApprovals)
+            or null
+            or "")
+        {
+            if (e.PropertyName is nameof(AwAgentGuiTabState.SelectedSubagentId)
+                or nameof(AwAgentGuiTabState.SelectedSubagent))
+            {
+                SyncSubagentTraceSubscription();
+            }
+
+            Invalidate();
+        }
+    }
+
+    private void HandleMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (State.IsBatchUpdatingMessages)
+        {
+            return;
+        }
+
+        // Only rebuild the outer tab shell when transitioning between empty <-> non-empty;
+        // AwAgentTimelineView itself handles incremental message updates without remounting Header/Composer.
+        var wasEmpty = _lastRenderedEmpty;
+        var isEmpty = State.IsEmpty;
+        if (wasEmpty != isEmpty)
+        {
+            _lastRenderedEmpty = isEmpty;
+            Invalidate();
+        }
+    }
+
+    private void HandleMessagesBatchCommitted(object? sender, EventArgs e)
+    {
+        var isEmpty = State.IsEmpty;
+        if (_lastRenderedEmpty != isEmpty)
+        {
+            _lastRenderedEmpty = isEmpty;
+            Invalidate();
+        }
+    }
+
+    private void HandleQuickPromptSelected(string prompt)
+    {
+        State.Composer.InputText = prompt;
+        OnQuickPromptSelected?.Invoke(prompt);
+        Invalidate();
+    }
+
+    private void HandleToggleDiagnostics(PointerEvent e)
+    {
+        State.ShowDiagnostics = !State.ShowDiagnostics;
+        Invalidate();
+    }
+
+    private void HandleDismissAuthBanner(PointerEvent e)
+    {
+        State.IsAuthRequired = false;
+        Invalidate();
+    }
+
+    private void HandleDismissErrorBanner(PointerEvent e)
+    {
+        State.ErrorBanner = null;
+        Invalidate();
+    }
+
+    private void HandleBeginEditTurn(AwTimelineMessageItem item)
+    {
+        if (item is null || item.Kind != AwTimelineItemKind.User)
+        {
+            return;
+        }
+
+        State.BeginEditUserTurn(item.Id, item.VisibleUserText);
+        OnEditTurn?.Invoke(item);
+        Invalidate();
+    }
+
+    private void HandleCancelEditTurn()
+    {
+        State.CancelEditTurn();
+        Invalidate();
+    }
+
+    private void HandleComposerSend(AwComposerSendPayload payload)
+    {
+        if (State.IsEditingTurn && !string.IsNullOrWhiteSpace(State.EditingTurnId))
+        {
+            var editingId = State.EditingTurnId;
+            State.RecordSentPrompt(payload.Text);
+            if (OnEditTurnSubmitted is not null)
+            {
+                OnEditTurnSubmitted.Invoke(editingId, payload);
+            }
+            else
+            {
+                State.ClearEditingTurnState(restoreDraft: false);
+                OnSend?.Invoke(payload);
+            }
+
+            Invalidate();
+            return;
+        }
+
+        State.RecordSentPrompt(payload.Text);
+        OnSend?.Invoke(payload);
+    }
+
+    private void HandleComposerEnqueue(AwComposerSendPayload payload)
+    {
+        State.RecordSentPrompt(payload.Text);
+        if (OnEnqueuePrompt is not null)
+        {
+            OnEnqueuePrompt.Invoke(payload);
+        }
+        else
+        {
+            State.EnqueuePrompt(payload);
+        }
+
+        Invalidate();
+    }
+
+    private string? HandleNavigatePromptHistory(int direction, string currentText) =>
+        State.TryNavigatePromptHistory(direction, currentText, out var nextText) ? nextText : null;
+
+    private void HandleReusePrompt(AwTimelineMessageItem item)
+    {
+        State.ClearEditingTurnState(restoreDraft: false);
+        State.Composer.InputText = item.VisibleUserText;
+        Invalidate();
+    }
+
+    private void HandleQuoteMessage(AwQuoteChip quote)
+    {
+        if (quote is null || string.IsNullOrWhiteSpace(quote.Text))
+        {
+            return;
+        }
+
+        State.Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
+        State.ClearPendingSelectionQuote();
+        OnQuoteMessage?.Invoke(quote);
+        Invalidate();
+    }
+
+    private void HandleEditQueuedItem(AwQueuedPromptItem item)
+    {
+        State.QueuedPrompts.Remove(item.Id);
+        if (item.Payload is { } queuedPayload)
+        {
+            State.Composer.InputText = queuedPayload.Text;
+            State.Composer.Attachments.Clear();
+            foreach (var chip in queuedPayload.Attachments)
+            {
+                State.Composer.AddAttachment(chip);
+            }
+
+            State.Composer.ClearQuotes();
+            if (queuedPayload.Quotes is { Count: > 0 } quotes)
+            {
+                foreach (var quote in quotes)
+                {
+                    State.Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
+                }
+            }
+        }
+        else
+        {
+            State.Composer.InputText = !string.IsNullOrWhiteSpace(item.FullTooltip) ? item.FullTooltip : item.PreviewText;
+        }
+
+        Invalidate();
+    }
+
+    private void HandleOpenScriptPreview(AwToolCallStep tool)
+    {
+        var script = !string.IsNullOrWhiteSpace(tool.CommandPreview)
+            ? tool.CommandPreview
+            : tool.TerminalOutput;
+        if (string.IsNullOrWhiteSpace(script))
+        {
+            return;
+        }
+
+        var title = string.IsNullOrWhiteSpace(tool.Target) ? tool.Title : $"{tool.Title} — {tool.Target}";
+        State.ScriptPreview.Open(title, script, "bash");
+        Invalidate();
+    }
+
+    private void HandleOpenImagePreview(AwAttachmentChip chip)
+    {
+        OpenImagePreview(chip);
+    }
+
+    private void HandleCloseImagePreview(PointerEvent e)
+    {
+        e.StopPropagation();
+        CloseImagePreview();
+    }
+
+    private void HandleImageLightboxKeyDown(KeyEvent e)
+    {
+        if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            CloseImagePreview();
+        }
+    }
+}

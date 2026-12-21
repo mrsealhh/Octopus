@@ -1,0 +1,275 @@
+@using global::AwAUI.Platform
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Sidebar
+@using global::Octopus.Core.Bots
+@using global::Octopus.Platform
+
+@{
+    SyncExternalProps();
+    var loadedImage = AwSidebarStyles.TryLoadIconImage(SelectedImage, string.IsNullOrWhiteSpace(BotId) ? null : "bot-" + BotId);
+    var resolvedIcon = loadedImage is null ? AwBotIcons.ResolveAvatarIcon(SelectedIcon) : null;
+}
+
+<div class="octo-col" style="gap: 10px;" data-slot="bot-avatar-picker" data-lang="@LangVersion" data-rev="@Revision">
+    <div class="octo-row-between" style="gap: 10px;">
+        <div class="octo-row-inline" style="gap: 10px; min-width: 0;">
+            <div class="octo-bot-avatar-lg" style="@($"width:40px;height:40px;font-size:16px;background-color:{SelectedColor};")">
+                @if (loadedImage is not null)
+                {
+                    <Image Source="@loadedImage"
+                           Alt="Avatar"
+                           Class="@("octo-bot-avatar-img")" />
+                }
+                else if (resolvedIcon is not null)
+                {
+                    <Icon Document="@resolvedIcon" Size="20px" />
+                }
+                else
+                {
+                    @Initial
+                }
+            </div>
+            <div class="octo-col" style="gap: 2px; min-width: 0;">
+                <text style="font-weight: 600; font-size: 13px;">@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle)</text>
+                <text class="octo-settings-mono">@(string.IsNullOrWhiteSpace(SelectedImage) ? SelectedColor : SelectedImage)</text>
+            </div>
+        </div>
+        <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
+            <div data-action="avatar-upload">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => HandleUploadImage())">
+                    <Icon Document="@AwBotIcons.Upload" Size="12px" />
+                    <span>@AwBotUiHelpers.L(AppLangResourceKind.BotDialogUploadAvatar)</span>
+                </AwA.Arc.Button>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(SelectedImage))
+            {
+                <div data-action="avatar-remove">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    OnClick="@(_ => HandleRemoveImage())">
+                        <Icon Document="@ArcIcons.X" Size="12px" />
+                        <span>@AwBotUiHelpers.L(AppLangResourceKind.BotDialogRemoveAvatar)</span>
+                    </AwA.Arc.Button>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="octo-settings-swatch-row">
+        @foreach (var hex in BotCatalog.AvatarPalette)
+        {
+            var captured = hex;
+            var active = string.Equals(SelectedColor, captured, StringComparison.OrdinalIgnoreCase);
+            <div @key="@captured"
+                 class="@(active ? "octo-settings-swatch selected" : "octo-settings-swatch")"
+                 @onclick="@(() => PickColor(captured))">
+                <div class="octo-settings-swatch-dot" style="@($"background-color:{captured};")" />
+            </div>
+        }
+    </div>
+
+    <div class="octo-bot-avatar-icon-grid" data-slot="bot-avatar-icon-grid">
+        @foreach (var iconName in BotCatalog.AvatarIcons)
+        {
+            var capturedIcon = iconName;
+            var isSelected = string.IsNullOrWhiteSpace(SelectedImage)
+                && string.Equals(SelectedIcon ?? string.Empty, capturedIcon, StringComparison.OrdinalIgnoreCase);
+            var iconDoc = AwBotIcons.ResolveAvatarIcon(capturedIcon);
+            <div @key="@($"icon:{capturedIcon}")"
+                 class="@(isSelected ? "octo-bot-avatar-icon-tile selected" : "octo-bot-avatar-icon-tile")"
+                 data-icon-key="@capturedIcon"
+                 @onclick="@(() => PickIcon(capturedIcon))">
+                @if (iconDoc is not null)
+                {
+                    <Icon Document="@iconDoc" Size="14px" />
+                }
+                else
+                {
+                    <text style="font-size: 12px; font-weight: 600;">@Initial</text>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    public string? BotId { get; set; }
+
+    public string Initial { get; set; } = "B";
+
+    public string InitialColor { get; set; } = AwBotUiHelpers.DefaultAvatarColor;
+
+    public string? InitialIcon { get; set; }
+
+    public string? InitialImage { get; set; }
+
+    public Action<string>? OnColorChanged { get; set; }
+
+    public Action<string?>? OnIconChanged { get; set; }
+
+    public Action<string?>? OnImageChanged { get; set; }
+
+    public Action<AwBotAvatarChoice>? OnAvatarChanged { get; set; }
+
+    [State]
+    private string _selectedColor = AwBotUiHelpers.DefaultAvatarColor;
+
+    [State]
+    private string _selectedIcon = "";
+
+    [State]
+    private string _selectedImage = "";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    private string _lastSyncedColor = "";
+    private string _lastSyncedIcon = "";
+    private string _lastSyncedImage = "";
+
+    private void SyncExternalProps()
+    {
+        if (!string.IsNullOrWhiteSpace(InitialColor)
+            && !string.Equals(InitialColor, _lastSyncedColor, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastSyncedColor = InitialColor;
+            SelectedColor = InitialColor;
+        }
+
+        var normalizedIcon = string.IsNullOrWhiteSpace(InitialIcon) ? "" : InitialIcon;
+        if (!string.Equals(normalizedIcon, _lastSyncedIcon, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastSyncedIcon = normalizedIcon;
+            SelectedIcon = normalizedIcon;
+        }
+
+        var normalizedImage = string.IsNullOrWhiteSpace(InitialImage) ? "" : InitialImage;
+        if (!string.Equals(normalizedImage, _lastSyncedImage, StringComparison.Ordinal))
+        {
+            _lastSyncedImage = normalizedImage;
+            SelectedImage = normalizedImage;
+        }
+    }
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        SyncExternalProps();
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void PickColor(string hex)
+    {
+        SelectedColor = hex;
+        OnColorChanged?.Invoke(hex);
+        NotifyChoice();
+    }
+
+    private void PickIcon(string iconName)
+    {
+        SelectedImage = "";
+        SelectedIcon = string.IsNullOrWhiteSpace(iconName) ? "" : iconName;
+        OnIconChanged?.Invoke(string.IsNullOrWhiteSpace(SelectedIcon) ? null : SelectedIcon);
+        OnImageChanged?.Invoke(null);
+        NotifyChoice();
+    }
+
+    private void HandleRemoveImage()
+    {
+        SelectedImage = "";
+        OnImageChanged?.Invoke(null);
+        NotifyChoice();
+    }
+
+    private void HandleUploadImage()
+    {
+        var platform = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null;
+        if (platform is not { StoragePicker.IsSupported: true })
+        {
+            return;
+        }
+
+        _ = PickAndImportImageAsync(platform);
+    }
+
+    private async Task PickAndImportImageAsync(AwPlatformServices platform)
+    {
+        try
+        {
+            var picked = await platform.StoragePicker.OpenFileAsync(new FilePickerOptions
+            {
+                Title = AwBotUiHelpers.L(AppLangResourceKind.BotDialogUploadAvatar),
+                FileTypes = { new FilePickerFileType("Images") { Patterns = { "*.png", "*.jpg", "*.jpeg", "*.webp" } } },
+            }).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(picked?.Path) || !File.Exists(picked.Path))
+            {
+                return;
+            }
+
+            var storedFileName = CopyIntoIconStore(picked.Path, BotId);
+            Action apply = () =>
+            {
+                SelectedImage = storedFileName;
+                OnImageChanged?.Invoke(storedFileName);
+                NotifyChoice();
+            };
+
+            if (!platform.Dispatcher.CheckAccess())
+            {
+                platform.Dispatcher.Post(apply);
+            }
+            else
+            {
+                apply();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private static string CopyIntoIconStore(string sourcePath, string? botId)
+    {
+        var paths = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<IAppPaths>() : null;
+        if (paths is null)
+        {
+            return sourcePath;
+        }
+
+        var ext = Path.GetExtension(sourcePath).ToLowerInvariant();
+        if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp"))
+        {
+            ext = ".png";
+        }
+
+        var iconsDir = Path.Combine(paths.DataDirectory, "project-icons");
+        Directory.CreateDirectory(iconsDir);
+        var prefix = string.IsNullOrWhiteSpace(botId) ? "bot" : $"bot-{botId}";
+        var fileName = $"{prefix}-{Guid.NewGuid().ToString("N")[..8]}{ext}";
+        var destination = Path.Combine(iconsDir, fileName);
+        File.Copy(sourcePath, destination, overwrite: true);
+        return fileName;
+    }
+
+    private void NotifyChoice()
+    {
+        Revision++;
+        var icon = string.IsNullOrWhiteSpace(SelectedIcon) ? null : SelectedIcon;
+        var image = string.IsNullOrWhiteSpace(SelectedImage) ? null : SelectedImage;
+        OnAvatarChanged?.Invoke(new AwBotAvatarChoice(
+            SelectedColor,
+            image is null ? icon : null,
+            image));
+    }
+}

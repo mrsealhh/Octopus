@@ -5,12 +5,10 @@ using Octopus.Mobile.Remote;
 namespace Octopus.Mobile.Ohos;
 
 /// <summary>
-/// HarmonyOS 密钥加解密抽象接缝。
-/// 当前默认实现为应用私有沙箱落盘的 AES-256-GCM 加密（<see cref="FileBackedAesGcmSecretCipher"/>）；
-/// 后续 ArkTS/NDK 桥暴露 HarmonyOS HUKS（<c>OH_Huks_GenerateKeyItem</c> / <c>OH_Huks_Encrypt</c> /
-/// <c>OH_Huks_Decrypt</c>）或 Asset Store Kit 后，仅需替换此实现即可无缝迁移至硬件密钥库，无需改动调用方。
+/// HarmonyOS secret sealing seam. Defaults to sandbox-private AES-256-GCM (<see cref="FileBackedAesGcmSecretCipher"/>);
+/// swap in a HUKS (<c>@kit.UniversalKeystoreKit</c> / <c>libhuks_ndk.z.so</c>) implementation without touching callers.
 /// </summary>
-internal interface IOhosSecretCipher
+public interface IOhosSecretCipher
 {
     byte[] Encrypt(string secretName, ReadOnlySpan<byte> plaintext);
 
@@ -18,9 +16,8 @@ internal interface IOhosSecretCipher
 }
 
 /// <summary>
-/// 基于应用沙箱私有主密钥（0600 权限 + 原子写入）的 AES-256-GCM 加密实现。
-/// 每条密文格式：<c>[version:1][nonce:12][tag:16][ciphertext:N]</c>，并将 <c>secretName</c> 绑定为 AAD，
-/// 防止不同密钥文件被替换混用。
+/// Sandbox-private AES-256-GCM cipher backed by a 0600 atomic master key.
+/// Wire format: <c>[version:1][nonce:12][tag:16][ciphertext:N]</c> with <c>secretName</c> bound as AAD.
 /// </summary>
 internal sealed class FileBackedAesGcmSecretCipher(string secretsDirectory) : IOhosSecretCipher
 {
@@ -144,15 +141,10 @@ internal sealed class FileBackedAesGcmSecretCipher(string secretsDirectory) : IO
 }
 
 /// <summary>
-/// HarmonyOS 持久化密钥与数据存储实现：将设备密钥、Relay 登录会话等敏感信息加密落盘在应用沙箱
-/// <c>DataDirectory/secrets/</c> 下，强制 0600 权限与临时文件原子替换写入。
+/// HarmonyOS persistent encrypted secret store writing sealed credentials into
+/// <c>DataDirectory/secrets/</c> with 0600 permissions and atomic temp-file replacement.
 /// </summary>
-/// <remarks>
-/// TODO(ohos-huks): 待 HarmonyOS NDK/ArkTS 桥接层暴露 HUKS（<c>@kit.UniversalKeystoreKit</c> /
-/// <c>libhuks_ndk.z.so</c>）或 Asset Store Kit 后，实现新的 <see cref="IOhosSecretCipher"/> 并注入此处，
-/// 同时保留旧格式读取回退以完成平滑迁移。
-/// </remarks>
-internal sealed class OhosMobileStore : IMobileStore
+public sealed class OhosMobileStore : IMobileRemoteStore
 {
     private const string SecretsFolderName = "secrets";
     private readonly string _secretsDirectory;
@@ -170,11 +162,12 @@ internal sealed class OhosMobileStore : IMobileStore
 
     public string DataDirectory { get; }
 
-    public Task<string?> GetSecretAsync(string name)
+    public Task<string?> GetSecretAsync(string name, CancellationToken cancellationToken = default)
     {
         var path = ResolveSecretPath(name);
         return Task.Run(() =>
         {
+            cancellationToken.ThrowIfCancellationRequested();
             lock (_gate)
             {
                 if (!File.Exists(path))
@@ -195,14 +188,15 @@ internal sealed class OhosMobileStore : IMobileStore
                 var plaintext = _cipher.Decrypt(name, sealedBytes);
                 return plaintext is null ? null : Encoding.UTF8.GetString(plaintext);
             }
-        });
+        }, cancellationToken);
     }
 
-    public Task SetSecretAsync(string name, string? value)
+    public Task SetSecretAsync(string name, string? value, CancellationToken cancellationToken = default)
     {
         var path = ResolveSecretPath(name);
         return Task.Run(() =>
         {
+            cancellationToken.ThrowIfCancellationRequested();
             lock (_gate)
             {
                 if (value is null)
@@ -219,7 +213,7 @@ internal sealed class OhosMobileStore : IMobileStore
                 var sealedBytes = _cipher.Encrypt(name, Encoding.UTF8.GetBytes(value));
                 WriteFileAtomically(path, sealedBytes);
             }
-        });
+        }, cancellationToken);
     }
 
     private string ResolveSecretPath(string name)
@@ -293,7 +287,7 @@ internal sealed class OhosMobileStore : IMobileStore
                     File.Delete(tempPath);
                 }
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
             }
 

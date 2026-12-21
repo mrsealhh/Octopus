@@ -8,30 +8,35 @@
   <key>LSRequiresIPhoneOS</key><true/>
   <key>UIDeviceFamily</key><array><integer>1</integer></array>
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
-  <!-- Allow Avalonia's CADisplayLink and touch tracking to run up to 120 Hz on ProMotion iPhones instead of clamping to 60 Hz. -->
+  <!-- Enable Dynamic Island & Lock Screen Live Activities (iOS 16.2+, ActivityKit). -->
+  <key>NSSupportsLiveActivities</key><true/>
+  <key>NSSupportsLiveActivitiesFrequentUpdates</key><true/>
+  <!-- Allow AwAUI's CADisplayLink and touch tracking to run up to 120 Hz on ProMotion iPhones. -->
   <key>CADisableMinimumFrameDurationOnPhone</key><true/>
   <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
-  <!-- The launch screen, which App Store Connect requires of apps built with the iOS 27 SDK (ITMS-90870). A plain
-       system-background screen until Avalonia draws the first frame; UILaunchScreen needs iOS 14+, the app needs 15. -->
   <key>UILaunchScreen</key>
   <dict/>
-  <!-- The UIKit scene lifecycle, which the iOS 27 SDK requires (MT7199). One window; the scene's configuration comes
-       from Avalonia's app delegate (application:configurationForConnectingSceneSession:options:). -->
+  <!-- UIKit scene lifecycle required by iOS 27 SDK (MT7199). -->
   <key>UIApplicationSceneManifest</key>
   <dict>
     <key>UIApplicationSupportsMultipleScenes</key><false/>
+    <key>UISceneConfigurations</key>
+    <dict>
+      <key>UIWindowSceneSessionRoleApplication</key>
+      <array>
+        <dict>
+          <key>UISceneConfigurationName</key><string>Default Configuration</string>
+          <key>UISceneDelegateClassName</key><string>SceneDelegate</string>
+        </dict>
+      </array>
+    </dict>
   </dict>
-  <!-- Only the operating system's encryption (TLS, and AES-GCM / ECDH through .NET's Apple crypto): exempt, as
-       declared in App Store Connect, so uploads skip the export compliance question. -->
   <key>ITSAppUsesNonExemptEncryption</key><false/>
   <key>XSAppIconAssets</key><string>Assets.xcassets/AppIcon.appiconset</string>
-  <!-- A host on the same network is ws://address:port. Not plain text: everything in it is the app's own end-to-end
-       channel (design/remote/安全通道.md). The relay is wss:// and keeps the system's rules. -->
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key><true/>
   </dict>
-  <!-- Custom URL scheme (octopus://auth-done) so the browser returns straight to the app after sign-in. -->
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
@@ -42,17 +47,12 @@
       </array>
     </dict>
   </array>
-  <!-- Asked the first time the app connects to a computer on the same network. -->
   <key>NSLocalNetworkUsageDescription</key>
   <string>Octopus connects to your computers on this network to show their terminals and agents.</string>
-  <!-- Some bundled library references CoreBluetooth, so App Store Connect requires the string (ITMS-90683)
-       even though the app itself never prompts for Bluetooth: pairing happens over the local network or the relay. -->
   <key>NSBluetoothAlwaysUsageDescription</key>
   <string>Octopus can use Bluetooth to find and connect to your computers nearby.</string>
-  <!-- Asked the first time the user scans a pairing or relay QR code inside the app. -->
   <key>NSCameraUsageDescription</key>
   <string>Octopus uses the camera to scan pairing and relay setup QR codes from your computer.</string>
-  <!-- Asked the first time the person holds "hold to talk" in a conversation. -->
   <key>NSMicrophoneUsageDescription</key>
   <string>Octopus records your voice only while you hold "Hold to talk", to turn it into a message.</string>
   <key>NSSpeechRecognitionUsageDescription</key>

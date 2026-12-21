@@ -1,16 +1,26 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
+using Octopus.Platform;
 using Octopus.Remote.Client;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
 using Octopus.Remote.Security;
 using Octopus.Remote.Transport;
+using Octopus.Runtime;
 using Octopus.Storage;
 
 namespace Octopus.App.Remote;
+
+/// <summary>Optional lifecycle hook implemented by host workspaces that run a periodic agent rescan loop while hosting is active.</summary>
+public interface IHostAgentRescanController
+{
+    void StartAgentRescanLoop();
+    void StopAgentRescanLoop();
+}
 
 /// <summary>
 /// The host side of remote operation inside the app: this computer's device key, its list of paired devices, and the
@@ -31,10 +41,15 @@ public sealed class RemoteHostRuntime : IDisposable
     internal const string AccessPasswordName = "access-password";
     private string? _accessPassword;
     private readonly RelayAccess? _relay;
+    private readonly IAppNapInhibitor? _appNapInhibitor;
+    private readonly SystemConnectivityMonitor _connectivity;
+    private readonly bool _ownsConnectivity;
     private RemoteHostService? _service;
     private RelayHostLink? _relayLink;
     // The relay and the account the link was made for: another address or another account means another link.
     private (Uri Url, string AccountId)? _relayLinkFor;
+    private int _monitorsStarted;
+    private int _disposed;
 
     public RemoteHostRuntime(
         ISettingsStore settings,
@@ -42,9 +57,14 @@ public sealed class RemoteHostRuntime : IDisposable
         IHostWorkspaceRuntime workspace,
         RelayAccess? relay = null,
         HelloMessage? hello = null,
-        Func<bool>? isDark = null)
+        Func<bool>? isDark = null,
+        IAppNapInhibitor? appNapInhibitor = null,
+        SystemConnectivityMonitor? connectivityMonitor = null)
     {
         _relay = relay;
+        _appNapInhibitor = appNapInhibitor;
+        _connectivity = connectivityMonitor ?? new SystemConnectivityMonitor();
+        _ownsConnectivity = connectivityMonitor is null;
         _settings = settings;
         _identity = identity;
         _workspace = workspace;
@@ -57,6 +77,9 @@ public sealed class RemoteHostRuntime : IDisposable
             workspace.IsDark = isDark;
         }
     }
+
+    /// <summary>Raised when an OS network change or system wake jump is observed, so outbound clients can probe too.</summary>
+    public event Action? SystemConnectivityChanged;
 
     /// <summary>The service, once something needed it.</summary>
     public RemoteHostService? Service => _service;
@@ -86,6 +109,24 @@ public sealed class RemoteHostRuntime : IDisposable
         _relayLink is { } link
             ? link.ReportHostUpdateStatusAsync(state, version, error, cancellationToken)
             : Task.CompletedTask;
+
+    /// <summary>Reports remote device update status (with correlation request id) to the relay when online.</summary>
+    public Task ReportRelayDeviceUpdateStatusAsync(
+        string state,
+        string? version = null,
+        string? error = null,
+        string? requestId = null,
+        CancellationToken cancellationToken = default) =>
+        _relayLink is { } link
+            ? link.ReportHostUpdateStatusAsync(state, version, error, cancellationToken, requestId)
+            : Task.CompletedTask;
+
+    /// <summary>Optional capability check indicating whether this build can perform self-updates when remotely triggered.</summary>
+    public Func<bool>? CanAcceptRemoteUpdate { get; set; }
+
+    /// <summary>Re-announces the current host feature set to the relay when an opt-in capability changes.</summary>
+    public Task AnnounceFeaturesAsync() =>
+        _relayLink is { } link ? link.AnnounceFeaturesAsync() : Task.CompletedTask;
 
     /// <summary>
     /// Optional async policy invoked for an unpaired peer (used by cloud hosts to trust devices of the same account).
@@ -167,6 +208,8 @@ public sealed class RemoteHostRuntime : IDisposable
     public event Action<int>? RelayIdleWarning;
     /// <summary>Raised when the relay instructs this cloud host to apply an isolated in-place hot update.</summary>
     public event Action<RelayHostUpdateRequest>? RelayHostUpdateRequested;
+    /// <summary>Raised when the web console triggers a remote update on this opted-in device.</summary>
+    public event Action<RelayDeviceUpdateRequest>? RelayDeviceUpdateRequested;
 
     /// <summary>The name other devices see: the one from the settings, or the computer's.</summary>
     public string DeviceName => string.IsNullOrWhiteSpace(_settings.Current.Remote.DeviceName) ? Environment.MachineName : _settings.Current.Remote.DeviceName!.Trim();
@@ -187,17 +230,18 @@ public sealed class RemoteHostRuntime : IDisposable
             RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityNativeSnapshot, RemoteMethods.CapabilityFiles,
             RemoteMethods.CapabilityGit, RemoteMethods.CapabilitySizeRelease, RemoteMethods.CapabilityBrowse,
             RemoteMethods.CapabilityWorkspaces, RemoteMethods.CapabilityWorkspacesV2, RemoteMethods.CapabilityAcpGui, RemoteMethods.CapabilityAcpV2, RemoteMethods.CapabilityAcpMentions, RemoteMethods.CapabilityAcpSwitchAgent,
-            RemoteMethods.CapabilityAcpCollabCancel, RemoteMethods.CapabilityCollabRemote, RemoteMethods.CapabilityCollabStopReasons,
+            RemoteMethods.CapabilityAcpCollabCancel, RemoteMethods.CapabilityCollabRemote, RemoteMethods.CapabilityCollabStopReasons, RemoteMethods.CapabilitySubagents,
             RemoteMethods.CapabilityUpload,
             RemoteMethods.CapabilityAcpHistory,
             RemoteMethods.CapabilitySystemMetrics, RemoteMethods.CapabilitySystemSignal, RemoteMethods.CapabilityProcessRun,
             RemoteMethods.CapabilityProtocolV2, RemoteMethods.CapabilityCompression, RemoteMethods.CapabilityFileStream,
+            RemoteMethods.CapabilityLsp,
             RemoteMethods.CapabilitySessionResume, RemoteMethods.CapabilityTransportQuic, RemoteMethods.CapabilityTransportP2p,
             RemoteMethods.CapabilityTransportMigrate, RemoteMethods.CapabilityProjectIcons, RemoteMethods.CapabilityProjectGroups,
             RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups, RemoteMethods.CapabilityLlmTunnel,
             RemoteMethods.CapabilityAcpInbox, RemoteMethods.CapabilityUsageSummary,
             RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings, RemoteMethods.CapabilityHostConfigSync,
-            RemoteMethods.CapabilityBotCreateModel, RemoteMethods.CapabilityAgentModelDiscovery, RemoteMethods.CapabilityBotAvatars, RemoteMethods.CapabilityConditionalBotFileWrite, RemoteMethods.CapabilityBotWorkItems, RemoteMethods.CapabilityCrossHostBotGroups,
+            RemoteMethods.CapabilityBotCreateModel, RemoteMethods.CapabilityAgentModelDiscovery, RemoteMethods.CapabilityBotAvatars, RemoteMethods.CapabilityConditionalBotFileWrite, RemoteMethods.CapabilityBotWorkItems, RemoteMethods.CapabilityBotChannels, RemoteMethods.CapabilityCrossHostBotGroups,
         ],
         TerminalBuild = null,
         Transport = TransportNegotiation.CreateDefault(),
@@ -282,6 +326,17 @@ public sealed class RemoteHostRuntime : IDisposable
             await ApplyLanAsync().ConfigureAwait(false);
             await ApplyPasswordAsync().ConfigureAwait(false);
             await ApplyRelayAsync().ConfigureAwait(false);
+            var hostingActive = _settings.Current.Remote is { LanEnabled: true } or { RelayHostEnabled: true };
+            _appNapInhibitor?.SetActive(hostingActive, IAppNapInhibitor.DefaultReason);
+            if (hostingActive)
+            {
+                EnsureSystemMonitorsStarted();
+                if (_workspace is IHostAgentRescanController rescan) rescan.StartAgentRescanLoop();
+            }
+            else if (_workspace is IHostAgentRescanController rescan)
+            {
+                rescan.StopAgentRescanLoop();
+            }
         }
         finally
         {
@@ -326,10 +381,12 @@ public sealed class RemoteHostRuntime : IDisposable
         {
             (_relayLink, _relayLinkFor) = (null, null);
             current.Changed -= OnRelayChanged;
+            current.Diagnostic -= OnRelayDiagnostic;
             current.DeviceRemoved -= OnRelayDeviceRemoved;
             current.TeamMemberRevoked -= OnRelayTeamMemberRevoked;
             current.IdleWarning -= OnRelayIdleWarning;
             current.HostUpdateRequested -= OnRelayHostUpdateRequested;
+            current.DeviceUpdateRequested -= OnRelayDeviceUpdateRequested;
             await current.DisposeAsync().ConfigureAwait(false);
         }
         if (wanted is null || _relayLink is not null) return;
@@ -340,12 +397,31 @@ public sealed class RemoteHostRuntime : IDisposable
             Features = RelayFeatures,
         };
         link.Changed += OnRelayChanged;
+        link.Diagnostic += OnRelayDiagnostic;
         link.DeviceRemoved += OnRelayDeviceRemoved;
         link.TeamMemberRevoked += OnRelayTeamMemberRevoked;
         link.IdleWarning += OnRelayIdleWarning;
         link.HostUpdateRequested += OnRelayHostUpdateRequested;
+        link.DeviceUpdateRequested += OnRelayDeviceUpdateRequested;
         (_relayLink, _relayLinkFor) = (link, wanted);
         link.Start();
+    }
+
+    private static void OnRelayDiagnostic(string message) => Trace.TraceInformation($"[RemoteHost] {message}");
+
+    private void EnsureSystemMonitorsStarted()
+    {
+        if (Interlocked.Exchange(ref _monitorsStarted, 1) != 0) return;
+        _connectivity.ConnectivityChanged += OnConnectivityEvent;
+        _connectivity.EnsureStarted();
+    }
+
+    private void OnConnectivityEvent(string reason)
+    {
+        Trace.TraceInformation($"[RemoteHost] Connectivity event ({reason}); nudging relay host link.");
+        _relayLink?.NudgeReconnect();
+        try { SystemConnectivityChanged?.Invoke(); }
+        catch { }
     }
 
     private void OnRelayDeviceRemoved(string deviceId)
@@ -378,6 +454,7 @@ public sealed class RemoteHostRuntime : IDisposable
         TeamPolicyHashObserved?.Invoke(teamId, policyHash);
     private void OnRelayIdleWarning(int secondsRemaining) => RelayIdleWarning?.Invoke(secondsRemaining);
     private void OnRelayHostUpdateRequested(RelayHostUpdateRequest request) => RelayHostUpdateRequested?.Invoke(request);
+    private void OnRelayDeviceUpdateRequested(RelayDeviceUpdateRequest request) => RelayDeviceUpdateRequested?.Invoke(request);
 
     private void OnRelayChanged()
     {
@@ -452,9 +529,13 @@ public sealed class RemoteHostRuntime : IDisposable
     /// <summary>What this host tells the relay it offers, for the account's device list.</summary>
     private IReadOnlyList<string> RelayFeatures()
     {
-        List<string> features = [with(capacity: 4), RelayHostFeatures.ProtocolV2, RelayHostFeatures.P2p];
+        List<string> features = [with(capacity: 5), RelayHostFeatures.ProtocolV2, RelayHostFeatures.P2p];
         if (QuicMessageTransport.IsSupported) features.Add(RelayHostFeatures.Quic);
         if (AcceptsPassword) features.Add(RelayHostFeatures.PasswordAccess);
+        if (_settings.Current.Updates.AllowRemoteUpdate && (CanAcceptRemoteUpdate?.Invoke() ?? false))
+        {
+            features.Add(RelayHostFeatures.RemoteUpdate);
+        }
         return features;
     }
 
@@ -608,7 +689,18 @@ public sealed class RemoteHostRuntime : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         // At exit: devices are cut off and the port is given back; nothing waits for them.
+        if (Interlocked.Exchange(ref _monitorsStarted, 0) == 1)
+        {
+            _connectivity.ConnectivityChanged -= OnConnectivityEvent;
+        }
+        if (_ownsConnectivity)
+        {
+            _connectivity.Dispose();
+        }
+        if (_workspace is IHostAgentRescanController rescan) rescan.StopAgentRescanLoop();
+        _appNapInhibitor?.SetActive(false);
         _relay?.Changed -= OnRelayAccessChanged;
         if (_service is { } running)
         {

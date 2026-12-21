@@ -96,7 +96,12 @@ public sealed class PluginTimerSchedulerTests
         // Short repeating timer (25ms) is throttled to >= 1000ms while backgrounded.
         scheduler.Set(2, 25, repeat: true);
 
-        await Task.Delay(120, TestContext.Current.CancellationToken);
+        // One-shot timer is never throttled even while backgrounded; poll cleanly before the 1000ms throttled repeat.
+        var oneShotDeadline = DateTime.UtcNow.AddMilliseconds(600);
+        while (DateTime.UtcNow < oneShotDeadline && !fired.Contains(1L))
+        {
+            await Task.Delay(15, TestContext.Current.CancellationToken);
+        }
         var bgSnapshot = fired.ToArray();
         Assert.Contains(1L, bgSnapshot);
         Assert.DoesNotContain(2L, bgSnapshot);

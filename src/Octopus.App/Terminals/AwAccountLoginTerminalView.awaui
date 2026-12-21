@@ -1,0 +1,294 @@
+@using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Localization
+@using Octopus.Terminal.AwAUI
+
+<div class="aw-login-terminal" data-slot="account-login-terminal-view">
+    <div class="aw-login-terminal-frame">
+        <div class="aw-login-terminal-bar" data-slot="account-login-status-bar">
+            <div class="aw-login-terminal-status">
+                @if (State.Status == AwAccountLoginStatus.Running)
+                {
+                    <ProgressRing Indeterminate="true" Size="13f" />
+                }
+                else if (State.Status == AwAccountLoginStatus.Success)
+                {
+                    <Icon Document="@ArcIcons.CircleCheck" Size="14px" />
+                }
+                else
+                {
+                    <Icon Document="@ArcIcons.CircleAlert" Size="14px" />
+                }
+                <text style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">@State.StatusText</text>
+            </div>
+
+            <div class="aw-login-terminal-actions">
+                @if (State.HasDetectedAuthUrl)
+                {
+                    <div data-slot="account-login-open-link">
+                        <ArcButton Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                OnClick="HandleOpenLinkClick">
+                            <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
+                            <text style="margin-left: 5px;">@AppLangResources.Get(AppLangResourceKind.AccountLoginOpenLink)</text>
+                        </ArcButton>
+                    </div>
+                    <div data-slot="account-login-paste-terminal">
+                        <ArcButton Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                OnClick="HandlePasteTerminalClick">
+                            @AppLangResources.Get(AppLangResourceKind.AccountLoginPasteTerminal)
+                        </ArcButton>
+                    </div>
+                    <div data-slot="account-login-copy-link">
+                        <ArcButton Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                OnClick="HandleCopyLinkClick">
+                            <Icon Document="@(State.LinkCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                        </ArcButton>
+                    </div>
+                }
+
+                @if (State.Status == AwAccountLoginStatus.Failed)
+                {
+                    <div data-slot="account-login-retry">
+                        <ArcButton Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                Disabled="@State.IsRestarting"
+                                OnClick="HandleRestartClick">
+                            <Icon Document="@ArcIcons.RotateCw" Size="13px" />
+                            <text style="margin-left: 5px;">@AppLangResources.Get(AppLangResourceKind.AccountLoginRetry)</text>
+                        </ArcButton>
+                    </div>
+                }
+                else
+                {
+                    <div data-slot="account-login-restart">
+                        <ArcButton Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                Disabled="@State.IsRestarting"
+                                OnClick="HandleRestartClick">
+                            <Icon Document="@ArcIcons.RotateCw" Size="13px" />
+                        </ArcButton>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div style="height: 360px; display: flex; flex-direction: column;" data-slot="account-login-terminal-host">
+            @_terminal
+        </div>
+    </div>
+
+    <div data-slot="account-login-hint">
+        <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
+            @HintText
+        </text>
+    </div>
+</div>
+
+@code {
+    public AwAccountLoginTerminalState State { get; set; } = new();
+
+    public Action<string>? OnOpenUrl { get; set; }
+
+    public Func<Task<string?>>? ReadClipboardTextAsync { get; set; }
+
+    public Func<string, Task>? WriteClipboardTextAsync { get; set; }
+
+    public Action<string>? OnBracketedPaste { get; set; }
+
+    public Action<int?>? OnExited { get; set; }
+
+    private readonly TerminalControl _terminal = new()
+    {
+        ConfirmMultilinePaste = false,
+        PathLinksEnabled = false,
+    };
+
+    private bool _started;
+    private long _lastUrlScanTick;
+
+    public TerminalControl Terminal => _terminal;
+
+    public string? DetectedAuthUrl => State.DetectedAuthUrl;
+
+    private string HintText => AppLangResources.Format(
+        AppLangResourceKind.AccountLoginTerminalHint,
+        (object)(OperatingSystem.IsMacOS() ? "⌘" : "Ctrl"));
+
+    public static string? PickAuthUrl(IReadOnlyList<string> urls) => AwAccountLoginTerminalState.PickAuthUrl(urls);
+
+    public void FocusTerminal() => _terminal.FocusTerminal();
+
+    public void PasteToTerminal(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        // TerminalControl.PasteText routes through TerminalInputRouter with bracketed-paste framing.
+        _terminal.PasteText(text);
+        OnBracketedPaste?.Invoke(text);
+        _terminal.FocusTerminal();
+    }
+
+    public async Task RestartAsync()
+    {
+        if (State.IsRestarting)
+        {
+            return;
+        }
+
+        State.IsRestarting = true;
+        State.DetectedAuthUrl = null;
+        State.LinkCopied = false;
+        State.Status = AwAccountLoginStatus.Running;
+        Invalidate();
+        try
+        {
+            await _terminal.RestartAsync().ConfigureAwait(false);
+            _terminal.FocusTerminal();
+        }
+        finally
+        {
+            State.IsRestarting = false;
+            Invalidate();
+        }
+    }
+
+    public Task StopAsync() => _terminal.CloseAsync();
+
+    protected override void OnMount()
+    {
+        AwTerminalStyles.EnsureRegistered();
+        SyncTerminalOptions();
+
+        State.PropertyChanged += HandleStatePropertyChanged;
+        _terminal.LinkActivated += HandleLinkActivated;
+        _terminal.FrameUpdated += HandleFrameUpdated;
+        _terminal.Exited += HandleTerminalExited;
+
+        if (!_started && State.LaunchSpec is not null && State.ConnectionFactory is not null)
+        {
+            _started = true;
+            _terminal.Start(State.LaunchSpec, State.ConnectionFactory);
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        State.PropertyChanged -= HandleStatePropertyChanged;
+        _terminal.LinkActivated -= HandleLinkActivated;
+        _terminal.FrameUpdated -= HandleFrameUpdated;
+        _terminal.Exited -= HandleTerminalExited;
+    }
+
+    private void SyncTerminalOptions()
+    {
+        _terminal.FontSize = State.FontSize;
+        _terminal.ScrollbackLines = Math.Max(500, State.ScrollbackLines);
+        _terminal.ExitedMessageFormat = AppLangResources.Get(AppLangResourceKind.TerminalExited);
+        if (!string.IsNullOrWhiteSpace(State.FontFamily))
+        {
+            _terminal.FontFamily = State.FontFamily;
+        }
+    }
+
+    private void HandleStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        SyncTerminalOptions();
+        Invalidate();
+    }
+
+    private void HandleLinkActivated(object? sender, string url)
+    {
+        OnOpenUrl?.Invoke(url);
+    }
+
+    private void HandleFrameUpdated(object? sender, EventArgs e)
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastUrlScanTick < 250)
+        {
+            return;
+        }
+
+        _lastUrlScanTick = now;
+        var url = AwAccountLoginTerminalState.PickAuthUrl(_terminal.ExtractVisibleWebUrls());
+        if (!string.IsNullOrEmpty(url) && !string.Equals(State.DetectedAuthUrl, url, StringComparison.Ordinal))
+        {
+            State.DetectedAuthUrl = url;
+            State.LinkCopied = false;
+            Invalidate();
+        }
+    }
+
+    private void HandleTerminalExited(object? sender, int? code)
+    {
+        State.DetectedAuthUrl = null;
+        State.LinkCopied = false;
+        State.ExitCode = code;
+        State.Status = code == 0 ? AwAccountLoginStatus.Success : AwAccountLoginStatus.Failed;
+        OnExited?.Invoke(code);
+        Invalidate();
+    }
+
+    private void HandleOpenLinkClick(global::AwAUI.UI.PointerEvent e)
+    {
+        if (!string.IsNullOrWhiteSpace(State.DetectedAuthUrl))
+        {
+            OnOpenUrl?.Invoke(State.DetectedAuthUrl);
+        }
+    }
+
+    private void HandlePasteTerminalClick(global::AwAUI.UI.PointerEvent e)
+    {
+        _ = PasteFromClipboardAsync();
+    }
+
+    private async Task PasteFromClipboardAsync()
+    {
+        if (ReadClipboardTextAsync is not null)
+        {
+            var text = await ReadClipboardTextAsync().ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(text))
+            {
+                PasteToTerminal(text);
+                return;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(State.DetectedAuthUrl))
+        {
+            PasteToTerminal(State.DetectedAuthUrl);
+        }
+    }
+
+    private void HandleCopyLinkClick(global::AwAUI.UI.PointerEvent e)
+    {
+        if (string.IsNullOrWhiteSpace(State.DetectedAuthUrl))
+        {
+            return;
+        }
+
+        _ = CopyAuthUrlAsync(State.DetectedAuthUrl);
+    }
+
+    private async Task CopyAuthUrlAsync(string url)
+    {
+        if (WriteClipboardTextAsync is not null)
+        {
+            await WriteClipboardTextAsync(url).ConfigureAwait(false);
+        }
+
+        State.LinkCopied = true;
+        Invalidate();
+    }
+
+    private void HandleRestartClick(global::AwAUI.UI.PointerEvent e)
+    {
+        _ = RestartAsync();
+    }
+}

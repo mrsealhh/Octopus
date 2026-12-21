@@ -10,6 +10,7 @@ using Octopus.App.Plugins;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.Plugins.Runtime;
+using Octopus.Runtime.Services;
 using Octopus.Storage;
 
 namespace Octopus.Runtime.Headless;
@@ -52,6 +53,7 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
     private readonly IBotChannelStore? _botChannelStore;
     private readonly IProjectScheduleStore? _projectScheduleStore;
     private readonly RemoteHostRuntime? _hostRuntime;
+    private readonly SleepPreventionService? _sleepPrevention;
 
     private CancellationTokenSource? _backgroundCts;
     private IDisposable? _agentRescanTimer;
@@ -82,7 +84,8 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
         IBotGroupStore? botGroupStore = null,
         IBotChannelStore? botChannelStore = null,
         IProjectScheduleStore? projectScheduleStore = null,
-        RemoteHostRuntime? hostRuntime = null)
+        RemoteHostRuntime? hostRuntime = null,
+        SleepPreventionService? sleepPrevention = null)
     {
         _projects = projects;
         _scanner = scanner;
@@ -106,6 +109,7 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
         _botChannelStore = botChannelStore;
         _projectScheduleStore = projectScheduleStore;
         _hostRuntime = hostRuntime;
+        _sleepPrevention = sleepPrevention;
     }
 
     /// <summary>
@@ -134,6 +138,7 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
         TryStart("plugin-mcp", () => _pluginMcp?.Start());
         TryStart("claude-statusline", () => _claudeStatusLine?.Start());
         TryStart("tunnels", () => _tunnels?.Initialize());
+        TryStart("sleep-prevention", () => _sleepPrevention?.Start());
     }
 
     /// <summary>
@@ -278,6 +283,7 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
 
         SafeRun(() => _botScheduler?.Dispose());
         SafeRun(() => _projectScheduler?.Dispose());
+        SafeRun(() => _sleepPrevention?.Dispose());
         SafeRun(() => _tunnels?.StopAll());
 
         if (_channels is not null)

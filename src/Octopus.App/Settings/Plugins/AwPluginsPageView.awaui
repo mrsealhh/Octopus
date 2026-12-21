@@ -1,0 +1,1780 @@
+@using System.Collections.Concurrent
+@using System.Globalization
+@using System.Text.Json.Nodes
+@using global::AwAUI.Platform
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Plugins.Live
+@using global::Octopus.App.Plugins.Marketplace
+@using global::Octopus.Core.Plugins
+@using global::Octopus.Plugins.Catalog
+@using global::Octopus.Plugins.Runtime
+@using global::Octopus.Plugins.Runtime.Modules
+@using global::Octopus.Plugins.Themes
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-plugins-page" data-lang="@LangVersion" data-rev="@Revision" data-plugin-count="@_plugins.Count">
+    <div class="octo-settings-page-header" style="flex-wrap: wrap;">
+        <div class="octo-settings-title-row">
+            <text class="octo-settings-title">@AwSettingsText.Bi("插件", "Plugins")</text>
+            <AwSettingHelpTip Tip="@AwSettingsText.Bi("管理内置与市场插件、主题扩展、声明式权限授权与运行状态。", "Manage built-in and marketplace plugins, themes, declarative permissions, and runtime health.")" />
+        </div>
+        <div class="octo-row-inline" style="flex-wrap: wrap;">
+            <AwA.Arc.SegmentedControl Value="@ActiveTab" ValueChanged="OnTabChanged" Options="@TabOptions" Size="ControlSize.Small" />
+            <div style="width: 1px; height: 18px; background-color: var(--arc-border-subtle); margin: 0 2px;"></div>
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => ShowSkillGuide = !ShowSkillGuide)">
+                <Icon Document="@ArcIcons.Sparkles" Size="13px" />
+                <span>@AwSettingsText.Bi("开发 Skill", "Author Skill")</span>
+            </AwA.Arc.Button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Notice))
+    {
+        <AwA.Arc.Alert Tone="@NoticeTone" Title="@Notice" Dismissible="true" OnDismiss="@(() => Notice = "")" />
+    }
+
+    @if (_marketplaceState?.PendingInstallConsent is { } pendingConsent)
+    {
+        <div class="octo-settings-card" style="gap: 10px; border-color: var(--arc-warning);" data-slot="settings-plugin-install-consent">
+            <div class="octo-row-between">
+                <div class="octo-row-inline" style="gap: 6px;">
+                    <Icon Document="@ArcIcons.Shield" Size="15px" />
+                    <text style="font-weight: 600;">
+                        @(pendingConsent.IsUpgrade
+                            ? AwSettingsText.Bi($"升级权限审核 · {pendingConsent.PluginName} v{pendingConsent.Version}", $"Review upgrade permissions · {pendingConsent.PluginName} v{pendingConsent.Version}")
+                            : AwSettingsText.Bi($"安装权限审核 · {pendingConsent.PluginName} v{pendingConsent.Version}", $"Review permissions · {pendingConsent.PluginName} v{pendingConsent.Version}"))
+                    </text>
+                </div>
+                <AwA.Arc.Badge Variant="@RiskBadgeVariant(pendingConsent.HighestRisk)">@FormatRisk(pendingConsent.HighestRisk)</AwA.Arc.Badge>
+            </div>
+            <text class="octo-settings-row-desc">
+                @AwSettingsText.Bi(
+                    $"{pendingConsent.PluginId} 请求以下声明权限，确认信任后再批准安装：",
+                    $"{pendingConsent.PluginId} requests the following permissions. Approve only if you trust this plugin:")
+            </text>
+            <div class="octo-col" style="gap: 4px;">
+                @foreach (var reqPerm in pendingConsent.RequestedPermissions)
+                {
+                    var capturedReq = reqPerm;
+                    <div @key="@($"settings-consent:{pendingConsent.PluginId}:{capturedReq.Title}")" class="octo-row-between" style="padding: 4px 8px; border-radius: 6px; background-color: var(--arc-surface-muted);">
+                        <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
+                            <text class="octo-settings-mono">@capturedReq.Title</text>
+                            @if (!string.IsNullOrWhiteSpace(capturedReq.Reason))
+                            {
+                                <text class="octo-settings-row-desc">@capturedReq.Reason</text>
+                            }
+                        </div>
+                        <AwA.Arc.Badge Variant="@capturedReq.RiskVariant">@capturedReq.RiskLabel</AwA.Arc.Badge>
+                    </div>
+                }
+            </div>
+            <div class="octo-row-inline" style="justify-content: flex-end; gap: 8px;">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => _marketplaceState?.CancelPendingInstallConsent())">
+                    @AwSettingsText.Bi("取消", "Cancel")
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="@(pendingConsent.HighestRisk == PermissionRisk.High ? ButtonVariant.Danger : ButtonVariant.Primary)"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => _marketplaceState?.ApprovePendingInstallConsent())">
+                    @(pendingConsent.IsUpgrade
+                        ? AwSettingsText.Bi("批准并升级", "Approve & Upgrade")
+                        : AwSettingsText.Bi("批准并安装", "Approve & Install"))
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+
+    @if (ShowSkillGuide)
+    {
+        <div class="octo-settings-card-muted" data-slot="plugins-skill-guide">
+            <div class="octo-row-between">
+                <div class="octo-row-inline">
+                    <Icon Document="@ArcIcons.Sparkles" Size="14px" />
+                    <text style="font-weight: 600;">@AwSettingsText.Bi("Octopus 插件开发指南", "Octopus Plugin Authoring")</text>
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ShowSkillGuide = false)">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+            <text class="octo-settings-row-desc">
+                @AwSettingsText.Bi(
+                    "插件运行在内置 Jaunt JS 沙箱引擎中，通过 plugin.json 声明权限、命令、面板、主题与 IM 通道。打包为 .octoplugin 后可直接在此处安装或发布到 octoterm.si 插件市场。",
+                    "Plugins run in the embedded Jaunt JS runtime with declarative manifests (plugin.json) for commands, panels, themes, and IM channels. Pack as .octoplugin to install locally or publish to octoterm.si.")
+            </text>
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenPluginsDirectory">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                    <span>@AwSettingsText.Bi("打开插件目录", "Open Plugins Folder")</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenMarketplaceWeb">
+                    <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
+                    <span>@AwSettingsText.Bi("打开插件市场", "Open Marketplace")</span>
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+
+    @if (ActiveTab == "installed")
+    {
+        <!-- Install from .octoplugin toolbar matching 08-12-settings-plugins.dark.png -->
+        <div class="octo-settings-card" data-slot="plugins-install-toolbar">
+            <div class="octo-row-between" style="flex-wrap: wrap;">
+                <div class="octo-row-inline" style="gap: 5px;">
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("从文件安装…", "Install from file…")</text>
+                    <AwSettingHelpTip Tip="@AwSettingsText.Bi("选择本地 .octoplugin 压缩包或开发目录进行安全校验与安装。", "Select a local .octoplugin package archive or plugin directory to validate and install.")" />
+                </div>
+                <div class="octo-row-inline">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    OnClick="OnOpenPluginsDirectory">
+                        <Icon Document="@ArcIcons.FolderOpen" Size="15px" />
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnRescan">
+                        @AwSettingsText.Bi("重新扫描", "Rescan")
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnInstallFromFile">
+                        <Icon Document="@ArcIcons.Package" Size="13px" />
+                        <span>@AwSettingsText.Bi("从文件安装…", "Install from file…")</span>
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        </div>
+
+        @if (_plugins.Count == 0)
+        {
+            <div class="octo-col" style="gap: 6px;">
+                <text class="octo-settings-group-header">@AwSettingsText.Bi("已安装", "Installed")</text>
+                <div class="octo-settings-empty" data-slot="plugins-empty-state">
+                    <Icon Document="@ArcIcons.Package" Size="20px" />
+                    <text class="octo-settings-row-desc">
+                        @AwSettingsText.Bi("还没有安装其他插件。", "No additional plugins installed yet.")
+                    </text>
+                </div>
+            </div>
+        }
+        else
+        {
+            var builtinList = _plugins.Where(static p => p.Source == PluginSource.Builtin).ToList();
+            var userList = _plugins.Where(static p => p.Source != PluginSource.Builtin).ToList();
+
+            @if (builtinList.Count > 0)
+            {
+                <AwSettingsGroup Header="@AwSettingsText.Bi($"内置插件（{builtinList.Count}）", $"Built-in Plugins ({builtinList.Count})")">
+                    @foreach (var plugin in builtinList)
+                    {
+                        var captured = plugin;
+                        var expanded = string.Equals(ExpandedPluginId, captured.Id, StringComparison.Ordinal);
+                        var configFields = expanded ? BuildConfigFieldsForPlugin(captured.Id) : [];
+                        <div @key="@captured.Id" class="octo-col" style="border-bottom: 1px solid var(--arc-border-subtle);" data-slot="plugin-row" data-plugin-id="@captured.Id">
+                            <div class="octo-settings-row" style="border-bottom-width: 0;">
+                                <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0; cursor: pointer;" @onclick="@(() => ToggleExpand(captured.Id))">
+                                    <div style="width: 28px; height: 28px; border-radius: 7px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                                        <Icon Document="@ArcIcons.Package" Size="15px" />
+                                    </div>
+                                    <div class="octo-settings-row-info">
+                                        <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                            <text style="font-weight: 600;">@captured.Name</text>
+                                            @if (!string.IsNullOrWhiteSpace(captured.Version))
+                                            {
+                                                <text class="octo-settings-mono">@captured.Version</text>
+                                            }
+                                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@FormatSource(captured.Source)</AwA.Arc.Badge>
+                                            @if (!string.IsNullOrWhiteSpace(captured.PermissionsSummary))
+                                            {
+                                                <AwA.Arc.Badge Variant="BadgeVariant.Outline">@captured.PermissionsSummary</AwA.Arc.Badge>
+                                            }
+                                        </div>
+                                        <text class="octo-settings-row-desc">@(string.IsNullOrWhiteSpace(captured.Description) ? captured.Id : captured.Description)</text>
+                                    </div>
+                                </div>
+                                <div class="octo-settings-row-control">
+                                    <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => TogglePlugin(captured.Id, v))" />
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ToggleExpand(captured.Id))">
+                                        <Icon Document="@(expanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="14px" />
+                                    </AwA.Arc.Button>
+                                </div>
+                            </div>
+                            @if (expanded)
+                            {
+                                <div class="octo-col" style="padding: 0 14px 12px 52px; gap: 8px;">
+                                    <div class="octo-row-inline" style="gap: 12px;">
+                                        <text class="octo-settings-row-desc">ID:</text>
+                                        <text class="octo-settings-mono">@captured.Id</text>
+                                        @if (!string.IsNullOrWhiteSpace(captured.Author))
+                                        {
+                                            <text class="octo-settings-row-desc">@AwSettingsText.Bi($"作者: {captured.Author}", $"Author: {captured.Author}")</text>
+                                        }
+                                    </div>
+                                    @if (configFields.Count > 0)
+                                    {
+                                        <div class="octo-col" style="gap: 6px; padding: 8px 10px; border-radius: 8px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle);" data-slot="plugin-config-section">
+                                            <text style="font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-text-secondary);">@AwSettingsText.Bi("插件配置", "Plugin Configuration")</text>
+                                            @foreach (var field in configFields)
+                                            {
+                                                var capturedField = field;
+                                                <div @key="@($"{captured.Id}:cfg:{capturedField.Key}")" class="octo-row-between" style="gap: 12px;">
+                                                    <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
+                                                        <text style="font-size: var(--arc-type-sm); font-weight: 500;">@capturedField.Label</text>
+                                                        @if (!string.IsNullOrWhiteSpace(capturedField.Description))
+                                                        {
+                                                            <text class="octo-settings-row-desc">@capturedField.Description</text>
+                                                        }
+                                                        @if (!string.IsNullOrWhiteSpace(capturedField.Error))
+                                                        {
+                                                            <text class="octo-settings-row-desc" style="color: var(--arc-danger);">@capturedField.Error</text>
+                                                        }
+                                                    </div>
+                                                    <div style="width: 220px; flex-shrink: 0; display: flex; justify-content: flex-end;">
+                                                        @if (capturedField.Type == ConfigurationType.Bool)
+                                                        {
+                                                            <AwA.Arc.Switch Checked="@capturedField.BoolValue"
+                                                                            CheckedChanged="@(v => SetPluginConfigBool(captured.Id, capturedField.Key, v))" />
+                                                        }
+                                                        else if (capturedField.Type == ConfigurationType.Number)
+                                                        {
+                                                            <AwA.Arc.NumberField Value="@capturedField.NumberValue"
+                                                                                 ValueChanged="@(v => SetPluginConfigNumber(captured.Id, capturedField.Key, v))"
+                                                                                 Size="ControlSize.Small" />
+                                                        }
+                                                        else if (capturedField.Type == ConfigurationType.Enum)
+                                                        {
+                                                            <AwA.Arc.Select Value="@capturedField.StringValue"
+                                                                            ValueChanged="@(v => SetPluginConfigString(captured.Id, capturedField.Key, v))"
+                                                                            Options="@capturedField.Options"
+                                                                            Size="ControlSize.Small" />
+                                                        }
+                                                        else if (capturedField.Type == ConfigurationType.List)
+                                                        {
+                                                            <AwA.Arc.Input Value="@string.Join(", ", capturedField.ListValue)"
+                                                                           ValueChanged="@(v => SetPluginConfigList(captured.Id, capturedField.Key, v))"
+                                                                           Placeholder="@AwSettingsText.Bi("逗号分隔多项值", "Comma-separated values")"
+                                                                           Size="ControlSize.Small" />
+                                                        }
+                                                        else
+                                                        {
+                                                            <AwA.Arc.Input Value="@capturedField.StringValue"
+                                                                           ValueChanged="@(v => SetPluginConfigString(captured.Id, capturedField.Key, v))"
+                                                                           Size="ControlSize.Small" />
+                                                        }
+                                                    </div>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                    <div class="octo-row-inline">
+                                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => ReloadSinglePlugin(captured.Id))">
+                                            <Icon Document="@ArcIcons.RotateCw" Size="13px" />
+                                            <span>@AwSettingsText.Bi("重载", "Reload")</span>
+                                        </AwA.Arc.Button>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </AwSettingsGroup>
+            }
+
+            @if (userList.Count > 0)
+            {
+                <AwSettingsGroup Header="@AwSettingsText.Bi($"已安装（{userList.Count}）", $"Installed ({userList.Count})")">
+                    @foreach (var plugin in userList)
+                    {
+                        var captured = plugin;
+                        var expanded = string.Equals(ExpandedPluginId, captured.Id, StringComparison.Ordinal);
+                        var configFields = expanded ? BuildConfigFieldsForPlugin(captured.Id) : [];
+                        <div @key="@captured.Id" class="octo-col" style="border-bottom: 1px solid var(--arc-border-subtle);" data-slot="plugin-row" data-plugin-id="@captured.Id">
+                            <div class="octo-settings-row" style="border-bottom-width: 0;">
+                                <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0; cursor: pointer;" @onclick="@(() => ToggleExpand(captured.Id))">
+                                    <div style="width: 28px; height: 28px; border-radius: 7px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                                        <Icon Document="@ArcIcons.Package" Size="15px" />
+                                    </div>
+                                    <div class="octo-settings-row-info">
+                                        <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                            <text style="font-weight: 600;">@captured.Name</text>
+                                            @if (!string.IsNullOrWhiteSpace(captured.Version))
+                                            {
+                                                <text class="octo-settings-mono">@captured.Version</text>
+                                            }
+                                            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@FormatSource(captured.Source)</AwA.Arc.Badge>
+                                            @if (!string.IsNullOrWhiteSpace(captured.PermissionsSummary))
+                                            {
+                                                <AwA.Arc.Badge Variant="BadgeVariant.Outline">@captured.PermissionsSummary</AwA.Arc.Badge>
+                                            }
+                                        </div>
+                                        <text class="octo-settings-row-desc">@(string.IsNullOrWhiteSpace(captured.Description) ? captured.Id : captured.Description)</text>
+                                    </div>
+                                </div>
+                                <div class="octo-settings-row-control">
+                                    <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => TogglePlugin(captured.Id, v))" />
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ToggleExpand(captured.Id))">
+                                        <Icon Document="@(expanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="14px" />
+                                    </AwA.Arc.Button>
+                                </div>
+                            </div>
+                            @if (expanded)
+                            {
+                                <div class="octo-col" style="padding: 0 14px 12px 52px; gap: 8px;">
+                                    <div class="octo-row-inline" style="gap: 12px;">
+                                        <text class="octo-settings-row-desc">ID:</text>
+                                        <text class="octo-settings-mono">@captured.Id</text>
+                                        @if (!string.IsNullOrWhiteSpace(captured.Author))
+                                        {
+                                            <text class="octo-settings-row-desc">@AwSettingsText.Bi($"作者: {captured.Author}", $"Author: {captured.Author}")</text>
+                                        }
+                                    </div>
+                                    @if (configFields.Count > 0)
+                                    {
+                                        <div class="octo-col" style="gap: 6px; padding: 8px 10px; border-radius: 8px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle);" data-slot="plugin-config-section">
+                                            <text style="font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-text-secondary);">@AwSettingsText.Bi("插件配置", "Plugin Configuration")</text>
+                                            @foreach (var field in configFields)
+                                            {
+                                                var capturedField = field;
+                                                <div @key="@($"{captured.Id}:cfg:{capturedField.Key}")" class="octo-row-between" style="gap: 12px;">
+                                                    <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
+                                                        <text style="font-size: var(--arc-type-sm); font-weight: 500;">@capturedField.Label</text>
+                                                        @if (!string.IsNullOrWhiteSpace(capturedField.Description))
+                                                        {
+                                                            <text class="octo-settings-row-desc">@capturedField.Description</text>
+                                                        }
+                                                        @if (!string.IsNullOrWhiteSpace(capturedField.Error))
+                                                        {
+                                                            <text class="octo-settings-row-desc" style="color: var(--arc-danger);">@capturedField.Error</text>
+                                                        }
+                                                    </div>
+                                                    <div style="width: 220px; flex-shrink: 0; display: flex; justify-content: flex-end;">
+                                                        @if (capturedField.Type == ConfigurationType.Bool)
+                                                        {
+                                                            <AwA.Arc.Switch Checked="@capturedField.BoolValue"
+                                                                            CheckedChanged="@(v => SetPluginConfigBool(captured.Id, capturedField.Key, v))" />
+                                                        }
+                                                        else if (capturedField.Type == ConfigurationType.Number)
+                                                        {
+                                                            <AwA.Arc.NumberField Value="@capturedField.NumberValue"
+                                                                                 ValueChanged="@(v => SetPluginConfigNumber(captured.Id, capturedField.Key, v))"
+                                                                                 Size="ControlSize.Small" />
+                                                        }
+                                                        else if (capturedField.Type == ConfigurationType.Enum)
+                                                        {
+                                                            <AwA.Arc.Select Value="@capturedField.StringValue"
+                                                                            ValueChanged="@(v => SetPluginConfigString(captured.Id, capturedField.Key, v))"
+                                                                            Options="@capturedField.Options"
+                                                                            Size="ControlSize.Small" />
+                                                        }
+                                                        else if (capturedField.Type == ConfigurationType.List)
+                                                        {
+                                                            <AwA.Arc.Input Value="@string.Join(", ", capturedField.ListValue)"
+                                                                           ValueChanged="@(v => SetPluginConfigList(captured.Id, capturedField.Key, v))"
+                                                                           Placeholder="@AwSettingsText.Bi("逗号分隔多项值", "Comma-separated values")"
+                                                                           Size="ControlSize.Small" />
+                                                        }
+                                                        else
+                                                        {
+                                                            <AwA.Arc.Input Value="@capturedField.StringValue"
+                                                                           ValueChanged="@(v => SetPluginConfigString(captured.Id, capturedField.Key, v))"
+                                                                           Size="ControlSize.Small" />
+                                                        }
+                                                    </div>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                    <div class="octo-row-between">
+                                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => ReloadSinglePlugin(captured.Id))">
+                                            <Icon Document="@ArcIcons.RotateCw" Size="13px" />
+                                            <span>@AwSettingsText.Bi("重载", "Reload")</span>
+                                        </AwA.Arc.Button>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => UninstallPlugin(captured.Id))">
+                                            <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                                            <span>@AwSettingsText.Bi("卸载", "Uninstall")</span>
+                                        </AwA.Arc.Button>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </AwSettingsGroup>
+            }
+        }
+
+        <!-- Plugin Color Themes Group matching 08-12-settings-plugins.dark.png -->
+        <div class="octo-col" style="gap: 6px;" data-slot="plugins-color-themes">
+            <div class="octo-row-inline" style="gap: 5px;">
+                <text class="octo-settings-group-header">@AwSettingsText.Bi("颜色主题", "Color Themes")</text>
+                <AwSettingHelpTip Tip="@AwSettingsText.Bi("启用主题类插件后，可分别为浅色/深色外观及终端配色选择插件主题。", "Select color themes contributed by enabled plugins for light/dark appearance and terminals.")" />
+            </div>
+            <AwSettingsGroup>
+                <AwSettingsRow Header="@AwSettingsText.Bi("浅色外观", "Light Appearance")">
+                    <div style="width: 220px;">
+                        <AwA.Arc.Select Value="@LightThemeId" ValueChanged="OnLightThemeChanged" Options="@_lightThemeOptions" Disabled="@(!HasPluginThemes)" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("深色外观", "Dark Appearance")">
+                    <div style="width: 220px;">
+                        <AwA.Arc.Select Value="@DarkThemeId" ValueChanged="OnDarkThemeChanged" Options="@_darkThemeOptions" Disabled="@(!HasPluginThemes)" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("浅色终端配色", "Light Terminal Palette")"
+                               Tip="@AwSettingsText.Bi("为浅色外观下的终端单独指定配色方案，或跟随全局外观主题。", "Override terminal palette in light mode, or follow the active UI theme.")">
+                    <div style="width: 220px;">
+                        <AwA.Arc.Select Value="@TerminalLightThemeId" ValueChanged="OnTerminalLightThemeChanged" Options="@_terminalLightThemeOptions" Disabled="@(!HasPluginThemes)" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("深色终端配色", "Dark Terminal Palette")"
+                               Tip="@AwSettingsText.Bi("为深色外观下的终端单独指定配色方案，或跟随全局外观主题。", "Override terminal palette in dark mode, or follow the active UI theme.")">
+                    <div style="width: 220px;">
+                        <AwA.Arc.Select Value="@TerminalDarkThemeId" ValueChanged="OnTerminalDarkThemeChanged" Options="@_terminalDarkThemeOptions" Disabled="@(!HasPluginThemes)" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+            </AwSettingsGroup>
+            @if (!HasPluginThemes)
+            {
+                <text class="octo-settings-row-desc">@AwSettingsText.Bi("已启用的插件没有提供主题。", "No themes are provided by currently enabled plugins.")</text>
+            }
+            @if (!string.IsNullOrWhiteSpace(_themeProblem))
+            {
+                <AwA.Arc.Alert Tone="AlertTone.Warning"
+                               Title="@AwSettingsText.Bi("主题没有应用", "The theme was not applied")"
+                               Description="@_themeProblem" />
+            }
+        </div>
+    }
+    else if (ActiveTab == "marketplace")
+    {
+        var mp = EnsureMarketplaceState();
+        <div class="octo-settings-card" style="gap: 12px;" data-slot="plugins-marketplace-tab">
+            <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;">
+                <div style="flex: 1; min-width: 180px;">
+                    <AwA.Arc.SearchField Value="@MarketQuery"
+                                         ValueChanged="OnMarketQueryChanged"
+                                         Placeholder="@AwSettingsText.Bi("搜索 octoterm.si 插件市场…", "Search octoterm.si marketplace…")"
+                                         Size="ControlSize.Small" />
+                </div>
+                <div style="width: 130px;">
+                    <AwA.Arc.Select Value="@MarketSort" ValueChanged="OnMarketSortChanged" Options="@MarketSortOptions" Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                IsLoading="@mp.IsLoading"
+                                OnClick="@(ev => _ = mp.LoadCatalogAsync())">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                    <span>@AwSettingsText.Bi("刷新", "Refresh")</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnOpenMarketplaceWeb">
+                    <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
+                    <span>@AwSettingsText.Bi("网页版", "Web")</span>
+                </AwA.Arc.Button>
+            </div>
+            <div class="octo-row-inline" style="flex-wrap: wrap; gap: 6px;">
+                @foreach (var chip in mp.CategoryChips)
+                {
+                    var capturedChip = chip;
+                    <AwA.Arc.Button @key="@capturedChip.Key"
+                                    Variant="@(capturedChip.IsSelected ? ButtonVariant.Primary : ButtonVariant.Secondary)"
+                                    Size="ControlSize.Small"
+                                    OnClick="@(_ => OnMarketCategoryChanged(capturedChip.Key))">
+                        @(capturedChip.Count > 0 ? $"{capturedChip.Label} ({capturedChip.Count})" : capturedChip.Label)
+                    </AwA.Arc.Button>
+                }
+            </div>
+
+            @if (mp.HasMarketError)
+            {
+                <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@mp.MarketError" />
+            }
+
+            @if (mp.HasNotice)
+            {
+                <AwA.Arc.Alert Tone="@mp.NoticeTone"
+                               Title="@mp.NoticeMessage"
+                               Dismissible="true"
+                               OnDismiss="@(() => mp.DismissNotice())" />
+            }
+
+            @if (mp.IsLoading && mp.FilteredMarketplacePlugins.Count == 0)
+            {
+                <div class="octo-settings-empty" data-slot="plugins-marketplace-loading">
+                    <AwA.Arc.ProgressRing Indeterminate="true" Size="18" />
+                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("正在加载插件市场目录…", "Loading marketplace catalog…")</text>
+                </div>
+            }
+            else if (mp.FilteredMarketplacePlugins.Count == 0)
+            {
+                <div class="octo-settings-empty" data-slot="plugins-marketplace-empty">
+                    <Icon Document="@ArcIcons.Globe" Size="22px" />
+                    <text style="font-weight: 600;">@AwSettingsText.Bi("没有找到匹配的插件", "No matching marketplace plugins")</text>
+                    <text class="octo-settings-row-desc" style="max-width: 460px;">
+                        @AwSettingsText.Bi("试试更换关键词、重置筛选，或前往 octoterm.si 浏览官方插件市场。", "Try another keyword, reset filters, or browse the official marketplace at octoterm.si.")
+                    </text>
+                    <div class="octo-row-inline" style="gap: 8px;">
+                        @if (mp.HasActiveFilters)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => ResetMarketplaceFilters())">
+                                @AwSettingsText.Bi("重置筛选", "Reset Filters")
+                            </AwA.Arc.Button>
+                        }
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenMarketplaceWeb">
+                            <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
+                            <span>@AwSettingsText.Bi("前往 octoterm.si 插件市场", "Visit octoterm.si Marketplace")</span>
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="octo-col" style="gap: 8px;" data-slot="plugins-marketplace-list">
+                    @foreach (var item in mp.FilteredMarketplacePlugins)
+                    {
+                        var capturedItem = item;
+                        <div @key="@($"mp:{capturedItem.Id}")" class="octo-settings-row" data-slot="settings-marketplace-row" data-plugin-id="@capturedItem.Id">
+                            <div class="octo-settings-row-info">
+                                <div class="octo-row-inline" style="flex-wrap: wrap; gap: 6px;">
+                                    <text style="font-weight: 600;">@capturedItem.Name</text>
+                                    @if (!string.IsNullOrWhiteSpace(capturedItem.DisplayVersion))
+                                    {
+                                        <text class="octo-settings-mono">@capturedItem.DisplayVersion</text>
+                                    }
+                                    <AwA.Arc.Badge Variant="@capturedItem.RiskVariant">@capturedItem.RiskShortLabel</AwA.Arc.Badge>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Outline">@capturedItem.CategoryLabel</AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-settings-row-desc">@capturedItem.Description</text>
+                                <text class="octo-settings-row-desc">@($"{capturedItem.AuthorLabel} · {capturedItem.StatsSummary}")</text>
+                            </div>
+                            <div class="octo-settings-row-control">
+                                @if (capturedItem.CanUpgrade)
+                                {
+                                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                    Size="ControlSize.Small"
+                                                    IsLoading="@capturedItem.IsBusy"
+                                                    Disabled="@(!capturedItem.CanInstall)"
+                                                    OnClick="@(ev => _ = mp.UpdatePluginAsync(capturedItem.Id))">
+                                        @AwSettingsText.Bi($"升级 v{capturedItem.LatestVersion}", $"Update v{capturedItem.LatestVersion}")
+                                    </AwA.Arc.Button>
+                                }
+                                else if (!capturedItem.IsInstalled)
+                                {
+                                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                    Size="ControlSize.Small"
+                                                    IsLoading="@capturedItem.IsBusy"
+                                                    Disabled="@(!capturedItem.CanInstall)"
+                                                    OnClick="@(ev => _ = mp.InstallPluginAsync(capturedItem.Id))">
+                                        @AwSettingsText.Bi("安装", "Install")
+                                    </AwA.Arc.Button>
+                                }
+                                else
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwSettingsText.Bi("已安装", "Installed")</AwA.Arc.Badge>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                @if (mp.HasMoreMarketItems)
+                {
+                    <div style="display: flex; justify-content: center; padding-top: 4px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        IsLoading="@mp.IsLoadingMore"
+                                        Disabled="@(mp.IsLoading || mp.IsLoadingMore)"
+                                        OnClick="@(ev => _ = mp.LoadMoreAsync())">
+                            @AwSettingsText.Bi("加载更多", "Load more")
+                        </AwA.Arc.Button>
+                    </div>
+                }
+            }
+        </div>
+    }
+    else if (ActiveTab == "permissions")
+    {
+        <AwSettingsGroup Header="@AwSettingsText.Bi($"权限声明审计（{_permissionEntries.Count}）", $"Permission Grants ({_permissionEntries.Count})")">
+            @if (_permissionEntries.Count == 0)
+            {
+                <div class="octo-settings-empty" data-slot="plugins-permissions-empty-state">
+                    <Icon Document="@ArcIcons.Shield" Size="20px" />
+                    <text class="octo-settings-row-desc">
+                        @AwSettingsText.Bi("当前没有已声明或已授权的插件权限记录。", "No declared or granted plugin permissions yet.")
+                    </text>
+                </div>
+            }
+            else
+            {
+                @foreach (var perm in _permissionEntries)
+                {
+                    var captured = perm;
+                    <AwSettingsRow @key="@($"{captured.PluginId}:{captured.PermissionKey}:{captured.Detail}")"
+                                   Header="@captured.PermissionKey"
+                                   Description="@($"{captured.PluginName} · {captured.Detail}")">
+                        <div class="octo-row-inline" style="gap: 8px;">
+                            <AwA.Arc.Badge Variant="@RiskBadgeVariant(captured.Risk)">@FormatRisk(captured.Risk)</AwA.Arc.Badge>
+                            <AwA.Arc.Badge Variant="@(captured.IsGranted ? BadgeVariant.Success : BadgeVariant.Warning)">
+                                @(captured.IsGranted ? AwSettingsText.Bi("已授权", "Granted") : AwSettingsText.Bi("未授权", "Not granted"))
+                            </AwA.Arc.Badge>
+                            <AwA.Arc.Checkbox Checked="@captured.IsGranted"
+                                              Disabled="@(!captured.CanToggle)"
+                                              CheckedChanged="@(v => TogglePermission(captured, v))" />
+                        </div>
+                    </AwSettingsRow>
+                }
+            }
+        </AwSettingsGroup>
+    }
+    else
+    {
+        <!-- Performance Watchdog Tab -->
+        <div class="octo-settings-option-grid" data-slot="plugins-performance-tab">
+            <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("运行中插件", "Active Hosts")"
+                                Value="@ActiveHostCount.ToString(CultureInfo.InvariantCulture)"
+                                Subtext="@AwSettingsText.Bi("Jaunt JS 运行时", "Jaunt JS Runtime")" />
+            <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("已安装插件", "Total Plugins")"
+                                Value="@_plugins.Count.ToString(CultureInfo.InvariantCulture)"
+                                Subtext="@AwSettingsText.Bi($"已启用 {_plugins.Count(static p => p.Enabled)} 个", $"{_plugins.Count(static p => p.Enabled)} enabled")" />
+            <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("已授权权限", "Granted Permissions")"
+                                Value="@_permissionEntries.Count(static p => p.IsGranted).ToString(CultureInfo.InvariantCulture)"
+                                Subtext="@AwSettingsText.Bi("声明式沙箱权限", "Declarative sandbox")" />
+        </div>
+        <AwSettingsGroup Header="@AwSettingsText.Bi("插件运行时状态", "Plugin Runtime Health")">
+            @if (_plugins.Count == 0)
+            {
+                <div class="octo-settings-empty">
+                    <Icon Document="@ArcIcons.Activity" Size="20px" />
+                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("当前没有正在运行的插件宿主。", "No plugin hosts are currently running.")</text>
+                </div>
+            }
+            else
+            {
+                @foreach (var plugin in _plugins)
+                {
+                    var captured = plugin;
+                    <AwSettingsRow @key="@captured.Id" Header="@captured.Name" Description="@captured.Id">
+                        <AwA.Arc.Badge Variant="@(captured.Enabled ? BadgeVariant.Success : BadgeVariant.Outline)">
+                            @(captured.Enabled ? AwSettingsText.Bi("已启用", "Enabled") : AwSettingsText.Bi("已停用", "Disabled"))
+                        </AwA.Arc.Badge>
+                        @if (captured.Enabled)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => ReloadSinglePlugin(captured.Id))">
+                                @AwSettingsText.Bi("重载", "Reload")
+                            </AwA.Arc.Button>
+                        }
+                    </AwSettingsRow>
+                }
+            }
+        </AwSettingsGroup>
+    }
+</div>
+
+@code {
+    public sealed record PluginRow(
+        string Id,
+        string Name,
+        string Version,
+        string Description,
+        PluginSource Source,
+        string PermissionsSummary,
+        bool Enabled,
+        string Author = "");
+
+    public sealed record PluginPermissionEntry(
+        string PluginId,
+        string PluginName,
+        string PermissionKey,
+        string Detail,
+        bool IsGranted,
+        PermissionRisk Risk = PermissionRisk.Low,
+        bool IsOptional = false,
+        bool CanToggle = true,
+        PermissionRequest? Request = null);
+
+    private const string DefaultUiThemeValue = AwPluginMarketplaceState.BuiltinDefaultUiKey;
+    private const string FollowUiTerminalValue = AwPluginMarketplaceState.FollowUiTerminalKey;
+    private const string BuiltinDefaultTerminalValue = AwPluginMarketplaceState.BuiltinDefaultTerminalKey;
+
+    public ISettingsStore? Settings { get; set; }
+
+    public IPluginStateStore? PluginStateStore { get; set; }
+
+    public PluginManager? PluginManager { get; set; }
+
+    public IPluginCatalog? PluginCatalog { get; set; }
+
+    public AwPluginRuntimeHost? PluginRuntimeHost { get; set; }
+
+    public AwThemeService? ThemeService { get; set; }
+
+    public PluginConfigStore? ConfigStore { get; set; }
+
+    public AwPluginMarketplaceState? MarketplaceState { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _activeTab = "installed";
+
+    [State]
+    private string _marketQuery = "";
+
+    [State]
+    private string _marketSort = "popular";
+
+    [State]
+    private string _marketCategory = "all";
+
+    [State]
+    private bool _showSkillGuide;
+
+    [State]
+    private string _expandedPluginId = "";
+
+    [State]
+    private string _lightThemeId = DefaultUiThemeValue;
+
+    [State]
+    private string _darkThemeId = DefaultUiThemeValue;
+
+    [State]
+    private string _terminalLightThemeId = FollowUiTerminalValue;
+
+    [State]
+    private string _terminalDarkThemeId = FollowUiTerminalValue;
+
+    [State]
+    private string _notice = "";
+
+    [State]
+    private AlertTone _noticeTone = AlertTone.Info;
+
+    [State]
+    private int _revision;
+
+    private readonly List<PluginRow> _plugins = [];
+    private readonly List<PluginPermissionEntry> _permissionEntries = [];
+    private readonly ConcurrentDictionary<string, string> _configErrors = new(StringComparer.OrdinalIgnoreCase);
+
+    private IReadOnlyList<SelectOption> _lightThemeOptions = [];
+    private IReadOnlyList<SelectOption> _darkThemeOptions = [];
+    private IReadOnlyList<SelectOption> _terminalLightThemeOptions = [];
+    private IReadOnlyList<SelectOption> _terminalDarkThemeOptions = [];
+    private string? _themeProblem;
+
+    private IPluginStateStore? _subscribedStateStore;
+    private IPluginCatalog? _subscribedCatalog;
+    private AwPluginThemesHost? _subscribedThemesHost;
+    private AwPluginMarketplaceState? _marketplaceState;
+    private bool _ownsMarketplaceState;
+    private bool _mounted;
+
+    public IReadOnlyList<PluginRow> Plugins => _plugins;
+
+    public IReadOnlyList<PluginPermissionEntry> PermissionEntries => _permissionEntries;
+
+    public int PluginCount => _plugins.Count;
+
+    public bool HasPluginThemes => _lightThemeOptions.Count > 1 || _darkThemeOptions.Count > 1;
+
+    private AwPluginRuntimeHost? EffectiveRuntimeHost => AwSettingsServices.Resolve(PluginRuntimeHost);
+
+    private PluginManager? EffectivePluginManager => AwSettingsServices.Resolve(PluginManager) ?? EffectiveRuntimeHost?.Manager;
+
+    private IPluginCatalog? EffectiveCatalog => AwSettingsServices.Resolve(PluginCatalog) ?? EffectiveRuntimeHost?.Catalog;
+
+    private IPluginStateStore? EffectiveStateStore => AwSettingsServices.Resolve(PluginStateStore) ?? EffectiveRuntimeHost?.StateStore;
+
+    private AwThemeService? EffectiveThemeService => AwSettingsServices.Resolve(ThemeService) ?? EffectiveRuntimeHost?.ThemeService;
+
+    private PluginConfigStore? EffectiveConfigStore =>
+        ConfigStore
+        ?? EffectiveRuntimeHost?.ConfigStore
+        ?? (EffectiveRuntimeHost?.Paths is { } paths ? new PluginConfigStore(paths) : null);
+
+    private int ActiveHostCount => EffectivePluginManager?.Hosts.Count ?? _plugins.Count(static p => p.Enabled);
+
+    private IReadOnlyList<SegmentedOption> TabOptions =>
+    [
+        new("installed", AwSettingsText.Bi("已安装", "Installed")),
+        new("marketplace", AwSettingsText.Bi("发现市场", "Marketplace")),
+        new("permissions", AwSettingsText.Bi("权限管理", "Permissions")),
+        new("performance", AwSettingsText.Bi("性能监控", "Performance")),
+    ];
+
+    private IReadOnlyList<SelectOption> MarketSortOptions =>
+    [
+        new("popular", AwSettingsText.Bi("按热度", "Most Popular")),
+        new("recent", AwSettingsText.Bi("最近更新", "Recently Updated")),
+        new("name", AwSettingsText.Bi("按名称", "Name")),
+    ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        _subscribedStateStore = EffectiveStateStore;
+        if (_subscribedStateStore is not null)
+        {
+            _subscribedStateStore.Changed += OnExternalChanged;
+        }
+
+        _subscribedCatalog = EffectiveCatalog;
+        if (_subscribedCatalog is not null)
+        {
+            _subscribedCatalog.Changed += OnExternalChanged;
+        }
+
+        _subscribedThemesHost = EffectiveRuntimeHost?.Themes;
+        if (_subscribedThemesHost is not null)
+        {
+            _subscribedThemesHost.Changed += OnThemesChanged;
+        }
+
+        if (MarketplaceState is { } externalMp)
+        {
+            _marketplaceState = externalMp;
+            _marketplaceState.Changed += OnMarketplaceStateChanged;
+        }
+
+        RebuildThemeChoices();
+        ReloadPlugins();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedStateStore is not null)
+        {
+            _subscribedStateStore.Changed -= OnExternalChanged;
+            _subscribedStateStore = null;
+        }
+
+        if (_subscribedCatalog is not null)
+        {
+            _subscribedCatalog.Changed -= OnExternalChanged;
+            _subscribedCatalog = null;
+        }
+
+        if (_subscribedThemesHost is not null)
+        {
+            _subscribedThemesHost.Changed -= OnThemesChanged;
+            _subscribedThemesHost = null;
+        }
+
+        if (_marketplaceState is not null)
+        {
+            _marketplaceState.Changed -= OnMarketplaceStateChanged;
+            if (_ownsMarketplaceState)
+            {
+                _marketplaceState.Dispose();
+                _ownsMarketplaceState = false;
+            }
+
+            _marketplaceState = null;
+        }
+    }
+
+    public void SelectTab(string tab) => OnTabChanged(tab);
+
+    private void OnTabChanged(string tab)
+    {
+        ActiveTab = tab;
+        if (string.Equals(tab, "marketplace", StringComparison.Ordinal))
+        {
+            EnsureMarketplaceState().EnsureLoaded();
+        }
+    }
+
+    public void ReloadPlugins()
+    {
+        _plugins.Clear();
+        _permissionEntries.Clear();
+
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        var stateDoc = EffectiveStateStore?.Current;
+        var language = AppLangResources.CurrentLanguage;
+
+        if (EffectiveCatalog is { } catalog)
+        {
+            foreach (var pkg in catalog.Packages)
+            {
+                if (pkg.Status == PluginStatus.Shadowed || !seenIds.Add(pkg.Id))
+                {
+                    continue;
+                }
+
+                var manifest = pkg.Manifest;
+                var name = manifest?.NameFor(language) ?? pkg.Id;
+                var version = manifest?.Version ?? stateDoc?.Find(pkg.Id)?.Version ?? "";
+                var description = manifest?.DescriptionFor(language) ?? "";
+                var author = manifest?.Publisher
+                    ?? (pkg.Id.Contains('.', StringComparison.Ordinal) ? pkg.Id[..pkg.Id.IndexOf('.', StringComparison.Ordinal)] : "");
+                var record = stateDoc?.Find(pkg.Id);
+                var enabled = pkg.Status == PluginStatus.Enabled || (record?.Enabled ?? false);
+                var grants = manifest is not null
+                    ? new PluginGrants(manifest, record, pkg.Source == PluginSource.Builtin, pkg.Source)
+                    : null;
+
+                var permKeys = new List<string>();
+                if (manifest?.Permissions.Requests is { Count: > 0 } requests)
+                {
+                    foreach (var req in requests)
+                    {
+                        permKeys.Add(req.Key);
+                        var granted = grants?.IsGranted(req) ?? (record is not null && record.Grants.ContainsKey(req.Key));
+                        var canToggle = !(grants?.IsImpliedByAnotherGrant(req) ?? false);
+                        var detail = req.Details.Count > 0 ? string.Join(", ", req.Details) : req.Risk.ToString();
+                        _permissionEntries.Add(new PluginPermissionEntry(
+                            pkg.Id,
+                            name,
+                            req.Key,
+                            detail,
+                            granted,
+                            req.Risk,
+                            req.Optional,
+                            canToggle,
+                            req));
+                    }
+                }
+
+                if (record is not null)
+                {
+                    foreach (var (grantKey, access) in record.Grants)
+                    {
+                        if (!permKeys.Contains(grantKey, StringComparer.Ordinal))
+                        {
+                            permKeys.Add(grantKey);
+                            _permissionEntries.Add(new PluginPermissionEntry(pkg.Id, name, grantKey, access, IsGranted: true));
+                        }
+                    }
+                }
+
+                var permSummary = permKeys.Count == 0
+                    ? ""
+                    : string.Join(", ", permKeys.Take(3));
+
+                _plugins.Add(new PluginRow(pkg.Id, name, version, description, pkg.Source, permSummary, enabled, author));
+            }
+        }
+
+        if (stateDoc is not null)
+        {
+            foreach (var (id, record) in stateDoc.Plugins.OrderBy(static kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                if (!seenIds.Add(id))
+                {
+                    continue;
+                }
+
+                var grantKeys = record.Grants.Keys.ToList();
+                var trackedKeys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var (grantKey, access) in record.Grants)
+                {
+                    trackedKeys.Add(grantKey);
+                    _permissionEntries.Add(new PluginPermissionEntry(id, id, grantKey, access, IsGranted: true));
+                }
+
+                foreach (var deniedKey in record.Denied)
+                {
+                    if (trackedKeys.Add(deniedKey))
+                    {
+                        _permissionEntries.Add(new PluginPermissionEntry(id, id, deniedKey, "denied", IsGranted: false));
+                    }
+                }
+
+                var permSummary = grantKeys.Count == 0 ? "" : string.Join(", ", grantKeys.Take(3));
+                _plugins.Add(new PluginRow(
+                    id,
+                    id,
+                    record.Version ?? "",
+                    "",
+                    record.Source,
+                    permSummary,
+                    record.Enabled));
+            }
+        }
+
+        RebuildThemeChoices();
+        Revision++;
+    }
+
+    public void TogglePlugin(string id, bool enabled)
+    {
+        if (EffectiveRuntimeHost is { } host)
+        {
+            _ = ToggleViaRuntimeHostAsync(host, id, enabled);
+            return;
+        }
+
+        if (EffectivePluginManager is { } manager)
+        {
+            _ = ToggleViaManagerAsync(manager, id, enabled);
+            return;
+        }
+
+        if (EffectiveStateStore is { } store)
+        {
+            store.Update(doc =>
+            {
+                if (!doc.Plugins.TryGetValue(id, out var rec))
+                {
+                    rec = new PluginRecord();
+                    doc.Plugins[id] = rec;
+                }
+
+                rec.Enabled = enabled;
+            });
+            ReloadPlugins();
+            return;
+        }
+
+        var idx = _plugins.FindIndex(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+        if (idx >= 0)
+        {
+            _plugins[idx] = _plugins[idx] with { Enabled = enabled };
+            Revision++;
+        }
+    }
+
+    public void TogglePermission(PluginPermissionEntry entry, bool granted)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (!entry.CanToggle || EffectiveStateStore is not { } store)
+        {
+            return;
+        }
+
+        var package = EffectiveCatalog?.Find(entry.PluginId);
+        var manifest = package?.Manifest;
+
+        store.Update(doc =>
+        {
+            var record = doc.Find(entry.PluginId)
+                ?? (doc.Plugins[entry.PluginId] = new PluginRecord
+                {
+                    Enabled = package?.Status == PluginStatus.Enabled,
+                    Source = package?.Source ?? PluginSource.File,
+                    Version = manifest?.Version,
+                });
+
+            if (entry.Request is { } request && manifest is not null)
+            {
+                PluginGrants.SetGrant(record, manifest, request, granted, package?.Source);
+                return;
+            }
+
+            if (granted)
+            {
+                record.Denied.RemoveAll(k => string.Equals(k, entry.PermissionKey, StringComparison.Ordinal));
+                record.ScopedDenied.RemoveAll(d => string.Equals(d.Key, entry.PermissionKey, StringComparison.Ordinal));
+                record.Grants[entry.PermissionKey] = string.IsNullOrWhiteSpace(entry.Detail) || string.Equals(entry.Detail, "denied", StringComparison.Ordinal)
+                    ? "granted"
+                    : entry.Detail;
+            }
+            else
+            {
+                record.Grants.Remove(entry.PermissionKey);
+                record.ScopedGrants.RemoveAll(g => string.Equals(g.Key, entry.PermissionKey, StringComparison.Ordinal));
+                if (!record.Denied.Contains(entry.PermissionKey, StringComparer.Ordinal))
+                {
+                    record.Denied.Add(entry.PermissionKey);
+                }
+            }
+        });
+
+        ReloadPlugins();
+    }
+
+    private AwPluginMarketplaceState EnsureMarketplaceState()
+    {
+        if (_marketplaceState is not null)
+        {
+            return _marketplaceState;
+        }
+
+        if (MarketplaceState is { } external)
+        {
+            _marketplaceState = external;
+            _ownsMarketplaceState = false;
+        }
+        else
+        {
+            _marketplaceState = new AwPluginMarketplaceState(
+                runtimeHost: EffectiveRuntimeHost,
+                manager: EffectivePluginManager,
+                catalog: EffectiveCatalog,
+                stateStore: EffectiveStateStore,
+                themeService: EffectiveThemeService,
+                settings: Settings,
+                configStore: EffectiveConfigStore);
+            _ownsMarketplaceState = true;
+        }
+
+        _marketplaceState.Changed += OnMarketplaceStateChanged;
+        return _marketplaceState;
+    }
+
+    private void OnMarketQueryChanged(string value)
+    {
+        MarketQuery = value ?? "";
+        EnsureMarketplaceState().SearchQuery = MarketQuery;
+    }
+
+    private void OnMarketSortChanged(string value)
+    {
+        MarketSort = value ?? "popular";
+        EnsureMarketplaceState().SortOrder = MarketSort;
+    }
+
+    private void OnMarketCategoryChanged(string category)
+    {
+        MarketCategory = category;
+        EnsureMarketplaceState().SelectedCategory = category;
+    }
+
+    private void ResetMarketplaceFilters()
+    {
+        MarketQuery = "";
+        MarketCategory = "all";
+        EnsureMarketplaceState().ResetFilters();
+    }
+
+    private void RebuildThemeChoices()
+    {
+        var available = CollectAvailableThemes();
+
+        var lightUi = new List<SelectOption> { new(DefaultUiThemeValue, AwSettingsText.Bi("Octopus 默认", "Octopus Default")) };
+        foreach (var opt in available.Where(static o => o.Appearance == ThemeAppearance.Light))
+        {
+            lightUi.Add(new SelectOption(opt.Key, opt.Label));
+        }
+
+        var darkUi = new List<SelectOption> { new(DefaultUiThemeValue, AwSettingsText.Bi("Octopus 默认", "Octopus Default")) };
+        foreach (var opt in available.Where(static o => o.Appearance == ThemeAppearance.Dark))
+        {
+            darkUi.Add(new SelectOption(opt.Key, opt.Label));
+        }
+
+        var lightTerm = BuildTerminalOptions(available, ThemeAppearance.Light);
+        var darkTerm = BuildTerminalOptions(available, ThemeAppearance.Dark);
+
+        _lightThemeOptions = lightUi;
+        _darkThemeOptions = darkUi;
+        _terminalLightThemeOptions = lightTerm;
+        _terminalDarkThemeOptions = darkTerm;
+
+        var choice = EffectiveRuntimeHost?.Themes.Choice ?? EffectiveStateStore?.Current.Themes;
+        LightThemeId = ResolveValidOptionValue(choice?.Light, lightUi, DefaultUiThemeValue);
+        DarkThemeId = ResolveValidOptionValue(choice?.Dark, darkUi, DefaultUiThemeValue);
+        TerminalLightThemeId = ResolveValidOptionValue(choice?.TerminalLight, lightTerm, FollowUiTerminalValue);
+        TerminalDarkThemeId = ResolveValidOptionValue(choice?.TerminalDark, darkTerm, FollowUiTerminalValue);
+        _themeProblem = EffectiveRuntimeHost?.Themes.Problem;
+    }
+
+    private IReadOnlyList<AwPluginThemeOption> CollectAvailableThemes()
+    {
+        if (EffectiveRuntimeHost?.Themes is { } hostThemes)
+        {
+            return hostThemes.Available;
+        }
+
+        var list = new List<AwPluginThemeOption>();
+        if (EffectiveCatalog is not { } catalog)
+        {
+            return list;
+        }
+
+        var language = AppLangResources.CurrentLanguage;
+        foreach (var package in catalog.Packages.Where(static p => p.Status == PluginStatus.Enabled && p.Manifest is not null))
+        {
+            foreach (var theme in package.Manifest!.Contributes.Themes)
+            {
+                var path = Path.Combine(package.Directory, theme.Path);
+                list.Add(new AwPluginThemeOption(
+                    Key: $"{package.Id}/{theme.Id}",
+                    PluginId: package.Id,
+                    Label: theme.Localized.Pick(language, "label") ?? theme.Label,
+                    Appearance: theme.Appearance,
+                    Load: () => ThemeReader.ReadFile(path).Theme));
+            }
+        }
+
+        return list;
+    }
+
+    private static IReadOnlyList<SelectOption> BuildTerminalOptions(
+        IReadOnlyList<AwPluginThemeOption> available,
+        ThemeAppearance preferredAppearance)
+    {
+        var options = new List<SelectOption>
+        {
+            new(FollowUiTerminalValue, AwSettingsText.Bi("跟随全局外观主题", "Follow Appearance Theme")),
+            new(BuiltinDefaultTerminalValue, AwSettingsText.Bi("Octopus 默认终端配色", "Octopus Default Terminal")),
+        };
+
+        foreach (var opt in available.Where(o => o.Appearance == preferredAppearance))
+        {
+            options.Add(new SelectOption(opt.Key, opt.Label));
+        }
+
+        var oppositeSuffix = preferredAppearance == ThemeAppearance.Light
+            ? AwSettingsText.Bi("（深色）", " (Dark)")
+            : AwSettingsText.Bi("（浅色）", " (Light)");
+        foreach (var opt in available.Where(o => o.Appearance != preferredAppearance))
+        {
+            options.Add(new SelectOption(opt.Key, opt.Label + oppositeSuffix));
+        }
+
+        return options;
+    }
+
+    private static string ResolveValidOptionValue(string? stored, IReadOnlyList<SelectOption> options, string fallback) =>
+        !string.IsNullOrWhiteSpace(stored) && options.Any(o => string.Equals(o.Value, stored, StringComparison.Ordinal))
+            ? stored
+            : fallback;
+
+    private void OnLightThemeChanged(string v)
+    {
+        LightThemeId = v;
+        ApplyUiThemeSelection(ThemeAppearance.Light, v);
+        Revision++;
+    }
+
+    private void OnDarkThemeChanged(string v)
+    {
+        DarkThemeId = v;
+        ApplyUiThemeSelection(ThemeAppearance.Dark, v);
+        Revision++;
+    }
+
+    private void OnTerminalLightThemeChanged(string v)
+    {
+        TerminalLightThemeId = v;
+        ApplyTerminalThemeSelection(ThemeAppearance.Light, v);
+        Revision++;
+    }
+
+    private void OnTerminalDarkThemeChanged(string v)
+    {
+        TerminalDarkThemeId = v;
+        ApplyTerminalThemeSelection(ThemeAppearance.Dark, v);
+        Revision++;
+    }
+
+    private void ApplyUiThemeSelection(ThemeAppearance appearance, string value)
+    {
+        var key = string.IsNullOrWhiteSpace(value) || string.Equals(value, DefaultUiThemeValue, StringComparison.Ordinal)
+            ? null
+            : value;
+        if (EffectiveRuntimeHost?.Themes is { } themesHost)
+        {
+            themesHost.Choose(appearance, key);
+            _themeProblem = themesHost.Problem;
+            return;
+        }
+
+        EffectiveStateStore?.Update(doc =>
+        {
+            if (appearance == ThemeAppearance.Light)
+            {
+                doc.Themes.Light = key;
+            }
+            else
+            {
+                doc.Themes.Dark = key;
+            }
+        });
+
+        ApplyStandaloneComposedThemes();
+    }
+
+    private void ApplyTerminalThemeSelection(ThemeAppearance appearance, string value)
+    {
+        var key = string.IsNullOrWhiteSpace(value) || string.Equals(value, FollowUiTerminalValue, StringComparison.Ordinal)
+            ? null
+            : value;
+        EffectiveStateStore?.Update(doc =>
+        {
+            if (appearance == ThemeAppearance.Light)
+            {
+                doc.Themes.TerminalLight = key;
+            }
+            else
+            {
+                doc.Themes.TerminalDark = key;
+            }
+        });
+
+        if (EffectiveRuntimeHost?.Themes is { } themesHost)
+        {
+            themesHost.Apply();
+            _themeProblem = themesHost.Problem;
+        }
+        else
+        {
+            EffectiveThemeService?.ApplyCurrent();
+        }
+    }
+
+    private void ApplyStandaloneComposedThemes()
+    {
+        if (EffectiveThemeService is not { } themeService)
+        {
+            return;
+        }
+
+        var available = CollectAvailableThemes();
+        ThemeDefinition? Load(string? key) =>
+            string.IsNullOrWhiteSpace(key) || string.Equals(key, DefaultUiThemeValue, StringComparison.Ordinal)
+                ? null
+                : available.FirstOrDefault(o => string.Equals(o.Key, key, StringComparison.Ordinal))?.Load();
+
+        var lightDef = Load(LightThemeId);
+        var darkDef = Load(DarkThemeId);
+        var light = lightDef is not null ? ThemeComposer.Compose(ThemeAppearance.Light, lightDef, UserAppearance.FollowTheme, []) : null;
+        var dark = darkDef is not null ? ThemeComposer.Compose(ThemeAppearance.Dark, darkDef, UserAppearance.FollowTheme, []) : null;
+
+        var refused = new[] { light, dark }.Where(static c => c is not null && !c.IsAcceptable).ToList();
+        if (refused.Count > 0)
+        {
+            _themeProblem = string.Join(
+                "; ",
+                refused.SelectMany(static c => c!.Problems.Where(static p => p.Blocking))
+                    .Select(static p => $"{p.Foreground} on {p.Background} is {p.Ratio}:1 (minimum {p.Required}:1)"));
+            return;
+        }
+
+        _themeProblem = null;
+        themeService.SetPluginComposedThemes(light, dark);
+    }
+
+    private IReadOnlyList<AwMarketplaceConfigFieldItem> BuildConfigFieldsForPlugin(string pluginId)
+    {
+        var configStore = EffectiveConfigStore;
+        var manifest = EffectiveCatalog?.Find(pluginId)?.Manifest;
+        if (configStore is null || manifest is null || manifest.Contributes.Configuration.Count == 0)
+        {
+            return [];
+        }
+
+        var language = AppLangResources.CurrentLanguage;
+        var fields = new List<AwMarketplaceConfigFieldItem>();
+        foreach (var prop in manifest.Contributes.Configuration)
+        {
+            if (prop.Type == ConfigurationType.Secret)
+            {
+                continue;
+            }
+
+            var label = prop.Localized.Pick(language, "label") ?? prop.Label;
+            var description = prop.Localized.Pick(language, "description") ?? prop.Description;
+            var raw = prop.Type == ConfigurationType.Command
+                ? configStore.GetUserValue(manifest, prop.Key)
+                : configStore.Get(manifest, prop.Key);
+
+            var boolVal = raw is JsonValue bv && bv.TryGetValue<bool>(out var b) && b;
+            var numVal = raw is JsonValue nv && nv.TryGetValue<double>(out var d) && double.IsFinite(d) ? d : 0.0;
+            var strVal = raw is JsonValue sv && sv.TryGetValue<string>(out var s)
+                ? s
+                : (prop.Type == ConfigurationType.Enum ? prop.Options.FirstOrDefault() ?? "" : "");
+            var listVal = raw is JsonArray arr
+                ? arr.Select(static i => i?.ToString() ?? "").Where(static x => x.Length > 0).ToList()
+                : [];
+            var options = prop.Type == ConfigurationType.Enum
+                ? prop.Options.Select(o => new SelectOption(o, prop.Localized.Pick(language, $"option.{o}") ?? o)).ToList()
+                : [];
+            _configErrors.TryGetValue($"{manifest.Id}:{prop.Key}", out var err);
+
+            fields.Add(new AwMarketplaceConfigFieldItem(
+                Property: prop,
+                Key: prop.Key,
+                Label: label,
+                Description: description,
+                Type: prop.Type,
+                Options: options,
+                BoolValue: boolVal,
+                NumberValue: numVal,
+                StringValue: strVal,
+                ListValue: listVal,
+                Error: err));
+        }
+
+        return fields;
+    }
+
+    private void SetPluginConfigBool(string pluginId, string key, bool value) =>
+        WritePluginConfig(pluginId, key, JsonValue.Create(value));
+
+    private void SetPluginConfigNumber(string pluginId, string key, double value) =>
+        WritePluginConfig(pluginId, key, double.IsFinite(value) ? JsonValue.Create(value) : JsonValue.Create(0.0));
+
+    private void SetPluginConfigString(string pluginId, string key, string value)
+    {
+        var manifest = EffectiveCatalog?.Find(pluginId)?.Manifest;
+        var prop = manifest?.Contributes.Configuration.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.Ordinal));
+        JsonNode? node = prop?.Type == ConfigurationType.Command && string.IsNullOrWhiteSpace(value)
+            ? null
+            : JsonValue.Create(value);
+        WritePluginConfig(pluginId, key, node);
+    }
+
+    private void SetPluginConfigList(string pluginId, string key, string raw)
+    {
+        var arr = new JsonArray();
+        foreach (var item in (raw ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            arr.Add((JsonNode)JsonValue.Create(item));
+        }
+
+        WritePluginConfig(pluginId, key, arr);
+    }
+
+    private void WritePluginConfig(string pluginId, string key, JsonNode? value)
+    {
+        var configStore = EffectiveConfigStore;
+        var manifest = EffectiveCatalog?.Find(pluginId)?.Manifest;
+        if (configStore is null || manifest is null)
+        {
+            return;
+        }
+
+        var errKey = $"{pluginId}:{key}";
+        try
+        {
+            configStore.Set(manifest, key, value, byUser: true);
+            _configErrors.TryRemove(errKey, out _);
+        }
+        catch (Exception ex) when (ex is PluginApiException or IOException or UnauthorizedAccessException)
+        {
+            _configErrors[errKey] = ex.Message;
+        }
+
+        Revision++;
+    }
+
+    private void ToggleExpand(string id) =>
+        ExpandedPluginId = string.Equals(ExpandedPluginId, id, StringComparison.Ordinal) ? "" : id;
+
+    private void ReloadSinglePlugin(string id)
+    {
+        if (EffectivePluginManager is not { } manager)
+        {
+            return;
+        }
+
+        _ = ReloadSinglePluginAsync(manager, id);
+    }
+
+    private async Task ReloadSinglePluginAsync(PluginManager manager, string id)
+    {
+        try
+        {
+            await manager.ReloadAsync(id).ConfigureAwait(false);
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    NoticeTone = AlertTone.Success;
+                    Notice = AwSettingsText.Bi($"已重载插件 {id}。", $"Reloaded plugin {id}.");
+                    ReloadPlugins();
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    NoticeTone = AlertTone.Danger;
+                    Notice = ex.Message;
+                });
+            }
+        }
+    }
+
+    private void UninstallPlugin(string id)
+    {
+        if (EffectiveStateStore is { } store)
+        {
+            store.Update(doc => doc.Plugins.Remove(id));
+        }
+
+        if (EffectiveRuntimeHost?.Paths is { } paths)
+        {
+            var pkgDir = paths.PackageDirectoryOf(id);
+            if (Directory.Exists(pkgDir))
+            {
+                try
+                {
+                    Directory.Delete(pkgDir, recursive: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    NoticeTone = AlertTone.Danger;
+                    Notice = ex.Message;
+                    return;
+                }
+            }
+        }
+
+        EffectiveCatalog?.Refresh();
+        NoticeTone = AlertTone.Info;
+        Notice = AwSettingsText.Bi($"已卸载插件 {id}。", $"Uninstalled plugin {id}.");
+        ReloadPlugins();
+    }
+
+    private void OnRescan(global::AwAUI.UI.PointerEvent _)
+    {
+        EffectiveCatalog?.Refresh();
+        ReloadPlugins();
+        NoticeTone = AlertTone.Info;
+        Notice = AwSettingsText.Bi($"扫描完成，共发现 {_plugins.Count} 个插件。", $"Scan complete: {_plugins.Count} plugin(s) found.");
+    }
+
+    private void OnInstallFromFile(global::AwAUI.UI.PointerEvent e) => _ = InstallFromFileAsync();
+
+    private async Task InstallFromFileAsync()
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is not { StoragePicker.IsSupported: true } platform)
+        {
+            NoticeTone = AlertTone.Warning;
+            Notice = AwSettingsText.Bi("当前环境不支持原生文件选择器。请将插件解压到插件目录后点击「重新扫描」。", "Native file picker is unavailable. Unpack into the plugins folder and click Rescan.");
+            return;
+        }
+
+        try
+        {
+            var options = new FilePickerOptions
+            {
+                Title = AwSettingsText.Bi("选择 .octoplugin 插件包", "Select .octoplugin package"),
+                FileTypes = { new FilePickerFileType("Octopus Plugin") { Patterns = { "*.octoplugin", "*.zip" } } },
+            };
+            var picked = await platform.StoragePicker.OpenFileAsync(options).ConfigureAwait(false);
+            if (picked is null || string.IsNullOrWhiteSpace(picked.Path))
+            {
+                return;
+            }
+
+            var mp = EnsureMarketplaceState();
+            var installed = await mp.InstallFromFileAsync(picked.Path).ConfigureAwait(false);
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    NoticeTone = mp.HasNotice ? mp.NoticeTone : (installed ? AlertTone.Success : AlertTone.Info);
+                    Notice = mp.NoticeMessage ?? (installed
+                        ? AwSettingsText.Bi("插件安装完成。", "Plugin installed.")
+                        : AwSettingsText.Bi("已取消安装。", "Installation cancelled."));
+                    ReloadPlugins();
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    NoticeTone = AlertTone.Danger;
+                    Notice = ex.Message;
+                });
+            }
+        }
+    }
+
+    private void OnOpenPluginsDirectory(global::AwAUI.UI.PointerEvent e)
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is not { } platform)
+        {
+            return;
+        }
+
+        var dir = EffectiveRuntimeHost?.Paths.PluginsDirectory
+            ?? Path.Combine(
+                AwSettingsServices.Resolve<global::Octopus.Platform.IAppPaths>(null)?.DataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".octopus"),
+                "plugins");
+        _ = OpenFolderAsync(platform, dir);
+    }
+
+    private void OnOpenMarketplaceWeb(global::AwAUI.UI.PointerEvent e)
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(new Uri("https://octoterm.si/plugins"));
+        }
+    }
+
+    private static async Task OpenFolderAsync(AwPlatformServices platform, string path)
+    {
+        try
+        {
+            Directory.CreateDirectory(path);
+            if (await platform.StoragePicker.TryGetFolderFromPathAsync(path).ConfigureAwait(false) is { } folder)
+            {
+                await platform.Launcher.LaunchFolderAsync(folder).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+        }
+    }
+
+    private async Task ToggleViaRuntimeHostAsync(AwPluginRuntimeHost host, string id, bool enabled)
+    {
+        try
+        {
+            await host.SetPluginEnabledAsync(id, enabled).ConfigureAwait(false);
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        ReloadPlugins();
+                    }
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        NoticeTone = AlertTone.Danger;
+                        Notice = ex.Message;
+                    }
+                });
+            }
+        }
+    }
+
+    private async Task ToggleViaManagerAsync(PluginManager manager, string id, bool enabled)
+    {
+        try
+        {
+            await manager.SetEnabledAsync(id, enabled).ConfigureAwait(false);
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        ReloadPlugins();
+                    }
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        NoticeTone = AlertTone.Danger;
+                        Notice = ex.Message;
+                    }
+                });
+            }
+        }
+    }
+
+    private void OnExternalChanged(object? sender, EventArgs e)
+    {
+        if (!_mounted)
+        {
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                ReloadPlugins();
+            }
+        });
+    }
+
+    private void OnThemesChanged(object? sender, EventArgs e)
+    {
+        if (!_mounted)
+        {
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                RebuildThemeChoices();
+                Revision++;
+            }
+        });
+    }
+
+    private void OnMarketplaceStateChanged(object? sender, EventArgs e)
+    {
+        if (!_mounted)
+        {
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                Revision++;
+            }
+        });
+    }
+
+    private void OnLanguageChanged(object? sender, string _)
+    {
+        LangVersion++;
+        ReloadPlugins();
+    }
+
+    private static string FormatSource(PluginSource source) => source switch
+    {
+        PluginSource.Builtin => AwSettingsText.Bi("内置", "Built-in"),
+        PluginSource.Dev => AwSettingsText.Bi("开发", "Dev"),
+        _ => AwSettingsText.Bi("已安装", "Installed"),
+    };
+
+    private static string FormatRisk(PermissionRisk risk) => risk switch
+    {
+        PermissionRisk.High => AwSettingsText.Bi("高风险", "High risk"),
+        PermissionRisk.Medium => AwSettingsText.Bi("中风险", "Medium risk"),
+        _ => AwSettingsText.Bi("低风险", "Low risk"),
+    };
+
+    private static BadgeVariant RiskBadgeVariant(PermissionRisk risk) => risk switch
+    {
+        PermissionRisk.High => BadgeVariant.Danger,
+        PermissionRisk.Medium => BadgeVariant.Warning,
+        _ => BadgeVariant.Success,
+    };
+}

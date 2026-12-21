@@ -1,12 +1,50 @@
 using System.Text.Json;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
+using Octopus.Core.Common;
 
 namespace Octopus.Acp.Tests;
 
 public class AcpDialectsTests
 {
     private readonly AcpDialectRegistry _registry = new();
+
+    [Fact]
+    public void Claude_ScheduledWakeup_UsesTimeAndReason()
+    {
+        using var json = JsonDocument.Parse("""
+            {"toolCallId":"w","title":"ScheduleWakeup","kind":"other","rawInput":{"delaySeconds":60,"reason":"Check build"}}
+            """);
+        var tool = AcpProtocolParser.ParseToolCallUpdate(json.RootElement, new ClaudeAdapterDialect());
+        Assert.Equal("ScheduleWakeup", tool.Kind);
+        Assert.Equal("+60s · Check build", tool.Title);
+    }
+
+    [Fact]
+    public void Claude_AutonomousTurn_ParsesHiddenSpawnAndRejectsMissingId()
+    {
+        using var json = JsonDocument.Parse("""
+            {"asyncTaskId":"turn-1","name":"Claude","description":"Wakeup fired","showInTranscript":false}
+            """);
+        Assert.Equal("Wakeup fired", AcpAsyncTaskEvent.Parse(json.RootElement)?.Description);
+        using var invalid = JsonDocument.Parse("{}");
+        Assert.Null(AcpAsyncTaskEvent.Parse(invalid.RootElement));
+    }
+
+    [Fact]
+    public void Claude_AutonomousTurn_SpawnCarriesTurnTaskType_AndStateUpdateDoesNot()
+    {
+        using var spawn = JsonDocument.Parse("""
+            {"sessionUpdate":"async_task_spawned","asyncTaskId":"autonomous-turn-1","name":"Claude is working","taskType":"turn","showInTranscript":false}
+            """);
+        Assert.Equal("turn", AcpAsyncTaskEvent.Parse(spawn.RootElement)?.TaskType);
+        using var end = JsonDocument.Parse("""
+            {"sessionUpdate":"async_task_state_update","asyncTaskId":"autonomous-turn-1","state":"failed"}
+            """);
+        var ended = AcpAsyncTaskEvent.Parse(end.RootElement);
+        Assert.Equal("failed", ended?.State);
+        Assert.Null(ended?.TaskType);
+    }
 
     [Fact]
     public void Resolves_all_known_dialects_and_falls_back_to_generic()
@@ -128,10 +166,13 @@ public class AcpDialectsTests
         var env = new Dictionary<string, string> { ["ANTHROPIC_MODEL"] = "claude-opus-5-5" };
         claude.ApplyLaunchPreferences(env, "opus", null);
         Assert.Equal("claude-opus-5-5", env["ANTHROPIC_MODEL"]);
+        Assert.Equal("claude-opus-5-5", env["ANTHROPIC_DEFAULT_MODEL"]);
         claude.ApplyLaunchPreferences(env, "default", null);
         Assert.Equal("claude-opus-5-5", env["ANTHROPIC_MODEL"]);
+        Assert.Equal("claude-opus-5-5", env["ANTHROPIC_DEFAULT_MODEL"]);
         claude.ApplyLaunchPreferences(env, "claude-fable-5-2", null);
         Assert.Equal("claude-fable-5-2", env["ANTHROPIC_MODEL"]);
+        Assert.Equal("claude-fable-5-2", env["ANTHROPIC_DEFAULT_MODEL"]);
 
         // 1. SubAgent launch (Agent tool)
         using var agentDoc = JsonDocument.Parse("""
@@ -702,6 +743,49 @@ public class AcpDialectsTests
     }
 
     [Fact]
+    public void BuildPromptBlocks_sniffs_actual_image_mime_when_declared_mime_disagrees()
+    {
+        var antigravity = _registry.Resolve("antigravity");
+        var pngHeader = Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]);
+        var jpegHeader = Convert.ToBase64String([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+        var webpHeader = Convert.ToBase64String([(byte)'R', (byte)'I', (byte)'F', (byte)'F', 0x24, 0x00, 0x00, 0x00, (byte)'W', (byte)'E', (byte)'B', (byte)'P']);
+        var gifHeader = Convert.ToBase64String([(byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a']);
+        var unknownBytes = Convert.ToBase64String([0x01, 0x02, 0x03, 0x04]);
+
+        var attachments = new List<AcpPromptAttachment>
+        {
+            new() { Kind = "image", DisplayName = "qrcode.jpg", MimeType = "image/jpeg", Base64Data = pngHeader },
+            new() { Kind = "image", DisplayName = "photo.png", MimeType = "image/png", Base64Data = jpegHeader },
+            new() { Kind = "image", DisplayName = "sticker.jpg", MimeType = "image/jpeg", Base64Data = webpHeader },
+            new() { Kind = "image", DisplayName = "anim.png", MimeType = "image/png", Base64Data = gifHeader },
+            new() { Kind = "image", DisplayName = "opaque.webp", MimeType = "image/webp", Base64Data = unknownBytes },
+        };
+
+        var blocks = AcpProtocolParser.BuildPromptBlocks("check", attachments, antigravity, agentSupportsImages: true);
+
+        Assert.Equal(6, blocks.Count);
+        Assert.Equal("image/png", blocks[1]!["mimeType"]!.GetValue<string>());
+        Assert.Equal("image/jpeg", blocks[2]!["mimeType"]!.GetValue<string>());
+        Assert.Equal("image/webp", blocks[3]!["mimeType"]!.GetValue<string>());
+        Assert.Equal("image/gif", blocks[4]!["mimeType"]!.GetValue<string>());
+        Assert.Equal("image/webp", blocks[5]!["mimeType"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void ImageMimeSniffer_handles_magic_bytes_unpadded_base64_and_non_webp_riff()
+    {
+        byte[] wavHeader = [(byte)'R', (byte)'I', (byte)'F', (byte)'F', 0x24, 0x00, 0x00, 0x00, (byte)'W', (byte)'A', (byte)'V', (byte)'E'];
+        Assert.Null(ImageMimeSniffer.Sniff(wavHeader));
+        Assert.Null(ImageMimeSniffer.SniffFromBase64(Convert.ToBase64String(wavHeader)));
+
+        Assert.Equal("image/png", ImageMimeSniffer.SniffFromBase64("iVBORw0KGgo"));
+        Assert.Equal("image/png", ImageMimeSniffer.SniffFromBase64("  iVBORw0KGgo=\n"));
+        Assert.Equal("image/jpeg", ImageMimeSniffer.SniffFromBase64("/9j/"));
+        Assert.Equal("image/bmp", ImageMimeSniffer.Sniff([(byte)'B', (byte)'M', 0x00, 0x00]));
+        Assert.Null(ImageMimeSniffer.SniffFromBase64("not-base64!"));
+    }
+
+    [Fact]
     public void Parser_ignores_markdown_images_in_local_tool_output()
     {
         var generic = _registry.Resolve("generic");
@@ -903,5 +987,187 @@ public class AcpDialectsTests
             }
             """);
         Assert.Null(dialect.TryHandleRequest("session/request_permission", normalDoc.RootElement, "req-2"));
+    }
+
+    [Fact]
+    public void Codex_dialect_parses_native_subagent_collab_tool_calls_and_activity_reports()
+    {
+        var codex = _registry.Resolve("codex-acp");
+
+        // 1. codex-acp CollabAgentReporter spawnAgent (camelCase)
+        using var spawnDoc = JsonDocument.Parse(
+            """
+            {
+              "toolCallId": "call_spawn_1",
+              "title": "spawnAgent",
+              "kind": "other",
+              "status": "in_progress",
+              "rawInput": {
+                "prompt": "Audit the parser for subagent routing",
+                "senderThreadId": "thread-root-1",
+                "receiverThreadIds": ["thread-child-1"],
+                "agentsStates": { "thread-child-1": { "status": "running" } },
+                "model": "gpt-5.6-luna",
+                "status": "inProgress"
+              }
+            }
+            """);
+        var spawn = AcpProtocolParser.ParseToolCallUpdate(spawnDoc.RootElement, codex);
+        Assert.True(spawn.IsSubagentLaunch);
+        Assert.True(spawn.SubagentRunsAsynchronously);
+        Assert.True(spawn.IsBackground);
+        Assert.Equal("thread-child-1", spawn.SubagentChildSessionId);
+        Assert.Equal("Audit the parser for subagent routing", spawn.SubagentPrompt);
+        Assert.Equal("gpt-5.6-luna", spawn.SubagentModel);
+        Assert.Contains("thread-child-1", spawn.TargetSubagentIds);
+
+        // 2. snake_case spawn_agent and collab_agent_tool_call wrapper
+        using var snakeSpawnDoc = JsonDocument.Parse(
+            """
+            {
+              "toolCallId": "call_spawn_2",
+              "name": "collab_agent_tool_call",
+              "status": "in_progress",
+              "rawInput": {
+                "tool": "spawn_agent",
+                "agent_type": "explorer",
+                "prompt": "List all dialects",
+                "agent_id": "agent-snake-2"
+              }
+            }
+            """);
+        var snakeSpawn = AcpProtocolParser.ParseToolCallUpdate(snakeSpawnDoc.RootElement, codex);
+        Assert.True(snakeSpawn.IsSubagentLaunch);
+        Assert.True(snakeSpawn.SubagentRunsAsynchronously);
+        Assert.Equal("explorer", snakeSpawn.SubagentType);
+        Assert.Equal("agent-snake-2", snakeSpawn.SubagentChildSessionId);
+        Assert.Equal("List all dialects", snakeSpawn.SubagentPrompt);
+
+        // 3. wait with ACP v2 session reference and agentsStates
+        using var waitDoc = JsonDocument.Parse(
+            """
+            {
+              "toolCallId": "call_wait_1",
+              "title": "wait",
+              "kind": "other",
+              "status": "completed",
+              "content": [{ "type": "session", "sessionId": "thread-root-1:subagent:thread-child-1" }],
+              "rawInput": {
+                "senderThreadId": "thread-root-1",
+                "receiverThreadIds": ["thread-child-1"],
+                "agentsStates": {
+                  "thread-child-1": { "status": "completed", "message": "Found 2 issues in parser." }
+                }
+              }
+            }
+            """);
+        var wait = AcpProtocolParser.ParseToolCallUpdate(waitDoc.RootElement, codex);
+        Assert.False(wait.IsSubagentLaunch);
+        Assert.Equal("subagent_wait", wait.WorkflowAction);
+        Assert.Equal("thread-root-1:subagent:thread-child-1", wait.SubagentChildSessionId);
+        Assert.Contains("thread-root-1:subagent:thread-child-1", wait.TargetSubagentIds);
+        Assert.Contains("thread-child-1", wait.TargetSubagentIds);
+        var state = Assert.Single(wait.SubagentStates);
+        Assert.Equal("thread-child-1", state.AgentId);
+        Assert.Equal("completed", state.Status);
+        Assert.Equal("Found 2 issues in parser.", state.Message);
+
+        // 4. sendInput, resumeAgent, closeAgent
+        using var sendDoc = JsonDocument.Parse(
+            """
+            {
+              "toolCallId": "call_send_1",
+              "title": "sendInput",
+              "status": "completed",
+              "rawInput": { "receiverThreadIds": ["thread-child-1"], "prompt": "Also check tests" }
+            }
+            """);
+        var send = AcpProtocolParser.ParseToolCallUpdate(sendDoc.RootElement, codex);
+        Assert.Equal("subagent_interact", send.WorkflowAction);
+        Assert.Equal("Also check tests", send.SubagentPrompt);
+        Assert.Contains("thread-child-1", send.TargetSubagentIds);
+
+        using var resumeDoc = JsonDocument.Parse(
+            """
+            {
+              "toolCallId": "call_resume_1",
+              "name": "resume_agent",
+              "status": "completed",
+              "rawInput": { "id": "thread-child-1" }
+            }
+            """);
+        var resume = AcpProtocolParser.ParseToolCallUpdate(resumeDoc.RootElement, codex);
+        Assert.Equal("subagent_resume", resume.WorkflowAction);
+        Assert.Contains("thread-child-1", resume.TargetSubagentIds);
+
+        using var closeDoc = JsonDocument.Parse(
+            """
+            {
+              "toolCallId": "call_close_1",
+              "title": "closeAgent",
+              "status": "completed",
+              "rawInput": { "receiverThreadIds": ["thread-child-1"] }
+            }
+            """);
+        var close = AcpProtocolParser.ParseToolCallUpdate(closeDoc.RootElement, codex);
+        Assert.Equal("subagent_stop", close.WorkflowAction);
+        Assert.Contains("thread-child-1", close.TargetSubagentIds);
+
+        // 5. Legacy SubagentActivityReporter
+        using var activityStartDoc = JsonDocument.Parse(
+            """
+            {
+              "toolCallId": "act_1",
+              "title": "Start subagent explorer",
+              "kind": "other",
+              "status": "in_progress",
+              "rawInput": {
+                "agentThreadId": "thread-act-1",
+                "agentPath": "/root/code_explorer",
+                "activityKind": "started"
+              }
+            }
+            """);
+        var actStart = AcpProtocolParser.ParseToolCallUpdate(activityStartDoc.RootElement, codex);
+        Assert.True(actStart.IsSubagentLaunch);
+        Assert.Equal("thread-act-1", actStart.SubagentChildSessionId);
+        Assert.Equal("Code explorer", actStart.Description);
+
+        using var activityDoneDoc = JsonDocument.Parse(
+            """
+            {
+              "toolCallId": "act_2",
+              "title": "Complete subagent explorer",
+              "status": "completed",
+              "rawInput": {
+                "agentThreadId": "thread-act-1",
+                "agentPath": "/root/code_explorer",
+                "activityKind": "completed"
+              }
+            }
+            """);
+        var actDone = AcpProtocolParser.ParseToolCallUpdate(activityDoneDoc.RootElement, codex);
+        Assert.Equal("subagent_complete", actDone.WorkflowAction);
+        Assert.Contains("thread-act-1", actDone.TargetSubagentIds);
+
+        // 6. Generic Octopus MCP send_message must NOT be hijacked as a Codex subagent action.
+        using var collabMcpDoc = JsonDocument.Parse(
+            """
+            {
+              "toolCallId": "mcp_send_1",
+              "name": "send_message",
+              "title": "send_message",
+              "status": "completed",
+              "rawInput": { "target_session_id": "sess_peer", "message": "Hello peer" }
+            }
+            """);
+        var collabMcp = AcpProtocolParser.ParseToolCallUpdate(collabMcpDoc.RootElement, codex);
+        Assert.False(collabMcp.IsSubagentLaunch);
+        Assert.Null(collabMcp.WorkflowAction);
+
+        // 7. Thread id extraction from codex-acp child session ids
+        Assert.Equal("thread-child-1", AcpProtocolParser.TryExtractCodexSubagentThreadId("thread-root-1:subagent:thread%2Dchild%2D1"));
+        Assert.Equal("thread-child-2", AcpProtocolParser.TryExtractCodexSubagentThreadId("thread-child-2:generation:2"));
+        Assert.Null(AcpProtocolParser.TryExtractCodexSubagentThreadId("plain-session-id"));
     }
 }

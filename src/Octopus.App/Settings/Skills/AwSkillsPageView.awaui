@@ -1,0 +1,1210 @@
+@using global::AwAUI.Platform
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Settings
+@using global::Octopus.Platform
+@using global::Octopus.Plugins.Customizations
+@using global::Octopus.Plugins.Skills
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-skills-page" data-lang="@LangVersion" data-rev="@Revision">
+    <!-- Clean single-row header matching 08-06-settings-skills.dark.png -->
+    <div class="octo-settings-page-header">
+        <div class="octo-settings-title-row" style="gap: 8px;">
+            <text class="octo-settings-title">@AwSettingsText.Bi("技能与记忆", "Skills & Memory")</text>
+            <AwSettingHelpTip Tip="@AwSettingsText.Bi("管理跨智能体复用的 SKILL.md、项目记忆与自定义 Agent/Skill 文件路径。", "Manage cross-agent SKILL.md library, memory notes, and custom Agent/Skill file locations.")" />
+            <div class="octo-settings-pill">
+                <Icon Document="@ArcIcons.Folder" Size="11px" />
+                <text>@ProjectBadgeName</text>
+            </div>
+        </div>
+        <AwA.Arc.SegmentedControl Value="@ActiveTab"
+                                  ValueChanged="OnTabChanged"
+                                  Options="@TabOptions"
+                                  Size="ControlSize.Small" />
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Feedback))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@Feedback" Dismissible="true" OnDismiss="@(() => Feedback = "")" />
+    }
+
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorMessage" Dismissible="true" OnDismiss="@(() => ErrorMessage = "")" />
+    }
+
+    @if (ActiveTab == "skills")
+    {
+        @if (IsEditingSkill)
+        {
+            <!-- Focused Skill Editor (SKILL.md authoring) -->
+            <div class="octo-col" style="gap: 12px;" data-slot="skill-editor">
+                <div class="octo-row-between">
+                    <div class="octo-row-inline" style="gap: 8px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseEditor())">
+                            <Icon Document="@ArcIcons.ArrowLeft" Size="13px" />
+                            <span>@AwSettingsText.Bi("返回技能库", "Back to Library")</span>
+                        </AwA.Arc.Button>
+                        <div class="octo-settings-vsep" />
+                        <text style="font-weight: 600;">@(string.IsNullOrWhiteSpace(EditorName) ? AwSettingsText.Bi("新建技能", "New Skill") : EditorName)</text>
+                    </div>
+                    <AwA.Arc.SegmentedControl Value="@EditorViewMode"
+                                              ValueChanged="@(v => EditorViewMode = v)"
+                                              Options="@EditorViewModeOptions"
+                                              Size="ControlSize.Small" />
+                </div>
+
+                <div class="octo-settings-card">
+                    <div class="octo-row-inline" style="align-items: flex-end;">
+                        <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
+                            <text class="octo-settings-section-label">@AwSettingsText.Bi("技能名称 (slug)", "Skill Name (slug)")</text>
+                            <AwA.Arc.Input Value="@EditorName" ValueChanged="@(v => EditorName = v)" Placeholder="commit-conventions" Size="ControlSize.Small" />
+                        </div>
+                        <div class="octo-col" style="width: 100px; gap: 4px;">
+                            <text class="octo-settings-section-label">@AwSettingsText.Bi("版本", "Version")</text>
+                            <AwA.Arc.Input Value="@EditorVersion" ValueChanged="@(v => EditorVersion = v)" Placeholder="1.0.0" Size="ControlSize.Small" />
+                        </div>
+                        <div class="octo-col" style="gap: 4px;">
+                            <text class="octo-settings-section-label">@AwSettingsText.Bi("作用域", "Scope")</text>
+                            <AwA.Arc.SegmentedControl Value="@EditorScope" ValueChanged="@(v => EditorScope = v)" Options="@EditorScopeOptions" Size="ControlSize.Small" />
+                        </div>
+                    </div>
+
+                    <div class="octo-col" style="gap: 4px;">
+                        <text class="octo-settings-section-label">@AwSettingsText.Bi("简短描述", "Description")</text>
+                        <AwA.Arc.Input Value="@EditorDescription" ValueChanged="@(v => EditorDescription = v)" Placeholder="@AwSettingsText.Bi("说明此技能的触发场景与用途", "Describe when and how agents should use this skill")" Size="ControlSize.Small" />
+                    </div>
+
+                    <div class="octo-col" style="gap: 4px;">
+                        <text class="octo-settings-section-label">
+                            @(EditorViewMode == "preview"
+                                ? AwSettingsText.Bi("Markdown 预览", "Markdown Preview")
+                                : AwSettingsText.Bi("SKILL.md 正文", "SKILL.md Instructions"))
+                        </text>
+                        @if (EditorViewMode == "preview")
+                        {
+                            <div class="octo-settings-card-muted" style="min-height: 200px; max-height: 360px; overflow-y: auto; padding: 12px 14px;" data-slot="skill-markdown-preview">
+                                @if (string.IsNullOrWhiteSpace(EditorBody))
+                                {
+                                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("正文为空。", "No markdown content yet.")</text>
+                                }
+                                else
+                                {
+                                    <AwA.Arc.Markdown Text="@EditorBody" />
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <AwA.Arc.Textarea Value="@EditorBody" ValueChanged="@(v => EditorBody = v)" Rows="10" Placeholder="# Instructions" />
+                        }
+                    </div>
+                </div>
+
+                <div class="octo-row-between">
+                    <div class="octo-row-inline" style="gap: 6px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CloseEditor())">
+                            @AppLangResources.Get(AppLangResourceKind.Cancel)
+                        </AwA.Arc.Button>
+                        @if (!string.IsNullOrWhiteSpace(_editingSourcePath))
+                        {
+                            @if (ConfirmDeleteInEditor)
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="OnConfirmDeleteEditingSkill">
+                                    @AwSettingsText.Bi("确认删除技能", "Confirm Delete")
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ConfirmDeleteInEditor = false)">
+                                    @AppLangResources.Get(AppLangResourceKind.Cancel)
+                                </AwA.Arc.Button>
+                            }
+                            else
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ConfirmDeleteInEditor = true)">
+                                    <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                                    <span>@AwSettingsText.Bi("删除技能", "Delete Skill")</span>
+                                </AwA.Arc.Button>
+                            }
+                        }
+                    </div>
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSaveSkill">
+                        @AppLangResources.Get(AppLangResourceKind.Save)
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <!-- On-demand Import Panel (Folder / .zip / Remote URL) -->
+            @if (IsImportOpen)
+            {
+                <div class="octo-settings-card-muted" data-slot="skill-import-panel">
+                    <div class="octo-row-between">
+                        <div class="octo-row-inline" style="gap: 8px;">
+                            <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("导入技能包", "Import Skill Package")</text>
+                            <AwA.Arc.SegmentedControl Value="@ImportMode"
+                                                      ValueChanged="@(v => ImportMode = v)"
+                                                      Options="@ImportModeOptions"
+                                                      Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsImportOpen = false)">
+                            <Icon Document="@ArcIcons.X" Size="13px" />
+                        </AwA.Arc.Button>
+                    </div>
+
+                    <div class="octo-row-between" style="flex-wrap: wrap; gap: 8px;">
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("导入目标作用域", "Target scope")</text>
+                        <AwA.Arc.SegmentedControl Value="@ImportScope"
+                                                  ValueChanged="@(v => ImportScope = v)"
+                                                  Options="@EditorScopeOptions"
+                                                  Size="ControlSize.Small" />
+                    </div>
+
+                    @if (ImportMode == "url")
+                    {
+                        <div class="octo-col" style="gap: 6px;">
+                            <AwA.Arc.Input Value="@ImportUrlInput"
+                                           ValueChanged="@(v => ImportUrlInput = v)"
+                                           Placeholder="https://example.com/skill.zip or .../SKILL.md"
+                                           Size="ControlSize.Small" />
+                            <div class="octo-row-inline">
+                                <div style="flex: 1; min-width: 0;">
+                                    <AwA.Arc.Input Value="@ImportSha256Input"
+                                                   ValueChanged="@(v => ImportSha256Input = v)"
+                                                   Placeholder="@AwSettingsText.Bi("可选：预期 SHA-256 校验值", "Optional: expected SHA-256 checksum")"
+                                                   Size="ControlSize.Small" />
+                                </div>
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                Size="ControlSize.Small"
+                                                IsLoading="@IsImporting"
+                                                Disabled="@IsImporting"
+                                                OnClick="OnImportSkillUrl">
+                                    @AwSettingsText.Bi("从 URL 导入", "Import URL")
+                                </AwA.Arc.Button>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="octo-row-inline" style="flex-wrap: wrap;">
+                            <div style="flex: 1; min-width: 200px;">
+                                <AwA.Arc.Input Value="@ImportPathInput"
+                                               ValueChanged="@(v => ImportPathInput = v)"
+                                               Placeholder="@AwSettingsText.Bi("输入技能目录、.zip 压缩包或 SKILL.md 路径…", "Path to skill folder, .zip archive, or SKILL.md…")"
+                                               Size="ControlSize.Small" />
+                            </div>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@IsImporting" OnClick="OnBrowseSkillFolder">
+                                <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                <span>@AwSettingsText.Bi("文件夹", "Folder")</span>
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@IsImporting" OnClick="OnBrowseSkillZip">
+                                <Icon Document="@ArcIcons.Package" Size="13px" />
+                                <span>.zip</span>
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                            Size="ControlSize.Small"
+                                            IsLoading="@IsImporting"
+                                            Disabled="@IsImporting"
+                                            OnClick="OnImportSkillPath">
+                                @AwSettingsText.Bi("导入", "Import")
+                            </AwA.Arc.Button>
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (_skills.Count == 0)
+            {
+                <!-- Serene Empty State with Starter Templates matching 08-06-settings-skills.dark.png 1:1 -->
+                <div class="octo-settings-empty-card" style="padding: 32px 24px; gap: 18px;" data-slot="skills-empty-state">
+                    <div class="octo-col" style="align-items: center; gap: 10px; max-width: 420px;">
+                        <div class="octo-settings-empty-icon-circle">
+                            <Icon Document="@ArcIcons.Sparkles" Size="18px" />
+                        </div>
+                        <text style="font-size: 15px; font-weight: 600; color: var(--arc-foreground);">
+                            @AwSettingsText.Bi("技能库为空", "Skill Library Is Empty")
+                        </text>
+                        <text class="octo-settings-row-desc">
+                            @AwSettingsText.Bi("创建一个 SKILL.md 或导入已有技能包，即可一键分发到本机智能体。", "Create a SKILL.md or import an existing skill package to sync across your local agents.")
+                        </text>
+                        <div class="octo-row-inline" style="margin-top: 4px;">
+                            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStartNewSkill">
+                                @AwSettingsText.Bi("新建技能", "New Skill")
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => IsImportOpen = !IsImportOpen)">
+                                @AwSettingsText.Bi("导入", "Import")
+                            </AwA.Arc.Button>
+                        </div>
+                    </div>
+
+                    <div class="octo-settings-divider" />
+
+                    <div class="octo-col" style="width: 100%; gap: 10px; align-items: flex-start;">
+                        <text class="octo-settings-section-label">@AwSettingsText.Bi("或从常用模板快速开始", "Or start quickly from a template")</text>
+                        <div class="octo-starter-grid">
+                            <div class="octo-starter-card" @onclick="OnStarterCommitConventions">
+                                <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+                                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("提交规范", "Commit Conventions")</text>
+                                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("统一 Git commit 格式与提交前检查", "Standardize Git commit messages and pre-commit checks")</text>
+                                </div>
+                                <Icon Document="@ArcIcons.ArrowRight" Size="14px" />
+                            </div>
+                            <div class="octo-starter-card" @onclick="OnStarterCodeReview">
+                                <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+                                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("代码审查清单", "Code Review Checklist")</text>
+                                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("从正确性、边界条件与可维护性审阅变更", "Review changes for correctness, edge cases, and maintainability")</text>
+                                </div>
+                                <Icon Document="@ArcIcons.ArrowRight" Size="14px" />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="octo-row-between">
+                    <div style="flex: 1; min-width: 0;">
+                        <AwA.Arc.SearchField Value="@SearchQuery"
+                                             ValueChanged="@(v => SearchQuery = v)"
+                                             Placeholder="@AwSettingsText.Bi("搜索已发现技能…", "Search discovered skills…")"
+                                             Size="ControlSize.Small" />
+                    </div>
+                    <AwA.Arc.SegmentedControl Value="@ScopeFilter"
+                                              ValueChanged="@(v => ScopeFilter = v)"
+                                              Options="@ScopeOptions"
+                                              Size="ControlSize.Small" />
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => IsImportOpen = !IsImportOpen)">
+                        <Icon Document="@ArcIcons.Download" Size="13px" />
+                        <span>@AwSettingsText.Bi("导入", "Import")</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStartNewSkill">
+                        <Icon Document="@ArcIcons.Plus" Size="13px" />
+                        <span>@AwSettingsText.Bi("新建技能", "New Skill")</span>
+                    </AwA.Arc.Button>
+                </div>
+
+                <div class="octo-settings-list-card" data-slot="skills-list">
+                    @if (FilteredSkills.Count == 0)
+                    {
+                        <div class="octo-settings-empty">
+                            <text class="octo-settings-row-desc">@AwSettingsText.Bi("没有符合当前筛选条件的技能。", "No skills match the current filter.")</text>
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { SearchQuery = ""; ScopeFilter = "all"; })">
+                                @AwSettingsText.Bi("清空筛选", "Clear filter")
+                            </AwA.Arc.Button>
+                        </div>
+                    }
+                    else
+                    {
+                        @foreach (var skill in FilteredSkills)
+                        {
+                            var captured = skill;
+                            var isConfirmingDelete = string.Equals(PendingDeletePath, captured.SourcePath, StringComparison.OrdinalIgnoreCase);
+                            <div @key="@captured.SourcePath" class="octo-settings-list-row" data-slot="skill-row">
+                                <div class="octo-settings-row-info">
+                                    <div class="octo-row-inline" style="gap: 6px;">
+                                        <text style="font-weight: 600; font-size: var(--arc-type-sm);">@captured.DisplayName</text>
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.ScopeLabel</AwA.Arc.Badge>
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(captured.Description))
+                                    {
+                                        <text class="octo-settings-row-desc">@captured.Description</text>
+                                    }
+                                    <text class="octo-settings-mono">@captured.SourcePath</text>
+                                </div>
+                                <div class="octo-settings-row-control" style="gap: 6px;">
+                                    @if (isConfirmingDelete)
+                                    {
+                                        <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => DeleteSkillItem(captured))">
+                                            @AwSettingsText.Bi("确认删除", "Confirm")
+                                        </AwA.Arc.Button>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => PendingDeletePath = "")">
+                                            @AppLangResources.Get(AppLangResourceKind.Cancel)
+                                        </AwA.Arc.Button>
+                                    }
+                                    else
+                                    {
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealSkillFolder(captured.SourcePath))">
+                                            <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                        </AwA.Arc.Button>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => EditExistingSkill(captured))">
+                                            @AwSettingsText.Bi("编辑", "Edit")
+                                        </AwA.Arc.Button>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => PendingDeletePath = captured.SourcePath)">
+                                            <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                                        </AwA.Arc.Button>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    }
+                </div>
+            }
+        }
+    }
+    else if (ActiveTab == "memory")
+    {
+        <div class="octo-settings-card" data-slot="skills-memory-tab">
+            <div class="octo-row-between">
+                <div class="octo-col" style="gap: 2px;">
+                    <text style="font-weight: 600; font-size: var(--arc-type-base);">
+                        @AwSettingsText.Bi("项目记忆与规则（AGENTS.md / CLAUDE.md）", "Project Memory & Rules (AGENTS.md / CLAUDE.md)")
+                    </text>
+                    <text class="octo-settings-row-desc">
+                        @AwSettingsText.Bi("编辑长期记住的编码规范、常用命令与团队约定。", "Edit long-lived coding conventions, commands, and team instructions.")
+                    </text>
+                </div>
+                <AwA.Arc.SegmentedControl Value="@MemoryFileKind"
+                                          ValueChanged="OnMemoryFileKindChanged"
+                                          Options="@MemoryFileOptions"
+                                          Size="ControlSize.Small" />
+            </div>
+
+            <AwA.Arc.Textarea Value="@MemoryContent" ValueChanged="@(v => MemoryContent = v)" Rows="12" Placeholder="# Project Memory & Rules" />
+
+            <div class="octo-row-between">
+                <text class="octo-settings-mono" style="flex: 1; overflow: hidden; text-overflow: ellipsis;">@MemoryPathDisplay</text>
+                <div class="octo-row-inline">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnRevealMemoryFile">
+                        <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                        <span>@AwSettingsText.Bi("打开位置", "Reveal")</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSaveMemory">
+                        @AppLangResources.Get(AppLangResourceKind.Save)
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <AwAgentCustomizationsSection Settings="@EffectiveSettings"
+                                      Service="@EffectiveCustomizationService"
+                                      ProjectRoot="@ProjectRoot" />
+    }
+</div>
+
+@code {
+    private sealed record SkillItem(
+        string Name,
+        string DisplayName,
+        string Scope,
+        string ScopeLabel,
+        string Description,
+        string SourcePath,
+        bool IsLibraryManaged = false);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public AgentCustomizationService? CustomizationService { get; set; }
+
+    public ISkillLibraryService? SkillLibraryService { get; set; }
+
+    public string? ProjectRoot { get; set; }
+
+    public string InitialTab { get; set; } = "skills";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _activeTab = "skills";
+
+    [State]
+    private string _searchQuery = "";
+
+    [State]
+    private string _scopeFilter = "all";
+
+    [State]
+    private bool _isEditingSkill;
+
+    [State]
+    private string _editorViewMode = "edit";
+
+    [State]
+    private string _editorName = "";
+
+    [State]
+    private string _editorVersion = "1.0.0";
+
+    [State]
+    private string _editorScope = "global";
+
+    [State]
+    private string _editorDescription = "";
+
+    [State]
+    private string _editorBody = "";
+
+    [State]
+    private bool _confirmDeleteInEditor;
+
+    [State]
+    private string _pendingDeletePath = "";
+
+    [State]
+    private bool _isImportOpen;
+
+    [State]
+    private string _importMode = "path";
+
+    [State]
+    private string _importScope = "global";
+
+    [State]
+    private string _importPathInput = "";
+
+    [State]
+    private string _importUrlInput = "";
+
+    [State]
+    private string _importSha256Input = "";
+
+    [State]
+    private bool _isImporting;
+
+    [State]
+    private string _memoryFileKind = "agents";
+
+    [State]
+    private string _memoryContent = "";
+
+    [State]
+    private string _feedback = "";
+
+    [State]
+    private string _errorMessage = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<SkillItem> _skills = [];
+    private string _editorSourceTag = "local";
+    private string _editingSourcePath = "";
+    private bool _editingIsLibraryManaged;
+    private SkillLibraryService? _ownedLibrary;
+    private CancellationTokenSource? _opCts;
+    private bool _mounted;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private AgentCustomizationService? EffectiveCustomizationService => AwSettingsServices.Resolve(CustomizationService);
+
+    private IAppPaths? EffectivePaths => AwSettingsServices.Resolve<IAppPaths>(null);
+
+    private IFileOpener? EffectiveFileOpener => AwSettingsServices.Resolve<IFileOpener>(null);
+
+    private ISkillLibraryService GetOrCreateSkillLibrary()
+    {
+        if (AwSettingsServices.Resolve(SkillLibraryService) is { } resolved)
+        {
+            return resolved;
+        }
+
+        if (_ownedLibrary is null)
+        {
+            var baseDir = EffectivePaths?.DataDirectory
+                ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".octopus");
+            _ownedLibrary = new SkillLibraryService(Path.Combine(baseDir, "skills"));
+        }
+
+        return _ownedLibrary;
+    }
+
+    private string ProjectBadgeName => string.IsNullOrWhiteSpace(ProjectRoot)
+        ? AwSettingsText.Bi("全局", "Global")
+        : Path.GetFileName(ProjectRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+
+    private string ResolvedMemoryPath
+    {
+        get
+        {
+            if (MemoryFileKind == "global" || string.IsNullOrWhiteSpace(ProjectRoot))
+            {
+                var baseDir = EffectivePaths?.DataDirectory
+                    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".octopus");
+                return Path.Combine(baseDir, "MEMORY.md");
+            }
+
+            var fileName = MemoryFileKind == "claude" ? "CLAUDE.md" : "AGENTS.md";
+            return Path.Combine(ProjectRoot, fileName);
+        }
+    }
+
+    private string MemoryPathDisplay => ResolvedMemoryPath;
+
+    private IReadOnlyList<SegmentedOption> TabOptions =>
+    [
+        new("skills", AwSettingsText.Bi("技能库", "Skills")),
+        new("memory", AwSettingsText.Bi("项目记忆", "Memory")),
+        new("locations", AwSettingsText.Bi("目录与同步", "Locations & Sync")),
+    ];
+
+    private IReadOnlyList<SegmentedOption> ScopeOptions =>
+    [
+        new("all", AwSettingsText.Bi("全部", "All")),
+        new("global", AwSettingsText.Bi("用户", "User")),
+        new("project", AwSettingsText.Bi("项目", "Project")),
+    ];
+
+    private IReadOnlyList<SegmentedOption> EditorScopeOptions =>
+    [
+        new("global", AwSettingsText.Bi("用户全局", "User")),
+        new("project", AwSettingsText.Bi("当前项目", "Project")),
+    ];
+
+    private IReadOnlyList<SegmentedOption> EditorViewModeOptions =>
+    [
+        new("edit", AwSettingsText.Bi("编辑", "Edit")),
+        new("preview", AwSettingsText.Bi("预览", "Preview")),
+    ];
+
+    private IReadOnlyList<SegmentedOption> ImportModeOptions =>
+    [
+        new("path", AwSettingsText.Bi("目录 / .zip", "Folder / .zip")),
+        new("url", AwSettingsText.Bi("远程 URL", "Remote URL")),
+    ];
+
+    private IReadOnlyList<SegmentedOption> MemoryFileOptions =>
+    [
+        new("agents", "AGENTS.md"),
+        new("claude", "CLAUDE.md"),
+        new("global", "MEMORY.md"),
+    ];
+
+    private IReadOnlyList<SkillItem> FilteredSkills =>
+    [
+        .. _skills.Where(s =>
+            (ScopeFilter == "all" || string.Equals(s.Scope, ScopeFilter, StringComparison.OrdinalIgnoreCase))
+            && (string.IsNullOrWhiteSpace(SearchQuery)
+                || s.DisplayName.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
+                || s.Name.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
+                || s.Description.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase))),
+    ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        _opCts = new CancellationTokenSource();
+        AwSettingsStyles.EnsureRegistered();
+        if (!string.IsNullOrWhiteSpace(InitialTab))
+        {
+            ActiveTab = InitialTab;
+        }
+
+        ScanSkills();
+        LoadMemoryFile();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_opCts is not null)
+        {
+            _opCts.Cancel();
+            _opCts.Dispose();
+            _opCts = null;
+        }
+
+        _ownedLibrary?.Dispose();
+        _ownedLibrary = null;
+    }
+
+    public void SelectTab(string tabKey)
+    {
+        ActiveTab = tabKey;
+        if (tabKey == "memory")
+        {
+            LoadMemoryFile();
+        }
+    }
+
+    public void ScanSkills()
+    {
+        _skills.Clear();
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (EffectiveCustomizationService is { } service)
+        {
+            var locations = EffectiveSettings?.Current.Agents.Customizations.SkillLocations
+                ?? AgentCustomizationSettings.CreateLocations(AgentCustomizationSettings.DefaultSkillLocations);
+            var enabledPaths = locations.Where(static l => l.Enabled).Select(static l => l.Path);
+            var discovered = service.Discover(CustomizationKind.Skill, enabledPaths, ProjectRoot);
+            foreach (var item in discovered)
+            {
+                var isProject = item.Scope == SkillInstallScope.ProjectLocal;
+                var normalizedPath = NormalizePathKey(item.SourcePath);
+                if (seenPaths.Add(normalizedPath))
+                {
+                    _skills.Add(new SkillItem(
+                        item.Name,
+                        item.DisplayName,
+                        isProject ? "project" : "global",
+                        isProject ? AwSettingsText.Bi("项目", "Project") : AwSettingsText.Bi("用户", "User"),
+                        item.Description ?? "",
+                        item.SourcePath));
+                }
+            }
+        }
+
+        // Also include skills managed by ISkillLibraryService (e.g. imported via folder/zip/URL)
+        if (AwSettingsServices.Resolve(SkillLibraryService) is { } explicitLib || _ownedLibrary is not null)
+        {
+            var lib = AwSettingsServices.Resolve(SkillLibraryService) ?? _ownedLibrary;
+            if (lib is not null)
+            {
+                foreach (var entry in lib.ListSkills(ProjectRoot))
+                {
+                    var key = NormalizePathKey(entry.DirectoryPath);
+                    if (seenPaths.Add(key))
+                    {
+                        var isProject = entry.Scope == SkillInstallScope.ProjectLocal;
+                        _skills.Add(new SkillItem(
+                            entry.Slug,
+                            entry.Name,
+                            isProject ? "project" : "global",
+                            isProject ? AwSettingsText.Bi("项目", "Project") : AwSettingsText.Bi("用户", "User"),
+                            entry.Description,
+                            entry.DirectoryPath,
+                            IsLibraryManaged: true));
+                    }
+                }
+            }
+        }
+
+        Revision++;
+    }
+
+    private void OnTabChanged(string tab) => SelectTab(tab);
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnStartNewSkill(global::AwAUI.UI.PointerEvent _)
+    {
+        _editingSourcePath = "";
+        _editingIsLibraryManaged = false;
+        _editorSourceTag = "local";
+        EditorName = "";
+        EditorVersion = "1.0.0";
+        EditorScope = "global";
+        EditorDescription = "";
+        EditorBody = "";
+        EditorViewMode = "edit";
+        ConfirmDeleteInEditor = false;
+        ErrorMessage = "";
+        IsEditingSkill = true;
+    }
+
+    private void OnStarterCommitConventions()
+    {
+        _editingSourcePath = "";
+        _editingIsLibraryManaged = false;
+        _editorSourceTag = "local";
+        EditorName = "commit-conventions";
+        EditorVersion = "1.0.0";
+        EditorScope = "global";
+        EditorDescription = AwSettingsText.Bi("统一 Git commit 格式与提交前检查", "Standardize Git commit format and pre-commit checks");
+        EditorBody = "# Commit Conventions\n\n- Use Conventional Commits: `feat(scope): summary`, `fix(scope): summary`, `chore(scope): summary`.\n- Run build and unit tests before committing.\n- Stage only files relevant to the current task.\n";
+        EditorViewMode = "edit";
+        ConfirmDeleteInEditor = false;
+        IsEditingSkill = true;
+    }
+
+    private void OnStarterCodeReview()
+    {
+        _editingSourcePath = "";
+        _editingIsLibraryManaged = false;
+        _editorSourceTag = "local";
+        EditorName = "code-review-checklist";
+        EditorVersion = "1.0.0";
+        EditorScope = "global";
+        EditorDescription = AwSettingsText.Bi("从正确性、边界条件与可维护性审阅变更", "Review changes for correctness, edge cases, and maintainability");
+        EditorBody = "# Code Review Checklist\n\n1. Verify edge cases, nullability, and error handling.\n2. Confirm new behavior has automated tests.\n3. Check for performance regressions, resource leaks, and security boundaries.\n";
+        EditorViewMode = "edit";
+        ConfirmDeleteInEditor = false;
+        IsEditingSkill = true;
+    }
+
+    private void CloseEditor()
+    {
+        IsEditingSkill = false;
+        ConfirmDeleteInEditor = false;
+        _editingSourcePath = "";
+        _editingIsLibraryManaged = false;
+    }
+
+    private void EditExistingSkill(SkillItem item)
+    {
+        _editingSourcePath = item.SourcePath;
+        _editingIsLibraryManaged = item.IsLibraryManaged;
+        EditorName = item.Name;
+        EditorVersion = "1.0.0";
+        EditorScope = item.Scope;
+        EditorDescription = item.Description;
+        _editorSourceTag = "local";
+        EditorViewMode = "edit";
+        ConfirmDeleteInEditor = false;
+        PendingDeletePath = "";
+
+        try
+        {
+            var skillFile = File.Exists(item.SourcePath) ? item.SourcePath : Path.Combine(item.SourcePath, "SKILL.md");
+            if (File.Exists(skillFile))
+            {
+                // Parse with SkillMarkdownCodec so YAML frontmatter (---...---) is stripped from EditorBody
+                // and does not duplicate on subsequent saves.
+                var parsed = SkillMarkdownCodec.Parse(File.ReadAllText(skillFile), item.Name);
+                EditorName = parsed.Name;
+                EditorDescription = string.IsNullOrWhiteSpace(parsed.Description) ? item.Description : parsed.Description;
+                EditorVersion = string.IsNullOrWhiteSpace(parsed.Version) ? "1.0.0" : parsed.Version;
+                _editorSourceTag = string.IsNullOrWhiteSpace(parsed.Source) ? "local" : parsed.Source;
+                EditorBody = parsed.Body;
+            }
+            else
+            {
+                EditorBody = "";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            EditorBody = "";
+            ErrorMessage = ex.Message;
+        }
+
+        IsEditingSkill = true;
+    }
+
+    private void OnSaveSkill(global::AwAUI.UI.PointerEvent _)
+    {
+        var slug = SkillMarkdownCodec.NormalizeSlug(EditorName);
+        if (string.IsNullOrWhiteSpace(slug))
+        {
+            ErrorMessage = AwSettingsText.Bi("技能名称必须包含字母或数字。", "Skill name must contain letters or digits.");
+            return;
+        }
+
+        try
+        {
+            var version = string.IsNullOrWhiteSpace(EditorVersion) ? "1.0.0" : EditorVersion.Trim();
+            var doc = new SkillMarkdownDocument(slug, EditorDescription.Trim(), version, _editorSourceTag, EditorBody);
+            var content = SkillMarkdownCodec.Format(doc);
+
+            string targetFile;
+            if (!string.IsNullOrWhiteSpace(_editingSourcePath)
+                && string.Equals(Path.GetFileName(Path.TrimEndingDirectorySeparator(File.Exists(_editingSourcePath) ? Path.GetDirectoryName(_editingSourcePath) ?? "" : _editingSourcePath)), slug, StringComparison.OrdinalIgnoreCase))
+            {
+                targetFile = File.Exists(_editingSourcePath)
+                    ? _editingSourcePath
+                    : Path.Combine(_editingSourcePath, "SKILL.md");
+                var targetDir = Path.GetDirectoryName(targetFile);
+                if (!string.IsNullOrWhiteSpace(targetDir))
+                {
+                    Directory.CreateDirectory(targetDir);
+                }
+            }
+            else
+            {
+                var rootDir = EditorScope == "project" && !string.IsNullOrWhiteSpace(ProjectRoot)
+                    ? Path.Combine(ProjectRoot, ".agents", "skills")
+                    : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".agents", "skills");
+                var dir = Path.Combine(rootDir, slug);
+                Directory.CreateDirectory(dir);
+                targetFile = Path.Combine(dir, "SKILL.md");
+            }
+
+            File.WriteAllText(targetFile, content);
+            ErrorMessage = "";
+            Feedback = AwSettingsText.Bi($"已保存技能「{slug}」。", $"Saved skill '{slug}'.");
+            CloseEditor();
+            ScanSkills();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = ex.Message;
+        }
+    }
+
+    private void OnConfirmDeleteEditingSkill(global::AwAUI.UI.PointerEvent _)
+    {
+        if (string.IsNullOrWhiteSpace(_editingSourcePath))
+        {
+            return;
+        }
+
+        var item = new SkillItem(
+            EditorName,
+            EditorName,
+            EditorScope,
+            EditorScope,
+            EditorDescription,
+            _editingSourcePath,
+            _editingIsLibraryManaged);
+        DeleteSkillItem(item);
+        CloseEditor();
+    }
+
+    private void DeleteSkillItem(SkillItem item)
+    {
+        PendingDeletePath = "";
+        try
+        {
+            var deleted = false;
+            var scope = item.Scope == "project" ? SkillInstallScope.ProjectLocal : SkillInstallScope.UserGlobal;
+            if (item.IsLibraryManaged || AwSettingsServices.Resolve(SkillLibraryService) is not null)
+            {
+                var lib = GetOrCreateSkillLibrary();
+                deleted = lib.DeleteSkill(item.Name, scope, ProjectRoot, removeFromTargets: false);
+            }
+
+            if (!deleted && !string.IsNullOrWhiteSpace(item.SourcePath))
+            {
+                if (File.Exists(item.SourcePath))
+                {
+                    var parentDir = Path.GetDirectoryName(item.SourcePath);
+                    File.Delete(item.SourcePath);
+                    if (!string.IsNullOrWhiteSpace(parentDir)
+                        && Directory.Exists(parentDir)
+                        && !Directory.EnumerateFileSystemEntries(parentDir).Any())
+                    {
+                        Directory.Delete(parentDir);
+                    }
+
+                    deleted = true;
+                }
+                else if (Directory.Exists(item.SourcePath))
+                {
+                    Directory.Delete(item.SourcePath, recursive: true);
+                    deleted = true;
+                }
+            }
+
+            ErrorMessage = "";
+            Feedback = deleted
+                ? AwSettingsText.Bi($"已删除技能「{item.DisplayName}」。", $"Deleted skill '{item.DisplayName}'.")
+                : AwSettingsText.Bi($"技能文件已不存在：「{item.DisplayName}」。", $"Skill was already removed: '{item.DisplayName}'.");
+            ScanSkills();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = ex.Message;
+        }
+    }
+
+    private void OnBrowseSkillFolder(global::AwAUI.UI.PointerEvent e)
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is not { } platform)
+        {
+            return;
+        }
+
+        _ = BrowseFolderAsync(platform);
+    }
+
+    private async Task BrowseFolderAsync(AwPlatformServices platform)
+    {
+        try
+        {
+            var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+            {
+                Title = AwSettingsText.Bi("选择技能目录", "Select Skill Folder"),
+            }).ConfigureAwait(false);
+            var picked = folder?.Path;
+            if (!string.IsNullOrWhiteSpace(picked))
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        ImportPathInput = picked;
+                    }
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorMessage = ex.Message;
+                }
+            });
+        }
+    }
+
+    private void OnBrowseSkillZip(global::AwAUI.UI.PointerEvent e)
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is not { } platform)
+        {
+            return;
+        }
+
+        _ = BrowseZipAsync(platform);
+    }
+
+    private async Task BrowseZipAsync(AwPlatformServices platform)
+    {
+        try
+        {
+            var file = await platform.StoragePicker.OpenFileAsync(new FilePickerOptions
+            {
+                Title = AwSettingsText.Bi("选择技能压缩包 (.zip) 或 SKILL.md", "Select Skill Archive (.zip) or SKILL.md"),
+                FileTypes =
+                {
+                    new FilePickerFileType("Skill Package") { Patterns = { "*.zip", "*.md" } },
+                },
+            }).ConfigureAwait(false);
+            var picked = file?.Path;
+            if (!string.IsNullOrWhiteSpace(picked))
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        ImportPathInput = picked;
+                    }
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorMessage = ex.Message;
+                }
+            });
+        }
+    }
+
+    private void OnImportSkillPath(global::AwAUI.UI.PointerEvent e)
+    {
+        var raw = ImportPathInput.Trim();
+        if (raw.Length == 0)
+        {
+            ErrorMessage = AwSettingsText.Bi("请输入技能目录、.zip 或 SKILL.md 路径。", "Enter a skill folder, .zip archive, or SKILL.md path.");
+            return;
+        }
+
+        if (IsImporting)
+        {
+            return;
+        }
+
+        var scope = ImportScope == "project" && !string.IsNullOrWhiteSpace(ProjectRoot)
+            ? SkillInstallScope.ProjectLocal
+            : SkillInstallScope.UserGlobal;
+
+        // If the path is a .zip, SKILL.md, or folder containing SKILL.md, import directly via SkillLibraryService
+        if (File.Exists(raw) || (Directory.Exists(raw) && File.Exists(Path.Combine(raw, "SKILL.md"))))
+        {
+            IsImporting = true;
+            ErrorMessage = "";
+            _ = ImportPathAsync(raw, scope);
+            return;
+        }
+
+        // Otherwise treat it as a custom discovery root directory
+        EffectiveSettings?.Update(s =>
+        {
+            if (!s.Agents.Customizations.SkillLocations.Any(l => string.Equals(l.Path, raw, StringComparison.OrdinalIgnoreCase)))
+            {
+                s.Agents.Customizations.SkillLocations.Add(new CustomizationLocationSetting { Path = raw, Enabled = true });
+            }
+        });
+        ImportPathInput = "";
+        IsImportOpen = false;
+        ErrorMessage = "";
+        Feedback = AwSettingsText.Bi($"已添加技能目录「{raw}」并重新扫描。", $"Added skill location '{raw}' and rescanned.");
+        ScanSkills();
+    }
+
+    private async Task ImportPathAsync(string path, SkillInstallScope scope)
+    {
+        try
+        {
+            var lib = GetOrCreateSkillLibrary();
+            var ct = _opCts?.Token ?? CancellationToken.None;
+            var res = await lib.ImportFromPathAsync(path, scope, ProjectRoot, ct).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                IsImporting = false;
+                if (res.Succeeded && res.Skill is { } skill)
+                {
+                    ImportPathInput = "";
+                    IsImportOpen = false;
+                    ErrorMessage = "";
+                    Feedback = AwSettingsText.Bi($"已导入技能「{skill.Name}」。", $"Imported skill '{skill.Name}'.");
+                    ScanSkills();
+                }
+                else
+                {
+                    ErrorMessage = res.Error ?? AwSettingsText.Bi("导入技能失败。", "Failed to import skill.");
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or OperationCanceledException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsImporting = false;
+                    ErrorMessage = ex.Message;
+                }
+            });
+        }
+    }
+
+    private void OnImportSkillUrl(global::AwAUI.UI.PointerEvent e)
+    {
+        var url = ImportUrlInput.Trim();
+        if (url.Length == 0)
+        {
+            ErrorMessage = AwSettingsText.Bi("请输入远程技能 URL。", "Enter a remote skill URL.");
+            return;
+        }
+
+        if (IsImporting)
+        {
+            return;
+        }
+
+        var scope = ImportScope == "project" && !string.IsNullOrWhiteSpace(ProjectRoot)
+            ? SkillInstallScope.ProjectLocal
+            : SkillInstallScope.UserGlobal;
+        var sha = string.IsNullOrWhiteSpace(ImportSha256Input) ? null : ImportSha256Input.Trim();
+        IsImporting = true;
+        ErrorMessage = "";
+        _ = ImportUrlAsync(url, scope, sha);
+    }
+
+    private async Task ImportUrlAsync(string url, SkillInstallScope scope, string? expectedSha256)
+    {
+        try
+        {
+            var lib = GetOrCreateSkillLibrary();
+            var ct = _opCts?.Token ?? CancellationToken.None;
+            var res = await lib.ImportFromRemoteUrlAsync(url, scope, ProjectRoot, expectedSha256, ct).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                IsImporting = false;
+                if (res.Succeeded && res.Skill is { } skill)
+                {
+                    ImportUrlInput = "";
+                    ImportSha256Input = "";
+                    IsImportOpen = false;
+                    ErrorMessage = "";
+                    Feedback = AwSettingsText.Bi($"已从 URL 导入技能「{skill.Name}」。", $"Imported skill '{skill.Name}' from URL.");
+                    ScanSkills();
+                }
+                else
+                {
+                    ErrorMessage = res.Error ?? AwSettingsText.Bi("从 URL 导入技能失败。", "Failed to import skill from URL.");
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidOperationException or OperationCanceledException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsImporting = false;
+                    ErrorMessage = ex.Message;
+                }
+            });
+        }
+    }
+
+    private static string NormalizePathKey(string path)
+    {
+        var trimmed = Path.TrimEndingDirectorySeparator(path.Trim());
+        if (Path.GetFileName(trimmed).Equals("SKILL.md", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = Path.GetDirectoryName(trimmed) ?? trimmed;
+        }
+
+        return trimmed;
+    }
+
+    private void RevealSkillFolder(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        try
+        {
+            EffectiveFileOpener?.Reveal(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = ex.Message;
+        }
+    }
+
+    private void OnMemoryFileKindChanged(string kind)
+    {
+        MemoryFileKind = kind;
+        LoadMemoryFile();
+    }
+
+    private void LoadMemoryFile()
+    {
+        var path = ResolvedMemoryPath;
+        try
+        {
+            MemoryContent = File.Exists(path) ? File.ReadAllText(path) : "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MemoryContent = "";
+            ErrorMessage = ex.Message;
+        }
+    }
+
+    private void OnRevealMemoryFile(global::AwAUI.UI.PointerEvent _)
+    {
+        var path = ResolvedMemoryPath;
+        var target = File.Exists(path) ? path : Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            EffectiveFileOpener?.Reveal(target);
+        }
+    }
+
+    private void OnSaveMemory(global::AwAUI.UI.PointerEvent _)
+    {
+        var target = ResolvedMemoryPath;
+        try
+        {
+            var dir = Path.GetDirectoryName(target);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            File.WriteAllText(target, MemoryContent);
+            ErrorMessage = "";
+            Feedback = AwSettingsText.Bi($"已保存记忆文件：{Path.GetFileName(target)}", $"Saved memory file: {Path.GetFileName(target)}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorMessage = ex.Message;
+        }
+    }
+}

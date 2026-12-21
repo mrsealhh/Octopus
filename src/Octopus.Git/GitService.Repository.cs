@@ -105,6 +105,11 @@ public sealed partial class GitService
 
     public async Task<int> GetStashCountAsync(string repositoryRoot, CancellationToken cancellationToken = default)
     {
+        var dirs = await GetGitDirectoriesAsync(repositoryRoot, cancellationToken).ConfigureAwait(false);
+        if (dirs is not null && !File.Exists(Path.Combine(dirs.CommonDirectory, "logs", "refs", "stash")))
+        {
+            return 0;
+        }
         var result = await RunAsync(["-C", repositoryRoot, "stash", "list", "--format=%gd"], null, cancellationToken).ConfigureAwait(false);
         return result is { Succeeded: true } ? result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length : 0;
     }

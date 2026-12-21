@@ -1,46 +1,13 @@
 <Project>
-    <!-- Every package version lives here. Arc is built against one exact Avalonia version: keep all Avalonia
-         packages on it, and all TKCode.Arc packages on the same Arc version. -->
+    <!-- Every package version lives here. All AwAUI packages share AwAUIVersion, all AwAUI.Arc packages AwAUIArcVersion. -->
     <PropertyGroup>
-        <AvaloniaVersion>12.2.1</AvaloniaVersion>
-        <ArcVersion>1.3.4-preview.3</ArcVersion>
+        <AwAUIVersion>0.3.0-preview.1</AwAUIVersion>
+        <AwAUIArcVersion>0.3.0-preview.1</AwAUIArcVersion>
     </PropertyGroup>
     <ItemGroup>
-        <PackageVersion Include="Avalonia" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
-        <!-- The phone app's platform heads (src/Octopus.Mobile.Android, .iOS): only in Octopus.Mobile.slnx, they need the workloads. -->
-        <PackageVersion Include="Avalonia.Android" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="Avalonia.iOS" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="Avalonia.Headless" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="Avalonia.Headless.XUnit" Version="$(AvaloniaVersion)" />
-        <!-- Real drawing in the phone app's headless tests (the desktop app's tests get it through Avalonia.Desktop). -->
-        <PackageVersion Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
-        <!-- Direct HarfBuzz reference for the HarmonyOS NativeAOT head (see packaging/ohos/PORTING-NOTES.md). -->
-        <PackageVersion Include="Avalonia.HarfBuzz" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="TKCode.Arc" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Markdown" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.RichTextEditor" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Blocks.App" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Special" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Special.Ai" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Dock" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Editor.Controls" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Fonts" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Highlighting" Version="$(ArcVersion)" />
-        <!-- Mermaid diagrams in the Markdown preview (Mermaider and Svg.Skia, no browser). -->
-        <PackageVersion Include="TKCode.Arc.StreamMark.Mermaid" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Icons.Lucide" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Themes.Corners" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Terminal" Version="$(ArcVersion)" />
-        <!-- Touch-first controls for the phone app (src/Octopus.Mobile). -->
-        <PackageVersion Include="TKCode.Arc.Mobile" Version="$(ArcVersion)" />
         <PackageVersion Include="MiniPty" Version="1.7.1" />
         <!-- JavaScript engine for plugins (design/plugins/02). Referenced only by the plugin runtime adapter. -->
         <PackageVersion Include="Jaunt" Version="1.0.5" />
-        <!-- SVG files in the image viewer. 5.1.x is the last line built on SkiaSharp 3.119, the version Avalonia's Skia backend uses. -->
-        <PackageVersion Include="Svg.Skia" Version="5.1.1" />
-        <PackageVersion Include="SkiaSharp.Skottie" Version="3.119.4" />
         <!-- Bundled on-device Google ML Kit barcode scanner (native C++ libbarhopper_v3, offline, zero GMS dependency). -->
         <PackageVersion Include="Xamarin.Google.MLKit.BarcodeScanning" Version="117.3.0.9" />
         <!-- Pure managed QR code decoding used by Octopus.Remote.Tests to verify generated pairing QR codes. -->
@@ -54,10 +21,84 @@
         <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
         <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
         <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
-        <!-- Avalonia.Headless.XUnit 12.2.x is built against xunit.v3 3.2.2; xunit.v3 4.x breaks IXunitTestAssembly at run time. -->
+        <!-- Pinned to xunit.v3 3.2.x: the headless AwAUI test suites were validated on it; check them before moving to 4.x. -->
         <PackageVersion Include="xunit.v3" Version="3.2.2" />
         <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
         <!-- Windows Terminal's ConPTY preserves DA1/color queries that the in-box host drops. -->
         <PackageVersion Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" />
+        <!-- Native WebView2Loader.dll only (IncludeAssets="native") for AOT-safe Windows WebView2 preview. -->
+        <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.3240.44" />
+        <!-- AwAUI UI stack. -->
+        <PackageVersion Include="AwAUI" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Foundation" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Graphics" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Platform" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Svg" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Imaging" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Layout" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Css" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Text" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.UI" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Markup" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Mvvm" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Controls" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Controls.DataGrid" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Tailwind" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Canvas2D" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Charts" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Icons.Lucide" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Desktop" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Desktop.macOS" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Desktop.Windows" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Desktop.Linux" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.DevTools" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Headless" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.WebView" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.WebView.Desktop" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.WebView.MacOS" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.WebView.Win32" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.WebView.Linux" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Media" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Media.Desktop" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Media.MacOS" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Media.Win32" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Media.Linux" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Android" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.iOS" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.HarmonyOS" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Media.HarmonyOS" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.WebView.HarmonyOS" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Arc" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Core" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Primitives" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Extras" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Tables" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Charts" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Markdown" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.StreamMark" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.StreamMark.Mermaid" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.StreamMark.RaTeX" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.RichTextEditor" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Blocks.App" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Blocks.Screens" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Blocks.Ai" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Special" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Special.Ai" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Special.Motion" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Special.Surfaces" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Dock" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Editor" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Editor.Controls" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Editor.Lsp" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Editor.Controls.Lsp" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Fonts" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Highlighting" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Themes.Corners" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Terminal" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Mobile" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.Video" Version="$(AwAUIArcVersion)" />
+        <PackageVersion Include="AwAUI.Arc.QrCode" Version="$(AwAUIArcVersion)" />
+        <!-- Roslyn source generator dependencies for UI-agnostic .xlf localization. -->
+        <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="4.12.0" />
     </ItemGroup>
 </Project>

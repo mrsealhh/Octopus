@@ -1,0 +1,785 @@
+@using System.Globalization
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Plugins.Live
+@using global::Octopus.Core.Plugins
+@using global::Octopus.Core.Settings
+@using global::Octopus.Platform
+@using global::Octopus.Plugins.Catalog
+@using global::Octopus.Plugins.Themes
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-terminal-page" data-lang="@LangVersion" data-rev="@Revision">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsTerminalTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTerminalSubtitle)" />
+    </div>
+
+    <AwSettingsGroup>
+        <!-- Shell selector + detected shell / custom path -->
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsShell)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsShellHint)">
+            <div class="octo-col" style="width: 340px; max-width: 100%; gap: 6px;">
+                <AwA.Arc.Select Value="@ShellMode"
+                                ValueChanged="OnShellModeChanged"
+                                Options="@ShellModeOptions"
+                                Size="ControlSize.Small" />
+                @if (ShellMode == ShellModeAuto)
+                {
+                    <text class="octo-settings-mono">@AwSettingsText.Bi($"检测到: {DetectedShellPath}", $"Detected: {DetectedShellPath}")</text>
+                }
+                else if (ShellMode == ShellModeCustom)
+                {
+                    <AwA.Arc.Input Value="@ShellPath"
+                                   ValueChanged="OnShellPathChanged"
+                                   Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsShellPathPlaceholder)"
+                                   Size="ControlSize.Small" />
+                }
+            </div>
+        </AwSettingsRow>
+
+        <!-- Font family preset dropdown + custom font stack input -->
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFont)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsFontHint)">
+            <div class="octo-col" style="width: 340px; max-width: 100%; gap: 6px;">
+                <AwA.Arc.Select Value="@SelectedFontPreset"
+                                ValueChanged="OnFontPresetChanged"
+                                Options="@FontPresetOptions"
+                                Size="ControlSize.Small" />
+                <AwA.Arc.Input Value="@FontFamily"
+                               ValueChanged="OnFontFamilyChanged"
+                               Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsFontPlaceholder)"
+                               Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+
+        <!-- Font size stepper -->
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFontSize)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsFontSizeHint)">
+            <div style="width: 150px;">
+                <AwA.Arc.NumberField Value="@FontSize"
+                                     ValueChanged="OnFontSizeChanged"
+                                     Min="9"
+                                     Max="28"
+                                     Step="1"
+                                     Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+
+        <!-- Line height stepper -->
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTerminalLineHeight)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTerminalLineHeightHint)">
+            <div style="width: 150px;">
+                <AwA.Arc.NumberField Value="@LineHeight"
+                                     ValueChanged="OnLineHeightChanged"
+                                     Min="0.8"
+                                     Max="2.5"
+                                     Step="0.05"
+                                     Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+
+        <!-- Scrollback lines -->
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsScrollback)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsScrollbackHint)">
+            <div style="width: 160px;">
+                <AwA.Arc.NumberField Value="@ScrollbackLines"
+                                     ValueChanged="OnScrollbackChanged"
+                                     Min="100"
+                                     Max="100000"
+                                     Step="500"
+                                     Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+
+        <!-- Confirm multiline paste -->
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsPasteConfirm)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsPasteConfirmHint)">
+            <AwA.Arc.Switch Checked="@ConfirmMultilinePaste" CheckedChanged="OnConfirmPasteChanged" />
+        </AwSettingsRow>
+
+        <!-- Inline images -->
+        <AwSettingsRow Header="@AwSettingsText.Bi("终端内联图片", "Inline Terminal Images")"
+                       Tip="@AwSettingsText.Bi("支持 Kitty 图形协议与 iTerm2 (OSC 1337) 在终端内直接显示图片。", "Render inline images using Kitty graphics and iTerm2 (OSC 1337) protocols.")">
+            <AwA.Arc.Switch Checked="@EnableInlineImages" CheckedChanged="OnInlineImagesChanged" />
+        </AwSettingsRow>
+
+        @if (EnableInlineImages)
+        {
+            <AwSettingsRow Header="@AwSettingsText.Bi("内联图片缓存上限 (MB)", "Inline Image Cache Limit (MB)")"
+                           Tip="@AwSettingsText.Bi("单个终端标签页允许缓存的内联图片最大内存，超出后按 LRU 自动淘汰。", "Maximum decoded inline image cache per terminal tab (LRU evicted above this cap).")">
+                <div style="width: 150px;">
+                    <AwA.Arc.NumberField Value="@InlineImageMaxMemoryMb"
+                                         ValueChanged="OnInlineImageMemoryChanged"
+                                         Min="4"
+                                         Max="256"
+                                         Step="4"
+                                         Size="ControlSize.Small" />
+                </div>
+            </AwSettingsRow>
+        }
+
+        <!-- Shell integration -->
+        <AwSettingsRow Header="@AwSettingsText.Bi("Shell 集成（命令块）", "Shell Integration (Command Blocks)")"
+                       Tip="@AwSettingsText.Bi("自动注入 OSC 133/633 钩子，识别命令边界、退出码并启用命令块导航。", "Injects OSC 133/633 hooks to track command boundaries, exit codes, and interactive blocks.")">
+            <AwA.Arc.Switch Checked="@EnableShellIntegration" CheckedChanged="OnShellIntegrationChanged" />
+        </AwSettingsRow>
+
+        @if (EnableShellIntegration)
+        {
+            <AwSettingsRow Header="@AwSettingsText.Bi("远程 / SSH 手动集成脚本", "Remote / SSH Integration Snippet")">
+                <div class="octo-col" style="max-width: 440px; gap: 6px; align-items: flex-end;">
+                    <text class="octo-settings-mono" style="word-break: break-all;">@ShellIntegrationSnippet</text>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnCopySnippet">
+                        <Icon Document="@(SnippetCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                        <span>@(SnippetCopied ? AppLangResources.Get(AppLangResourceKind.SettingsAboutCopied) : AppLangResources.Get(AppLangResourceKind.SettingsRemoteCopy))</span>
+                    </AwA.Arc.Button>
+                </div>
+            </AwSettingsRow>
+        }
+    </AwSettingsGroup>
+
+    <!-- Terminal Color Theme Picker (Built-in + Plugin Themes) -->
+    <div class="octo-col" style="gap: 6px;" data-slot="terminal-theme-picker">
+        <AwSettingsGroup Header="@AwSettingsText.Bi("终端配色主题", "Terminal Color Theme")">
+            <AwSettingsRow Header="@AwSettingsText.Bi("深色模式终端配色", "Dark Mode Terminal Theme")"
+                           Tip="@AwSettingsText.Bi("为深色外观单独指定内置或插件终端配色方案，留空则跟随全局外观主题。", "Choose a built-in or plugin terminal palette for dark mode, or follow the global UI theme.")">
+                <div style="width: 260px;">
+                    <AwA.Arc.Select Value="@DarkTerminalTheme"
+                                    ValueChanged="OnDarkTerminalThemeChanged"
+                                    Options="@_darkThemeOptions"
+                                    Size="ControlSize.Small" />
+                </div>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AwSettingsText.Bi("浅色模式终端配色", "Light Mode Terminal Theme")"
+                           Tip="@AwSettingsText.Bi("为浅色外观单独指定内置或插件终端配色方案，留空则跟随全局外观主题。", "Choose a built-in or plugin terminal palette for light mode, or follow the global UI theme.")">
+                <div style="width: 260px;">
+                    <AwA.Arc.Select Value="@LightTerminalTheme"
+                                    ValueChanged="OnLightTerminalThemeChanged"
+                                    Options="@_lightThemeOptions"
+                                    Size="ControlSize.Small" />
+                </div>
+            </AwSettingsRow>
+        </AwSettingsGroup>
+    </div>
+
+    <!-- Live Styled Terminal Preview Strip -->
+    @{
+        var palette = ResolvePreviewPalette();
+        var fontSizeStr = FontSize.ToString("0.#", CultureInfo.InvariantCulture);
+        var lineHeightStr = LineHeight.ToString("0.00", CultureInfo.InvariantCulture);
+    }
+    <div class="octo-settings-card" style="gap: 10px;" data-slot="terminal-live-preview">
+        <div class="octo-row-between" style="flex-wrap: wrap; gap: 8px;">
+            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                <Icon Document="@ArcIcons.Terminal" Size="14px" />
+                <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("终端实时预览", "Live Terminal Preview")</text>
+                <text class="octo-settings-mono">@($"{EffectivePreviewFont} · {FontSize:0}px · {LineHeight:0.00}×")</text>
+            </div>
+            <div class="octo-row-inline" style="gap: 6px;">
+                <AwA.Arc.SegmentedControl Value="@PreviewAppearance"
+                                          ValueChanged="@(v => PreviewAppearance = v)"
+                                          Options="@PreviewAppearanceOptions"
+                                          Size="ControlSize.Small" />
+                <AwA.Arc.SegmentedControl Value="@PreviewCursorStyle"
+                                          ValueChanged="@(v => PreviewCursorStyle = v)"
+                                          Options="@CursorStyleOptions"
+                                          Size="ControlSize.Small" />
+            </div>
+        </div>
+        <div style="@($"display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border-radius: 8px; background-color: {palette.Background}; border: 1px solid var(--arc-border-subtle);")">
+            <div class="octo-row-inline" style="gap: 6px;">
+                <text style="@($"color: {palette.Green}; font-family: {PreviewCssFont}; font-size: {fontSizeStr}px; line-height: {lineHeightStr};")">~/workspace/octopus</text>
+                <text style="@($"color: {palette.Blue}; font-family: {PreviewCssFont}; font-size: {fontSizeStr}px; line-height: {lineHeightStr};")">main</text>
+                <text style="@($"color: {palette.Foreground}; font-family: {PreviewCssFont}; font-size: {fontSizeStr}px; line-height: {lineHeightStr};")">$ git status -sb</text>
+            </div>
+            <text style="@($"color: {palette.Muted}; font-family: {PreviewCssFont}; font-size: {fontSizeStr}px; line-height: {lineHeightStr};")">## main...origin/main [clean]</text>
+            <div class="octo-row-inline" style="gap: 4px; align-items: center;">
+                <text style="@($"color: {palette.Green}; font-family: {PreviewCssFont}; font-size: {fontSizeStr}px; line-height: {lineHeightStr};")">></text>
+                <text style="@($"color: {palette.Foreground}; font-family: {PreviewCssFont}; font-size: {fontSizeStr}px; line-height: {lineHeightStr};")">dotnet build Octopus.slnx</text>
+                <div style="@BuildCursorCss(palette.Cursor)"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private sealed record PreviewPalette(string Background, string Foreground, string Green, string Blue, string Muted, string Cursor);
+
+    private const string ShellModeAuto = "__auto__";
+    private const string ShellModeCustom = "__custom__";
+    private const string FontPresetDefault = "__default__";
+    private const string FollowUiTerminalKey = "";
+    private const string BuiltinDefaultTerminalKey = "__default__";
+
+    private const string ShellIntegrationSnippet =
+        """[[ "$TERM_PROGRAM" == "Octopus" ]] && precmd() { printf '\033]133;D;%d\007\033]133;A\007' $?; } && preexec() { printf '\033]133;E;%s\007\033]133;C\007' "$1"; }""";
+
+    private static readonly PreviewPalette DefaultDarkPalette = new("#0D1117", "#E5E7EB", "#34D399", "#60A5FA", "#9CA3AF", "#60A5FA");
+    private static readonly PreviewPalette DefaultLightPalette = new("#F8FAFC", "#1E293B", "#059669", "#2563EB", "#64748B", "#2563EB");
+
+    private static readonly string[] KnownFonts =
+    [
+        "JetBrains Mono",
+        "SF Mono",
+        "Fira Code",
+        "Cascadia Code",
+        "Menlo",
+        "Consolas",
+        "MesloLGS NF",
+        "Monaco",
+    ];
+
+    public ISettingsStore? Settings { get; set; }
+
+    public IShellResolver? ShellResolver { get; set; }
+
+    public IPluginStateStore? PluginStateStore { get; set; }
+
+    public AwPluginRuntimeHost? PluginRuntimeHost { get; set; }
+
+    public IPluginCatalog? PluginCatalog { get; set; }
+
+    public AwThemeService? ThemeService { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _shellMode = ShellModeAuto;
+
+    [State]
+    private string _shellPath = "";
+
+    [State]
+    private string _selectedFontPreset = FontPresetDefault;
+
+    [State]
+    private string _fontFamily = "";
+
+    [State]
+    private double _fontSize = 13;
+
+    [State]
+    private double _lineHeight = TerminalSettings.DefaultLineHeight;
+
+    [State]
+    private double _scrollbackLines = 10_000;
+
+    [State]
+    private bool _confirmMultilinePaste = true;
+
+    [State]
+    private bool _enableInlineImages = true;
+
+    [State]
+    private double _inlineImageMaxMemoryMb = 32;
+
+    [State]
+    private bool _enableShellIntegration = true;
+
+    [State]
+    private string _darkTerminalTheme = FollowUiTerminalKey;
+
+    [State]
+    private string _lightTerminalTheme = FollowUiTerminalKey;
+
+    [State]
+    private string _previewAppearance = "dark";
+
+    [State]
+    private string _previewCursorStyle = "block";
+
+    [State]
+    private bool _snippetCopied;
+
+    [State]
+    private int _revision;
+
+    private readonly List<ShellInfo> _availableShells = [];
+    private IReadOnlyList<AwPluginThemeOption> _availableThemes = [];
+    private IReadOnlyList<SelectOption> _darkThemeOptions = [];
+    private IReadOnlyList<SelectOption> _lightThemeOptions = [];
+    private IPluginStateStore? _subscribedPluginState;
+    private AwPluginThemesHost? _subscribedThemesHost;
+    private bool _mounted;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IShellResolver? EffectiveShellResolver => AwSettingsServices.Resolve(ShellResolver);
+
+    private IPluginStateStore? EffectivePluginState => AwSettingsServices.Resolve(PluginStateStore);
+
+    private AwPluginRuntimeHost? EffectivePluginHost => AwSettingsServices.Resolve(PluginRuntimeHost);
+
+    private IPluginCatalog? EffectivePluginCatalog => AwSettingsServices.Resolve(PluginCatalog);
+
+    private AwThemeService? EffectiveThemeService => AwSettingsServices.Resolve(ThemeService);
+
+    private string DetectedShellPath
+    {
+        get
+        {
+            if (EffectiveShellResolver is { } resolver)
+            {
+                return resolver.GetDefaultShell().Path;
+            }
+
+            return Environment.GetEnvironmentVariable("SHELL")
+                ?? (OperatingSystem.IsWindows() ? "pwsh.exe" : "/bin/zsh");
+        }
+    }
+
+    private IReadOnlyList<SelectOption> ShellModeOptions
+    {
+        get
+        {
+            var options = new List<SelectOption>
+            {
+                new(ShellModeAuto, AwSettingsText.Bi("自动检测", "Auto-detect")),
+            };
+
+            foreach (var shell in _availableShells)
+            {
+                options.Add(new SelectOption(shell.Path, $"{shell.Name} ({shell.Path})"));
+            }
+
+            options.Add(new SelectOption(ShellModeCustom, AwSettingsText.Bi("自定义路径…", "Custom path…")));
+            return options;
+        }
+    }
+
+    private IReadOnlyList<SelectOption>? _cachedFontPresetOptions;
+    private string _cachedFontPresetDefaultLabel = "";
+
+    private IReadOnlyList<SelectOption> FontPresetOptions
+    {
+        get
+        {
+            var defaultLabel = AwSettingsText.Bi("默认", "Default");
+            if (_cachedFontPresetOptions is not null && string.Equals(_cachedFontPresetDefaultLabel, defaultLabel, StringComparison.Ordinal))
+            {
+                return _cachedFontPresetOptions;
+            }
+
+            var options = new List<SelectOption>
+            {
+                new(FontPresetDefault, defaultLabel),
+            };
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var font in KnownFonts)
+            {
+                if (seen.Add(font))
+                {
+                    options.Add(new SelectOption(font, font));
+                }
+            }
+
+            foreach (var font in AwSystemFontCatalog.Shared.GetMonospacedFontFamilies())
+            {
+                if (seen.Add(font))
+                {
+                    options.Add(new SelectOption(font, font));
+                }
+            }
+
+            _cachedFontPresetDefaultLabel = defaultLabel;
+            _cachedFontPresetOptions = options;
+            return options;
+        }
+    }
+
+    private IReadOnlyList<SegmentedOption> PreviewAppearanceOptions =>
+    [
+        new("dark", AwSettingsText.Bi("深色", "Dark")),
+        new("light", AwSettingsText.Bi("浅色", "Light")),
+    ];
+
+    private IReadOnlyList<SegmentedOption> CursorStyleOptions =>
+    [
+        new("block", AwSettingsText.Bi("块状", "Block")),
+        new("underline", AwSettingsText.Bi("下划线", "Underline")),
+        new("bar", AwSettingsText.Bi("竖线", "Bar")),
+    ];
+
+    private string EffectivePreviewFont =>
+        string.IsNullOrWhiteSpace(FontFamily) ? AwSettingsText.Bi("系统等宽", "System Mono") : FontFamily.Trim();
+
+    private string PreviewCssFont =>
+        string.IsNullOrWhiteSpace(FontFamily) ? "var(--arc-font-mono)" : $"{FontFamily.Trim()}, var(--arc-font-mono)";
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        LoadAvailableShells();
+        if (EffectiveSettings is { Current.Terminal: { } term })
+        {
+            ShellPath = term.Shell ?? "";
+            ShellMode = ResolveShellMode(term.Shell);
+            FontFamily = term.FontFamily ?? "";
+            SelectedFontPreset = ResolveFontPreset(term.FontFamily);
+            FontSize = term.FontSize > 0 ? term.FontSize : 13;
+            LineHeight = TerminalSettings.NormalizeLineHeight(term.LineHeight);
+            ScrollbackLines = term.ScrollbackLines > 0 ? term.ScrollbackLines : 10_000;
+            ConfirmMultilinePaste = term.ConfirmMultilinePaste;
+            EnableInlineImages = term.EnableInlineImages;
+            InlineImageMaxMemoryMb = term.InlineImageMaxMemoryMb > 0 ? term.InlineImageMaxMemoryMb : 32;
+            EnableShellIntegration = term.EnableShellIntegration;
+        }
+
+        PreviewAppearance = EffectiveThemeService?.IsDark == false ? "light" : "dark";
+        RebuildTerminalThemeOptions();
+
+        _subscribedPluginState = EffectivePluginState;
+        if (_subscribedPluginState is not null)
+        {
+            _subscribedPluginState.Changed += OnThemesChanged;
+        }
+
+        _subscribedThemesHost = EffectivePluginHost?.Themes;
+        if (_subscribedThemesHost is not null)
+        {
+            _subscribedThemesHost.Changed += OnThemesChanged;
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedPluginState is not null)
+        {
+            _subscribedPluginState.Changed -= OnThemesChanged;
+            _subscribedPluginState = null;
+        }
+
+        if (_subscribedThemesHost is not null)
+        {
+            _subscribedThemesHost.Changed -= OnThemesChanged;
+            _subscribedThemesHost = null;
+        }
+    }
+
+    private void OnThemesChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                RebuildTerminalThemeOptions();
+            }
+        });
+
+    private void RebuildTerminalThemeOptions()
+    {
+        _availableThemes = CollectAvailableThemes();
+        _darkThemeOptions = BuildTerminalOptions(_availableThemes, ThemeAppearance.Dark);
+        _lightThemeOptions = BuildTerminalOptions(_availableThemes, ThemeAppearance.Light);
+
+        var choice = EffectivePluginHost?.Themes.Choice ?? EffectivePluginState?.Current.Themes;
+        DarkTerminalTheme = ResolveValidThemeOption(choice?.TerminalDark, _darkThemeOptions);
+        LightTerminalTheme = ResolveValidThemeOption(choice?.TerminalLight, _lightThemeOptions);
+        Revision++;
+    }
+
+    private IReadOnlyList<AwPluginThemeOption> CollectAvailableThemes()
+    {
+        if (EffectivePluginHost?.Themes is { } hostThemes)
+        {
+            return hostThemes.Available;
+        }
+
+        var list = new List<AwPluginThemeOption>();
+        if (EffectivePluginCatalog is not { } catalog)
+        {
+            return list;
+        }
+
+        var language = AppLangResources.CurrentLanguage;
+        foreach (var package in catalog.Packages.Where(static p => p.Status == PluginStatus.Enabled && p.Manifest is not null))
+        {
+            foreach (var theme in package.Manifest!.Contributes.Themes)
+            {
+                var path = Path.Combine(package.Directory, theme.Path);
+                list.Add(new AwPluginThemeOption(
+                    Key: $"{package.Id}/{theme.Id}",
+                    PluginId: package.Id,
+                    Label: theme.Localized.Pick(language, "label") ?? theme.Label,
+                    Appearance: theme.Appearance,
+                    Load: () => ThemeReader.ReadFile(path).Theme));
+            }
+        }
+
+        return list;
+    }
+
+    private static IReadOnlyList<SelectOption> BuildTerminalOptions(
+        IReadOnlyList<AwPluginThemeOption> available,
+        ThemeAppearance preferredAppearance)
+    {
+        var options = new List<SelectOption>
+        {
+            new(FollowUiTerminalKey, AwSettingsText.Bi("跟随全局外观主题", "Follow UI theme")),
+            new(BuiltinDefaultTerminalKey, AwSettingsText.Bi("Octopus 默认终端配色", "Octopus default terminal")),
+        };
+
+        foreach (var opt in available.Where(o => o.Appearance == preferredAppearance))
+        {
+            options.Add(new SelectOption(opt.Key, opt.Label));
+        }
+
+        var oppositeSuffix = preferredAppearance == ThemeAppearance.Light
+            ? AwSettingsText.Bi("（深色）", " (Dark)")
+            : AwSettingsText.Bi("（浅色）", " (Light)");
+        foreach (var opt in available.Where(o => o.Appearance != preferredAppearance))
+        {
+            options.Add(new SelectOption(opt.Key, opt.Label + oppositeSuffix));
+        }
+
+        return options;
+    }
+
+    private static string ResolveValidThemeOption(string? stored, IReadOnlyList<SelectOption> options) =>
+        !string.IsNullOrWhiteSpace(stored) && options.Any(o => string.Equals(o.Value, stored, StringComparison.Ordinal))
+            ? stored
+            : FollowUiTerminalKey;
+
+    private void OnDarkTerminalThemeChanged(string value)
+    {
+        DarkTerminalTheme = value;
+        PreviewAppearance = "dark";
+        ApplyTerminalThemeSelection(ThemeAppearance.Dark, value);
+    }
+
+    private void OnLightTerminalThemeChanged(string value)
+    {
+        LightTerminalTheme = value;
+        PreviewAppearance = "light";
+        ApplyTerminalThemeSelection(ThemeAppearance.Light, value);
+    }
+
+    private void ApplyTerminalThemeSelection(ThemeAppearance appearance, string value)
+    {
+        var storedKey = string.IsNullOrWhiteSpace(value) ? null : value;
+        EffectivePluginState?.Update(doc =>
+        {
+            if (appearance == ThemeAppearance.Light)
+            {
+                doc.Themes.TerminalLight = storedKey;
+            }
+            else
+            {
+                doc.Themes.TerminalDark = storedKey;
+            }
+        });
+
+        if (EffectivePluginHost?.Themes is { } themesHost)
+        {
+            themesHost.Apply();
+        }
+        else
+        {
+            EffectiveThemeService?.ApplyCurrent();
+        }
+
+        Revision++;
+    }
+
+    private PreviewPalette ResolvePreviewPalette()
+    {
+        var isLight = PreviewAppearance == "light";
+        var fallback = isLight ? DefaultLightPalette : DefaultDarkPalette;
+        var selectedKey = isLight ? LightTerminalTheme : DarkTerminalTheme;
+
+        if (string.Equals(selectedKey, BuiltinDefaultTerminalKey, StringComparison.Ordinal))
+        {
+            return fallback;
+        }
+
+        TerminalColors? colors = null;
+        if (!string.IsNullOrWhiteSpace(selectedKey))
+        {
+            var opt = _availableThemes.FirstOrDefault(o => string.Equals(o.Key, selectedKey, StringComparison.Ordinal));
+            if (opt is not null)
+            {
+                try
+                {
+                    colors = opt.Load()?.Terminal;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    colors = null;
+                }
+            }
+        }
+        else if (EffectivePluginHost?.Themes is { } themesHost)
+        {
+            var composed = isLight ? themesHost.LightTheme : themesHost.DarkTheme;
+            colors = composed?.Terminal;
+        }
+
+        if (colors is null)
+        {
+            return fallback;
+        }
+
+        var ansi = colors.Ansi;
+        var green = ansi is { Count: > 2 } ? ansi[2] : fallback.Green;
+        var blue = ansi is { Count: > 4 } ? ansi[4] : fallback.Blue;
+        var muted = ansi is { Count: > 8 } ? ansi[8] : fallback.Muted;
+        return new PreviewPalette(
+            colors.Background ?? fallback.Background,
+            colors.Foreground ?? fallback.Foreground,
+            green,
+            blue,
+            muted,
+            colors.Cursor ?? fallback.Cursor);
+    }
+
+    private string BuildCursorCss(string color) => PreviewCursorStyle switch
+    {
+        "underline" => $"width: 8px; height: 2px; background-color: {color}; align-self: flex-end; margin-bottom: 2px;",
+        "bar" => $"width: 2px; height: 14px; background-color: {color};",
+        _ => $"width: 8px; height: 14px; background-color: {color}; border-radius: 1px;",
+    };
+
+    private void LoadAvailableShells()
+    {
+        _availableShells.Clear();
+        if (EffectiveShellResolver is { } resolver)
+        {
+            _availableShells.AddRange(resolver.GetAvailableShells());
+        }
+    }
+
+    private string ResolveShellMode(string? saved)
+    {
+        if (string.IsNullOrWhiteSpace(saved))
+        {
+            return ShellModeAuto;
+        }
+
+        return _availableShells.Any(s => string.Equals(s.Path, saved, StringComparison.Ordinal))
+            ? saved
+            : ShellModeCustom;
+    }
+
+    private static string ResolveFontPreset(string? saved)
+    {
+        if (string.IsNullOrWhiteSpace(saved))
+        {
+            return FontPresetDefault;
+        }
+
+        var trimmed = saved.Trim();
+        var match = KnownFonts.FirstOrDefault(f => string.Equals(f, trimmed, StringComparison.OrdinalIgnoreCase))
+            ?? AwSystemFontCatalog.Shared.GetMonospacedFontFamilies()
+                .FirstOrDefault(f => string.Equals(f, trimmed, StringComparison.OrdinalIgnoreCase));
+        return match ?? FontPresetDefault;
+    }
+
+    private void OnLanguageChanged(object? sender, string _)
+    {
+        LangVersion++;
+        RebuildTerminalThemeOptions();
+    }
+
+    private void OnShellModeChanged(string value)
+    {
+        ShellMode = value;
+        if (value == ShellModeAuto)
+        {
+            ShellPath = "";
+            EffectiveSettings?.Update(static s => s.Terminal.Shell = null);
+        }
+        else if (value != ShellModeCustom)
+        {
+            ShellPath = value;
+            EffectiveSettings?.Update(s => s.Terminal.Shell = value);
+        }
+    }
+
+    private void OnShellPathChanged(string v)
+    {
+        ShellPath = v;
+        EffectiveSettings?.Update(s => s.Terminal.Shell = string.IsNullOrWhiteSpace(v) ? null : v.Trim());
+    }
+
+    private void OnFontPresetChanged(string value)
+    {
+        SelectedFontPreset = value;
+        if (value == FontPresetDefault)
+        {
+            FontFamily = "";
+            EffectiveSettings?.Update(static s => s.Terminal.FontFamily = null);
+        }
+        else
+        {
+            FontFamily = value;
+            EffectiveSettings?.Update(s => s.Terminal.FontFamily = value);
+        }
+    }
+
+    private void OnFontFamilyChanged(string v)
+    {
+        FontFamily = v;
+        SelectedFontPreset = ResolveFontPreset(v);
+        EffectiveSettings?.Update(s => s.Terminal.FontFamily = string.IsNullOrWhiteSpace(v) ? null : v.Trim());
+    }
+
+    private void OnFontSizeChanged(double v)
+    {
+        var clamped = Math.Clamp(Math.Round(v), 9, 28);
+        FontSize = clamped;
+        EffectiveSettings?.Update(s => s.Terminal.FontSize = clamped);
+    }
+
+    private void OnLineHeightChanged(double v)
+    {
+        var normalized = TerminalSettings.NormalizeLineHeight(v);
+        LineHeight = normalized;
+        EffectiveSettings?.Update(s => s.Terminal.LineHeight = normalized);
+    }
+
+    private void OnScrollbackChanged(double v)
+    {
+        var lines = Math.Clamp((int)Math.Round(v), 100, 100_000);
+        ScrollbackLines = lines;
+        EffectiveSettings?.Update(s => s.Terminal.ScrollbackLines = lines);
+    }
+
+    private void OnConfirmPasteChanged(bool v)
+    {
+        ConfirmMultilinePaste = v;
+        EffectiveSettings?.Update(s => s.Terminal.ConfirmMultilinePaste = v);
+    }
+
+    private void OnInlineImagesChanged(bool v)
+    {
+        EnableInlineImages = v;
+        EffectiveSettings?.Update(s => s.Terminal.EnableInlineImages = v);
+    }
+
+    private void OnInlineImageMemoryChanged(double v)
+    {
+        var mb = Math.Clamp((int)Math.Round(v), 4, 256);
+        InlineImageMaxMemoryMb = mb;
+        EffectiveSettings?.Update(s => s.Terminal.InlineImageMaxMemoryMb = mb);
+    }
+
+    private void OnShellIntegrationChanged(bool v)
+    {
+        EnableShellIntegration = v;
+        EffectiveSettings?.Update(s => s.Terminal.EnableShellIntegration = v);
+    }
+
+    private void OnCopySnippet(global::AwAUI.UI.PointerEvent e)
+    {
+        SnippetCopied = true;
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(ShellIntegrationSnippet);
+        }
+    }
+}

@@ -8,25 +8,26 @@
     <Project Path="src/Octopus.FileSystem/Octopus.FileSystem.csproj" />
     <Project Path="src/Octopus.Git/Octopus.Git.csproj" />
     <Project Path="src/Octopus.Host/Octopus.Host.csproj" />
-    <Project Path="src/Octopus.Mobile.Desktop/Octopus.Mobile.Desktop.csproj" />
+    <Project Path="src/Octopus.Localization.Generator/Octopus.Localization.Generator.csproj" />
     <Project Path="src/Octopus.Mobile/Octopus.Mobile.csproj" />
+    <Project Path="src/Octopus.Mobile.Desktop/Octopus.Mobile.Desktop.csproj" />
+    <Project Path="src/Octopus.Platform/Octopus.Platform.csproj" />
     <Project Path="src/Octopus.Platform.Linux/Octopus.Platform.Linux.csproj" />
     <Project Path="src/Octopus.Platform.MacOS/Octopus.Platform.MacOS.csproj" />
     <Project Path="src/Octopus.Platform.Windows/Octopus.Platform.Windows.csproj" />
-    <Project Path="src/Octopus.Platform/Octopus.Platform.csproj" />
-    <Project Path="src/Octopus.Plugins.Jaunt/Octopus.Plugins.Jaunt.csproj" />
     <Project Path="src/Octopus.Plugins/Octopus.Plugins.csproj" />
+    <Project Path="src/Octopus.Plugins.Jaunt/Octopus.Plugins.Jaunt.csproj" />
+    <Project Path="src/Octopus.Remote/Octopus.Remote.csproj" />
     <Project Path="src/Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
     <Project Path="src/Octopus.Remote.Host/Octopus.Remote.Host.csproj" />
-    <Project Path="src/Octopus.Remote/Octopus.Remote.csproj" />
     <Project Path="src/Octopus.Runtime/Octopus.Runtime.csproj" />
     <Project Path="src/Octopus.Sandbox/Octopus.Sandbox.csproj" />
     <Project Path="src/Octopus.SignalForwarder/Octopus.SignalForwarder.csproj" />
     <Project Path="src/Octopus.Ssh/Octopus.Ssh.csproj" />
     <Project Path="src/Octopus.Storage/Octopus.Storage.csproj" />
-    <Project Path="src/Octopus.Terminal.Avalonia/Octopus.Terminal.Avalonia.csproj" />
-    <Project Path="src/Octopus.Terminal.MiniPty/Octopus.Terminal.MiniPty.csproj" />
     <Project Path="src/Octopus.Terminal/Octopus.Terminal.csproj" />
+    <Project Path="src/Octopus.Terminal.AwAUI/Octopus.Terminal.AwAUI.csproj" />
+    <Project Path="src/Octopus.Terminal.MiniPty/Octopus.Terminal.MiniPty.csproj" />
     <Project Path="src/Octopus.Updates/Octopus.Updates.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -36,6 +37,7 @@
     <Project Path="tests/Octopus.Cli.Tests/Octopus.Cli.Tests.csproj" />
     <Project Path="tests/Octopus.FileSystem.Tests/Octopus.FileSystem.Tests.csproj" />
     <Project Path="tests/Octopus.Git.Tests/Octopus.Git.Tests.csproj" />
+    <Project Path="tests/Octopus.Localization.Generator.Tests/Octopus.Localization.Generator.Tests.csproj" />
     <Project Path="tests/Octopus.Mobile.Tests/Octopus.Mobile.Tests.csproj" />
     <Project Path="tests/Octopus.Platform.Tests/Octopus.Platform.Tests.csproj" />
     <Project Path="tests/Octopus.Plugins.Jaunt.Tests/Octopus.Plugins.Jaunt.Tests.csproj" />
@@ -45,6 +47,7 @@
     <Project Path="tests/Octopus.SignalForwarder.Tests/Octopus.SignalForwarder.Tests.csproj" />
     <Project Path="tests/Octopus.Ssh.Tests/Octopus.Ssh.Tests.csproj" />
     <Project Path="tests/Octopus.Storage.Tests/Octopus.Storage.Tests.csproj" />
+    <Project Path="tests/Octopus.Terminal.AwAUI.Tests/Octopus.Terminal.AwAUI.Tests.csproj" />
     <Project Path="tests/Octopus.Terminal.Tests/Octopus.Terminal.Tests.csproj" />
     <Project Path="tests/Octopus.Updates.Tests/Octopus.Updates.Tests.csproj" />
   </Folder>

@@ -1,0 +1,737 @@
+@using global::System.Globalization
+@using global::AwAUI.Platform
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Services
+@using global::Octopus.Core.Projects
+@using global::Octopus.Core.Settings
+@using global::Octopus.Git
+@using global::Octopus.Platform
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-workspaces-page" data-lang="@LangVersion" data-rev="@Revision">
+    <!-- Page Header matching 08-08-settings-workspace-cleanup.dark.png -->
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavWorkspaces)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsWorkspaceCleanupSubtitle)" />
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(LastRunError))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@LastRunError" Dismissible="true" OnDismiss="@(() => LastRunError = "")" />
+    }
+
+    @if (!string.IsNullOrWhiteSpace(LastRunSummary))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@LastRunSummary" Dismissible="true" OnDismiss="@(() => LastRunSummary = "")" />
+    }
+
+    <!-- Section 0: Storage location -->
+    <div class="octo-col" style="gap: 6px;">
+        <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.WorkspaceDirectorySection)</text>
+        <div class="octo-settings-card">
+            <div class="octo-row-inline" style="gap: 5px;">
+                <text style="font-weight: 500; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.WorkspaceDirectoryTitle)</text>
+                <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.WorkspaceDirectoryDescription)" />
+            </div>
+            <div class="octo-row-inline">
+                <div style="flex: 1; min-width: 0;">
+                    <AwA.Arc.Input Value="@RootDirectory"
+                                   ValueChanged="OnRootDirectoryChanged"
+                                   Placeholder="~/.octopus/workspaces"
+                                   Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnBrowseRootDirectory">
+                    <Icon Document="@ArcIcons.Folder" Size="13px" />
+                    <span>@AwSettingsText.Bi("浏览…", "Browse…")</span>
+                </AwA.Arc.Button>
+                @if (!string.IsNullOrWhiteSpace(RootDirectory))
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnRootDirectoryChanged(""))">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsReset)
+                    </AwA.Arc.Button>
+                }
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnRevealWorkspacesFolder">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="14px" />
+                </AwA.Arc.Button>
+            </div>
+            <text class="octo-settings-mono">@AwSettingsText.Bi($"当前生效路径：{EffectiveDisplayPath}", $"Effective path: {EffectiveDisplayPath}")</text>
+        </div>
+    </div>
+
+    <!-- Section 1: Manual cleanup -->
+    <div class="octo-col" style="gap: 6px;">
+        <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupManualSection)</text>
+        <div class="octo-settings-card">
+            <div class="octo-row-between">
+                <div class="octo-row-inline" style="gap: 5px;">
+                    <text style="font-weight: 500; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupManualTitle)</text>
+                    <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupManualDescription)" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnInspectWorkspaces">
+                    <Icon Document="@ArcIcons.ListChecks" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupInspectButton)</span>
+                </AwA.Arc.Button>
+            </div>
+
+            @if (HasInspected)
+            {
+                <div class="octo-settings-divider" />
+                @if (_discoveredWorktrees.Count == 0)
+                {
+                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("当前目录中没有发现活动分支工作区。", "No active branch worktrees found in the configured root directory.")</text>
+                }
+                else
+                {
+                    @foreach (var wt in _discoveredWorktrees)
+                    {
+                        var captured = wt;
+                        <div @key="@captured.FullPath" class="octo-row-between" style="padding: 4px 0;">
+                            <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                                <div class="octo-row-inline" style="gap: 6px;">
+                                    <Icon Document="@ArcIcons.GitBranch" Size="12px" />
+                                    <text style="font-weight: 500; font-size: var(--arc-type-sm);">@captured.Label</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.AgeText</AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-settings-mono" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.FullPath</text>
+                            </div>
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealPath(captured.FullPath))">
+                                <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                            </AwA.Arc.Button>
+                        </div>
+                    }
+                }
+            }
+        </div>
+    </div>
+
+    <!-- Section 2: Automatic cleanup matching 08-08 -->
+    <div class="octo-col" style="gap: 6px;">
+        <div class="octo-row-between">
+            <div class="octo-row-inline" style="gap: 6px;">
+                <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupAutoSection)</text>
+                <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupAutoSubtitle)" />
+                <AwA.Arc.Badge Variant="@(IsAutoEnabled ? BadgeVariant.Success : BadgeVariant.Secondary)">
+                    @(IsAutoEnabled ? AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupStatusOn) : AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupStatusOff))
+                </AwA.Arc.Badge>
+            </div>
+            @if (IsAutoEnabled)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                IsLoading="@IsRunningCleanup"
+                                Disabled="@IsRunningCleanup"
+                                OnClick="OnRunCleanupNow">
+                    <Icon Document="@ArcIcons.Play" Size="12px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRunNow)</span>
+                </AwA.Arc.Button>
+            }
+        </div>
+
+        <div class="octo-settings-list-card">
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRuleMergedTitle)"
+                           BadgeText="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRecommended)"
+                           BadgeVariant="BadgeVariant.Secondary"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRuleMergedDescription)">
+                <AwA.Arc.Switch Checked="@DeleteMerged" CheckedChanged="OnDeleteMergedChanged" />
+            </AwSettingsRow>
+
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRuleUnchangedTitle)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRuleUnchangedDescription)">
+                <AwA.Arc.Switch Checked="@DeleteUnchanged" CheckedChanged="OnDeleteUnchangedChanged" />
+            </AwSettingsRow>
+
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRuleInactiveTitle)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRuleInactiveDescription)">
+                <AwA.Arc.Switch Checked="@DeleteInactive" CheckedChanged="OnDeleteInactiveChanged" />
+            </AwSettingsRow>
+
+            <!-- Collapsible Advanced row matching 08-08 -->
+            <div style="border-top: 1px solid var(--arc-border-subtle);">
+                <div class="octo-row-inline"
+                     style="justify-content: center; padding: 9px 14px; cursor: pointer;"
+                     @onclick="@(() => IsAdvancedExpanded = !IsAdvancedExpanded)">
+                    <text style="font-size: var(--arc-type-sm); font-weight: 500;">@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupAdvancedTitle)</text>
+                    <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupAdvancedHint)" />
+                    <Icon Document="@(IsAdvancedExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="13px" />
+                </div>
+
+                @if (IsAdvancedExpanded)
+                {
+                    <div class="octo-col" style="padding: 4px 14px 14px 14px; gap: 10px;">
+                        <div class="octo-row-between">
+                            <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupInactiveDaysLabel)</text>
+                            <div style="width: 130px;">
+                                <AwA.Arc.NumberField Value="@InactiveDays"
+                                                     ValueChanged="OnInactiveDaysChanged"
+                                                     Min="1"
+                                                     Max="365"
+                                                     Step="1"
+                                                     Size="ControlSize.Small" />
+                            </div>
+                        </div>
+
+                        <div class="octo-row-between">
+                            <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupIntervalLabel)</text>
+                            <div style="width: 190px;">
+                                <AwA.Arc.Select Value="@CheckIntervalKey"
+                                                ValueChanged="OnCheckIntervalChanged"
+                                                Options="@IntervalOptions"
+                                                Size="ControlSize.Small" />
+                            </div>
+                        </div>
+
+                        <div class="octo-row-between">
+                            <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupGraceLabel)</text>
+                            <div style="width: 190px;">
+                                <AwA.Arc.Select Value="@UnchangedGraceKey"
+                                                ValueChanged="OnUnchangedGraceChanged"
+                                                Options="@GraceOptions"
+                                                Size="ControlSize.Small" />
+                            </div>
+                        </div>
+
+                        <div class="octo-row-between">
+                            <div class="octo-row-inline" style="gap: 5px;">
+                                <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupDeleteBranchLabel)</text>
+                                <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupDeleteBranchHint)" />
+                            </div>
+                            <AwA.Arc.Switch Checked="@DeleteMergedBranch" CheckedChanged="OnDeleteMergedBranchChanged" />
+                        </div>
+
+                        <div class="octo-row-between">
+                            <div class="octo-row-inline" style="gap: 5px;">
+                                <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupFetchLabel)</text>
+                                <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupFetchHint)" />
+                            </div>
+                            <AwA.Arc.Switch Checked="@FetchBeforeCheck" CheckedChanged="OnFetchBeforeCheckChanged" />
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <!-- Branch retention footer note matching 08-08 -->
+            <div class="octo-settings-card-footer">
+                @(DeleteMergedBranch
+                    ? AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupBranchNoteDelete)
+                    : AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupBranchNoteKeep))
+            </div>
+        </div>
+    </div>
+
+    <!-- Section 3: Protection matching 08-08 -->
+    <div class="octo-col" style="gap: 6px;">
+        <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupProtectionSection)</text>
+        <div class="octo-settings-card">
+            <div class="octo-row-inline" style="gap: 6px;">
+                <span style="color: var(--arc-success); display: inline-flex;">
+                    <Icon Document="@ArcIcons.ShieldCheck" Size="15px" />
+                </span>
+                <text style="font-weight: 500; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupProtectionTitle)</text>
+                <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupProtectionBody)" />
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private sealed record WorktreeEntry(string Label, string FullPath, string AgeText);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public IProjectService? ProjectService { get; set; }
+
+    public IGitService? GitService { get; set; }
+
+    public Func<CancellationToken, Task<string>>? OnRunNowRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _rootDirectory = "";
+
+    [State]
+    private bool _deleteMerged;
+
+    [State]
+    private bool _deleteMergedBranch = true;
+
+    [State]
+    private bool _deleteUnchanged;
+
+    [State]
+    private bool _deleteInactive;
+
+    [State]
+    private double _inactiveDays = WorkspaceCleanupSettings.DefaultInactiveDays;
+
+    [State]
+    private string _checkIntervalKey = "60";
+
+    [State]
+    private string _unchangedGraceKey = "1";
+
+    [State]
+    private bool _fetchBeforeCheck;
+
+    [State]
+    private bool _isAdvancedExpanded;
+
+    [State]
+    private bool _hasInspected;
+
+    [State]
+    private bool _isRunningCleanup;
+
+    [State]
+    private string _lastRunSummary = "";
+
+    [State]
+    private string _lastRunError = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<WorktreeEntry> _discoveredWorktrees = [];
+    private CancellationTokenSource? _opCts;
+    private bool _mounted;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IProjectService? EffectiveProjects => AwSettingsServices.Resolve(ProjectService);
+
+    private IGitService? EffectiveGit => AwSettingsServices.Resolve(GitService);
+
+    private IFileOpener? EffectiveFileOpener => AwSettingsServices.Resolve<IFileOpener>(null);
+
+    private bool IsAutoEnabled => DeleteMerged || DeleteUnchanged || DeleteInactive;
+
+    private string EffectiveDisplayPath =>
+        string.IsNullOrWhiteSpace(RootDirectory) ? "~/.octopus/workspaces" : RootDirectory.Trim();
+
+    private string ResolvedWorkspacesPath
+    {
+        get
+        {
+            var raw = EffectiveDisplayPath;
+            if (raw.StartsWith("~/", StringComparison.Ordinal) || raw.StartsWith("~\\", StringComparison.Ordinal))
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), raw[2..]);
+            }
+
+            return raw;
+        }
+    }
+
+    private IReadOnlyList<SelectOption> IntervalOptions =>
+    [
+        new("30", AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupInterval30m)),
+        new("60", AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupInterval1h)),
+        new("360", AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupInterval6h)),
+        new("1440", AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupInterval24h)),
+    ];
+
+    private IReadOnlyList<SelectOption> GraceOptions =>
+    [
+        new("0", AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupGraceNone)),
+        new("1", AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupGrace1h)),
+        new("6", AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupGrace6h)),
+        new("24", AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupGrace24h)),
+    ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        _opCts = new CancellationTokenSource();
+        AwSettingsStyles.EnsureRegistered();
+        if (EffectiveSettings is { Current: { } cur })
+        {
+            RootDirectory = cur.Workspaces.RootDirectory ?? "";
+            DeleteMerged = cur.WorkspaceCleanup.DeleteMerged;
+            DeleteMergedBranch = cur.WorkspaceCleanup.DeleteMergedBranch;
+            DeleteUnchanged = cur.WorkspaceCleanup.DeleteUnchanged;
+            DeleteInactive = cur.WorkspaceCleanup.DeleteInactive;
+            InactiveDays = cur.WorkspaceCleanup.InactiveDays;
+            CheckIntervalKey = cur.WorkspaceCleanup.CheckIntervalMinutes.ToString(CultureInfo.InvariantCulture);
+            UnchangedGraceKey = cur.WorkspaceCleanup.UnchangedGraceHours.ToString(CultureInfo.InvariantCulture);
+            FetchBeforeCheck = cur.WorkspaceCleanup.FetchBeforeCheck;
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_opCts is not null)
+        {
+            _opCts.Cancel();
+            _opCts.Dispose();
+            _opCts = null;
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnRootDirectoryChanged(string value)
+    {
+        RootDirectory = value;
+        EffectiveSettings?.Update(s => s.Workspaces.RootDirectory = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+    }
+
+    private void OnBrowseRootDirectory(global::AwAUI.UI.PointerEvent e)
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is not { } platform)
+        {
+            return;
+        }
+
+        _ = BrowseRootDirectoryAsync(platform);
+    }
+
+    private async Task BrowseRootDirectoryAsync(AwPlatformServices platform)
+    {
+        try
+        {
+            var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+            {
+                Title = AppLangResources.Get(AppLangResourceKind.WorkspaceDirectoryTitle),
+            }).ConfigureAwait(false);
+            var picked = folder?.Path;
+            if (!string.IsNullOrWhiteSpace(picked))
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        OnRootDirectoryChanged(picked);
+                    }
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    LastRunError = ex.Message;
+                }
+            });
+        }
+    }
+
+    private void OnDeleteMergedChanged(bool v)
+    {
+        DeleteMerged = v;
+        EffectiveSettings?.Update(s => s.WorkspaceCleanup.DeleteMerged = v);
+    }
+
+    private void OnDeleteMergedBranchChanged(bool v)
+    {
+        DeleteMergedBranch = v;
+        EffectiveSettings?.Update(s => s.WorkspaceCleanup.DeleteMergedBranch = v);
+    }
+
+    private void OnDeleteUnchangedChanged(bool v)
+    {
+        DeleteUnchanged = v;
+        EffectiveSettings?.Update(s => s.WorkspaceCleanup.DeleteUnchanged = v);
+    }
+
+    private void OnDeleteInactiveChanged(bool v)
+    {
+        DeleteInactive = v;
+        EffectiveSettings?.Update(s => s.WorkspaceCleanup.DeleteInactive = v);
+    }
+
+    private void OnInactiveDaysChanged(double v)
+    {
+        var days = Math.Clamp((int)Math.Round(v), WorkspaceCleanupSettings.MinInactiveDays, WorkspaceCleanupSettings.MaxInactiveDays);
+        InactiveDays = days;
+        EffectiveSettings?.Update(s => s.WorkspaceCleanup.InactiveDays = days);
+    }
+
+    private void OnCheckIntervalChanged(string value)
+    {
+        CheckIntervalKey = value;
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var mins))
+        {
+            var clamped = Math.Clamp(mins, WorkspaceCleanupSettings.MinCheckIntervalMinutes, WorkspaceCleanupSettings.MaxCheckIntervalMinutes);
+            EffectiveSettings?.Update(s => s.WorkspaceCleanup.CheckIntervalMinutes = clamped);
+        }
+    }
+
+    private void OnUnchangedGraceChanged(string value)
+    {
+        UnchangedGraceKey = value;
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var hours))
+        {
+            var clamped = Math.Clamp(hours, 0, WorkspaceCleanupSettings.MaxUnchangedGraceHours);
+            EffectiveSettings?.Update(s => s.WorkspaceCleanup.UnchangedGraceHours = clamped);
+        }
+    }
+
+    private void OnFetchBeforeCheckChanged(bool v)
+    {
+        FetchBeforeCheck = v;
+        EffectiveSettings?.Update(s => s.WorkspaceCleanup.FetchBeforeCheck = v);
+    }
+
+    private void OnRevealWorkspacesFolder(global::AwAUI.UI.PointerEvent _) => RevealPath(ResolvedWorkspacesPath);
+
+    private void RevealPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(path);
+            EffectiveFileOpener?.Reveal(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private void OnRunCleanupNow(global::AwAUI.UI.PointerEvent e)
+    {
+        if (IsRunningCleanup)
+        {
+            return;
+        }
+
+        IsRunningCleanup = true;
+        LastRunError = "";
+        LastRunSummary = "";
+        _ = RunCleanupNowAsync();
+    }
+
+    private async Task RunCleanupNowAsync()
+    {
+        var ct = _opCts?.Token ?? CancellationToken.None;
+        try
+        {
+            if (OnRunNowRequested is { } handler)
+            {
+                var customSummary = await handler(ct).ConfigureAwait(false);
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        LastRunSummary = customSummary;
+                        IsRunningCleanup = false;
+                        InspectDiskWorktrees();
+                    }
+                });
+                return;
+            }
+
+            var projects = EffectiveProjects;
+            var git = EffectiveGit;
+            if (projects is null || git is null)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        InspectDiskWorktrees();
+                        LastRunSummary = AwSettingsText.Bi(
+                            $"已完成目录检查（共发现 {_discoveredWorktrees.Count} 个工作区目录）。",
+                            $"Inspected workspace directory ({_discoveredWorktrees.Count} worktree folders found).");
+                        IsRunningCleanup = false;
+                    }
+                });
+                return;
+            }
+
+            var deleteMerged = DeleteMerged;
+            var deleteUnchanged = DeleteUnchanged;
+            var deleteInactive = DeleteInactive;
+            var deleteMergedBranch = DeleteMergedBranch;
+            var fetchBeforeCheck = FetchBeforeCheck;
+            var inactiveDays = Math.Clamp((int)Math.Round(InactiveDays), WorkspaceCleanupSettings.MinInactiveDays, WorkspaceCleanupSettings.MaxInactiveDays);
+            var graceHours = int.TryParse(UnchangedGraceKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedGrace)
+                ? Math.Clamp(parsedGrace, 0, WorkspaceCleanupSettings.MaxUnchangedGraceHours)
+                : 1;
+
+            var now = DateTimeOffset.UtcNow;
+            var inspected = 0;
+            var removed = 0;
+            var skipped = 0;
+            var fetchedRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            var localProjects = projects.Projects.Where(ProjectLocation.IsOnThisComputer).ToList();
+            foreach (var project in localProjects)
+            {
+                ct.ThrowIfCancellationRequested();
+                var workspaces = project.Workspaces.Where(static w => !w.IsOnOtherDevice()).ToList();
+                if (workspaces.Count == 0)
+                {
+                    continue;
+                }
+
+                var repoRoot = await git.FindRepositoryRootAsync(project.Path, ct).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(repoRoot))
+                {
+                    continue;
+                }
+
+                if (fetchBeforeCheck && fetchedRepos.Add(repoRoot))
+                {
+                    _ = await git.FetchAsync(repoRoot, ct).ConfigureAwait(false);
+                }
+
+                foreach (var ws in workspaces)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    inspected++;
+
+                    if (ws.IsPinned || ws.IsDelegated)
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(ws.Path) || !Directory.Exists(ws.Path))
+                    {
+                        _ = await git.PruneWorktreesAsync(repoRoot, ct).ConfigureAwait(false);
+                        projects.RemoveWorkspace(project, ws.Id);
+                        removed++;
+                        continue;
+                    }
+
+                    var probe = await git.ProbeWorkspaceCleanupAsync(repoRoot, ws.Path, ws.BaseRef, ct, allowObjectWrites: false).ConfigureAwait(false);
+                    if (probe.StatusUnavailable || probe.HasUncommittedChanges)
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    var lastActivity = ws.LastActivityAt ?? ws.CreatedAt;
+                    if (probe.LastCommitDate is { } commitDate && commitDate > lastActivity)
+                    {
+                        lastActivity = commitDate;
+                    }
+
+                    var matchedMerged = deleteMerged
+                        && (probe.IsMergedByCommitOrPatch
+                            || probe.IsMergedIntoRemoteDefault
+                            || (probe.CommitsAheadOfDefault == 0 && probe.IsAncestorOfDefault && probe.UnpushedCommitCount == 0));
+
+                    var matchedUnchanged = deleteUnchanged
+                        && !string.IsNullOrWhiteSpace(ws.InitialHead)
+                        && string.Equals(ws.InitialHead, probe.HeadHash, StringComparison.OrdinalIgnoreCase)
+                        && probe.CommitsAheadOfDefault == 0
+                        && probe.UnpushedCommitCount == 0
+                        && (now - lastActivity) >= TimeSpan.FromHours(graceHours);
+
+                    var matchedInactive = deleteInactive
+                        && probe.UnpushedCommitCount == 0
+                        && (now - lastActivity) >= TimeSpan.FromDays(inactiveDays);
+
+                    if (!matchedMerged && !matchedUnchanged && !matchedInactive)
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    var removeRes = await git.RemoveWorktreeAsync(repoRoot, ws.Path, force: false, ct).ConfigureAwait(false);
+                    if (!removeRes.Succeeded)
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    if (matchedMerged && deleteMergedBranch && !string.IsNullOrWhiteSpace(ws.Branch))
+                    {
+                        _ = await git.DeleteBranchAsync(repoRoot, ws.Branch, force: false, ct).ConfigureAwait(false);
+                    }
+
+                    projects.RemoveWorkspace(project, ws.Id);
+                    removed++;
+                }
+            }
+
+            if (removed > 0)
+            {
+                await projects.FlushAsync().ConfigureAwait(false);
+            }
+
+            var timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            var summary = AwSettingsText.Bi(
+                $"清理完成（{timestamp}）：已检查 {inspected} 个分支工作区，清理 {removed} 个，保留 {skipped} 个。",
+                $"Cleanup completed ({timestamp}): inspected {inspected} workspaces, removed {removed}, kept {skipped}.");
+
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    LastRunSummary = summary;
+                    IsRunningCleanup = false;
+                    InspectDiskWorktrees();
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsRunningCleanup = false;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    LastRunError = ex.Message;
+                    IsRunningCleanup = false;
+                }
+            });
+        }
+    }
+
+    private void OnInspectWorkspaces(global::AwAUI.UI.PointerEvent _) => InspectDiskWorktrees();
+
+    private void InspectDiskWorktrees()
+    {
+        _discoveredWorktrees.Clear();
+        HasInspected = true;
+        var root = ResolvedWorkspacesPath;
+        if (Directory.Exists(root))
+        {
+            try
+            {
+                var now = DateTimeOffset.UtcNow;
+                foreach (var projDir in Directory.EnumerateDirectories(root))
+                {
+                    var projName = Path.GetFileName(projDir);
+                    foreach (var wtDir in Directory.EnumerateDirectories(projDir))
+                    {
+                        var wtName = Path.GetFileName(wtDir);
+                        var lastWrite = new DirectoryInfo(wtDir).LastWriteTimeUtc;
+                        var ageDays = Math.Max(0, (int)(now - lastWrite).TotalDays);
+                        var ageText = ageDays == 0
+                            ? AwSettingsText.Bi("今天", "Today")
+                            : AwSettingsText.Bi($"{ageDays} 天前", $"{ageDays}d ago");
+                        _discoveredWorktrees.Add(new WorktreeEntry($"{projName} / {wtName}", wtDir, ageText));
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        Revision++;
+    }
+}

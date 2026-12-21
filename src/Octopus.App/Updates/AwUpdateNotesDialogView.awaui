@@ -1,0 +1,63 @@
+@using global::AwAUI.Platform
+
+<div class="octo-update-notes-dialog"
+     data-slot="update-notes-dialog"
+     data-lang="@LangVersion"
+     tabindex="0"
+     @onkeydown="HandleKeyDown">
+    <div class="octo-row-between">
+        <div class="octo-row-inline" style="gap: 10px;">
+            <div class="octo-update-icon">
+                <Icon Document="@ArcIcons.Sparkles" Size="15px" />
+            </div>
+            <text style="font-size: var(--arc-type-lg); font-weight: 600; color: var(--arc-foreground);">
+                @AppLangResources.Get(AppLangResourceKind.UpdateNotesTitle)
+            </text>
+            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@($"v{Version}")</AwA.Arc.Badge>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <div class="octo-update-notes-body" data-slot="update-notes-body">
+        <AwA.Arc.Markdown Text="@NotesMarkdown" />
+    </div>
+
+    <div class="octo-update-footer">
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AppLangResources.Get(AppLangResourceKind.UpdateClose)
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public string Version { get; set; } = "2.1.0";
+    public string NotesMarkdown { get; set; } = "## Release Notes\n- Migrated Settings Center & Bots Ecosystem to AwAUI + Arc.";
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    protected override void OnMount()
+    {
+        AwUpdateStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    public void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnClose?.Invoke();
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+}

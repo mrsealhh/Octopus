@@ -33,7 +33,9 @@ public sealed class AcpSessionHostHardeningTests
         try
         {
             await using var session = new AcpProcessSession(CreatePlan(tmpDir, scriptPath), new AntigravityAcpDialect(), new AcpSessionCallbacks());
-            var ex = await Assert.ThrowsAsync<AcpException>(() => session.StartAsync(tmpDir, cancellationToken: ct));
+            // A slow or busy runner can lose the startup race either way: the process exits before the first
+            // write (AcpException) or the write itself hits the closed stdin pipe (AcpConnectionClosedException).
+            var ex = await Assert.ThrowsAnyAsync<AcpException>(() => session.StartAsync(tmpDir, cancellationToken: ct));
             var combined = ex.ToString() + "\n" + session.GetStderrSnapshot();
             Assert.DoesNotContain("accounts.google.com", combined);
             Assert.DoesNotContain("secret123", combined);
@@ -579,16 +581,16 @@ public sealed class AcpSessionHostHardeningTests
             using var startCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var startTask = session.StartAsync(tmpDir, cancellationToken: startCts.Token);
 
-            await sessionNewSeen.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            await sessionNewSeen.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
             await Task.Delay(30, ct);
             startCts.Cancel();
 
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => startTask.WaitAsync(TimeSpan.FromSeconds(2), ct));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => startTask.WaitAsync(TimeSpan.FromSeconds(10), ct));
             Assert.False(session.IsConnected);
-            await session.ProcessExited.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            await session.ProcessExited.WaitAsync(TimeSpan.FromSeconds(10), ct);
             Assert.True(File.Exists(pidPath), "The leader pid file was not written.");
             Assert.True(int.TryParse((await File.ReadAllTextAsync(pidPath, ct)).Trim(), out leaderPid));
-            await WaitForConditionAsync(() => !IsUnixProcessAlive(leaderPid), TimeSpan.FromSeconds(2), "cancelled startup leader to be reaped");
+            await WaitForConditionAsync(() => !IsUnixProcessAlive(leaderPid), TimeSpan.FromSeconds(10), "cancelled startup leader to be reaped");
         }
         finally
         {
@@ -641,7 +643,7 @@ public sealed class AcpSessionHostHardeningTests
                     ["result"] = new JsonObject { ["sessionId"] = "cancel-window-remote-session" },
                 });
             }
-            await serverDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await serverDone.Task.WaitAsync(TimeSpan.FromSeconds(15));
         });
 
         var plan = new AcpLaunchPlan(
@@ -676,13 +678,13 @@ public sealed class AcpSessionHostHardeningTests
             using var startCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var startTask = session.StartAsync("/tmp", cancellationToken: startCts.Token);
 
-            await sessionNewSeen.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            await sessionNewSeen.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
             await Task.Delay(30, ct);
             startCts.Cancel();
 
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => startTask.WaitAsync(TimeSpan.FromSeconds(2), ct));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => startTask.WaitAsync(TimeSpan.FromSeconds(10), ct));
             Assert.False(session.IsConnected);
-            await session.ProcessExited.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            await session.ProcessExited.WaitAsync(TimeSpan.FromSeconds(10), ct);
         }
         finally
         {

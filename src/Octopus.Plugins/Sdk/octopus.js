@@ -278,7 +278,6 @@ export const projects = Object.freeze({
   all: () => request('projects.all'),
   groups: () => request('projects.groups'),
   items: projectId => request('projects.items', { projectId }),
-  groups: () => request('projects.groups'),
   select: projectId => request('projects.select', { projectId }),
   setHidden: (projectId, hidden) => request('projects.setHidden', { projectId, hidden: !!hidden }),
   reveal: projectId => request('projects.reveal', { projectId }),
@@ -287,10 +286,12 @@ export const projects = Object.freeze({
   move: (projectId, anchorProjectId, after) => request('projects.move', { projectId, anchorProjectId, after: !!after }),
   addGroup: (name, projectId) => request('projects.addGroup', { name, projectId }),
   activateItem: (itemOrProjectId, maybeItemId) => request('projects.activateItem', { itemId: maybeItemId ?? itemOrProjectId }),
+  authorizedRoots: () => request('projects.authorizedRoots'),
+  createInAuthorizedRoot: options => request('projects.createInAuthorizedRoot', options ?? {}),
 });
 
 export const devices = Object.freeze({
-  get current() { return sync('devices.current') ?? { key: 'local', kind: 'local', name: '', status: 'local', capabilities: [] }; },
+  get current() { return sync('devices.current') ?? { key: 'local', kind: 'local', name: '', status: 'local', capabilities: [], supportsPluginTools: true }; },
   onDidChangeCurrent: onHost('devices.current'),
   list: () => request('devices.list'),
   onDidChangeList: onHost('devices.list'),
@@ -301,6 +302,8 @@ export const bots = Object.freeze({
   list: () => request('bots.list'),
   setMode: enabled => request('bots.setMode', { enabled: !!enabled }),
   select: botId => request('bots.select', { botId }),
+  templates: () => request('bots.templates'),
+  bindProject: options => request('bots.bindProject', options ?? {}),
 });
 
 export const system = Object.freeze({
@@ -497,7 +500,8 @@ export const ui = Object.freeze({
   alert: leaf('Alert'), emptyState: leaf('EmptyState'), kbd: (keys, props) => node('Kbd', { ...props, keys }),
   link: leaf('Link'), tooltip: (props, c) => node('Tooltip', props, [c]),
   meter: leaf('Meter'), ring: leaf('Ring'), countdown: leaf('Countdown'), relativeTime: leaf('RelativeTime'), stat: leaf('Stat'),
-  barChart: leaf('BarChart'), lineChart: leaf('LineChart'), sparkline: leaf('Sparkline'), graph: leaf('Graph'), jsonView: leaf('JsonView'),
+  barChart: leaf('BarChart'), lineChart: leaf('LineChart'), sparkline: leaf('Sparkline'), jsonView: leaf('JsonView'),
+  canvas: leaf('Canvas'),
   // input
   button: leaf('Button'), iconButton: leaf('IconButton'), input: leaf('Input'), textarea: leaf('Textarea'),
   password: leaf('Password'), search: leaf('Search'), numberField: leaf('NumberField'), select: leaf('Select'),
@@ -622,7 +626,8 @@ function createView(context) {
       const table = new Map();
       activeView = view;
       try {
-        const tree = view.instance && view.instance.render ? view.instance.render() : node('EmptyState', { title: '' });
+        const renderFn = view.instance?.render ?? view.instance?.fallbackRender;
+        const tree = typeof renderFn === 'function' ? renderFn.call(view.instance) : node('EmptyState', { title: '' });
         view.handlers = table;
         return serialize(tree, table);
       } finally {
@@ -649,10 +654,24 @@ function createView(context) {
 function viewContext(view, context) {
   const sizeListeners = onHost('view.resize', { instanceId: view.instanceId });
   let size = context.size ?? { class: 'regular', width: 0, height: 0 };
+  const webview = context.webview ? (() => {
+    const base = String(context.webview.baseUrl ?? '').replace(/\/+$/, '');
+    const msgListeners = onHost('view.webview.message', { instanceId: view.instanceId });
+    return Object.freeze({
+      isSupported: !!context.webview.supported,
+      postMessage: data => notify('webview.postMessage', { instanceId: view.instanceId, message: data }),
+      onDidReceiveMessage: listener => msgListeners(listener),
+      asWebviewUri: relPath => {
+        const cleaned = String(relPath ?? '').replace(/^\/+/, '');
+        return base ? `${base}/${cleaned}` : cleaned;
+      },
+    });
+  })() : undefined;
   return {
     instanceId: view.instanceId,
     project: context.project,
     state: context.state,
+    webview,
     invalidate: () => view.invalidate(),
     saveState: () => notify('view.saveState', { instanceId: view.instanceId, state: view.instance?.getState?.() }),
     setTitle: title => notify('view.chrome', { instanceId: view.instanceId, title }),
@@ -743,6 +762,63 @@ export const panels = Object.freeze({
   open: panelId => request('panels.open', { panelId }),
 });
 
+export const slots = Object.freeze({
+  register(id, impl) {
+    const slotId = String(id);
+    const renderFn = typeof impl === 'function' ? impl : impl?.render;
+    if (typeof renderFn !== 'function') {
+      throw new OctopusError('InvalidArg', 'slots.register requires a render(ctx) function or { render(ctx), dispose? }.');
+    }
+    const hRender = handle(`slot.render:${slotId}`, async (instanceId, ctx) => {
+      const existing = viewInstances.get(instanceId);
+      if (existing) viewInstances.delete(instanceId);
+      const view = createView({ instanceId, visible: true });
+      const slotCtx = { ...(ctx ?? {}), instanceId, invalidate: () => view.invalidate() };
+      activeView = view;
+      let rendered;
+      try {
+        rendered = await renderFn(slotCtx);
+      } finally {
+        activeView = null;
+      }
+      if (!rendered) {
+        viewInstances.delete(instanceId);
+        return null;
+      }
+      let firstTree = rendered;
+      view.instance = typeof rendered.render === 'function'
+        ? rendered
+        : {
+            render: () => {
+              if (firstTree !== undefined) {
+                const t = firstTree;
+                firstTree = undefined;
+                return t;
+              }
+              return renderFn(slotCtx);
+            },
+            dispose: typeof impl === 'object' ? impl?.dispose : undefined,
+          };
+      return { tree: view.renderTree(), instanceId: view.instanceId };
+    });
+    const hDispose = handle(`slot.dispose:${slotId}`, async instanceId => {
+      const view = viewInstances.get(instanceId);
+      viewInstances.delete(instanceId);
+      try { await view?.instance?.dispose?.(); } catch (e) { reportError(e); }
+      return true;
+    });
+    notify('slots.register', { id: slotId });
+    return Object.assign(
+      disposable(() => {
+        hRender.dispose();
+        hDispose.dispose();
+        notify('slots.unregister', { id: slotId });
+      }),
+      { refresh: () => notify('slots.refresh', { id: slotId }) },
+    );
+  },
+});
+
 export const sidebar = Object.freeze({
   registerLayout: provider('sidebarLayout'),
   registerSection(sectionId, impl) {
@@ -816,6 +892,9 @@ export const sessions = Object.freeze({
   onDidStartTurn: onHost('sessions.turnStarted'),
   onDidFinishTurn: onHost('sessions.turnFinished'),
   onDidToolCall: onHost('sessions.toolCalled'),
+  readLifecycleEvents: (options = {}) => request('sessions.readLifecycleEvents', options && typeof options === 'object' ? options : {}),
+  lifecycleSnapshot: (options = {}) => request('sessions.lifecycleSnapshot', options && typeof options === 'object' ? options : {}),
+  onDidEmitLifecycleEvent: onHost('sessions.lifecycle'),
   get activeTelemetry() { return sync('sessions.activeTelemetry') ?? undefined; },
   onDidChangeTelemetry: onHost('sessions.telemetry'),
 });
@@ -897,7 +976,7 @@ export const indicators = Object.freeze({
 // ───────────────────────── agents, usage ─────────────────────────
 
 export const agents = Object.freeze({
-  list: () => request('agents.list'),
+  list: options => request('agents.list', options && typeof options === 'object' ? options : undefined),
   launch: (agentId, options) => request('agents.launch', { agentId, ...options }),
   /**
    * Launches an agent on an explicit local surface: 'gui' or 'terminal'. Feature-detect this function before use;
@@ -974,6 +1053,28 @@ export const agents = Object.freeze({
     const reg = provider('approvalHook')(id, impl);
     return disposable(() => { h.dispose(); reg.dispose(); });
   },
+  /**
+   * Observes or guards agent tool calls before and/or after execution (300 ms hard timeout per hook).
+   * Requires `agents.toolMiddleware` permission.
+   */
+  registerToolMiddleware(id, impl) {
+    const mwId = String(id);
+    const hasBefore = typeof impl?.before === 'function';
+    const hasAfter = typeof impl?.after === 'function';
+    if (!hasBefore && !hasAfter) {
+      throw new OctopusError('InvalidArg', 'agents.registerToolMiddleware requires an object with before(req) and/or after(res).');
+    }
+    const beforeKey = hasBefore ? `agent.toolMiddleware.before:${mwId}` : null;
+    const afterKey = hasAfter ? `agent.toolMiddleware.after:${mwId}` : null;
+    const hb = beforeKey ? handle(beforeKey, req => impl.before(req ?? {})) : null;
+    const ha = afterKey ? handle(afterKey, res => impl.after(res ?? {})) : null;
+    notify('agents.toolMiddleware.register', { id: mwId, beforeKey, afterKey });
+    return disposable(() => {
+      hb?.dispose();
+      ha?.dispose();
+      notify('agents.toolMiddleware.unregister', { id: mwId });
+    });
+  },
 });
 
 export const terminals = Object.freeze({
@@ -984,9 +1085,26 @@ export const terminals = Object.freeze({
   onDidChangeCwd: onHost('terminals.cwd'),
   onDidRunCommand: onHost('terminals.command'),
   onDidBell: onHost('terminals.bell'),
+  onDidWriteData: (itemIdOrListener, maybeListener) => {
+    if (typeof itemIdOrListener === 'function') {
+      return onHost('terminals.data')(itemIdOrListener);
+    }
+    return onHost('terminals.data', { itemId: String(itemIdOrListener) })(maybeListener);
+  },
   getScreenText: (itemId, options = {}) => request('terminals.screenText', { itemId, ...options }),
   sendText: (itemId, text, options = {}) => request('terminals.sendText', { itemId, enter: !!options.enter }, String(text)),
   create: options => request('terminals.create', options),
+  registerLinkProvider(id, impl) {
+    const providerId = String(id);
+    const fn = typeof impl === 'function' ? impl : impl?.provideLinks;
+    if (typeof fn !== 'function') {
+      throw new OctopusError('InvalidArg', 'terminals.registerLinkProvider requires a provideLinks(line, ctx) function.');
+    }
+    const key = `terminal.links:${providerId}`;
+    const h = handle(key, (line, ctx) => fn(String(line ?? ''), ctx ?? {}));
+    notify('terminals.links.register', { id: providerId, key });
+    return disposable(() => { h.dispose(); notify('terminals.links.unregister', { id: providerId }); });
+  },
 });
 
 export const git = Object.freeze({
@@ -996,7 +1114,120 @@ export const git = Object.freeze({
   branches: projectIds => request('git.branches', { projectIds }),
   log: options => request('git.log', options),
   diff: (path, options = {}) => request('git.diff', { path, staged: !!options.staged }),
+  show: (ref, path, options = {}) => request('git.show', { ref: String(ref), path: String(path), maxBytes: options?.maxBytes }),
+  diffHunks: (path, options = {}) => request('git.diffHunks', {
+    path: String(path),
+    base: options?.base ?? 'HEAD',
+    editorId: options?.editorId ?? null,
+    includeRemovedLines: !!options?.includeRemovedLines,
+  }),
   onDidChange: onHost('git.changed'),
+});
+
+// ───────────────────────── built-in code editor primitives ─────────────────────────
+
+const textEditorViewZones = new Map(); // `${editorId}\0${zoneId}` -> instanceId
+
+export const textEditor = Object.freeze({
+  get active() { return sync('textEditor.active') ?? undefined; },
+  list: () => request('textEditor.list'),
+  getText: editorId => request('textEditor.getText', { editorId: String(editorId) }),
+  getLines: (editorId, startLine, endLine) => request('textEditor.getLines', { editorId: String(editorId), startLine, endLine }),
+  revealLine: (editorId, line, options = {}) => request('textEditor.revealLine', {
+    editorId: String(editorId),
+    line,
+    column: options?.column ?? null,
+    center: options?.center ?? true,
+  }),
+  setSelections: (editorId, selections) => request('textEditor.setSelections', { editorId: String(editorId), selections }),
+  applyEdits: (editorId, edits, options = {}) => request('textEditor.applyEdits', {
+    editorId: String(editorId),
+    edits,
+    expectedVersion: options?.expectedVersion ?? null,
+    undoStop: options?.undoStop ?? true,
+  }),
+  createDecorationType(options) {
+    const id = `td:${nextOneShot++}`;
+    notify('textEditor.decorationType.create', { id, options: options ?? {} });
+    return Object.assign(disposable(() => notify('textEditor.decorationType.dispose', { id })), { id });
+  },
+  setDecorations(editorId, type, entries) {
+    const typeId = typeof type === 'string' ? type : type?.id;
+    if (!typeId) return;
+    notify('textEditor.decorations.set', { editorId: String(editorId), typeId, entries: entries ?? [] });
+  },
+  clearDecorations: editorId => notify('textEditor.decorations.clear', { editorId: editorId ? String(editorId) : null }),
+  setViewZone(editorId, spec) {
+    const edId = String(editorId);
+    const zoneId = String(spec?.id ?? `zone:${nextOneShot++}`);
+    const key = `${edId}\0${zoneId}`;
+    const prevInstanceId = textEditorViewZones.get(key);
+    if (prevInstanceId) viewInstances.delete(prevInstanceId);
+    const instanceId = `vz:${nextOneShot++}`;
+    const view = createView({ instanceId, visible: true });
+    view.instance = { render: () => spec.render() };
+    textEditorViewZones.set(key, instanceId);
+    const tree = view.renderTree();
+    notify('textEditor.viewZone.set', {
+      editorId: edId,
+      zoneId,
+      instanceId,
+      afterLine: spec.afterLine ?? 0,
+      heightInLines: spec.heightInLines ?? null,
+      tree,
+    });
+    return disposable(() => textEditor.removeViewZone(edId, zoneId));
+  },
+  removeViewZone(editorId, zoneId) {
+    const edId = String(editorId);
+    const zId = String(zoneId);
+    const key = `${edId}\0${zId}`;
+    const instanceId = textEditorViewZones.get(key);
+    if (instanceId) {
+      textEditorViewZones.delete(key);
+      viewInstances.delete(instanceId);
+    }
+    notify('textEditor.viewZone.remove', { editorId: edId, zoneId: zId });
+  },
+  onDidOpen: onHost('textEditor.opened'),
+  onDidClose: onHost('textEditor.closed'),
+  onDidChangeActive: onHost('textEditor.activeChanged'),
+  runAction: (editorId, actionId) => request('textEditor.runAction', {
+    editorId: editorId ? String(editorId) : null,
+    actionId: String(actionId),
+  }),
+  onDidChangeContent: onHost('textEditor.contentChanged'),
+  onDidSave: onHost('textEditor.saved'),
+  onDidChangeSelection: onHost('textEditor.selectionChanged'),
+  onDidClickGutter: onHost('textEditor.gutterClicked'),
+  onWillSave(listener) {
+    if (typeof listener !== 'function') throw new OctopusError('InvalidArg', 'textEditor.onWillSave requires a listener function.');
+    const id = `ws:${nextOneShot++}`;
+    const key = `textEditor.willSave:${id}`;
+    const h = handle(key, ev => listener(ev ?? {}));
+    notify('textEditor.willSave.register', { id, key });
+    return disposable(() => { h.dispose(); notify('textEditor.willSave.unregister', { id }); });
+  },
+});
+
+function normalizeLspOptions(editorIdOrOptions, maybeOptions) {
+  const opts = typeof editorIdOrOptions === 'string'
+    ? { ...(maybeOptions ?? {}), editorId: editorIdOrOptions }
+    : { ...(editorIdOrOptions ?? {}) };
+  return {
+    editorId: opts.editorId ?? null,
+    line: opts.line ?? null,
+    column: opts.column ?? null,
+    includeDeclaration: !!opts.includeDeclaration,
+  };
+}
+
+export const lsp = Object.freeze({
+  definition: (editorIdOrOptions, options) => request('lsp.definition', normalizeLspOptions(editorIdOrOptions, options)),
+  typeDefinition: (editorIdOrOptions, options) => request('lsp.typeDefinition', normalizeLspOptions(editorIdOrOptions, options)),
+  declaration: (editorIdOrOptions, options) => request('lsp.declaration', normalizeLspOptions(editorIdOrOptions, options)),
+  implementation: (editorIdOrOptions, options) => request('lsp.implementation', normalizeLspOptions(editorIdOrOptions, options)),
+  findReferences: (editorIdOrOptions, options) => request('lsp.findReferences', normalizeLspOptions(editorIdOrOptions, options)),
 });
 
 export const tasks = Object.freeze({
@@ -1068,6 +1299,14 @@ export const composer = Object.freeze({
       notify('composer.slash.unregister', { id: cmdId });
     });
   },
+  onWillSendPrompt(listener) {
+    if (typeof listener !== 'function') throw new OctopusError('InvalidArg', 'composer.onWillSendPrompt requires a listener function.');
+    const id = `wsp:${nextOneShot++}`;
+    const key = `composer.willSendPrompt:${id}`;
+    const h = handle(key, ev => listener(ev ?? {}));
+    notify('composer.willSendPrompt.register', { id, key });
+    return disposable(() => { h.dispose(); notify('composer.willSendPrompt.unregister', { id }); });
+  },
 });
 
 export const timeline = Object.freeze({
@@ -1131,6 +1370,36 @@ export const timeline = Object.freeze({
 export const settings = Object.freeze({
   get: key => sync('settings.get', { key }),
   onDidChange: onHost('settings.changed'),
+});
+
+export const context = Object.freeze({
+  get: key => sync('context.get', { key: String(key) }),
+  set: (key, value) => notify('context.set', { key: String(key), value: value ?? null }),
+  onDidChange: onHost('context.changed'),
+});
+
+const exportedMethods = new Map();
+handle('plugins.export.call', (method, args) => {
+  const fn = exportedMethods.get(String(method));
+  if (typeof fn !== 'function') {
+    throw new OctopusError('NotFound', `Exported method "${method}" was not found.`);
+  }
+  return fn(...(Array.isArray(args) ? args : []));
+});
+
+export const plugins = Object.freeze({
+  list: () => request('plugins.list'),
+  async getExports(pluginId) {
+    const targetId = String(pluginId ?? '').trim();
+    if (!targetId) throw new OctopusError('InvalidArg', 'plugins.getExports requires a pluginId.');
+    const desc = await request('plugins.exports.describe', { targetId });
+    if (!desc || !Array.isArray(desc.methods) || desc.methods.length === 0) return undefined;
+    const api = {};
+    for (const method of desc.methods) {
+      api[method] = (...args) => request('plugins.exports.call', { targetId, method, args });
+    }
+    return Object.freeze(api);
+  },
 });
 
 export const clipboard = Object.freeze({
@@ -1692,9 +1961,26 @@ function dispatch(kind, id, name, json, text, fn) {
           projectState: projectId => memento('project', projectId),
           log: globalThis.console,
         };
-        run(id, fn, [ctx]);
+        run(id, async () => {
+          const result = await fn(ctx);
+          exportedMethods.clear();
+          if (result && typeof result === 'object') {
+            const names = [];
+            for (const [k, v] of Object.entries(result)) {
+              if (typeof v === 'function' && names.length < 64) {
+                exportedMethods.set(k, v);
+                names.push(k);
+              }
+            }
+            if (names.length > 0) {
+              notify('plugins.exports.publish', { methods: names });
+            }
+          }
+          return null;
+        }, []);
       } else if (name === 'deactivate') {
         run(id, async () => {
+          exportedMethods.clear();
           try { if (fn) await fn(); } finally {
             for (const s of subscriptionsOf.list.splice(0).reverse()) { try { s?.dispose?.(); } catch (e) { reportError(e); } }
           }

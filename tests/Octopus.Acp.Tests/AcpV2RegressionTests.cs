@@ -569,6 +569,118 @@ public class AcpV2RegressionTests
         Assert.Equal(grinSection, emojiDiffs[1].GitPatch);
     }
 
+    [Fact]
+    public async Task Codex_v2_subagent_updates_and_child_session_events_do_not_clobber_root_session_or_end_root_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        const string childSessionId = "v2-session:subagent:child-thread-1";
+
+        // Establish root session config options first.
+        await harness.EmitUpdateAsync(
+            """
+            {
+              "sessionUpdate": "config_option_update",
+              "configOptions": [
+                {
+                  "id": "model",
+                  "name": "Model",
+                  "category": "model",
+                  "type": "select",
+                  "currentValue": "gpt-6-astra",
+                  "options": [
+                    { "value": "gpt-6-astra", "name": "6 Astra" },
+                    { "value": "gpt-5.6-luna", "name": "5.6 Luna" }
+                  ]
+                }
+              ]
+            }
+            """);
+        await WaitUntilAsync(() => harness.Runtime.ConfigOptions.Count == 1, ct);
+
+        var promptTask = harness.Runtime.PromptAsync("Delegate to subagent", cancellationToken: ct);
+        var promptReq = await harness.ReadRequestAsync("session/prompt", ct);
+        await harness.RespondAsync(promptReq.Id, new JsonObject { ["messageId"] = "msg-root-user" });
+
+        // Root starts running, announces a subagent via ACP v2 subagent_update, and sends a session_message.
+        await harness.EmitUpdateAsync("""{ "sessionUpdate": "state_update", "state": "running" }""");
+        await harness.EmitUpdateAsync(
+            $$"""
+            {
+              "sessionUpdate": "subagent_update",
+              "sessionId": "{{childSessionId}}",
+              "title": "Explorer",
+              "description": "explorer",
+              "capabilities": { "cancel": {} },
+              "state": { "state": "running" }
+            }
+            """);
+        await harness.EmitUpdateAsync(
+            $$"""
+            {
+              "sessionUpdate": "session_message",
+              "messageId": "call_spawn:to:child-thread-1",
+              "senderSessionId": "v2-session",
+              "recipientSessionId": "{{childSessionId}}",
+              "content": [{ "type": "text", "text": "Inspect the parser" }]
+            }
+            """);
+
+        // Child session emits its own config_option_update, text chunk, tool call, and idle state_update.
+        await harness.EmitUpdateForSessionAsync(
+            childSessionId,
+            """
+            {
+              "sessionUpdate": "config_option_update",
+              "configOptions": [
+                {
+                  "id": "model",
+                  "name": "Model",
+                  "category": "model",
+                  "type": "select",
+                  "currentValue": "gpt-5.6-luna",
+                  "options": [{ "value": "gpt-5.6-luna", "name": "5.6 Luna" }]
+                }
+              ]
+            }
+            """);
+        await harness.EmitUpdateForSessionAsync(
+            childSessionId,
+            """{ "sessionUpdate": "agent_message_chunk", "messageId": "child-msg-1", "content": { "type": "text", "text": "Child-only output" } }""");
+        await harness.EmitUpdateForSessionAsync(
+            childSessionId,
+            """{ "sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn" }""");
+
+        await WaitUntilAsync(
+            () => harness.Events.OfType<AcpSubagentUpdatedEvent>().Any(e => e.Update.ChildSessionId == childSessionId && e.Update.State == "idle"),
+            ct);
+
+        // Child's idle state MUST NOT settle the root turn, and child's config options MUST NOT overwrite root's model.
+        Assert.False(promptTask.IsCompleted);
+        var rootModelOption = Assert.Single(harness.Runtime.ConfigOptions);
+        Assert.Equal("gpt-6-astra", rootModelOption.CurrentValue);
+        Assert.Equal(2, rootModelOption.Options.Count);
+
+        var subEvents = harness.Events.OfType<AcpSubagentUpdatedEvent>().ToList();
+        Assert.Contains(subEvents, e => e.Update.ChildSessionId == childSessionId && e.Update.Title == "Explorer" && e.Update.CanCancel == true);
+        Assert.Contains(subEvents, e => e.Update.ChildSessionId == childSessionId && e.Update.State == "idle" && e.Update.StopReason == "end_turn");
+
+        var sessionMsg = Assert.Single(harness.Events.OfType<AcpSessionMessageEvent>());
+        Assert.Equal(childSessionId, sessionMsg.Message.RecipientSessionId);
+        Assert.Equal("Inspect the parser", sessionMsg.Message.Text);
+
+        var childText = Assert.Single(harness.Events.OfType<AcpTextDeltaEvent>(), e => e.SessionId == childSessionId);
+        Assert.Equal("Child-only output", childText.Text);
+
+        // Now complete the root turn.
+        await harness.EmitUpdateAsync("""{ "sessionUpdate": "agent_message_chunk", "messageId": "root-msg-1", "content": { "type": "text", "text": "Parent final answer" } }""");
+        await harness.EmitUpdateAsync("""{ "sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn" }""");
+
+        var result = await promptTask;
+        Assert.Equal("end_turn", result.StopReason);
+    }
+
     private static List<AcpToolDiff> ParseDiffs(string changesJson, string patch)
     {
         var update = new JsonObject
@@ -591,6 +703,193 @@ public class AcpV2RegressionTests
         };
         using var doc = JsonDocument.Parse(update.ToJsonString());
         return AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, new CodexAdapterDialect()).Diffs;
+    }
+
+    [Fact]
+    public async Task V2_codex_initialize_advertises_session_notices_and_parses_notice_updates()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        Assert.True(harness.InitializeParams.HasValue);
+        var caps = harness.InitializeParams.Value.GetProperty("capabilities");
+        Assert.Equal(JsonValueKind.Object, caps.GetProperty("session").GetProperty("notices").ValueKind);
+
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "notice",
+              "severity": "warning",
+              "title": "Configuration warning",
+              "description": "Deprecated model alias in config.toml"
+            }
+            """);
+
+        await WaitUntilAsync(() => harness.Events.OfType<AcpSessionNoticeEvent>().Any(), ct);
+        var noticeEvt = Assert.Single(harness.Events.OfType<AcpSessionNoticeEvent>());
+        Assert.Equal("warning", noticeEvt.Notice.Severity);
+        Assert.Equal("Configuration warning", noticeEvt.Notice.Title);
+        Assert.Equal("Deprecated model alias in config.toml", noticeEvt.Notice.Description);
+        Assert.False(noticeEvt.Notice.WillRetry);
+    }
+
+    [Fact]
+    public async Task V2_codex_session_info_update_surfaces_retry_and_system_errors_without_reemitting_merged_snapshots()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        // 1. Codex emits a retrying error via session_info_update._meta.codex.error.
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "codex": {
+                  "error": {
+                    "message": "Reconnecting... 1/5 (stream disconnected)",
+                    "codexErrorInfo": "other",
+                    "additionalDetails": "upstream closed connection",
+                    "turnId": "turn-1",
+                    "willRetry": true
+                  }
+                }
+              }
+            }
+            """);
+
+        // 2. Subsequent merged patch (e.g. threadStatus active) carries the exact same error object — must NOT duplicate.
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "codex": {
+                  "error": {
+                    "message": "Reconnecting... 1/5 (stream disconnected)",
+                    "codexErrorInfo": "other",
+                    "additionalDetails": "upstream closed connection",
+                    "turnId": "turn-1",
+                    "willRetry": true
+                  },
+                  "threadStatus": { "type": "active" }
+                }
+              }
+            }
+            """);
+
+        // 3. Retry attempt 2 changes the message — MUST emit a new notice.
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "codex": {
+                  "error": {
+                    "message": "Reconnecting... 2/5 (stream disconnected)",
+                    "codexErrorInfo": "other",
+                    "additionalDetails": "upstream closed connection",
+                    "turnId": "turn-1",
+                    "willRetry": true
+                  },
+                  "threadStatus": { "type": "systemError" }
+                }
+              }
+            }
+            """);
+
+        await WaitUntilAsync(() => harness.Events.OfType<AcpSessionNoticeEvent>().Count() >= 3, ct);
+        var notices = harness.Events.OfType<AcpSessionNoticeEvent>().Select(e => e.Notice).ToList();
+        Assert.Equal(3, notices.Count);
+
+        Assert.Equal("warning", notices[0].Severity);
+        Assert.True(notices[0].WillRetry);
+        Assert.Equal("Reconnecting... 1/5 (stream disconnected)", notices[0].Title);
+        Assert.Equal("upstream closed connection", notices[0].Description);
+
+        Assert.Equal("warning", notices[1].Severity);
+        Assert.True(notices[1].WillRetry);
+        Assert.Equal("Reconnecting... 2/5 (stream disconnected)", notices[1].Title);
+
+        Assert.Equal("error", notices[2].Severity);
+        Assert.Equal("systemError", notices[2].Code);
+        Assert.Contains("system error", notices[2].Title, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task V2_unowned_state_update_error_emits_session_error_notice()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "state_update",
+              "state": "idle",
+              "stopReason": "error",
+              "error": {
+                "code": -32603,
+                "message": "Internal error",
+                "data": { "message": "Usage limit exceeded for this workspace." }
+              }
+            }
+            """);
+
+        await WaitUntilAsync(() => harness.Events.OfType<AcpSessionNoticeEvent>().Any(), ct);
+        var noticeEvt = Assert.Single(harness.Events.OfType<AcpSessionNoticeEvent>());
+        Assert.Equal("error", noticeEvt.Notice.Severity);
+        Assert.Equal("Usage limit exceeded for this workspace.", noticeEvt.Notice.Title);
+    }
+
+    [Fact]
+    public async Task V2_prompt_error_enriches_internal_error_from_error_data()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        var promptTask = harness.Runtime.PromptAsync("hello", cancellationToken: ct);
+        var request = await harness.ReadRequestAsync("session/prompt", ct);
+        await harness.RespondAsync(request.Id, new JsonObject { ["messageId"] = "message-1" });
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"running"}""");
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "state_update",
+              "state": "idle",
+              "stopReason": "error",
+              "error": {
+                "code": -32603,
+                "message": "Internal error",
+                "data": {
+                  "additionalDetails": "You've hit your usage limit. Try again later.",
+                  "codexErrorInfo": "usageLimitExceeded"
+                }
+              }
+            }
+            """);
+
+        var ex = await Assert.ThrowsAsync<Octopus.Acp.Transport.AcpRpcException>(() => promptTask);
+        Assert.Equal(-32603, ex.Code);
+        Assert.Equal("You've hit your usage limit. Try again later.", ex.Message);
+    }
+
+    [Fact]
+    public async Task V2_unowned_state_updates_and_tool_call_update_flag_are_emitted_with_metadata()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"running"}""");
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"tool_call","toolCallId":"tc-1","kind":"read","title":"Read README","status":"in_progress"}""");
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed"}""");
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}""");
+
+        await WaitUntilAsync(() => harness.Events.OfType<AcpSessionStateEvent>().Count() >= 2, ct);
+        var stateEvents = harness.Events.OfType<AcpSessionStateEvent>().ToList();
+        Assert.Equal("running", stateEvents[0].State);
+        Assert.Null(stateEvents[0].StopReason);
+        Assert.Equal("idle", stateEvents[1].State);
+        Assert.Equal("end_turn", stateEvents[1].StopReason);
+
+        var toolEvents = harness.Events.OfType<AcpToolCallEvent>().ToList();
+        Assert.Equal(2, toolEvents.Count);
+        Assert.False(toolEvents[0].IsToolCallUpdate);
+        Assert.True(toolEvents[1].IsToolCallUpdate);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct, int timeoutMs = 5000)
@@ -644,6 +943,7 @@ public class AcpV2RegressionTests
 
         public AcpSessionRuntime Runtime { get; }
         public ConcurrentQueue<AcpRuntimeEvent> Events { get; } = new();
+        public JsonElement? InitializeParams { get; private set; }
 
         public static async Task<V2RuntimeHarness> StartAsync(CancellationToken ct)
         {
@@ -672,6 +972,17 @@ public class AcpV2RegressionTests
         });
 
         public Task EmitUpdateAsync(string updateJson) => EmitUpdatesAtomicAsync(updateJson);
+
+        public Task EmitUpdateForSessionAsync(string sessionId, string updateJson) => WriteJsonAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["method"] = "session/update",
+            ["params"] = new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["update"] = JsonNode.Parse(updateJson),
+            },
+        });
 
         public async Task EmitUpdatesAtomicAsync(params string[] updates)
         {
@@ -715,6 +1026,10 @@ public class AcpV2RegressionTests
                     var id = idElement.GetInt64();
                     if (method == "initialize")
                     {
+                        if (root.TryGetProperty("params", out var initParams))
+                        {
+                            InitializeParams = initParams.Clone();
+                        }
                         await WriteJsonAsync(new JsonObject
                         {
                             ["jsonrpc"] = "2.0",

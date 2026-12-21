@@ -6,7 +6,7 @@ namespace Octopus.App.Services;
 /// <summary>
 /// Handles the headless <c>--cleanup-hooks</c> invocation run by uninstallers (Inno Setup on Windows,
 /// <c>uninstall.sh</c> on Linux, or manually on macOS / portable installs) before the binaries are deleted.
-/// Runs before Avalonia initializes so it works without a display server and never creates missing app directories.
+/// Runs before AwAUI initializes so it works without a display server and never creates missing app directories.
 /// </summary>
 public static class UninstallHookCleanup
 {

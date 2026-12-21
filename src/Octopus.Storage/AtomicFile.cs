@@ -42,7 +42,7 @@ internal static class AtomicFile
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
-            FinalizeAtomicReplace(temp, fullPath, privateMode);
+            FinalizeAtomicReplace(temp, fullPath);
         }
         catch
         {
@@ -78,7 +78,7 @@ internal static class AtomicFile
                 write(stream);
                 stream.Flush(flushToDisk: true);
             }
-            FinalizeAtomicReplace(temp, fullPath, privateMode);
+            FinalizeAtomicReplace(temp, fullPath);
         }
         catch
         {
@@ -103,18 +103,10 @@ internal static class AtomicFile
         return options;
     }
 
-    private static void FinalizeAtomicReplace(string tempPath, string destinationPath, bool privateMode)
-    {
-        if (privateMode && !OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
+    private static void FinalizeAtomicReplace(string tempPath, string destinationPath) =>
+        // Private temp files are created with FileMode.CreateNew + UnixCreateMode (0600), and File.Move replaces
+        // destinationPath atomically with that inode (preserving 0600 without extra chmod/lstat syscalls).
         File.Move(tempPath, destinationPath, overwrite: true);
-        if (privateMode && !OperatingSystem.IsWindows() && new FileInfo(destinationPath).LinkTarget is null)
-        {
-            File.SetUnixFileMode(destinationPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        }
-    }
 
     public static bool TryReadAllText(string path, out string text)
     {

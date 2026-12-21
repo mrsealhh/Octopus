@@ -1,0 +1,432 @@
+@using global::Octopus.Core.Settings
+@using global::Octopus.Plugins.Customizations
+@using global::Octopus.Plugins.Skills
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="agent-customizations-section" data-rev="@Revision">
+    @if (!string.IsNullOrWhiteSpace(LocationError))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@LocationError" Dismissible="true" OnDismiss="@(() => LocationError = "")" />
+    }
+
+    <!-- Skill Locations (#344) -->
+    <div class="octo-col">
+        <div class="octo-row-between">
+            <text style="font-weight: 600;">@AwSettingsText.Bi("技能目录", "Agent Skills Locations")</text>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetSkillLocations">
+                @AwSettingsText.Bi("恢复默认", "Reset")
+            </AwA.Arc.Button>
+        </div>
+        <text class="octo-settings-row-desc">
+            @AwSettingsText.Bi("指定存放技能（SKILL.md）的目录。相对路径基于当前项目根目录，~ 表示用户目录。", "Specify locations of agent skills (SKILL.md). Relative paths resolve from the current project root; ~ is your home folder.")
+        </text>
+        <div class="octo-settings-list-card" data-slot="skill-locations-table">
+            <div class="octo-row-between" style="padding: 6px 14px; border-bottom: 1px solid var(--arc-border-subtle);">
+                <text class="octo-settings-section-label">@AwSettingsText.Bi("目录路径", "Item")</text>
+                <text class="octo-settings-section-label">@AwSettingsText.Bi("状态 / 启用", "Value")</text>
+            </div>
+            @foreach (var row in _skillLocations)
+            {
+                var captured = row;
+                <div @key="@captured.Path" class="octo-settings-list-row">
+                    <div class="octo-settings-row-info">
+                        <text class="octo-settings-mono">@captured.Path</text>
+                    </div>
+                    <div class="octo-settings-row-control">
+                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.ScopeLabel</AwA.Arc.Badge>
+                        <text class="octo-settings-row-desc">@captured.StatusText</text>
+                        <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleLocation(CustomizationKind.Skill, captured.Path, v))" />
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveLocation(CustomizationKind.Skill, captured.Path))">
+                            <Icon Document="@ArcIcons.X" Size="13px" />
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            }
+            <div class="octo-settings-list-row">
+                <div style="flex: 1; min-width: 0;">
+                    <AwA.Arc.Input Value="@NewSkillLocation"
+                                   ValueChanged="@(v => NewSkillLocation = v)"
+                                   Placeholder="@AwSettingsText.Bi("例如 ~/dev-collection/skills 或 .github/skills", "e.g. ~/dev-collection/skills or .github/skills")"
+                                   Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddSkillLocation">
+                    @AwSettingsText.Bi("添加", "Add Item")
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Custom Agent Files Locations (#344) -->
+    <div class="octo-col">
+        <div class="octo-row-between">
+            <text style="font-weight: 600;">@AwSettingsText.Bi("Agent 文件目录", "Agent Files Locations")</text>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetAgentLocations">
+                @AwSettingsText.Bi("恢复默认", "Reset")
+            </AwA.Arc.Button>
+        </div>
+        <text class="octo-settings-row-desc">
+            @AwSettingsText.Bi("指定存放自定义 agent 文件的目录：*.agent.md（Copilot 格式）或 *.md（Claude 格式），每个文件是一个 agent。", "Specify locations of custom agent files: *.agent.md (Copilot format) or *.md (Claude format), one agent per file.")
+        </text>
+        <div class="octo-settings-list-card" data-slot="agent-file-locations-table">
+            <div class="octo-row-between" style="padding: 6px 14px; border-bottom: 1px solid var(--arc-border-subtle);">
+                <text class="octo-settings-section-label">@AwSettingsText.Bi("目录路径", "Item")</text>
+                <text class="octo-settings-section-label">@AwSettingsText.Bi("状态 / 启用", "Value")</text>
+            </div>
+            @foreach (var row in _agentFileLocations)
+            {
+                var captured = row;
+                <div @key="@captured.Path" class="octo-settings-list-row">
+                    <div class="octo-settings-row-info">
+                        <text class="octo-settings-mono">@captured.Path</text>
+                    </div>
+                    <div class="octo-settings-row-control">
+                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.ScopeLabel</AwA.Arc.Badge>
+                        <text class="octo-settings-row-desc">@captured.StatusText</text>
+                        <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleLocation(CustomizationKind.AgentFile, captured.Path, v))" />
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveLocation(CustomizationKind.AgentFile, captured.Path))">
+                            <Icon Document="@ArcIcons.X" Size="13px" />
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            }
+            <div class="octo-settings-list-row">
+                <div style="flex: 1; min-width: 0;">
+                    <AwA.Arc.Input Value="@NewAgentLocation"
+                                   ValueChanged="@(v => NewAgentLocation = v)"
+                                   Placeholder="@AwSettingsText.Bi("例如 ~/dev-collection/agents 或 .claude/agents", "e.g. ~/dev-collection/agents or .claude/agents")"
+                                   Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddAgentLocation">
+                    @AwSettingsText.Bi("添加", "Add Item")
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Sync Targets Multi-Select + Scan & Sync Now -->
+    <div class="octo-col">
+        <div class="octo-row-between">
+            <text style="font-weight: 600;">@AwSettingsText.Bi("同步到智能体", "Sync to Agents")</text>
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnRescan">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                    <span>@AwSettingsText.Bi("扫描", "Scan")</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsSyncing" OnClick="OnSyncNow">
+                    <Icon Document="@ArcIcons.Zap" Size="13px" />
+                    <span>@AwSettingsText.Bi("立即同步", "Sync Now")</span>
+                </AwA.Arc.Button>
+            </div>
+        </div>
+        <text class="octo-settings-row-desc">
+            @AwSettingsText.Bi("把用户目录（~ 或绝对路径）中发现的技能和 agent 文件复制到所选智能体的用户目录。已存在的同名内容不会被覆盖。", "Copies skills and agent files found in user locations into the selected agents' folders. Existing items are never overwritten.")
+        </text>
+        <div class="octo-settings-option-grid" data-slot="sync-targets-grid">
+            @foreach (var target in AgentCustomizationService.SyncTargets)
+            {
+                var captured = target;
+                var selected = _selectedTargets.Contains(captured.Id);
+                var label = AwSettingsText.IsChinese ? captured.DisplayNameZh : captured.DisplayName;
+                var dirs = captured.AgentsDirectory is { } aDir
+                    ? $"~/{captured.SkillsDirectory} · ~/{aDir}"
+                    : $"~/{captured.SkillsDirectory}";
+                <div @key="@captured.Id"
+                     class="@(selected ? "octo-settings-option-card selected" : "octo-settings-option-card")"
+                     @onclick="@(() => ToggleTarget(captured.Id))">
+                    <AwA.Arc.Checkbox Checked="@selected" CheckedChanged="@(v => SetTargetSelected(captured.Id, v))" />
+                    <div class="octo-col" style="gap: 2px; min-width: 0;">
+                        <text style="font-weight: 500; font-size: var(--arc-type-sm);">@label</text>
+                        <text class="octo-settings-mono">@dirs</text>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(SyncStatus))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Info" Title="@SyncStatus" Dismissible="true" OnDismiss="@(() => SyncStatus = "")" />
+    }
+
+    <!-- Discovered Items -->
+    <div class="octo-col" data-slot="discovered-customizations">
+        <text style="font-weight: 600;">@AwSettingsText.Bi($"已发现（{_discoveredItems.Count}）", $"Discovered ({_discoveredItems.Count})")</text>
+        @if (_discoveredItems.Count == 0)
+        {
+            <div class="octo-settings-card-muted">
+                <text class="octo-settings-row-desc">
+                    @AwSettingsText.Bi("当前启用的目录里没有发现技能或 agent 文件。", "No skills or agent files found in the enabled locations.")
+                </text>
+            </div>
+        }
+        else
+        {
+            <div class="octo-settings-list-card">
+                @foreach (var item in _discoveredItems)
+                {
+                    <div @key="@($"{item.Kind}:{item.SourcePath}")" class="octo-settings-list-row">
+                        <div class="octo-settings-row-info">
+                            <div class="octo-row-inline">
+                                <text style="font-weight: 500;">@item.DisplayName</text>
+                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@(item.Kind == CustomizationKind.Skill ? AwSettingsText.Bi("技能", "Skill") : "Agent")</AwA.Arc.Badge>
+                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@(item.Scope == SkillInstallScope.ProjectLocal ? AwSettingsText.Bi("项目", "Project") : AwSettingsText.Bi("用户", "User"))</AwA.Arc.Badge>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(item.Description))
+                            {
+                                <text class="octo-settings-row-desc">@item.Description</text>
+                            }
+                            <text class="octo-settings-mono">@item.SourcePath</text>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private sealed record LocationRow(string Path, bool Enabled, string ScopeLabel, string StatusText);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public AgentCustomizationService? Service { get; set; }
+
+    public string? ProjectRoot { get; set; }
+
+    [State]
+    private int _revision;
+
+    [State]
+    private string _newSkillLocation = "";
+
+    [State]
+    private string _newAgentLocation = "";
+
+    [State]
+    private bool _isSyncing;
+
+    [State]
+    private string _syncStatus = "";
+
+    [State]
+    private string _locationError = "";
+
+    private readonly List<LocationRow> _skillLocations = [];
+    private readonly List<LocationRow> _agentFileLocations = [];
+    private readonly List<DiscoveredCustomization> _discoveredItems = [];
+    private readonly HashSet<string> _selectedTargets = new(StringComparer.OrdinalIgnoreCase);
+
+    private AgentCustomizationService EffectiveService => Service ?? new AgentCustomizationService();
+
+    private AgentCustomizationSettings CurrentSettings =>
+        Settings?.Current.Agents.Customizations ?? new AgentCustomizationSettings();
+
+    public IReadOnlyList<DiscoveredCustomization> DiscoveredItems => _discoveredItems;
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        LoadTargets();
+        ScanLocations();
+    }
+
+    public void AddLocation(CustomizationKind kind, string rawPath)
+    {
+        var path = rawPath.Trim();
+        if (path.Length == 0)
+        {
+            return;
+        }
+
+        LocationError = "";
+        var list = kind == CustomizationKind.Skill ? CurrentSettings.SkillLocations : CurrentSettings.AgentFileLocations;
+        if (list.Any(l => string.Equals(l.Path.Trim(), path, StringComparison.OrdinalIgnoreCase)))
+        {
+            LocationError = AwSettingsText.Bi($"「{path}」已在列表中。", $"'{path}' is already in the list.");
+            return;
+        }
+
+        if (Settings is not null)
+        {
+            Settings.Update(s =>
+            {
+                var target = kind == CustomizationKind.Skill
+                    ? s.Agents.Customizations.SkillLocations
+                    : s.Agents.Customizations.AgentFileLocations;
+                target.Add(new CustomizationLocationSetting { Path = path, Enabled = true });
+            });
+        }
+        else
+        {
+            list.Add(new CustomizationLocationSetting { Path = path, Enabled = true });
+        }
+
+        if (kind == CustomizationKind.Skill)
+        {
+            NewSkillLocation = "";
+        }
+        else
+        {
+            NewAgentLocation = "";
+        }
+
+        ScanLocations();
+    }
+
+    public CustomizationSyncResult RunSyncNow()
+    {
+        IsSyncing = true;
+        try
+        {
+            var snapshot = AgentCustomizationService.Snapshot(CurrentSettings);
+            var result = EffectiveService.Sync(snapshot);
+            SyncStatus = result.Entries.Count == 0
+                ? AwSettingsText.Bi("没有需要同步的内容。", "Nothing to sync.")
+                : AwSettingsText.Bi(
+                    $"已同步：复制 {result.CopiedCount}，移除 {result.RemovedCount}，跳过 {result.AlreadyPresentCount}。",
+                    $"Synced: {result.CopiedCount} copied, {result.RemovedCount} removed, {result.AlreadyPresentCount} skipped.");
+            Revision++;
+            return result;
+        }
+        finally
+        {
+            IsSyncing = false;
+        }
+    }
+
+    public void ScanLocations()
+    {
+        var service = EffectiveService;
+        _skillLocations.Clear();
+        _agentFileLocations.Clear();
+        _discoveredItems.Clear();
+
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var loc in CurrentSettings.SkillLocations)
+        {
+            var (info, items) = service.InspectLocation(CustomizationKind.Skill, loc.Path, ProjectRoot);
+            _skillLocations.Add(new LocationRow(loc.Path, loc.Enabled, FormatScope(info.Scope), FormatStatus(CustomizationKind.Skill, info)));
+            if (loc.Enabled)
+            {
+                foreach (var item in items)
+                {
+                    if (seenNames.Add("skill:" + item.Name))
+                    {
+                        _discoveredItems.Add(item);
+                    }
+                }
+            }
+        }
+
+        foreach (var loc in CurrentSettings.AgentFileLocations)
+        {
+            var (info, items) = service.InspectLocation(CustomizationKind.AgentFile, loc.Path, ProjectRoot);
+            _agentFileLocations.Add(new LocationRow(loc.Path, loc.Enabled, FormatScope(info.Scope), FormatStatus(CustomizationKind.AgentFile, info)));
+            if (loc.Enabled)
+            {
+                foreach (var item in items)
+                {
+                    if (seenNames.Add("agent:" + item.Name))
+                    {
+                        _discoveredItems.Add(item);
+                    }
+                }
+            }
+        }
+
+        Revision++;
+    }
+
+    private void LoadTargets()
+    {
+        _selectedTargets.Clear();
+        foreach (var id in CurrentSettings.SyncTargets)
+        {
+            _selectedTargets.Add(id);
+        }
+    }
+
+    private void ToggleTarget(string id) => SetTargetSelected(id, !_selectedTargets.Contains(id));
+
+    private void SetTargetSelected(string id, bool selected)
+    {
+        if (selected)
+        {
+            _selectedTargets.Add(id);
+        }
+        else
+        {
+            _selectedTargets.Remove(id);
+        }
+
+        Settings?.Update(s => s.Agents.Customizations.SyncTargets = [.. _selectedTargets]);
+        Revision++;
+    }
+
+    private void ToggleLocation(CustomizationKind kind, string path, bool enabled)
+    {
+        if (Settings is not null)
+        {
+            Settings.Update(s =>
+            {
+                var target = kind == CustomizationKind.Skill
+                    ? s.Agents.Customizations.SkillLocations
+                    : s.Agents.Customizations.AgentFileLocations;
+                foreach (var loc in target.Where(l => string.Equals(l.Path, path, StringComparison.Ordinal)))
+                {
+                    loc.Enabled = enabled;
+                }
+            });
+        }
+
+        ScanLocations();
+    }
+
+    private void RemoveLocation(CustomizationKind kind, string path)
+    {
+        if (Settings is not null)
+        {
+            Settings.Update(s =>
+            {
+                var target = kind == CustomizationKind.Skill
+                    ? s.Agents.Customizations.SkillLocations
+                    : s.Agents.Customizations.AgentFileLocations;
+                target.RemoveAll(l => string.Equals(l.Path, path, StringComparison.Ordinal));
+            });
+        }
+
+        ScanLocations();
+    }
+
+    private void OnAddSkillLocation(global::AwAUI.UI.PointerEvent _) => AddLocation(CustomizationKind.Skill, NewSkillLocation);
+
+    private void OnAddAgentLocation(global::AwAUI.UI.PointerEvent _) => AddLocation(CustomizationKind.AgentFile, NewAgentLocation);
+
+    private void OnResetSkillLocations(global::AwAUI.UI.PointerEvent _)
+    {
+        Settings?.Update(s => s.Agents.Customizations.SkillLocations = AgentCustomizationSettings.CreateLocations(AgentCustomizationSettings.DefaultSkillLocations));
+        ScanLocations();
+    }
+
+    private void OnResetAgentLocations(global::AwAUI.UI.PointerEvent _)
+    {
+        Settings?.Update(s => s.Agents.Customizations.AgentFileLocations = AgentCustomizationSettings.CreateLocations(AgentCustomizationSettings.DefaultAgentFileLocations));
+        ScanLocations();
+    }
+
+    private void OnRescan(global::AwAUI.UI.PointerEvent _) => ScanLocations();
+
+    private void OnSyncNow(global::AwAUI.UI.PointerEvent e) => RunSyncNow();
+
+    private static string FormatScope(SkillInstallScope scope) =>
+        scope == SkillInstallScope.ProjectLocal ? AwSettingsText.Bi("项目", "Project") : AwSettingsText.Bi("用户", "User");
+
+    private static string FormatStatus(CustomizationKind kind, CustomizationLocationInfo info) => info switch
+    {
+        { ResolvedPath: null, Scope: SkillInstallScope.ProjectLocal } => AwSettingsText.Bi("需打开项目", "Needs project"),
+        { Exists: false } => AwSettingsText.Bi("不存在", "Not found"),
+        _ when kind == CustomizationKind.Skill => AwSettingsText.Bi($"{info.ItemCount} 个技能", $"{info.ItemCount} skill(s)"),
+        _ => AwSettingsText.Bi($"{info.ItemCount} 个 agent", $"{info.ItemCount} agent(s)"),
+    };
+}

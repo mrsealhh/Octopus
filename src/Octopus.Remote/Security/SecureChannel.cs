@@ -286,16 +286,28 @@ public sealed class SecureChannel : IAsyncDisposable
     {
         if (message.Length > MaxMessageLength) throw new ArgumentException($"A message is at most {MaxMessageLength} bytes.", nameof(message));
         if (Volatile.Read(ref _disposed) != 0) throw new IOException("The channel is closed.");
-        await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var entered = false;
         byte[]? rented = null;
         try
         {
+            await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
+            entered = true;
             if (Volatile.Read(ref _disposed) != 0) throw new IOException("The channel is closed.");
             // Sealed and sent under the same lock: the counter of a record is its place on the wire.
             var recordLength = message.Length + TagLength;
-            rented = ArrayPool<byte>.Shared.Rent(recordLength);
-            _send.Seal(message.Span, default, rented.AsSpan(0, recordLength));
-            await _transport.SendAsync(rented.AsMemory(0, recordLength), cancellationToken).ConfigureAwait(false);
+            if (_transport is FramedStreamTransport framed)
+            {
+                var totalLength = FramedStreamTransport.FrameHeaderBytes + recordLength;
+                rented = ArrayPool<byte>.Shared.Rent(totalLength);
+                _send.Seal(message.Span, default, rented.AsSpan(FramedStreamTransport.FrameHeaderBytes, recordLength));
+                await framed.SendWithHeadroomAsync(rented.AsMemory(0, totalLength), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                rented = ArrayPool<byte>.Shared.Rent(recordLength);
+                _send.Seal(message.Span, default, rented.AsSpan(0, recordLength));
+                await _transport.SendAsync(rented.AsMemory(0, recordLength), cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (ObjectDisposedException)
         {
@@ -305,7 +317,54 @@ public sealed class SecureChannel : IAsyncDisposable
         finally
         {
             if (rented is not null) ArrayPool<byte>.Shared.Return(rented);
-            _sending.Release();
+            if (entered)
+            {
+                try { _sending.Release(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Encrypts <paramref name="buffer"/>[<paramref name="payloadOffset"/>..<c>+</c><paramref name="payloadLength"/>] in-place,
+    /// appends the 16-byte authentication tag immediately after it, and sends directly over the transport without renting
+    /// or copying into an intermediate ciphertext buffer. When <paramref name="payloadOffset"/> &gt;= 4 and the transport is
+    /// <see cref="FramedStreamTransport"/>, writes the 4-byte length prefix in-place as well.
+    /// </summary>
+    internal async ValueTask SendInPlaceAsync(byte[] buffer, int payloadOffset, int payloadLength, CancellationToken cancellationToken = default)
+    {
+        if (payloadLength > MaxMessageLength) throw new ArgumentException($"A message is at most {MaxMessageLength} bytes.", nameof(payloadLength));
+        if (Volatile.Read(ref _disposed) != 0) throw new IOException("The channel is closed.");
+        var entered = false;
+        try
+        {
+            await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
+            entered = true;
+            if (Volatile.Read(ref _disposed) != 0) throw new IOException("The channel is closed.");
+            var recordLength = payloadLength + TagLength;
+            _send.SealInPlace(buffer.AsSpan(payloadOffset, payloadLength), default, buffer.AsSpan(payloadOffset + payloadLength, TagLength));
+            if (_transport is FramedStreamTransport framed && payloadOffset >= FramedStreamTransport.FrameHeaderBytes)
+            {
+                var start = payloadOffset - FramedStreamTransport.FrameHeaderBytes;
+                await framed.SendWithHeadroomAsync(buffer.AsMemory(start, FramedStreamTransport.FrameHeaderBytes + recordLength), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await _transport.SendAsync(buffer.AsMemory(payloadOffset, recordLength), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+            // Closed while this message waited its turn.
+            throw new IOException("The channel is closed.");
+        }
+        finally
+        {
+            if (entered)
+            {
+                try { _sending.Release(); }
+                catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -316,20 +375,57 @@ public sealed class SecureChannel : IAsyncDisposable
     /// </summary>
     public async ValueTask<byte[]?> ReceiveAsync(CancellationToken cancellationToken = default)
     {
-        var record = await _transport.ReceiveAsync(MaxMessageLength + TagLength, cancellationToken).ConfigureAwait(false);
-        if (record is null) return null;
+        using var pooled = await ReceivePooledAsync(cancellationToken).ConfigureAwait(false);
+        if (!pooled.HasValue) return null;
+        return pooled.Length == 0 ? [] : pooled.Span.ToArray();
+    }
+
+    /// <summary>
+    /// Receives and decrypts the next message into a <see cref="RentedBuffer"/> (decrypting in-place when the transport
+    /// supplies a pooled buffer), or returns <see cref="RentedBuffer.None"/> when the other side closed.
+    /// </summary>
+    public async ValueTask<RentedBuffer> ReceivePooledAsync(CancellationToken cancellationToken = default)
+    {
+        var record = await _transport.ReceivePooledAsync(MaxMessageLength + TagLength, cancellationToken).ConfigureAwait(false);
+        if (!record.HasValue) return RentedBuffer.None;
         try
         {
-            return _receive.Open(record, default);
+            if (record.IsPooled)
+            {
+                var plaintextLength = _receive.OpenInPlace(record.Span, default);
+                if (plaintextLength == 0) return RentedBuffer.Empty;
+                return record.Take(record.Offset, plaintextLength);
+            }
+            if (record.Length < TagLength) throw new HandshakeException(HandshakeFailure.Authentication, "A record is too short.");
+            var length = record.Length - TagLength;
+            if (length == 0)
+            {
+                _receive.Open(record.Span, default, Span<byte>.Empty);
+                return RentedBuffer.Empty;
+            }
+            var output = RentedBuffer.Rent(length);
+            try
+            {
+                _receive.Open(record.Span, default, output.Span);
+                return output.Take(output.Offset, length);
+            }
+            finally
+            {
+                output.Dispose();
+            }
         }
         catch (ObjectDisposedException)
         {
-            return null; // closed from this side while a record was on its way in
+            return RentedBuffer.None; // closed from this side while a record was on its way in
         }
         catch (HandshakeException)
         {
             await _transport.DisposeAsync().ConfigureAwait(false);
             throw;
+        }
+        finally
+        {
+            record.Dispose();
         }
     }
 
@@ -347,6 +443,7 @@ public sealed class SecureChannel : IAsyncDisposable
             _sending.Release();
         }
         _receive.Dispose();
+        _sending.Dispose();
     }
 
     // ------------------------------------------------------------------ pieces
@@ -357,6 +454,7 @@ public sealed class SecureChannel : IAsyncDisposable
         private readonly Lock _gate = new();
         private readonly AesGcm _cipher = new(key, TagLength);
         private ulong _counter;
+        private bool _disposed;
 
         public byte[] Seal(ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> associated)
         {
@@ -370,8 +468,20 @@ public sealed class SecureChannel : IAsyncDisposable
             Span<byte> nonce = stackalloc byte[12];
             lock (_gate)
             {
+                ObjectDisposedException.ThrowIf(_disposed, this);
                 BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], _counter++);
                 _cipher.Encrypt(nonce, plaintext, destination[..plaintext.Length], destination.Slice(plaintext.Length, TagLength), associated);
+            }
+        }
+
+        public void SealInPlace(Span<byte> plaintextAndCiphertext, ReadOnlySpan<byte> associated, Span<byte> tag)
+        {
+            Span<byte> nonce = stackalloc byte[12];
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], _counter++);
+                _cipher.Encrypt(nonce, plaintextAndCiphertext, plaintextAndCiphertext, tag, associated);
             }
         }
 
@@ -379,13 +489,22 @@ public sealed class SecureChannel : IAsyncDisposable
         {
             if (record.Length < TagLength) throw new HandshakeException(HandshakeFailure.Authentication, "A record is too short.");
             var plaintext = new byte[record.Length - TagLength];
+            Open(record, associated, plaintext);
+            return plaintext;
+        }
+
+        public void Open(ReadOnlySpan<byte> record, ReadOnlySpan<byte> associated, Span<byte> destination)
+        {
+            if (record.Length < TagLength) throw new HandshakeException(HandshakeFailure.Authentication, "A record is too short.");
+            var plaintextLength = record.Length - TagLength;
             Span<byte> nonce = stackalloc byte[12];
             lock (_gate)
             {
+                ObjectDisposedException.ThrowIf(_disposed, this);
                 BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], _counter);
                 try
                 {
-                    _cipher.Decrypt(nonce, record[..plaintext.Length], record[plaintext.Length..], plaintext, associated);
+                    _cipher.Decrypt(nonce, record[..plaintextLength], record[plaintextLength..], destination[..plaintextLength], associated);
                 }
                 catch (CryptographicException)
                 {
@@ -393,10 +512,41 @@ public sealed class SecureChannel : IAsyncDisposable
                 }
                 _counter++;
             }
-            return plaintext;
         }
 
-        public void Dispose() => _cipher.Dispose();
+        public int OpenInPlace(Span<byte> record, ReadOnlySpan<byte> associated)
+        {
+            if (record.Length < TagLength) throw new HandshakeException(HandshakeFailure.Authentication, "A record is too short.");
+            var plaintextLength = record.Length - TagLength;
+            var ciphertextAndPlaintext = record[..plaintextLength];
+            var tag = record[plaintextLength..];
+            Span<byte> nonce = stackalloc byte[12];
+            lock (_gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], _counter);
+                try
+                {
+                    _cipher.Decrypt(nonce, ciphertextAndPlaintext, tag, ciphertextAndPlaintext, associated);
+                }
+                catch (CryptographicException)
+                {
+                    throw new HandshakeException(HandshakeFailure.Authentication, "A record does not decrypt: it was changed, dropped or repeated on the way.");
+                }
+                _counter++;
+            }
+            return plaintextLength;
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _cipher.Dispose();
+            }
+        }
     }
 
     private static (byte[] Initiator, byte[] Responder) DeriveKeys(ECDiffieHellman own, byte[] peerEphemeral, byte[] transcript)

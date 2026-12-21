@@ -69,6 +69,8 @@ public sealed class RemoteLlmProxyHandler : IDisposable
     private readonly ConcurrentDictionary<string, GrantRecord> _grants = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(RemoteConnection Connection, uint Channel), CancellationTokenSource> _inFlight = new();
     private readonly ConcurrentDictionary<(RemoteConnection Connection, uint Channel), IncomingBodyBuffer> _incomingBodies = new();
+    private readonly ConcurrentDictionary<(RemoteConnection Connection, uint Channel), byte> _rejectedChannels = new();
+    private int _disposed;
 
     private readonly string? _grantStorePath;
     private readonly object _storeGate = new();
@@ -281,30 +283,90 @@ public sealed class RemoteLlmProxyHandler : IDisposable
 
     private void OnFrame(RemoteConnection connection, FrameHeader header, ReadOnlyMemory<byte> payload)
     {
-        if ((header.Channel & HostChannelBit) == 0) return;
+        if ((header.Channel & HostChannelBit) == 0 || Volatile.Read(ref _disposed) != 0 || connection.Completion.IsCompleted)
+        {
+            return;
+        }
         var key = (connection, header.Channel);
-        var buffer = _incomingBodies.GetOrAdd(key, static _ => new IncomingBodyBuffer());
+        if (_rejectedChannels.ContainsKey(key))
+        {
+            if (header.Type == FrameType.StreamEnd)
+            {
+                _rejectedChannels.TryRemove(key, out _);
+            }
+            return;
+        }
         switch (header.Type)
         {
             case FrameType.StreamData:
+            {
+                var buffer = _incomingBodies.GetOrAdd(key, static _ => new IncomingBodyBuffer());
+                if (_rejectedChannels.ContainsKey(key) && _incomingBodies.TryRemove(key, out var removed))
+                {
+                    removed.Complete(new IOException("Tunnel request was rejected."));
+                    return;
+                }
                 buffer.Push(payload.ToArray());
                 break;
+            }
             case FrameType.StreamEnd:
-                var status = payload.Length > 0 ? payload.Span[0] : (byte)0;
-                buffer.Complete(status == 0 ? null : new IOException("Remote request body stream aborted."));
+            {
+                // Avoid allocating an orphan buffer for a closed or unknown channel that has no pending body.
+                if (_incomingBodies.TryGetValue(key, out var existing))
+                {
+                    var status = payload.Length > 0 ? payload.Span[0] : (byte)0;
+                    existing.Complete(status == 0 ? null : new IOException("Remote request body stream aborted."));
+                }
+                else if (_inFlight.ContainsKey(key))
+                {
+                    var buffer = _incomingBodies.GetOrAdd(key, static _ => new IncomingBodyBuffer());
+                    var status = payload.Length > 0 ? payload.Span[0] : (byte)0;
+                    buffer.Complete(status == 0 ? null : new IOException("Remote request body stream aborted."));
+                }
                 break;
+            }
+        }
+    }
+
+    private void MarkChannelRejected(RemoteConnection connection, uint channel, bool expectStreamEnd)
+    {
+        if ((channel & HostChannelBit) == 0) return;
+        var key = (connection, channel);
+        var streamEnded = false;
+        if (_incomingBodies.TryRemove(key, out var existing))
+        {
+            streamEnded = existing.IsCompleted;
+            existing.Complete(new IOException("Tunnel request was rejected."));
+        }
+        if ((expectStreamEnd || existing is not null) && !streamEnded)
+        {
+            if (_rejectedChannels.Count >= 1024) _rejectedChannels.Clear();
+            _rejectedChannels.TryAdd(key, 0);
+            if (_incomingBodies.TryRemove(key, out var raced))
+            {
+                if (raced.IsCompleted) _rejectedChannels.TryRemove(key, out _);
+                raced.Complete(new IOException("Tunnel request was rejected."));
+            }
         }
     }
 
     private void CancelCall(RemoteConnection connection, uint channel)
     {
-        if (_inFlight.TryRemove((connection, channel), out var cts))
+        var key = (connection, channel);
+        if (_inFlight.TryRemove(key, out var cts))
         {
             try { cts.Cancel(); } catch (ObjectDisposedException) { }
         }
-        if (_incomingBodies.TryRemove((connection, channel), out var buf))
+        var hadUnfinishedBody = false;
+        if (_incomingBodies.TryRemove(key, out var buf))
         {
+            hadUnfinishedBody = !buf.IsCompleted;
             buf.Complete(new OperationCanceledException());
+        }
+        if (hadUnfinishedBody)
+        {
+            if (_rejectedChannels.Count >= 1024) _rejectedChannels.Clear();
+            _rejectedChannels.TryAdd(key, 0);
         }
     }
 
@@ -324,6 +386,13 @@ public sealed class RemoteLlmProxyHandler : IDisposable
                 buf.Complete(new IOException("Connection closed."));
             }
         }
+        foreach (var key in _rejectedChannels.Keys)
+        {
+            if (ReferenceEquals(key.Connection, connection))
+            {
+                _rejectedChannels.TryRemove(key, out _);
+            }
+        }
     }
 
     private async Task<LlmProxyOpenResultMessage> HandleOpenAsync(
@@ -340,17 +409,20 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         if (!_grants.TryGetValue(request.GrantToken, out var grant)
             || !string.Equals(grant.HostId, hostId, StringComparison.Ordinal))
         {
+            MarkChannelRejected(connection, request.Channel, request.HasBodyStream);
             throw new RemoteException(RemoteMethods.NotAllowed, "Unknown or unauthorized tunnel grant token.");
         }
 
         var upstream = await _resolver.ResolveUpstreamAsync(grant.ProviderId, cancellationToken).ConfigureAwait(false);
         if (upstream is null || !upstream.AllowRemoteTunnel)
         {
+            MarkChannelRejected(connection, request.Channel, request.HasBodyStream);
             throw new RemoteException(RemoteMethods.NotAllowed, "The managed provider is disabled or does not allow remote tunneling.");
         }
 
         if (!TryBuildSafeUpstreamUri(upstream.Protocol, upstream.BaseUrl, request.RelativePath, out var targetUri, out var rejectReason))
         {
+            MarkChannelRejected(connection, request.Channel, request.HasBodyStream);
             throw new RemoteException(RemoteMethods.NotAllowed, rejectReason ?? "Requested path is not allowed for this provider protocol.");
         }
 
@@ -361,6 +433,7 @@ public sealed class RemoteLlmProxyHandler : IDisposable
             callCts.Dispose();
             throw new RemoteException(RemoteProtocol.InvalidParams, "Tunnel channel is already in use.");
         }
+        _rejectedChannels.TryRemove(callKey, out _);
 
         byte[] bodyBytes;
         try
@@ -498,9 +571,7 @@ public sealed class RemoteLlmProxyHandler : IDisposable
             {
                 var read = await responseStream.ReadAsync(buffer, callCts.Token).ConfigureAwait(false);
                 if (read == 0) break;
-                var chunk = new byte[read];
-                Buffer.BlockCopy(buffer, 0, chunk, 0, read);
-                await connection.SendDataAsync(FrameType.StreamData, channel, chunk, callCts.Token).ConfigureAwait(false);
+                await connection.SendDataAsync(FrameType.StreamData, channel, buffer.AsMemory(0, read), callCts.Token).ConfigureAwait(false);
             }
         }
         catch (Exception)
@@ -699,6 +770,7 @@ public sealed class RemoteLlmProxyHandler : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         foreach (var key in _inFlight.Keys)
         {
             if (_inFlight.TryRemove(key, out var cts))
@@ -714,6 +786,7 @@ public sealed class RemoteLlmProxyHandler : IDisposable
                 buf.Complete(new ObjectDisposedException(nameof(RemoteLlmProxyHandler)));
             }
         }
+        _rejectedChannels.Clear();
         if (_ownsHttp) _http.Dispose();
     }
 
@@ -722,10 +795,17 @@ public sealed class RemoteLlmProxyHandler : IDisposable
     private sealed class IncomingBodyBuffer
     {
         private readonly Channel<byte[]> _chunks = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
+        private int _completed;
+
+        public bool IsCompleted => Volatile.Read(ref _completed) != 0;
 
         public void Push(byte[] chunk) => _chunks.Writer.TryWrite(chunk);
 
-        public void Complete(Exception? error) => _chunks.Writer.TryComplete(error);
+        public void Complete(Exception? error)
+        {
+            Volatile.Write(ref _completed, 1);
+            _chunks.Writer.TryComplete(error);
+        }
 
         public async Task<byte[]> ReadAllAsync(CancellationToken cancellationToken)
         {

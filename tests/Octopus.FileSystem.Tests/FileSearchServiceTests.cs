@@ -1,8 +1,10 @@
 namespace Octopus.FileSystem.Tests;
 
-public class FileSearchServiceTests
+public sealed class FileSearchServiceTests : IDisposable
 {
     private readonly FileSearchService _service = new();
+
+    public void Dispose() => _service.Dispose();
 
     private static async Task<List<T>> ToListAsync<T>(IAsyncEnumerable<T> source)
     {
@@ -173,5 +175,174 @@ public class FileSearchServiceTests
         {
             await foreach (var _ in _service.SearchNamesAsync(t.Root, "f", cts.Token)) { }
         });
+    }
+
+    [Fact]
+    public async Task Indexed_search_keeps_globs_order_limits_and_exact_match_details()
+    {
+        using var tree = new TempTree();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        for (var i = 0; i < 256; i++)
+        {
+            tree.File($"src/d{i % 8}/file{i}.cs", "\uFEFF// Café HEADER\r\nheader\n\tHeader\rHEADER\n");
+        }
+        tree.File("ignored.txt", "header");
+        tree.File("src/bin/hidden.cs", "header");
+        tree.File("src/binary.cs", "\0header");
+        var options = new ContentSearchOptions(IncludeGlob: "*.cs");
+        var cold = await SearchAsync(tree.Root, "header", options, cancellationToken);
+        await WaitForIndexAsync(tree.Root, cancellationToken);
+        var warm = await SearchAsync(tree.Root, "header", options, cancellationToken);
+        Assert.True(cold.Truncated);
+        Assert.Equal(FileSearchService.MaxMatchesTotal, cold.Matches.Count);
+        Assert.Equal(cold.Matches, warm.Matches);
+        Assert.Equal(cold.Truncated, warm.Truncated);
+
+        var exact = await SearchAsync(tree.Root, "HEADER", options with { CaseSensitive = true }, cancellationToken);
+        Assert.Equal(512, exact.Matches.Count);
+        Assert.All(exact.Matches, match => Assert.Contains("HEADER", match.LineText, StringComparison.Ordinal));
+        Assert.False(_service.HasIndexedContentSearch(tree.Root, "café", options));
+        Assert.False(_service.HasIndexedContentSearch(tree.Root, "header", options with { UseRegex = true }));
+    }
+
+    [Fact]
+    public async Task Indexed_search_observes_edits_replacements_renames_and_deletions()
+    {
+        using var tree = new TempTree();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        for (var i = 0; i < 256; i++) tree.File($"file{i}.cs", "other text");
+        var path = tree.File("target.cs", "before");
+        var renamed = Path.Combine(tree.Root, "renamed.cs");
+        await SearchAsync(tree.Root, "before", new ContentSearchOptions(), cancellationToken);
+        await WaitForIndexAsync(tree.Root, cancellationToken);
+
+        await File.WriteAllTextAsync(path, "edited", cancellationToken);
+        await WaitForPathsAsync("edited", [path]);
+        await WaitForPathsAsync("before", []);
+
+        var result = await _service.ReplaceInFilesAsync(tree.Root, "edited", "replaced", new ContentSearchOptions(),
+            targetFiles: [path], cancellationToken: cancellationToken);
+        Assert.Equal(1, result.FilesModified);
+        Assert.Equal(path, Assert.Single((await SearchAsync(tree.Root, "replaced", new ContentSearchOptions(), cancellationToken)).Matches).FilePath);
+        await WaitForIndexAsync(tree.Root, cancellationToken);
+
+        File.Move(path, renamed);
+        await WaitForPathsAsync("replaced", [renamed]);
+        File.Delete(renamed);
+        await WaitForPathsAsync("replaced", []);
+        await WaitForIndexAsync(tree.Root, cancellationToken);
+        var created = tree.File("created.cs", "added content");
+        await WaitForPathsAsync("added content", [created]);
+
+        async Task WaitForPathsAsync(string query, string[] expected)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!(await SearchAsync(tree.Root, query, new ContentSearchOptions(), timeout.Token)).Matches
+                .Select(match => match.FilePath).SequenceEqual(expected))
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Indexed_search_normalizes_root_separators_and_platform_casing()
+    {
+        using var tree = new TempTree();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        for (var i = 0; i < 256; i++) tree.File($"file{i}.cs", "other text");
+        var path = tree.File("target.cs", "initial token");
+
+        var rootWithSlash = tree.Root + Path.DirectorySeparatorChar + Path.DirectorySeparatorChar;
+        await SearchAsync(rootWithSlash, "initial", new ContentSearchOptions(), cancellationToken);
+        await WaitForIndexAsync(rootWithSlash, cancellationToken);
+
+        // Trailing separators and platform case differences must hit the same cached index.
+        Assert.True(_service.HasIndexedContentSearch(tree.Root, "initial", new ContentSearchOptions()));
+        Assert.True(_service.HasIndexedContentSearch(rootWithSlash, "initial", new ContentSearchOptions()));
+        if (PathGlob.PlatformIgnoresCase)
+        {
+            Assert.True(_service.HasIndexedContentSearch(tree.Root.ToUpperInvariant(), "initial", new ContentSearchOptions()));
+        }
+
+        // Editing an indexed file when warmed via an unnormalized root must update incrementally without invalidating.
+        await File.WriteAllTextAsync(path, "updated token", cancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!(await SearchAsync(tree.Root, "updated", new ContentSearchOptions(), timeout.Token)).Matches
+            .Select(match => match.FilePath).SequenceEqual([path]))
+        {
+            await Task.Delay(20, timeout.Token);
+        }
+        Assert.True(_service.HasIndexedContentSearch(tree.Root, "updated", new ContentSearchOptions()));
+    }
+
+    [Fact]
+    public async Task Indexed_search_expires_after_ttl_and_rebuilds_cleanly()
+    {
+        using var tree = new TempTree();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        for (var i = 0; i < 256; i++) tree.File($"file{i}.cs", "alpha content");
+
+        var clock = new AdvanceableTimeProvider();
+        using var service = new FileSearchService(clock);
+        var options = new ContentSearchOptions();
+
+        await ToListAsync(service.SearchContentAsync(tree.Root, "alpha", options, cancellationToken: cancellationToken));
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!service.HasIndexedContentSearch(tree.Root, "alpha", options))
+            {
+                await Task.Delay(50, timeout.Token);
+                await ToListAsync(service.SearchContentAsync(tree.Root, "alpha", options, cancellationToken: timeout.Token));
+            }
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(6));
+        Assert.False(service.HasIndexedContentSearch(tree.Root, "alpha", options));
+
+        // Searching again after expiration should drop the expired snapshot and rebuild a fresh one.
+        var afterExpiry = await ToListAsync(service.SearchContentAsync(tree.Root, "alpha", options, cancellationToken: cancellationToken));
+        Assert.Equal(256, afterExpiry.Count);
+
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!service.HasIndexedContentSearch(tree.Root, "alpha", options))
+            {
+                await Task.Delay(50, timeout.Token);
+                await ToListAsync(service.SearchContentAsync(tree.Root, "alpha", options, cancellationToken: timeout.Token));
+            }
+        }
+        Assert.True(service.HasIndexedContentSearch(tree.Root, "alpha", options));
+    }
+
+    private sealed class AdvanceableTimeProvider : TimeProvider
+    {
+        private long _timestamp = 1_000_000;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Volatile.Read(ref _timestamp);
+        public void Advance(TimeSpan delta) => Interlocked.Add(ref _timestamp, delta.Ticks);
+    }
+
+    private async Task WaitForIndexAsync(string root, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!_service.HasIndexedContentSearch(root, "needle", new ContentSearchOptions()))
+        {
+            await Task.Delay(100, timeout.Token);
+            await SearchAsync(root, "needle", new ContentSearchOptions(), timeout.Token);
+        }
+    }
+
+    private async Task<(List<ContentMatch> Matches, bool Truncated)> SearchAsync(
+        string root, string query, ContentSearchOptions options, CancellationToken cancellationToken)
+    {
+        var truncated = false;
+        var matches = await ToListAsync(_service.SearchContentAsync(root, query, options, value => truncated = value, cancellationToken));
+        return (matches, truncated);
     }
 }

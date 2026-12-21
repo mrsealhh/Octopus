@@ -16,7 +16,8 @@ public sealed record SshHostDraft(
     string? Port = null,
     string? IdentityFile = null,
     string? ProxyJump = null,
-    SshHostProtocol Protocol = SshHostProtocol.Ssh)
+    SshHostProtocol Protocol = SshHostProtocol.Ssh,
+    string? TestCommand = null)
 {
     /// <summary>What is wrong with the draft, field by field; empty when the host can be added.</summary>
     /// <param name="existingAliases">The concrete hosts the file has already; an alias cannot repeat one, in any case.</param>
@@ -52,6 +53,12 @@ public sealed record SshHostDraft(
         if (Blank(IdentityFile) is { } key && (key.Contains('"') || key.Any(char.IsControl)))
         {
             issues.Add(new SshHostIssue(SshHostField.IdentityFile, SshHostProblem.KeyPath));
+        }
+
+        // A custom test command is stored on a single comment line in ~/.ssh/config, so control characters are disallowed.
+        if (Protocol == SshHostProtocol.Ssh && Blank(TestCommand) is { } testCommand && testCommand.Any(char.IsControl))
+        {
+            issues.Add(new SshHostIssue(SshHostField.TestCommand, SshHostProblem.TestCommand));
         }
         return issues;
     }
@@ -99,7 +106,8 @@ public enum SshHostField
     User,
     Port,
     IdentityFile,
-    ProxyJump
+    ProxyJump,
+    TestCommand
 }
 
 /// <summary>Why a field cannot be used.</summary>
@@ -116,7 +124,9 @@ public enum SshHostProblem
     /// <summary>The port is not a number from 1 to 65535.</summary>
     Port,
     /// <summary>The key path has a quote or a line break.</summary>
-    KeyPath
+    KeyPath,
+    /// <summary>The test command contains a line break or control character.</summary>
+    TestCommand
 }
 
 /// <param name="Field">The field the problem is in.</param>

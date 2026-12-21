@@ -377,6 +377,12 @@ public sealed class WebRtcP2pTransport : IMessageTransport
     public const int MaxMessageBytes = (1 << 20) + 224;
     public const int MaxFragmentCount = (MaxMessageBytes + MaxFragmentPayload - 1) / MaxFragmentPayload;
     public const int WindowSizePackets = 64;
+    public const int MaxWindowSizePackets = 256;
+    private const int MinWindowSizePackets = 16;
+    private const int InflightRingCapacity = 256;
+    private const int InflightRingMask = InflightRingCapacity - 1;
+    private const int DelayedAckPackets = 6;
+    private const int DelayedAckDelayMs = 3;
     internal const int MaxReceiveWindowPackets = 256;
     internal const int MaxIncompleteReassemblers = 16;
     internal const int MaxTotalReassemblyBytes = 4 * 1024 * 1024;
@@ -387,14 +393,15 @@ public sealed class WebRtcP2pTransport : IMessageTransport
 
     private readonly Socket _socket;
     private readonly IPEndPoint _remote;
+    private readonly SocketAddress _remoteAddress;
+    private readonly bool _socketConnected;
     private readonly byte[] _sendKey;
     private readonly byte[] _recvKey;
     private readonly Channel<byte[]> _readyMessages = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly SemaphoreSlim _inflightWake = new(0, 1);
     private readonly Lock _stateLock = new();
-    private readonly SortedDictionary<uint, SentPacket> _inflight = new();
-    private readonly List<uint> _ackKeysScratch = [];
+    private readonly SentPacket?[] _inflightRing = new SentPacket?[InflightRingCapacity];
     private readonly SortedDictionary<uint, ReceivedFragment> _outOfOrder = new();
     private readonly Dictionary<ushort, MessageReassembler> _reassemblers = new();
     private readonly CancellationTokenSource _stop = new();
@@ -403,9 +410,15 @@ public sealed class WebRtcP2pTransport : IMessageTransport
 
     private TaskCompletionSource? _windowSignal;
     private uint _nextSendSeq = 1;
+    private uint _inflightHeadSeq = 1;
+    private int _inflightCount;
+    private int _cwnd = WindowSizePackets;
+    private int _cwndAckAccum;
     private ushort _nextSendMsgId = 1;
     private uint _nextExpectedRecvSeq = 1;
     private ushort _nextExpectedRecvMsgId = 1;
+    private int _unackedInOrder;
+    private long _ackPendingSinceMs;
     private readonly SortedDictionary<ushort, byte[]> _completedOutOfOrderMessages = new();
     private int _reassemblyBytes;
     private int _rtoMs = 60;
@@ -468,8 +481,20 @@ public sealed class WebRtcP2pTransport : IMessageTransport
     {
         _socket = socket;
         _remote = remote;
+        _remoteAddress = remote.Serialize();
         _sendKey = sendKey;
         _recvKey = recvKey;
+        try
+        {
+            // Connect the UDP socket to the nominated peer so the kernel filters third-party packets and
+            // SendAsync/ReceiveAsync avoid per-datagram IPEndPoint allocations.
+            _socket.Connect(remote);
+            _socketConnected = true;
+        }
+        catch (SocketException)
+        {
+            _socketConnected = false;
+        }
         if (initialPackets is { Count: > 0 })
         {
             foreach (var packet in initialPackets) ProcessIncomingPacket(packet);
@@ -566,24 +591,16 @@ public sealed class WebRtcP2pTransport : IMessageTransport
                 var slice = message.Slice(offset, length);
                 offset += length;
 
-                SentPacket packet;
+                uint seq;
                 while (true)
                 {
                     Task? waitWindow = null;
                     lock (_stateLock)
                     {
                         if (_disposed != 0) throw new IOException("The P2P transport is closed.");
-                        if (_inflight.Count < WindowSizePackets)
+                        if (_inflightCount < _cwnd && (_inflightCount == 0 || _nextSendSeq - _inflightHeadSeq < InflightRingCapacity))
                         {
-                            var wasEmpty = _inflight.Count == 0;
-                            var seq = _nextSendSeq++;
-                            var datagram = BuildDataDatagram(msgId, fragIndex, fragCount, seq, slice.Span);
-                            packet = new SentPacket(seq, datagram);
-                            _inflight[seq] = packet;
-                            if (wasEmpty && _inflightWake.CurrentCount == 0)
-                            {
-                                _inflightWake.Release();
-                            }
+                            seq = _nextSendSeq;
                             break;
                         }
                         _windowSignal ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -591,6 +608,22 @@ public sealed class WebRtcP2pTransport : IMessageTransport
                     }
                     await waitWindow.WaitAsync(cancellationToken).ConfigureAwait(false);
                 }
+
+                // Build and HMAC-sign outside _stateLock so receive/ACK processing never contends with crypto.
+                var datagram = BuildDataDatagram(msgId, fragIndex, fragCount, seq, slice.Span);
+                var packet = new SentPacket(seq, datagram);
+                var wakeTimer = false;
+                lock (_stateLock)
+                {
+                    if (_disposed != 0) throw new IOException("The P2P transport is closed.");
+                    var wasEmpty = _inflightCount == 0;
+                    if (wasEmpty) _inflightHeadSeq = seq;
+                    _inflightRing[(int)(seq & InflightRingMask)] = packet;
+                    _inflightCount++;
+                    _nextSendSeq = seq + 1;
+                    wakeTimer = wasEmpty;
+                }
+                if (wakeTimer) WakeTimerLoop();
 
                 await SendDatagramAsync(packet.Datagram, cancellationToken).ConfigureAwait(false);
             }
@@ -645,14 +678,11 @@ public sealed class WebRtcP2pTransport : IMessageTransport
         return packet;
     }
 
-    private byte[] BuildAckDatagramLocked()
+    private (uint Cumulative, uint SackBase, ulong Bitmap) SnapshotAckLocked()
     {
-        var ack = new byte[AckPacketBytes + PacketTagBytes];
-        IceP2pEndpoint.Magic.CopyTo(ack, 0);
-        ack[4] = IceP2pEndpoint.KindAck;
         var cumulative = _nextExpectedRecvSeq - 1;
         var sackBase = _nextExpectedRecvSeq;
-        ulong bitmap = 0;
+        var bitmap = 0UL;
         foreach (var seq in _outOfOrder.Keys)
         {
             if (seq >= sackBase && seq - sackBase < 64)
@@ -660,6 +690,14 @@ public sealed class WebRtcP2pTransport : IMessageTransport
                 bitmap |= 1UL << (int)(seq - sackBase);
             }
         }
+        return (cumulative, sackBase, bitmap);
+    }
+
+    private byte[] BuildAckDatagram(uint cumulative, uint sackBase, ulong bitmap)
+    {
+        var ack = new byte[AckPacketBytes + PacketTagBytes];
+        IceP2pEndpoint.Magic.CopyTo(ack, 0);
+        ack[4] = IceP2pEndpoint.KindAck;
         BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(5, 4), cumulative);
         BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(9, 4), sackBase);
         BinaryPrimitives.WriteUInt64LittleEndian(ack.AsSpan(13, 8), bitmap);
@@ -667,26 +705,42 @@ public sealed class WebRtcP2pTransport : IMessageTransport
         return ack;
     }
 
+    private void WakeTimerLoop()
+    {
+        if (_inflightWake.CurrentCount == 0)
+        {
+            try { _inflightWake.Release(); }
+            catch (SemaphoreFullException) { }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
     private async Task ReceiveLoopAsync()
     {
         var buffer = new byte[2048];
-        EndPoint any = new IPEndPoint(_socket.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
+        var remoteAddress = _socketConnected ? null : new SocketAddress(_socket.AddressFamily);
         try
         {
             while (!_stop.IsCancellationRequested)
             {
-                SocketReceiveFromResult result;
+                int receivedBytes;
                 try
                 {
-                    result = await _socket.ReceiveFromAsync(buffer, SocketFlags.None, any, _stop.Token).ConfigureAwait(false);
+                    if (_socketConnected)
+                    {
+                        receivedBytes = await _socket.ReceiveAsync(buffer, SocketFlags.None, _stop.Token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        receivedBytes = await _socket.ReceiveFromAsync(buffer, SocketFlags.None, remoteAddress!, _stop.Token).ConfigureAwait(false);
+                        if (!remoteAddress!.Equals(_remoteAddress)) continue;
+                    }
                 }
                 catch (Exception e) when (e is OperationCanceledException or SocketException or ObjectDisposedException)
                 {
                     break;
                 }
-                var from = (IPEndPoint)result.RemoteEndPoint;
-                if (!IsSameEndPoint(from, _remote)) continue;
-                var ackToSend = ProcessIncomingPacket(buffer.AsSpan(0, result.ReceivedBytes));
+                var ackToSend = ProcessIncomingPacket(buffer.AsSpan(0, receivedBytes));
                 if (ackToSend is not null)
                 {
                     await SendDatagramAsync(ackToSend, CancellationToken.None).ConfigureAwait(false);
@@ -715,8 +769,14 @@ public sealed class WebRtcP2pTransport : IMessageTransport
                 var seq = BinaryPrimitives.ReadUInt32LittleEndian(body.Slice(12, 4));
                 if (fragCount == 0 || fragCount > MaxFragmentCount || fragIndex >= fragCount) return null;
 
+                var sendAckNow = false;
+                var cumulative = 0u;
+                var sackBase = 0u;
+                var bitmap = 0UL;
+                var wakeTimer = false;
                 lock (_stateLock)
                 {
+                    var isInOrder = seq == _nextExpectedRecvSeq;
                     if (seq >= _nextExpectedRecvSeq
                         && seq - _nextExpectedRecvSeq < MaxReceiveWindowPackets
                         && !_outOfOrder.ContainsKey(seq))
@@ -729,8 +789,32 @@ public sealed class WebRtcP2pTransport : IMessageTransport
                             DeliverFragmentLocked(nextFrag);
                         }
                     }
-                    return BuildAckDatagramLocked();
+
+                    // Batch ACKs every few clean in-order packets (or ~3ms timer), but ACK immediately on gaps/duplicates.
+                    if (isInOrder && _outOfOrder.Count == 0)
+                    {
+                        _unackedInOrder++;
+                        if (_unackedInOrder >= DelayedAckPackets)
+                        {
+                            _unackedInOrder = 0;
+                            sendAckNow = true;
+                            (cumulative, sackBase, bitmap) = SnapshotAckLocked();
+                        }
+                        else if (_unackedInOrder == 1)
+                        {
+                            _ackPendingSinceMs = Environment.TickCount64;
+                            wakeTimer = true;
+                        }
+                    }
+                    else
+                    {
+                        _unackedInOrder = 0;
+                        sendAckNow = true;
+                        (cumulative, sackBase, bitmap) = SnapshotAckLocked();
+                    }
                 }
+                if (wakeTimer) WakeTimerLoop();
+                return sendAckNow ? BuildAckDatagram(cumulative, sackBase, bitmap) : null;
             }
 
             case IceP2pEndpoint.KindAck when body.Length == AckPacketBytes:
@@ -744,36 +828,80 @@ public sealed class WebRtcP2pTransport : IMessageTransport
                 var now = Environment.TickCount64;
                 lock (_stateLock)
                 {
-                    _ackKeysScratch.Clear();
-                    foreach (var k in _inflight.Keys) _ackKeysScratch.Add(k);
+                    var ackedCount = 0;
                     var highestSacked = cumulative;
-                    foreach (var seq in _ackKeysScratch)
+                    var span = _inflightCount == 0 ? 0u : _nextSendSeq - _inflightHeadSeq;
+                    for (var offset = 0u; offset < span; offset++)
                     {
+                        var seq = _inflightHeadSeq + offset;
+                        var slot = (int)(seq & InflightRingMask);
+                        var pending = _inflightRing[slot];
+                        if (pending is null) continue;
                         var sacked = seq >= sackBase && seq - sackBase < 64 && (bitmap & (1UL << (int)(seq - sackBase))) != 0;
                         if (seq <= cumulative || sacked)
                         {
-                            if (_inflight.Remove(seq, out var acked) && acked.MissingAckReports == 0)
+                            _inflightRing[slot] = null;
+                            _inflightCount--;
+                            ackedCount++;
+                            if (pending.MissingAckReports == 0)
                             {
-                                var sample = (int)Math.Clamp(now - acked.SentAtMs, 5, 1000);
+                                var sample = (int)Math.Clamp(now - pending.SentAtMs, 5, 1000);
                                 _rtoMs = Math.Clamp((_rtoMs * 3 + sample * 2) / 4, 25, 500);
                             }
                             if (seq > highestSacked) highestSacked = seq;
                         }
                     }
-                    foreach (var (_, pending) in _inflight)
+                    while (_inflightCount > 0 && _inflightRing[(int)(_inflightHeadSeq & InflightRingMask)] is null)
                     {
-                        if (pending.Seq < highestSacked)
+                        _inflightHeadSeq++;
+                    }
+                    if (_inflightCount == 0)
+                    {
+                        _inflightHeadSeq = _nextSendSeq;
+                    }
+
+                    var hadLoss = false;
+                    if (_inflightCount > 0 && highestSacked > _inflightHeadSeq)
+                    {
+                        var remSpan = _nextSendSeq - _inflightHeadSeq;
+                        for (var offset = 0u; offset < remSpan; offset++)
                         {
+                            var seq = _inflightHeadSeq + offset;
+                            if (seq >= highestSacked) break;
+                            var pending = _inflightRing[(int)(seq & InflightRingMask)];
+                            if (pending is null) continue;
                             pending.MissingAckReports++;
                             if (pending.MissingAckReports == 2)
                             {
                                 fastRetransmit ??= [];
                                 fastRetransmit.Add(pending.Datagram);
                                 pending.SentAtMs = now;
+                                hadLoss = true;
                             }
                         }
                     }
-                    if (_inflight.Count < WindowSizePackets && _windowSignal is not null)
+
+                    // Dynamic AIMD congestion window: ramp 64 -> 256 on clean ACKs, halve on loss (floor 16).
+                    if (hadLoss)
+                    {
+                        _cwnd = Math.Max(MinWindowSizePackets, _cwnd / 2);
+                        _cwndAckAccum = 0;
+                    }
+                    else if (ackedCount > 0 && _cwnd < MaxWindowSizePackets)
+                    {
+                        _cwndAckAccum += ackedCount;
+                        var step = Math.Max(1, _cwnd / 4);
+                        if (_cwndAckAccum >= step)
+                        {
+                            var gain = _cwndAckAccum / step;
+                            _cwnd = Math.Min(MaxWindowSizePackets, _cwnd + gain);
+                            _cwndAckAccum %= step;
+                        }
+                    }
+
+                    if (_inflightCount < _cwnd
+                        && (_inflightCount == 0 || _nextSendSeq - _inflightHeadSeq < InflightRingCapacity)
+                        && _windowSignal is not null)
                     {
                         wakeWindow = _windowSignal;
                         _windowSignal = null;
@@ -856,26 +984,38 @@ public sealed class WebRtcP2pTransport : IMessageTransport
             int waitMs;
             lock (_stateLock)
             {
-                if (_inflight.Count == 0)
+                var minWait = keepAliveIntervalMs - (now - lastKeepAlive);
+                if (_unackedInOrder > 0)
                 {
-                    waitMs = (int)Math.Clamp(keepAliveIntervalMs - (now - lastKeepAlive), 50, keepAliveIntervalMs);
+                    var ackRemaining = DelayedAckDelayMs - (now - _ackPendingSinceMs);
+                    if (ackRemaining < minWait) minWait = ackRemaining;
+                }
+                if (_inflightCount > 0)
+                {
+                    var span = _nextSendSeq - _inflightHeadSeq;
+                    for (var offset = 0u; offset < span; offset++)
+                    {
+                        var packet = _inflightRing[(int)((_inflightHeadSeq + offset) & InflightRingMask)];
+                        if (packet is null) continue;
+                        var remaining = _rtoMs - (now - packet.SentAtMs);
+                        if (remaining < minWait) minWait = remaining;
+                        if (minWait <= 1) break;
+                    }
+                    waitMs = (int)Math.Clamp(minWait, 1, 50);
+                }
+                else if (_unackedInOrder > 0)
+                {
+                    waitMs = (int)Math.Clamp(minWait, 1, DelayedAckDelayMs);
                 }
                 else
                 {
-                    var minWait = (long)_rtoMs;
-                    foreach (var (_, packet) in _inflight)
-                    {
-                        var remaining = _rtoMs - (now - packet.SentAtMs);
-                        if (remaining < minWait) minWait = remaining;
-                        if (minWait <= 10) break;
-                    }
-                    waitMs = (int)Math.Clamp(minWait, 10, 50);
+                    waitMs = (int)Math.Clamp(minWait, 50, keepAliveIntervalMs);
                 }
             }
 
             try
             {
-                // Sleeps up to 10 s with zero idle wakeups when _inflight is empty, waking immediately on SendAsync.
+                // Sleeps up to 10 s with zero idle wakeups when idle, waking immediately on SendAsync or pending delayed ACK.
                 await _inflightWake.WaitAsync(waitMs, _stop.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -885,25 +1025,52 @@ public sealed class WebRtcP2pTransport : IMessageTransport
 
             now = Environment.TickCount64;
             List<byte[]>? expired = null;
+            var flushAck = false;
+            var ackCumulative = 0u;
+            var ackSackBase = 0u;
+            var ackBitmap = 0UL;
             lock (_stateLock)
             {
-                foreach (var (_, packet) in _inflight)
+                if (_unackedInOrder > 0 && now - _ackPendingSinceMs >= DelayedAckDelayMs)
                 {
-                    if (now - packet.SentAtMs >= _rtoMs)
+                    _unackedInOrder = 0;
+                    flushAck = true;
+                    (ackCumulative, ackSackBase, ackBitmap) = SnapshotAckLocked();
+                }
+                if (_inflightCount > 0)
+                {
+                    var span = _nextSendSeq - _inflightHeadSeq;
+                    for (var offset = 0u; offset < span; offset++)
                     {
-                        expired ??= [];
-                        expired.Add(packet.Datagram);
-                        packet.SentAtMs = now;
-                        if (expired.Count >= 8) break;
+                        var packet = _inflightRing[(int)((_inflightHeadSeq + offset) & InflightRingMask)];
+                        if (packet is null) continue;
+                        if (now - packet.SentAtMs >= _rtoMs)
+                        {
+                            expired ??= [];
+                            expired.Add(packet.Datagram);
+                            packet.SentAtMs = now;
+                            if (expired.Count >= 8) break;
+                        }
+                    }
+                    if (expired is not null)
+                    {
+                        _cwnd = Math.Max(MinWindowSizePackets, _cwnd / 2);
+                        _cwndAckAccum = 0;
                     }
                 }
+            }
+            if (flushAck)
+            {
+                var ackDatagram = BuildAckDatagram(ackCumulative, ackSackBase, ackBitmap);
+                await SendDatagramAsync(ackDatagram, CancellationToken.None).ConfigureAwait(false);
+                lastKeepAlive = now;
             }
             if (expired is not null)
             {
                 foreach (var dgram in expired) await SendDatagramAsync(dgram, CancellationToken.None).ConfigureAwait(false);
                 lastKeepAlive = now;
             }
-            else if (now - lastKeepAlive >= keepAliveIntervalMs)
+            else if (!flushAck && now - lastKeepAlive >= keepAliveIntervalMs)
             {
                 await SendDatagramAsync(keepAlivePacket, CancellationToken.None).ConfigureAwait(false);
                 lastKeepAlive = now;
@@ -916,7 +1083,14 @@ public sealed class WebRtcP2pTransport : IMessageTransport
         if (OutgoingFilter is { } filter && !filter(datagram)) return;
         try
         {
-            await _socket.SendToAsync(datagram, SocketFlags.None, _remote, cancellationToken).ConfigureAwait(false);
+            if (_socketConnected)
+            {
+                await _socket.SendAsync(datagram, SocketFlags.None, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await _socket.SendToAsync(datagram, SocketFlags.None, _remoteAddress, cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (Exception e) when (e is SocketException or ObjectDisposedException)
         {
@@ -927,7 +1101,17 @@ public sealed class WebRtcP2pTransport : IMessageTransport
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         var closePacket = BuildControlPacket(IceP2pEndpoint.KindClose);
-        try { await _socket.SendToAsync(closePacket, SocketFlags.None, _remote, CancellationToken.None).ConfigureAwait(false); }
+        try
+        {
+            if (_socketConnected)
+            {
+                await _socket.SendAsync(closePacket, SocketFlags.None, CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                await _socket.SendToAsync(closePacket, SocketFlags.None, _remoteAddress, CancellationToken.None).ConfigureAwait(false);
+            }
+        }
         catch { }
         await _stop.CancelAsync().ConfigureAwait(false);
         TaskCompletionSource? wake;

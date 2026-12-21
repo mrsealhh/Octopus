@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_status_label">Octopus 状态条 (4×1)</string>
+    <string name="widget_status_desc">实时查看智能体状态，一键派活与语音输入</string>
+    <string name="widget_quick_tools_label">Octopus 快捷工具箱 (2×2)</string>
+    <string name="widget_quick_tools_desc">派活、语音、扫一扫与实时动态一卡直达</string>
+    <string name="widget_dashboard_label">Octopus 舰队仪表盘 (4×2)</string>
+    <string name="widget_dashboard_desc">在线设备、待审批计数、活跃会话与快捷操作</string>
+    <string name="tile_dispatch_label">Octopus 派活</string>
+    <string name="tile_status_label">Octopus 动态</string>
+    <string name="tile_mute_label">Octopus 静音</string>
+    <string name="shortcut_dispatch_short">派活</string>
+    <string name="shortcut_dispatch_long">快速派活给智能体</string>
+    <string name="shortcut_voice_short">语音派活</string>
+    <string name="shortcut_voice_long">语音输入派活</string>
+    <string name="shortcut_scan_short">扫一扫</string>
+    <string name="shortcut_scan_long">扫码配对设备</string>
+</resources>

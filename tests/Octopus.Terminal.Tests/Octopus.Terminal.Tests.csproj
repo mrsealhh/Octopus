@@ -10,7 +10,6 @@
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="../../src/Octopus.Terminal/Octopus.Terminal.csproj" />
-        <ProjectReference Include="../../src/Octopus.Terminal.Avalonia/Octopus.Terminal.Avalonia.csproj" />
         <ProjectReference Include="../../src/Octopus.Terminal.MiniPty/Octopus.Terminal.MiniPty.csproj" />
         <ProjectReference Include="../../src/Octopus.Core/Octopus.Core.csproj" />
         <ProjectReference Include="../../src/Octopus.Platform/Octopus.Platform.csproj" />

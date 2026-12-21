@@ -1,0 +1,557 @@
+@using global::Octopus.Agents
+@using global::Octopus.Agents.Accounts
+@using global::Octopus.Core.Agents
+@using global::Octopus.Storage
+
+<div class="octo-agent-item" data-slot="agent-row" data-agent-id="@AgentId" data-expanded="@IsExpanded">
+    <div class="octo-agent-header-row">
+        <!-- Left identity: click toggles inline detail expansion -->
+        <div class="@(IsEnabled ? "octo-agent-identity" : "octo-agent-identity disabled")"
+             @onclick="@(() => ToggleExpanded())">
+            <AgentIcon AgentId="@AgentId" AgentName="@DisplayName" Size="24" />
+            <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
+                <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@DisplayName</text>
+                    @if (!string.IsNullOrWhiteSpace(Version))
+                    {
+                        <text class="octo-settings-row-desc">@Version</text>
+                    }
+                    @if (SupportsAcp)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AcpBadgeText</AwA.Arc.Badge>
+                    }
+                    else
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AcpBadgeText</AwA.Arc.Badge>
+                    }
+                    @if (IsDefault)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.SettingsDefaultBadge)</AwA.Arc.Badge>
+                    }
+                    @if (AccountCount > 1)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi($"{AccountCount} 账户", $"{AccountCount} accounts")</AwA.Arc.Badge>
+                    }
+                    @if (IsCustomDefinition)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Outline">@AwSettingsText.Bi("自定义", "Custom")</AwA.Arc.Badge>
+                    }
+                </div>
+                <text class="octo-settings-mono" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CommandSummary</text>
+            </div>
+        </div>
+
+        <!-- Right compact action strip -->
+        <div class="octo-settings-row-control" style="gap: 6px;">
+            @if (SupportsAcp)
+            {
+                <AwA.Arc.SegmentedControl Value="@SurfaceKey"
+                                          ValueChanged="OnSurfaceChanged"
+                                          Options="@SurfaceOptions"
+                                          Size="ControlSize.Small" />
+            }
+            else
+            {
+                <div class="octo-settings-pill">
+                    <Icon Document="@ArcIcons.Terminal" Size="11px" />
+                    <text>@AppLangResources.Get(AppLangResourceKind.SettingsAcpBadgeTerminalOnly)</text>
+                </div>
+            }
+
+            <AwA.Arc.Switch Checked="@IsEnabled" CheckedChanged="@(v => OnEnabledChanged?.Invoke(v))" />
+
+            <div class="octo-settings-vsep" />
+
+            <div class="octo-row-inline" style="gap: 2px;">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => OnToggleDefault?.Invoke())">
+                    <Icon Document="@ArcIcons.Star" Size="14px" />
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => OnConfigure?.Invoke())">
+                    <Icon Document="@ArcIcons.Pencil" Size="14px" />
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => ToggleExpanded())">
+                    <Icon Document="@(IsExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="14px" />
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Expand-in-place Detail Config Panel matching 08-03-settings-agents-full.dark.png -->
+    @if (IsExpanded)
+    {
+        <div class="octo-agent-detail-panel" data-slot="agent-row-details">
+            @if (SupportsAcp && !string.IsNullOrWhiteSpace(AcpSummary))
+            {
+                <div class="octo-agent-field-row">
+                    <div class="octo-agent-field-label">
+                        <text>@AppLangResources.Get(AppLangResourceKind.SettingsAcpCommandLabel)</text>
+                    </div>
+                    <div class="octo-agent-field-control">
+                        <text class="octo-settings-mono">@AcpSummary</text>
+                    </div>
+                </div>
+            }
+
+            @if (SupportsAcp)
+            {
+                <div class="octo-agent-field-row">
+                    <div class="octo-agent-field-label">
+                        <text>@AppLangResources.Get(AppLangResourceKind.SettingsAcpPromptSuggestions)</text>
+                        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAcpPromptSuggestionsHint)" />
+                    </div>
+                    <div class="octo-agent-field-control" style="align-items: flex-start;">
+                        <AwA.Arc.SegmentedControl Value="@PromptSuggestionsKey"
+                                                  ValueChanged="OnPromptSuggestionsChanged"
+                                                  Options="@PromptSuggestionsOptions"
+                                                  Size="ControlSize.Small" />
+                    </div>
+                </div>
+            }
+
+            <div class="octo-agent-field-row">
+                <div class="octo-agent-field-label">
+                    <text>@AwSettingsText.Bi("来源 (订阅账户 / 托管提供商)", "Source (Account / Provider)")</text>
+                </div>
+                <div class="octo-agent-field-control">
+                    <div class="octo-row-inline">
+                        <div style="flex: 1; min-width: 0;">
+                            <AwA.Arc.Select Value="@SelectedBackendRef"
+                                            ValueChanged="OnBackendRefChanged"
+                                            Options="@BackendOptions"
+                                            Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenProviders?.Invoke())">
+                            @AwSettingsText.Bi("管理模型提供商…", "Manage Providers…")
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="octo-agent-field-row">
+                <div class="octo-agent-field-label">
+                    <text>@AppLangResources.Get(AppLangResourceKind.SettingsFieldCommand)</text>
+                </div>
+                <div class="octo-agent-field-control">
+                    <div class="octo-row-inline">
+                        <div style="flex: 1; min-width: 0;">
+                            <AwA.Arc.Input Value="@CommandOverride"
+                                           ValueChanged="OnCommandChanged"
+                                           Placeholder="@DefaultCommand"
+                                           Size="ControlSize.Small" />
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(CommandOverride))
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnCommandChanged(""))">
+                                @AppLangResources.Get(AppLangResourceKind.SettingsReset)
+                            </AwA.Arc.Button>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <div class="octo-agent-field-row">
+                <div class="octo-agent-field-label">
+                    <text>@AppLangResources.Get(AppLangResourceKind.SettingsFieldModel)</text>
+                </div>
+                <div class="octo-agent-field-control">
+                    <AwA.Arc.Input Value="@ModelOverride"
+                                   ValueChanged="OnModelChanged"
+                                   Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsAgentDefault)"
+                                   Size="ControlSize.Small" />
+                </div>
+            </div>
+
+            <div class="octo-agent-field-row">
+                <div class="octo-agent-field-label">
+                    <text>@AppLangResources.Get(AppLangResourceKind.SettingsFieldPermission)</text>
+                </div>
+                <div class="octo-agent-field-control">
+                    <AwA.Arc.Select Value="@PermissionOverride"
+                                    ValueChanged="OnPermissionChanged"
+                                    Options="@PermissionOptions"
+                                    Size="ControlSize.Small" />
+                </div>
+            </div>
+
+            <div class="octo-agent-field-row">
+                <div class="octo-agent-field-label">
+                    <text>@AppLangResources.Get(AppLangResourceKind.SettingsFieldArgs)</text>
+                </div>
+                <div class="octo-agent-field-control">
+                    <AwA.Arc.Input Value="@ExtraArgsText"
+                                   ValueChanged="OnExtraArgsChanged"
+                                   Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsArgsPlaceholder)"
+                                   Size="ControlSize.Small" />
+                </div>
+            </div>
+
+            <div class="octo-agent-field-row top">
+                <div class="octo-agent-field-label" style="padding-top: 4px;">
+                    <text>@AppLangResources.Get(AppLangResourceKind.SettingsFieldEnv)</text>
+                </div>
+                <div class="octo-agent-field-control">
+                    @if (_envEntries.Count == 0)
+                    {
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsEnvEmpty)</text>
+                    }
+                    else
+                    {
+                        @foreach (var kv in _envEntries)
+                        {
+                            var capturedKey = kv.Key;
+                            <div @key="@capturedKey" class="octo-row-inline">
+                                <text class="octo-settings-mono" style="min-width: 140px;">@capturedKey</text>
+                                <text class="octo-settings-mono" style="flex: 1; overflow: hidden; text-overflow: ellipsis;">=@kv.Value</text>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveEnvVar(capturedKey))">
+                                    <Icon Document="@ArcIcons.X" Size="12px" />
+                                </AwA.Arc.Button>
+                            </div>
+                        }
+                    }
+                    <div class="octo-row-inline">
+                        <div style="width: 150px;">
+                            <AwA.Arc.Input Value="@NewEnvKey" ValueChanged="@(v => NewEnvKey = v)" Placeholder="KEY" Size="ControlSize.Small" />
+                        </div>
+                        <div style="flex: 1; min-width: 0;">
+                            <AwA.Arc.Input Value="@NewEnvValue" ValueChanged="@(v => NewEnvValue = v)" Placeholder="VALUE" Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="AddEnvVar">
+                            <Icon Document="@ArcIcons.Plus" Size="12px" />
+                            <span>@AppLangResources.Get(AppLangResourceKind.SettingsEnvAddCustom)</span>
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            </div>
+
+            @if (_rowAccounts.Count > 0)
+            {
+                <div class="octo-agent-field-row top">
+                    <div class="octo-agent-field-label" style="padding-top: 4px;">
+                        <text>@AppLangResources.Get(AppLangResourceKind.AccountSectionLabel)</text>
+                    </div>
+                    <div class="octo-agent-field-control">
+                        <div class="octo-wrap-row">
+                            @foreach (var acct in _rowAccounts)
+                            {
+                                var capturedAcct = acct;
+                                var isCurrent = string.Equals(ActiveRowAccountId, capturedAcct.Id, StringComparison.Ordinal);
+                                <AwA.Arc.Button @key="@capturedAcct.Id"
+                                                Variant="@(isCurrent ? ButtonVariant.Primary : ButtonVariant.Secondary)"
+                                                Size="ControlSize.Small"
+                                                OnClick="@(_ => SelectRowAccount(capturedAcct.Id))">
+                                    @(string.IsNullOrWhiteSpace(capturedAcct.Label) ? capturedAcct.Id : capturedAcct.Label)
+                                </AwA.Arc.Button>
+                            }
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnConfigure?.Invoke())">
+                                @AwSettingsText.Bi("管理账户…", "Manage Accounts…")
+                            </AwA.Arc.Button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    public string AgentId { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string CommandSummary { get; set; } = "";
+    public string DefaultCommand { get; set; } = "";
+    public string? Version { get; set; }
+    public bool IsInstalled { get; set; }
+    public bool SupportsAcp { get; set; }
+    public string AcpBadgeText { get; set; } = "ACP";
+    public string? AcpSummary { get; set; }
+    public bool IsEnabled { get; set; } = true;
+    public bool IsDefault { get; set; }
+    public bool IsCustomDefinition { get; set; }
+    public int AccountCount { get; set; } = 1;
+    public ISettingsStore? Settings { get; set; }
+    public IProviderStore? ProviderStore { get; set; }
+    public IAgentCatalog? Catalog { get; set; }
+    public IAgentAccountService? AccountService { get; set; }
+    public Action<bool>? OnEnabledChanged { get; set; }
+    public Action? OnToggleDefault { get; set; }
+    public Action? OnConfigure { get; set; }
+    public Action? OnOpenProviders { get; set; }
+    public Action? OnProfileChanged { get; set; }
+
+    [State]
+    private bool _isExpanded;
+
+    [State]
+    private string _surfaceKey = "follow";
+
+    [State]
+    private string _promptSuggestionsKey = "follow";
+
+    [State]
+    private string _selectedBackendRef = "";
+
+    [State]
+    private string _commandOverride = "";
+
+    [State]
+    private string _modelOverride = "";
+
+    [State]
+    private string _permissionOverride = "";
+
+    [State]
+    private string _extraArgsText = "";
+
+    [State]
+    private string _newEnvKey = "";
+
+    [State]
+    private string _newEnvValue = "";
+
+    [State]
+    private int _envRevision;
+
+    [State]
+    private string _activeRowAccountId = AgentAccountRecord.DefaultId;
+
+    private readonly List<KeyValuePair<string, string>> _envEntries = [];
+    private readonly List<AgentAccountRecord> _rowAccounts = [];
+
+    private IAgentCatalog? EffectiveCatalog => AwSettingsServices.Resolve(Catalog);
+
+    private IAgentAccountService? EffectiveAccountService => AwSettingsServices.Resolve(AccountService);
+
+    private IReadOnlyList<SegmentedOption> SurfaceOptions =>
+    [
+        new("follow", AppLangResources.Get(AppLangResourceKind.SettingsSurfaceFollow)),
+        new("gui", AppLangResources.Get(AppLangResourceKind.SettingsSurfaceGuiShort)),
+        new("terminal", AppLangResources.Get(AppLangResourceKind.SettingsSurfaceTerminalShort)),
+    ];
+
+    private IReadOnlyList<SegmentedOption> PromptSuggestionsOptions =>
+    [
+        new("follow", AppLangResources.Get(AppLangResourceKind.SettingsSurfaceFollow)),
+        new("on", AwSettingsText.Bi("开启", "On")),
+        new("off", AwSettingsText.Bi("关闭", "Off")),
+    ];
+
+    private IReadOnlyList<SelectOption> PermissionOptions =>
+    [
+        new("", AwSettingsText.Bi("与所有智能体相同", "Follow global default")),
+        new(PermissionModes.Default, AppLangResources.Get(AppLangResourceKind.SettingsPermDefault)),
+        new(PermissionModes.AcceptEdits, AppLangResources.Get(AppLangResourceKind.SettingsPermAcceptEdits)),
+        new(PermissionModes.Plan, AppLangResources.Get(AppLangResourceKind.SettingsPermPlan)),
+        new(PermissionModes.Auto, AppLangResources.Get(AppLangResourceKind.SettingsPermAuto)),
+        new(PermissionModes.DontAsk, AppLangResources.Get(AppLangResourceKind.SettingsPermDontAsk)),
+        new(PermissionModes.Full, AppLangResources.Get(AppLangResourceKind.SettingsPermFull)),
+    ];
+
+    private IReadOnlyList<SelectOption> BackendOptions
+    {
+        get
+        {
+            var opts = new List<SelectOption>
+            {
+                new("", AwSettingsText.Bi("跟随全局默认", "Follow Global Default")),
+                new("account:default", AwSettingsText.Bi("默认订阅账户", "Default Subscription Account")),
+            };
+            if (ProviderStore is { Current.Providers: { } providers })
+            {
+                foreach (var p in providers.Where(static x => x.Enabled))
+                {
+                    opts.Add(new SelectOption(AgentBackendRefs.Provider(p.Id), $"{p.Name} ({ProviderProtocolNames.DisplayLabel(p.Protocol)})"));
+                }
+            }
+
+            return opts;
+        }
+    }
+
+    protected override void OnMount()
+    {
+        SyncProfileFromStore();
+    }
+
+    private void SyncProfileFromStore()
+    {
+        var profile = Settings?.Current.Agents.ProfileOf(AgentId);
+        if (profile is null)
+        {
+            return;
+        }
+
+        SurfaceKey = profile.Surface switch
+        {
+            AgentSurface.Gui => "gui",
+            AgentSurface.Terminal => "terminal",
+            _ => "follow",
+        };
+        PromptSuggestionsKey = profile.PromptSuggestions switch
+        {
+            true => "on",
+            false => "off",
+            _ => "follow",
+        };
+        SelectedBackendRef = profile.DefaultBackend ?? "";
+        CommandOverride = profile.Command ?? "";
+        ModelOverride = profile.Model ?? "";
+        PermissionOverride = profile.Permission ?? "";
+        ExtraArgsText = profile.ExtraArgs.Count > 0 ? string.Join(' ', profile.ExtraArgs) : "";
+        _envEntries.Clear();
+        foreach (var kv in profile.Env.OrderBy(static x => x.Key, StringComparer.Ordinal))
+        {
+            _envEntries.Add(kv);
+        }
+
+        LoadRowAccounts(profile);
+        EnvRevision++;
+    }
+
+    private void LoadRowAccounts(AgentProfile profile)
+    {
+        _rowAccounts.Clear();
+        var def = EffectiveCatalog?.Find(AgentId);
+        if (def is not null && EffectiveAccountService is { } svc && def.Accounts is not null)
+        {
+            _rowAccounts.AddRange(svc.GetAccounts(def));
+            var isGlobal = string.Equals(def.Accounts.Mode, AccountModes.GlobalKeyring, StringComparison.OrdinalIgnoreCase);
+            ActiveRowAccountId = isGlobal
+                ? (svc.GetActiveGlobalAccountId(AgentId) ?? "")
+                : (string.IsNullOrWhiteSpace(profile.DefaultAccountId) ? AgentAccountRecord.DefaultId : profile.DefaultAccountId!);
+        }
+    }
+
+    private void SelectRowAccount(string accountId)
+    {
+        var def = EffectiveCatalog?.Find(AgentId);
+        if (def?.Accounts is { Mode: AccountModes.GlobalKeyring } && EffectiveAccountService is { } svc)
+        {
+            _ = SwitchGlobalRowAccountAsync(svc, def, accountId);
+            return;
+        }
+
+        ActiveRowAccountId = accountId;
+        MutateProfile(p => p.DefaultAccountId = string.Equals(accountId, AgentAccountRecord.DefaultId, StringComparison.Ordinal) ? null : accountId);
+    }
+
+    private async Task SwitchGlobalRowAccountAsync(IAgentAccountService svc, AgentDefinition def, string accountId)
+    {
+        try
+        {
+            await svc.SwitchGlobalKeyringAsync(def, accountId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                ActiveRowAccountId = accountId;
+                EnvRevision++;
+                OnProfileChanged?.Invoke();
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+        }
+    }
+
+    private void ToggleExpanded()
+    {
+        IsExpanded = !IsExpanded;
+        if (IsExpanded)
+        {
+            SyncProfileFromStore();
+        }
+    }
+
+    private void MutateProfile(Action<AgentProfile> mutate)
+    {
+        Settings?.Update(s =>
+        {
+            if (!s.Agents.Profiles.TryGetValue(AgentId, out var profile))
+            {
+                profile = new AgentProfile();
+                s.Agents.Profiles[AgentId] = profile;
+            }
+
+            mutate(profile);
+        });
+        OnProfileChanged?.Invoke();
+    }
+
+    private void OnSurfaceChanged(string value)
+    {
+        SurfaceKey = value;
+        MutateProfile(p => p.Surface = value switch
+        {
+            "gui" => AgentSurface.Gui,
+            "terminal" => AgentSurface.Terminal,
+            _ => null,
+        });
+    }
+
+    private void OnPromptSuggestionsChanged(string value)
+    {
+        PromptSuggestionsKey = value;
+        MutateProfile(p => p.PromptSuggestions = value switch
+        {
+            "on" => true,
+            "off" => false,
+            _ => null,
+        });
+    }
+
+    private void OnBackendRefChanged(string value)
+    {
+        SelectedBackendRef = value;
+        MutateProfile(p => p.DefaultBackend = string.IsNullOrWhiteSpace(value) ? null : value);
+    }
+
+    private void OnCommandChanged(string value)
+    {
+        CommandOverride = value;
+        MutateProfile(p => p.Command = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+    }
+
+    private void OnModelChanged(string value)
+    {
+        ModelOverride = value;
+        MutateProfile(p => p.Model = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+    }
+
+    private void OnPermissionChanged(string value)
+    {
+        PermissionOverride = value;
+        MutateProfile(p => p.Permission = string.IsNullOrWhiteSpace(value) ? null : value);
+    }
+
+    private void OnExtraArgsChanged(string value)
+    {
+        ExtraArgsText = value;
+        MutateProfile(p => p.ExtraArgs = string.IsNullOrWhiteSpace(value)
+            ? []
+            : [.. value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)]);
+    }
+
+    private void AddEnvVar(global::AwAUI.UI.PointerEvent _)
+    {
+        var key = NewEnvKey.Trim();
+        if (key.Length == 0)
+        {
+            return;
+        }
+
+        var val = NewEnvValue;
+        MutateProfile(p => p.Env[key] = val);
+        NewEnvKey = "";
+        NewEnvValue = "";
+        SyncProfileFromStore();
+    }
+
+    private void RemoveEnvVar(string key)
+    {
+        MutateProfile(p => p.Env.Remove(key));
+        SyncProfileFromStore();
+    }
+}

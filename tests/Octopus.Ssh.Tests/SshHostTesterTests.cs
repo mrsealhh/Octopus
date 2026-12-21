@@ -102,6 +102,70 @@ public class SshHostTesterTests
         Assert.Contains("no ssh", result.Detail);
     }
 
+    [Fact]
+    public void Custom_test_command_replaces_default_exit_zero_for_ssh_hosts()
+    {
+        var args = SshHostTester.Arguments(new SshHostDraft("deploy", "10.0.0.8", "deployer", TestCommand: "preflight"));
+
+        Assert.Equal(["--", "10.0.0.8", "preflight"], args.TakeLast(3));
+    }
+
+    [Fact]
+    public async Task Non_255_exit_code_distinguishes_command_rejection_from_auth_failure()
+    {
+        var rejected = await Run(new ProcessResult(1, "", "command not allowed\n", false), new SshHostDraft("deploy"));
+        var rejectedStdout = await Run(new ProcessResult(126, "command not allowed\n", "", false), new SshHostDraft("deploy"));
+        var authFailed = await Run(new ProcessResult(255, "", "Permission denied (publickey).\n", false), new SshHostDraft("deploy"));
+
+        Assert.Equal(SshTestOutcome.CommandRejected, rejected.Outcome);
+        Assert.Equal("command not allowed", rejected.Detail);
+        Assert.Equal(SshTestOutcome.CommandRejected, rejectedStdout.Outcome);
+        Assert.Equal("command not allowed", rejectedStdout.Detail);
+        Assert.Equal(SshTestOutcome.AuthenticationNeeded, authFailed.Outcome);
+    }
+
+    [Fact]
+    public void Config_writer_and_parser_round_trip_custom_test_command()
+    {
+        var draft = new SshHostDraft("deploy-box", "10.0.0.9", "ops", TestCommand: "preflight");
+        var inserted = SshConfigWriter.Insert("", draft);
+        var tempDir = Directory.CreateTempSubdirectory("octopus-ssh-test-");
+        try
+        {
+            var configPath = Path.Combine(tempDir.FullName, "config");
+            File.WriteAllText(configPath, inserted);
+            var parsed = Assert.Single(SshConfigParser.Parse(configPath, tempDir.FullName));
+            Assert.Equal("preflight", parsed.TestCommand);
+            Assert.Equal("preflight", parsed.ToDraft().TestCommand);
+
+            var updated = SshConfigWriter.Update(inserted, "deploy-box", draft with { TestCommand = "healthcheck --fast" });
+            Assert.NotNull(updated);
+            File.WriteAllText(configPath, updated);
+            var reparsed = Assert.Single(SshConfigParser.Parse(configPath, tempDir.FullName));
+            Assert.Equal("healthcheck --fast", reparsed.TestCommand);
+
+            var cleared = SshConfigWriter.Update(updated, "deploy-box", draft with { TestCommand = null });
+            Assert.NotNull(cleared);
+            File.WriteAllText(configPath, cleared);
+            var clearedHost = Assert.Single(SshConfigParser.Parse(configPath, tempDir.FullName));
+            Assert.Null(clearedHost.TestCommand);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Test_command_with_line_break_is_rejected_by_validation()
+    {
+        var issues = new SshHostDraft("deploy", "10.0.0.9", TestCommand: "preflight\nwhoami").Validate([]);
+
+        var issue = Assert.Single(issues);
+        Assert.Equal(SshHostField.TestCommand, issue.Field);
+        Assert.Equal(SshHostProblem.TestCommand, issue.Problem);
+    }
+
     private sealed class ThrowingRunner : IProcessRunner
     {
         public Task<ProcessResult> RunAsync(string fileName, IEnumerable<string> arguments, IReadOnlyDictionary<string, string>? environment = null, string? workingDirectory = null, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>

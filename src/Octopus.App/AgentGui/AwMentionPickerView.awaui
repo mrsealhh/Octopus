@@ -1,0 +1,298 @@
+@using System.Collections.Specialized
+@using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
+@using ItemsRepeater = global::AwAUI.Controls.ItemsRepeater
+@using Octopus.App.Localization
+
+@if (State.IsOpen)
+{
+    <div class="aw-mention-card" data-slot="mention-picker-view" data-mode="@State.Mode">
+        <div class="aw-mention-header" data-slot="mention-picker-header">
+            @if (State.IsInCategory && State.Mode == AwMentionPickerMode.Mention)
+            {
+                <div data-slot="mention-picker-back">
+                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleGoBack">
+                        <Icon Document="@ArcIcons.ChevronLeft" Size="13px" />
+                    </ArcButton>
+                </div>
+            }
+            <Icon Document="@HeaderIcon" Size="12px" />
+            <text style="font-size: 11.5px; font-weight: 600; flex: 1;">@HeaderTitle</text>
+            <Badge Variant="BadgeVariant.Secondary">@CurrentRows.Count</Badge>
+            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClose">
+                <Icon Document="@ArcIcons.X" Size="12px" />
+            </ArcButton>
+        </div>
+
+        @if (CurrentRows.Count == 0)
+        {
+            <div style="padding: 16px; display: flex; justify-content: center;" data-slot="mention-picker-empty">
+                <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
+                    @AppLangResources.Get(State.Mode == AwMentionPickerMode.SlashCommand
+                        ? AppLangResourceKind.AgentGuiNoCommands
+                        : AppLangResourceKind.AgentGuiNoFiles)
+                </text>
+            </div>
+        }
+        else
+        {
+            <div style="height: 220px; padding: 4px; overflow: hidden; display: flex; flex-direction: column;" data-slot="mention-picker-list-host">
+                <ItemsRepeater ItemsSource="@CurrentRows"
+                               ItemKey="@ResolveRowKey"
+                               ItemTemplate="@RenderRow"
+                               ItemHeight="@((double?)null)"
+                               EstimatedItemHeight="34"
+                               Overscan="6"
+                               RowGap="2"
+                               Style="@("flex: 1; width: 100%; height: 100%;")" />
+            </div>
+        }
+
+        <div class="aw-mention-footer">
+            <text>↑↓ · Enter · Esc</text>
+            @if (!string.IsNullOrEmpty(State.Query))
+            {
+                <text style="font-family: var(--arc-font-mono);">@State.Query</text>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    public AwMentionPickerState State { get; set; } = new();
+
+    public Action<AwMentionRow>? OnItemSelected { get; set; }
+
+    public Action? OnClosed { get; set; }
+
+    private AwMentionPickerState? _subscribedState;
+    private List<AwMentionRow> _currentRows = [];
+
+    private List<AwMentionRow> CurrentRows
+    {
+        get
+        {
+            _currentRows = State.FilteredRows.ToList();
+            return _currentRows;
+        }
+    }
+
+    private static object ResolveRowKey(object? obj) => obj is AwMentionRow r ? r.Id : (obj ?? string.Empty);
+
+    private SvgDocument HeaderIcon => State.Mode == AwMentionPickerMode.SlashCommand
+        ? ArcIcons.Command
+        : ArcIcons.AtSign;
+
+    private string HeaderTitle => State.Mode == AwMentionPickerMode.SlashCommand
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiSlashCommands)
+        : (State.IsInCategory
+            ? State.ActiveCategory.ToString()
+            : AppLangResources.Get(AppLangResourceKind.AgentGuiMentionFile));
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        SyncRows();
+        SyncStateSubscription();
+    }
+
+    protected override void OnUnmount()
+    {
+        UnsubscribeState();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwMentionPickerView)other;
+        State = next.State;
+        OnItemSelected = next.OnItemSelected;
+        OnClosed = next.OnClosed;
+        if (IsMounted)
+        {
+            SyncRows();
+            SyncStateSubscription();
+        }
+    }
+
+    private void SyncStateSubscription()
+    {
+        if (ReferenceEquals(_subscribedState, State))
+        {
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = State;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.AllItems.CollectionChanged += HandleCollectionChanged;
+    }
+
+    private void UnsubscribeState()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.AllItems.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState = null;
+    }
+
+    public bool SelectHighlighted()
+    {
+        var row = State.GetSelectedRow();
+        if (row is null)
+        {
+            return false;
+        }
+
+        SelectRow(row);
+        return true;
+    }
+
+    public void SelectRow(AwMentionRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (row.IsCategoryEntry)
+        {
+            State.EnterCategory(row.Category);
+            SyncRows();
+            Invalidate();
+            return;
+        }
+
+        OnItemSelected?.Invoke(row);
+        State.Close();
+        SyncRows();
+        Invalidate();
+    }
+
+    private void SyncRows()
+    {
+        _currentRows = State.FilteredRows.ToList();
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        SyncRows();
+        Invalidate();
+    }
+
+    private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        SyncRows();
+        Invalidate();
+    }
+
+    private void HandleGoBack(global::AwAUI.UI.PointerEvent e)
+    {
+        State.GoBack();
+        SyncRows();
+        Invalidate();
+    }
+
+    private void HandleClose(global::AwAUI.UI.PointerEvent e)
+    {
+        State.Close();
+        OnClosed?.Invoke();
+        SyncRows();
+        Invalidate();
+    }
+
+    private global::AwAUI.UI.Node RenderRow(object? obj)
+    {
+        if (obj is not AwMentionRow row)
+        {
+            return new global::AwAUI.UI.Div();
+        }
+
+        var index = _currentRows.IndexOf(row);
+        var isSelected = index == State.SelectedIndex;
+
+        var leftChildren = new global::AwAUI.UI.NodeList(4);
+        if (!string.IsNullOrWhiteSpace(row.AgentId))
+        {
+            leftChildren.Add(new AgentIcon { AgentId = row.AgentId, AgentName = row.Title, Size = 15 });
+        }
+        else if (!string.IsNullOrWhiteSpace(row.FileIconKey))
+        {
+            leftChildren.Add(new FileIconView { IconKey = row.FileIconKey, Size = 15 });
+        }
+        else
+        {
+            leftChildren.Add(new global::AwAUI.UI.Icon(CategoryIcon(row.Category)) { Size = "13px" });
+        }
+
+        var textCol = new global::AwAUI.UI.Div
+        {
+            Style = "display:flex;flex-direction:column;gap:1px;min-width:0;flex:1;",
+            Children = string.IsNullOrWhiteSpace(row.Subtitle)
+                ? [new global::AwAUI.UI.Text(row.Title) { Style = "font-size:12px;font-weight:500;" }]
+                :
+                [
+                    new global::AwAUI.UI.Text(row.Title) { Style = "font-size:12px;font-weight:500;" },
+                    new global::AwAUI.UI.Text(row.Subtitle) { Style = "font-size:10.5px;color:var(--arc-text-muted);" },
+                ],
+        };
+        leftChildren.Add(textCol);
+
+        var rightChildren = new global::AwAUI.UI.NodeList(3);
+        if (row.IsRunning)
+        {
+            rightChildren.Add(new global::AwAUI.UI.Div
+            {
+                Style = "width:6px;height:6px;border-radius:999px;background-color:var(--arc-success);",
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(row.BadgeText))
+        {
+            rightChildren.Add(new Badge
+            {
+                Variant = BadgeVariant.Secondary,
+                Children = [new global::AwAUI.UI.Text(row.BadgeText)],
+            });
+        }
+
+        if (row.IsCategoryEntry)
+        {
+            rightChildren.Add(new global::AwAUI.UI.Icon(ArcIcons.ChevronRight) { Size = "12px" });
+        }
+
+        var node = new global::AwAUI.UI.Div
+        {
+            Key = row.Id,
+            Class = isSelected ? "aw-mention-row selected" : "aw-mention-row",
+            OnClick = _ => SelectRow(row),
+            Children =
+            [
+                new global::AwAUI.UI.Div
+                {
+                    Style = "display:flex;flex-direction:row;align-items:center;gap:8px;flex:1;min-width:0;",
+                    Children = leftChildren,
+                },
+                new global::AwAUI.UI.Div
+                {
+                    Style = "display:flex;flex-direction:row;align-items:center;gap:5px;flex-shrink:0;",
+                    Children = rightChildren,
+                },
+            ],
+        };
+        node.Attributes["data-slot"] = "mention-picker-row";
+        node.Attributes["data-mention-id"] = row.Id;
+        node.Attributes["data-selected"] = isSelected ? "true" : "false";
+        return node;
+    }
+
+    private static SvgDocument CategoryIcon(AwMentionCategory category) => category switch
+    {
+        AwMentionCategory.Sessions => ArcIcons.MessageCircle,
+        AwMentionCategory.Agents => ArcIcons.Sparkles,
+        AwMentionCategory.Files => ArcIcons.FileText,
+        AwMentionCategory.Devices => ArcIcons.Monitor,
+        AwMentionCategory.Plugins => ArcIcons.Package,
+        AwMentionCategory.Commands => ArcIcons.Command,
+        _ => ArcIcons.AtSign,
+    };
+}

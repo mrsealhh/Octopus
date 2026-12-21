@@ -36,6 +36,10 @@ internal static class SshConfigWriter
         {
             yield return Indent + MarkerLine(draft.Protocol);
         }
+        else if (!string.IsNullOrWhiteSpace(draft.TestCommand))
+        {
+            yield return Indent + TestCommandMarkerLine(draft.TestCommand.Trim());
+        }
         foreach (var (key, value) in ManagedOptions(draft))
         {
             if (!string.IsNullOrWhiteSpace(value))
@@ -49,6 +53,9 @@ internal static class SshConfigWriter
 
     private static string MarkerLine(SshHostProtocol protocol) =>
         "# " + SshConfigParser.ProtocolMarker + protocol.ToString().ToLowerInvariant();
+
+    private static string TestCommandMarkerLine(string testCommand) =>
+        "# " + SshConfigParser.TestCommandMarker + testCommand;
 
     /// <summary>The options the app writes for a draft. A telnet host has no use for the others, so they are not written (and an edit leaves any that exist alone).</summary>
     private static (string Key, string? Value)[] ManagedOptions(SshHostDraft draft) => draft.Protocol == SshHostProtocol.Telnet
@@ -89,10 +96,10 @@ internal static class SshConfigWriter
             }
         }
 
-        // The old marker goes; the new one (if any) is put right after the header.
+        // The old markers go; the new ones (if any) are put right after the header.
         for (var i = end - 1; i > block.Header; i--)
         {
-            if (SshConfigParser.ProtocolOf(lines[i].Trim()) is not null && lines[i].TrimStart().StartsWith('#'))
+            if (lines[i].TrimStart().StartsWith('#') && SshConfigParser.IsManagedMarker(lines[i].Trim()))
             {
                 lines.RemoveAt(i);
                 end--;
@@ -102,6 +109,11 @@ internal static class SshConfigWriter
         if (draft.Protocol != SshHostProtocol.Ssh)
         {
             lines.Insert(insertAt, indent + MarkerLine(draft.Protocol) + cr);
+            end++;
+        }
+        else if (!string.IsNullOrWhiteSpace(draft.TestCommand))
+        {
+            lines.Insert(insertAt, indent + TestCommandMarkerLine(draft.TestCommand.Trim()) + cr);
             end++;
         }
 
@@ -135,7 +147,7 @@ internal static class SshConfigWriter
                 var after = block.Header + 1;
                 for (var i = block.Header + 1; i < end; i++)
                 {
-                    if (IsOption(lines[i]) || lines[i].TrimStart().StartsWith('#') && SshConfigParser.ProtocolOf(lines[i].Trim()) is not null)
+                    if (IsOption(lines[i]) || lines[i].TrimStart().StartsWith('#') && SshConfigParser.IsManagedMarker(lines[i].Trim()))
                     {
                         after = i + 1;
                     }

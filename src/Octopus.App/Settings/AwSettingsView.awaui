@@ -1,0 +1,995 @@
+@using global::Octopus.Agents
+@using global::Octopus.Agents.Providers
+@using global::Octopus.App.Appearance.Overlays
+@using global::Octopus.App.Import
+@using global::Octopus.App.Plugins.Live
+@using global::Octopus.App.Remote
+@using global::Octopus.App.Settings.About
+@using global::Octopus.App.Settings.Agents
+@using global::Octopus.App.Settings.Appearance
+@using global::Octopus.App.Settings.Budget
+@using global::Octopus.App.Settings.Experiments
+@using global::Octopus.App.Settings.General
+@using global::Octopus.App.Settings.Mcp
+@using global::Octopus.App.Settings.Plugins
+@using global::Octopus.App.Settings.Providers
+@using global::Octopus.App.Settings.Remote
+@using global::Octopus.App.Settings.Sandboxes
+@using global::Octopus.App.Settings.Shortcuts
+@using global::Octopus.App.Settings.Skills
+@using global::Octopus.App.Settings.Ssh
+@using global::Octopus.App.Settings.Terminal
+@using global::Octopus.App.Settings.Voice
+@using global::Octopus.App.Settings.Wallet
+@using global::Octopus.App.Settings.Workspaces
+@using global::Octopus.App.Shell
+@using global::Octopus.Core.Agents
+@using global::Octopus.Core.Import
+@using global::Octopus.Core.Usage
+@using global::Octopus.Platform
+@using global::Octopus.Plugins.Catalog
+@using global::Octopus.Plugins.Customizations
+@using global::Octopus.Plugins.Runtime
+@using global::Octopus.Remote.Client
+@using global::Octopus.Remote.Protocol
+@using global::Octopus.Remote.Security
+@using global::Octopus.Ssh
+@using global::Octopus.Storage
+
+<div class="octo-settings-shell" data-slot="settings-view" data-active-section="@SelectedKey" data-lang="@LangVersion" style="flex: 1; min-width: 0; min-height: 0;" @onkeydown="OnShellKeyDown">
+    <!-- Left Settings Sidebar -->
+    <div class="octo-settings-sidebar" data-slot="settings-sidebar">
+        <div class="octo-settings-sidebar-header">
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                            Size="ControlSize.Small"
+                            Class="octopus-settings-back-btn"
+                            Rest="@(new AttributeDictionary { ["data-action"] = "settings-back" })"
+                            OnClick="@(_ => OnBack?.Invoke())">
+                <Icon Document="@ArcIcons.ArrowLeft" Size="14px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsBackToApp)</span>
+            </AwA.Arc.Button>
+
+            <!-- Target Device Switcher Card -->
+            <div class="octo-settings-device-card" data-slot="settings-device-trigger" @onclick="@(() => IsDevicePickerOpen = !IsDevicePickerOpen)">
+                <div class="octo-settings-device-avatar-wrap">
+                    <div class="@CurrentDevice.AvatarClass">
+                        <Icon Document="@(CurrentDevice.IsCloud ? ArcIcons.Cloud : CurrentDevice.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="13px" />
+                    </div>
+                    <div class="octo-settings-device-status-ring">
+                        <div class="@CurrentDevice.StatusDotClass" />
+                    </div>
+                </div>
+                <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Name</text>
+                    <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Subtitle</text>
+                </div>
+                <Icon Document="@ArcIcons.ChevronsUpDown" Size="13px" />
+            </div>
+
+            @if (IsDevicePickerOpen)
+            {
+                <div class="octo-settings-device-picker" data-slot="settings-device-picker">
+                    <text class="octo-settings-nav-group-header">@AwSettingsText.Bi("配置目标设备", "Target Device")</text>
+                    @foreach (var dev in EffectiveDevices)
+                    {
+                        var captured = dev;
+                        var isCurrent = string.Equals(captured.Key, SelectedDeviceKey, StringComparison.Ordinal);
+                        <div @key="@captured.Key"
+                             class="@(isCurrent ? "octo-settings-nav-item active" : "octo-settings-nav-item")"
+                             style="padding: 6px 8px;"
+                             @onclick="@(() => SelectDevice(captured.Key))">
+                            <div class="@captured.AvatarClass" style="width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;">
+                                <Icon Document="@(captured.IsCloud ? ArcIcons.Cloud : captured.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="12px" />
+                            </div>
+                            <div class="octo-col" style="flex: 1; min-width: 0; gap: 0;">
+                                <text style="font-weight: 500; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Name</text>
+                                <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Subtitle</text>
+                            </div>
+                            @if (isCurrent)
+                            {
+                                <Icon Document="@ArcIcons.Check" Size="13px" />
+                            }
+                            else
+                            {
+                                <AwA.Arc.Badge Variant="@captured.BadgeVariant">@captured.BadgeText</AwA.Arc.Badge>
+                            }
+                        </div>
+                    }
+                    <div class="octo-settings-divider" style="margin: 2px 0;" />
+                    <text class="octo-settings-row-desc" style="padding: 0 6px;">
+                        @AwSettingsText.Bi("切换后可远程管理对应主机的智能体、提供商与 MCP 配置。", "Switch devices to configure agents, providers, and MCP on remote hosts.")
+                    </text>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    OnClick="@(_ => { IsDevicePickerOpen = false; SelectSection("remote-hosts"); })">
+                        @AwSettingsText.Bi("管理远程主机…", "Manage Remote Hosts…")
+                    </AwA.Arc.Button>
+                </div>
+            }
+
+            <AwA.Arc.SearchField Value="@SearchQuery"
+                                 ValueChanged="@(v => SearchQuery = v)"
+                                 Placeholder="@AwSettingsText.Bi("搜索设置...", "Search settings...")"
+                                 Size="ControlSize.Small" />
+        </div>
+
+        <div class="octo-settings-nav-scroll" data-slot="settings-nav-list">
+            @if (!string.IsNullOrWhiteSpace(SearchQuery))
+            {
+                var matches = AwSettingsSearchCatalog.Search(SearchQuery, _allNavItems);
+                @if (matches.Count == 0)
+                {
+                    <div class="octo-col" style="padding: 20px 8px; align-items: center; text-align: center;">
+                        <Icon Document="@ArcIcons.Search" Size="18px" />
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("没有找到匹配的设置", "No matching settings")</text>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => SearchQuery = "")">
+                            @AwSettingsText.Bi("清空搜索", "Clear search")
+                        </AwA.Arc.Button>
+                    </div>
+                }
+                else
+                {
+                    <text class="octo-settings-nav-group-header">@AwSettingsText.Bi($"找到 {matches.Count} 项匹配", $"{matches.Count} matches")</text>
+                    @foreach (var hit in matches)
+                    {
+                        var captured = hit;
+                        <div @key="@($"{captured.SectionKey}:{captured.Title}")"
+                             class="octo-settings-search-hit"
+                             @onclick="@(() => ActivateSearchHit(captured.SectionKey))">
+                            <div class="octo-settings-search-hit-section">
+                                <Icon Document="@captured.Icon" Size="12px" />
+                                <text>@captured.SectionTitle</text>
+                            </div>
+                            <text style="font-size: var(--arc-type-sm); font-weight: 500; color: var(--arc-foreground);">@captured.Title</text>
+                            @if (!string.IsNullOrWhiteSpace(captured.Description))
+                            {
+                                <text class="octo-settings-row-desc">@captured.Description</text>
+                            }
+                        </div>
+                    }
+                }
+            }
+            else
+            {
+                @foreach (var group in BuildNavGroups())
+                {
+                    <div @key="@group.Header" class="octo-settings-nav-group">
+                        <text class="octo-settings-nav-group-header">@group.Header</text>
+                        @foreach (var item in group.Items)
+                        {
+                            var captured = item;
+                            var isActive = string.Equals(SelectedKey, captured.Key, StringComparison.Ordinal);
+                            <div @key="@captured.Key"
+                                 class="@(isActive ? "octo-settings-nav-item active" : "octo-settings-nav-item")"
+                                 data-nav-key="@captured.Key"
+                                 @onclick="@(() => SelectSection(captured.Key))">
+                                <Icon Document="@captured.Icon" Size="14px" />
+                                <text>@captured.Title</text>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    </div>
+
+    <!-- Right Content Pane -->
+    <div class="octo-settings-main" data-slot="settings-content">
+        @if (!CurrentDevice.IsLocal && CurrentSectionIsDeviceScoped)
+        {
+            <div class="octo-settings-context-bar" data-slot="settings-remote-context-bar">
+                <div class="octo-row-inline">
+                    <AwA.Arc.Badge Variant="@CurrentDevice.BadgeVariant">@CurrentDevice.BadgeText</AwA.Arc.Badge>
+                    <text style="font-weight: 600;">@($"{CurrentDevice.Name} / {CurrentSectionTitle}")</text>
+                </div>
+                <div class="octo-row-inline">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => IsSyncModalOpen = true)">
+                        @AwSettingsText.Bi("从本机同步配置", "Push from Local")
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => SelectDevice(AwSettingsDeviceOption.LocalKey))">
+                        @AwSettingsText.Bi("切回本机", "Back to Local")
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        }
+        else if (!CurrentDevice.IsLocal && !CurrentSectionIsDeviceScoped)
+        {
+            <div class="octo-settings-context-bar" data-slot="settings-global-scope-bar">
+                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi("仅本机 / 账号全局", "Client / Account Scope")</AwA.Arc.Badge>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => SelectSection("agents"))">
+                    @AwSettingsText.Bi($"返回 {CurrentDevice.Name} 配置", $"Back to {CurrentDevice.Name}")
+                </AwA.Arc.Button>
+            </div>
+        }
+
+        <div class="octo-settings-content-scroll">
+            <div class="octo-settings-content-inner">
+                @if (!CurrentDevice.IsLocal && CurrentSectionIsDeviceScoped)
+                {
+                    <AwRemoteDeviceSettingsView @key="@($"{CurrentDevice.Key}-{RemoteSettingsRevision}")"
+                                                HostId="@CurrentRemoteHostId"
+                                                DeviceName="@CurrentDevice.Name"
+                                                SectionKey="@SelectedKey"
+                                                IsOnline="@CurrentDevice.IsOnline"
+                                                IsCloud="@CurrentDevice.IsCloud"
+                                                RemoteClientRuntime="@EffectiveRemoteClientRuntime"
+                                                OnPushFromLocal="@(() => { SyncError = ""; IsSyncModalOpen = true; })"
+                                                OnSwitchToLocal="@(() => SelectDevice(AwSettingsDeviceOption.LocalKey))"
+                                                OnWoken="@(() => RemoteSettingsRevision++)" />
+                }
+                else
+                {
+                    @switch (SelectedKey)
+                    {
+                        case "general":
+                            <AwGeneralPageView Settings="@EffectiveSettings"
+                                               ProjectRoot="@ProjectRoot"
+                                               OnLanguageChanged="@(_ => LangVersion++)"
+                                               OnExternalImportRequested="HandleExternalImportRequested" />
+                            break;
+                        case "appearance":
+                            <AwAppearancePageView ThemeService="@EffectiveThemeService"
+                                                  Settings="@EffectiveSettings"
+                                                  EffectsState="@EffectiveEffectsState" />
+                            break;
+                        case "agents":
+                            <AwAgentsPageView Settings="@EffectiveSettings"
+                                              Catalog="@EffectiveAgentCatalog"
+                                              AccountStore="@EffectiveAccountStore"
+                                              ProviderStore="@EffectiveProviderStore"
+                                              OnNavigateSection="SelectSection" />
+                            break;
+                        case "providers":
+                            <AwProvidersPageView @key="@($"providers-{ProvidersRevision}")"
+                                                 Settings="@EffectiveSettings"
+                                                 ProviderStore="@EffectiveProviderStore"
+                                                 SecretStore="@EffectiveSecretStore"
+                                                 ModelProviderService="@EffectiveProviderService"
+                                                 RefreshVersion="@ProvidersRevision"
+                                                 OnImportDeepLinkRequested="HandleProviderImportRequested" />
+                            break;
+                        case "mcp":
+                            <AwMcpPageView Settings="@EffectiveSettings" />
+                            break;
+                        case "skills":
+                            <AwSkillsPageView Settings="@EffectiveSettings"
+                                              CustomizationService="@EffectiveCustomizationService"
+                                              ProjectRoot="@ProjectRoot"
+                                              InitialTab="@SkillsInitialTab" />
+                            break;
+                        case "budget":
+                            <AwBudgetPageView Settings="@EffectiveSettings"
+                                              BudgetGuard="@EffectiveBudgetGuard" />
+                            break;
+                        case "workspace-cleanup":
+                            <AwWorkspaceCleanupPageView Settings="@EffectiveSettings" />
+                            break;
+                        case "sandboxes":
+                            <AwSandboxesPageView Settings="@EffectiveSettings"
+                                                 SandboxStore="@EffectiveSandboxStore" />
+                            break;
+                        case "terminal":
+                            <AwTerminalPageView Settings="@EffectiveSettings" />
+                            break;
+                        case "ssh":
+                            <AwSshPageView Settings="@EffectiveSettings"
+                                           SshHostCatalog="@EffectiveSshHostCatalog" />
+                            break;
+                        case "plugins":
+                            <AwPluginsPageView Settings="@EffectiveSettings"
+                                               PluginStateStore="@EffectivePluginStateStore"
+                                               PluginManager="@EffectivePluginManager"
+                                               PluginCatalog="@EffectivePluginCatalog"
+                                               PluginRuntimeHost="@EffectivePluginRuntimeHost" />
+                            break;
+                        case "voice":
+                            <AwVoiceInputPageView Settings="@EffectiveSettings" />
+                            break;
+                        case "remote":
+                            <AwRemoteAccessPageView Settings="@EffectiveSettings"
+                                                    RemoteHostBridge="@EffectiveRemoteHostBridge"
+                                                    OnSignInRequested="@OnSignInRequested" />
+                            break;
+                        case "account-devices":
+                            <AwAccountDevicesPageView Settings="@EffectiveSettings"
+                                                      RemoteHostBridge="@EffectiveRemoteHostBridge"
+                                                      RemoteClientRuntime="@EffectiveRemoteClientRuntime"
+                                                      OnSignInRequested="@OnSignInRequested"
+                                                      OnOpenQrPairingRequested="@HandleOpenQrPairingRequested" />
+                            break;
+                        case "remote-hosts":
+                            <AwRemoteHostsPageView Settings="@EffectiveSettings"
+                                                   RemoteHostBridge="@EffectiveRemoteHostBridge"
+                                                   RemoteClientRuntime="@EffectiveRemoteClientRuntime"
+                                                   OnConfigureHost="@(id => SelectDevice(AwSettingsDeviceOption.RemoteKey(id)))" />
+                            break;
+                        case "shortcuts":
+                            <AwShortcutsPageView Settings="@EffectiveSettings" />
+                            break;
+                        case "wallet":
+                            <AwWalletPageView Settings="@EffectiveSettings" />
+                            break;
+                        case "experiments":
+                            <AwExperimentsPageView Settings="@EffectiveSettings" />
+                            break;
+                        case "about":
+                            <AwAboutPageView Settings="@EffectiveSettings" />
+                            break;
+                        default:
+                            <AwGeneralPageView Settings="@EffectiveSettings"
+                                               OnLanguageChanged="@(_ => LangVersion++)"
+                                               OnExternalImportRequested="HandleExternalImportRequested" />
+                            break;
+                    }
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- External Import Dialog Modal (Orca / T3 Code) -->
+    @if (IsExternalImportOpen)
+    {
+        <div class="octo-settings-modal-backdrop"
+             data-slot="settings-external-import-modal"
+             @onclick="@(() => IsExternalImportOpen = false)">
+            <AwExternalImportDialogView SourceKind="@ExternalImportSource"
+                                        SourceName="@ResolveExternalImportSourceName(ExternalImportSource)"
+                                        Settings="@EffectiveSettings"
+                                        OnImport="@(() => IsExternalImportOpen = false)"
+                                        OnClose="@(() => IsExternalImportOpen = false)" />
+        </div>
+    }
+
+    <!-- Provider Deep-Link Import Dialog Modal (OPIP v1) -->
+    @if (IsProviderImportOpen)
+    {
+        <div class="octo-settings-modal-backdrop"
+             data-slot="settings-provider-import-modal"
+             @onclick="@(() => CloseProviderImportDialog())">
+            <AwProviderImportDialogView ImportUriText="@ProviderImportUri"
+                                        Payload="@_pendingProviderPayload"
+                                        ProviderStore="@EffectiveProviderStore"
+                                        SecretStore="@EffectiveSecretStore"
+                                        ModelProviderService="@EffectiveProviderService"
+                                        OnProvidersPersisted="HandleProvidersPersisted"
+                                        OnImported="@(_ => ProvidersRevision++)"
+                                        OnClose="@(() => CloseProviderImportDialog())" />
+        </div>
+    }
+
+    <!-- Push Config From Local To Remote Modal -->
+    @if (IsSyncModalOpen)
+    {
+        <div class="octo-settings-modal-backdrop"
+             data-slot="settings-sync-modal"
+             @onclick="@(() => IsSyncModalOpen = false)">
+            <div class="octo-settings-modal" @onclick="@(e => e.StopPropagation())">
+                <div class="octo-row-between">
+                    <text style="font-weight: 600; font-size: var(--arc-type-lg);">
+                        @AwSettingsText.Bi($"推送本机配置到「{CurrentDevice.Name}」", $"Push settings to \"{CurrentDevice.Name}\"")
+                    </text>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsSyncModalOpen = false)">
+                        <Icon Document="@ArcIcons.X" Size="14px" />
+                    </AwA.Arc.Button>
+                </div>
+                <text class="octo-settings-row-desc">
+                    @AwSettingsText.Bi("API 密钥将通过端到端加密通道直接写入目标主机密钥库。", "API keys travel over the E2E encrypted channel into the target host's secret store.")
+                </text>
+                <AwA.Arc.Checkbox Checked="@SyncProviders" CheckedChanged="@(v => SyncProviders = v)" Label="@AwSettingsText.Bi("模型提供商与密钥", "Model providers & keys")" />
+                <AwA.Arc.Checkbox Checked="@SyncMcp" CheckedChanged="@(v => SyncMcp = v)" Label="@AwSettingsText.Bi("MCP 服务清单", "MCP servers")" />
+                <AwA.Arc.Checkbox Checked="@SyncAgents" CheckedChanged="@(v => SyncAgents = v)" Label="@AwSettingsText.Bi("智能体默认策略", "Agent defaults")" />
+                @if (!string.IsNullOrWhiteSpace(SyncError))
+                {
+                    <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@SyncError" Dismissible="true" OnDismiss="@(() => SyncError = "")" />
+                }
+                <div class="octo-row-between">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@IsSyncPushing" OnClick="@(_ => IsSyncModalOpen = false)">
+                        @AppLangResources.Get(AppLangResourceKind.Cancel)
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsSyncPushing" Disabled="@IsSyncPushing" OnClick="OnConfirmPushFromLocal">
+                        @AwSettingsText.Bi("立即推送", "Push Now")
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+
+    public AwThemeService? ThemeService { get; set; }
+
+    public AwThemeEffectsState? EffectsState { get; set; }
+
+    public IAgentCatalog? AgentCatalog { get; set; }
+
+    public AgentCustomizationService? CustomizationService { get; set; }
+
+    public IProviderStore? ProviderStore { get; set; }
+
+    public ISecretStore? SecretStore { get; set; }
+
+    public IModelProviderService? ModelProviderService { get; set; }
+
+    public IAccountStore? AccountStore { get; set; }
+
+    public ISandboxStore? SandboxStore { get; set; }
+
+    public IPluginStateStore? PluginStateStore { get; set; }
+
+    public PluginManager? PluginManager { get; set; }
+
+    public IPluginCatalog? PluginCatalog { get; set; }
+
+    public AwPluginRuntimeHost? PluginRuntimeHost { get; set; }
+
+    public ISshHostCatalog? SshHostCatalog { get; set; }
+
+    public AwRemoteHostBridge? RemoteHostBridge { get; set; }
+
+    public RemoteClientRuntime? RemoteClientRuntime { get; set; }
+
+    public IUsageBudgetGuard? UsageBudgetGuard { get; set; }
+
+    public string? ProjectRoot { get; set; }
+
+    public IReadOnlyList<AwSettingsDeviceOption>? Devices { get; set; }
+
+    public string InitialSection { get; set; } = "general";
+
+    public Action? OnBack { get; set; }
+
+    public Action? OnImportDeepLinkRequested { get; set; }
+
+    public Action<string>? OnExternalImportRequested { get; set; }
+
+    public Action<string>? OnSectionChanged { get; set; }
+
+    public Action? OnSignInRequested { get; set; }
+
+    public Action? OnOpenQrPairingRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _selectedKey = "general";
+
+    [State]
+    private string _skillsInitialTab = "skills";
+
+    [State]
+    private string _selectedDeviceKey = AwSettingsDeviceOption.LocalKey;
+
+    [State]
+    private bool _isDevicePickerOpen;
+
+    [State]
+    private string _searchQuery = "";
+
+    [State]
+    private bool _isSyncModalOpen;
+
+    [State]
+    private bool _syncProviders = true;
+
+    [State]
+    private bool _syncMcp = true;
+
+    [State]
+    private bool _syncAgents;
+
+    [State]
+    private bool _isSyncPushing;
+
+    [State]
+    private string _syncError = "";
+
+    [State]
+    private int _remoteSettingsRevision;
+
+    [State]
+    private bool _isExternalImportOpen;
+
+    [State]
+    private string _externalImportSource = ExternalImportSourceKinds.Orca;
+
+    [State]
+    private bool _isProviderImportOpen;
+
+    [State]
+    private string _providerImportUri = "";
+
+    [State]
+    private int _providersRevision;
+
+    private ProviderImportPayload? _pendingProviderPayload;
+    private readonly IReadOnlyList<AwSettingsNavItem> _allNavItems;
+
+    public AwSettingsView()
+    {
+        _allNavItems =
+        [
+            new("agents", () => AppLangResources.Get(AppLangResourceKind.SettingsNavAgents), ArcIcons.Cpu, true, "agents claude codex gemini acp accounts 智能体 账户"),
+            new("providers", () => AppLangResources.Get(AppLangResourceKind.SettingsNavProviders), ArcIcons.Zap, true, "providers models api key openrouter aggregator 提供商 模型"),
+            new("mcp", () => AwSettingsText.Bi("MCP 服务", "MCP Servers"), ArcIcons.Layers, true, "mcp stdio sse http tools 服务"),
+            new("skills", () => AwSettingsText.Bi("技能与记忆", "Skills & Memory"), ArcIcons.Sparkles, true, "skills memory locations sync custom agents 技能 记忆 路径 同步"),
+            new("budget", () => AwSettingsText.Bi("用量预算", "Usage Budget"), ArcIcons.Shield, true, "budget tokens spend limit 预算 用量"),
+            new("workspace-cleanup", () => AppLangResources.Get(AppLangResourceKind.SettingsNavWorkspaces), ArcIcons.GitBranch, true, "workspaces worktree git cleanup 工作区 清理"),
+            new("sandboxes", () => AppLangResources.Get(AppLangResourceKind.SettingsNavSandboxes), ArcIcons.Box, true, "sandboxes docker container network 沙盒 容器"),
+            new("terminal", () => AppLangResources.Get(AppLangResourceKind.SettingsNavTerminal), ArcIcons.Terminal, true, "terminal shell pty font cursor 终端"),
+            new("ssh", () => AppLangResources.Get(AppLangResourceKind.SettingsNavSsh), ArcIcons.Server, true, "ssh hosts tunnels port forward 隧道 主机"),
+            new("general", () => AppLangResources.Get(AppLangResourceKind.SettingsNavGeneral), ArcIcons.SlidersHorizontal, true, "general language tray backup notifications 通用 语言 托盘 备份"),
+            new("remote", () => AwSettingsText.Bi("宿主与共享", "Host & Sharing"), ArcIcons.Smartphone, true, "remote access lan relay qr pairing 宿主 共享 远程 局域网 配对"),
+            new("about", () => AppLangResources.Get(AppLangResourceKind.SettingsNavAbout), ArcIcons.Info, true, "about version updates diagnostics logs 关于 更新 诊断"),
+            new("appearance", () => AppLangResources.Get(AppLangResourceKind.SettingsNavAppearance), ArcIcons.Palette, false, "appearance theme dark light accent font density stream reveal 外观 主题 强调色 字体 动效"),
+            new("shortcuts", () => AppLangResources.Get(AppLangResourceKind.SettingsNavShortcuts), ArcIcons.Keyboard, false, "shortcuts keybindings composer send 快捷键"),
+            new("experiments", () => AppLangResources.Get(AppLangResourceKind.SettingsNavExperiments), ArcIcons.Code, false, "experiments code editor diff lsp inline ai 实验"),
+            new("account-devices", () => AppLangResources.Get(AppLangResourceKind.SettingsNavAccountDevices), ArcIcons.User, false, "account devices password cloud 账号 设备 密码 云主机"),
+            new("wallet", () => AwSettingsText.Bi("钱包", "Wallet"), ArcIcons.CreditCard, false, "wallet credits billing 钱包 余额"),
+            new("remote-hosts", () => AppLangResources.Get(AppLangResourceKind.SettingsNavRemoteHosts), ArcIcons.Monitor, false, "remote hosts cloud pair 远程主机 远端主机"),
+            // Deep-link / search-accessible sections kept out of the 5-group main rail to match 08-01 1:1
+            new("plugins", () => AppLangResources.Get(AppLangResourceKind.PluginMarketplace), ArcIcons.Package, true, "plugins marketplace permissions 插件 市场 权限"),
+            new("voice", () => AwSettingsText.Bi("语音输入", "Voice Input"), ArcIcons.Mic, false, "voice dictation whisper microphone stt 语音 听写"),
+        ];
+    }
+
+    public string ActiveSectionKey => SelectedKey;
+
+    public bool IsExternalImportDialogOpen => IsExternalImportOpen;
+
+    public string ActiveExternalImportSource => ExternalImportSource;
+
+    public bool IsProviderImportDialogOpen => IsProviderImportOpen;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private AwThemeService? EffectiveThemeService => AwSettingsServices.Resolve(ThemeService);
+
+    private AwThemeEffectsState? EffectiveEffectsState => AwSettingsServices.Resolve(EffectsState);
+
+    private IAgentCatalog? EffectiveAgentCatalog => AwSettingsServices.Resolve(AgentCatalog);
+
+    private AgentCustomizationService? EffectiveCustomizationService => AwSettingsServices.Resolve(CustomizationService);
+
+    private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
+
+    private ISecretStore? EffectiveSecretStore => AwSettingsServices.Resolve(SecretStore);
+
+    private IModelProviderService? EffectiveProviderService => AwSettingsServices.Resolve(ModelProviderService);
+
+    private IAccountStore? EffectiveAccountStore => AwSettingsServices.Resolve(AccountStore);
+
+    private ISandboxStore? EffectiveSandboxStore => AwSettingsServices.Resolve(SandboxStore);
+
+    private IPluginStateStore? EffectivePluginStateStore => AwSettingsServices.Resolve(PluginStateStore);
+
+    private PluginManager? EffectivePluginManager => AwSettingsServices.Resolve(PluginManager);
+
+    private IPluginCatalog? EffectivePluginCatalog => AwSettingsServices.Resolve(PluginCatalog);
+
+    private AwPluginRuntimeHost? EffectivePluginRuntimeHost => AwSettingsServices.Resolve(PluginRuntimeHost);
+
+    private ISshHostCatalog? EffectiveSshHostCatalog => AwSettingsServices.Resolve(SshHostCatalog);
+
+    private AwRemoteHostBridge? EffectiveRemoteHostBridge => AwSettingsServices.Resolve(RemoteHostBridge);
+
+    private RemoteClientRuntime? EffectiveRemoteClientRuntime => AwSettingsServices.Resolve(RemoteClientRuntime);
+
+    private IUsageBudgetGuard? EffectiveBudgetGuard => AwSettingsServices.Resolve(UsageBudgetGuard);
+
+    public IReadOnlyList<AwSettingsDeviceOption> EffectiveDevices
+    {
+        get
+        {
+            if (Devices is { Count: > 0 })
+            {
+                return Devices;
+            }
+
+            var localName = !string.IsNullOrWhiteSpace(EffectiveSettings?.Current.Remote.DeviceName)
+                ? EffectiveSettings!.Current.Remote.DeviceName!.Trim()
+                : Environment.MachineName;
+
+            var list = new List<AwSettingsDeviceOption>
+            {
+                new(
+                    AwSettingsDeviceOption.LocalKey,
+                    localName,
+                    AwSettingsText.Bi("本机桌面", "This Computer"),
+                    AwSettingsText.Bi("本机", "Local"),
+                    IsLocal: true,
+                    IsCloud: false,
+                    IsOnline: true),
+            };
+
+            if (EffectiveRemoteClientRuntime is { } client)
+            {
+                foreach (var peer in client.Hosts.Peers)
+                {
+                    var state = client.StateOf(peer.Id);
+                    var isCloud = peer.Kind == DeviceKind.Cloud;
+                    var isOnline = state == RemoteHostState.Connected;
+                    var isConnecting = state == RemoteHostState.Connecting;
+                    var subtitle = isOnline
+                        ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnected)
+                        : isConnecting
+                            ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnecting)
+                            : AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateOffline);
+                    list.Add(new AwSettingsDeviceOption(
+                        AwSettingsDeviceOption.RemoteKey(peer.Id),
+                        string.IsNullOrWhiteSpace(peer.Name) ? peer.Id : peer.Name,
+                        subtitle,
+                        isCloud ? "Cloud" : peer.Kind.ToString(),
+                        IsLocal: false,
+                        IsCloud: isCloud,
+                        IsOnline: isOnline,
+                        IsConnecting: isConnecting));
+                }
+            }
+            else if (EffectiveRemoteHostBridge is { } bridge)
+            {
+                foreach (var peer in bridge.PairedDevices.Where(static p => p.IsHostConnection))
+                {
+                    var isCloud = peer.Kind == DeviceKind.Cloud;
+                    list.Add(new AwSettingsDeviceOption(
+                        AwSettingsDeviceOption.RemoteKey(peer.DeviceId),
+                        peer.Name,
+                        peer.IsOnline
+                            ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnected)
+                            : AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateOffline),
+                        isCloud ? "Cloud" : peer.Kind.ToString(),
+                        IsLocal: false,
+                        IsCloud: isCloud,
+                        IsOnline: peer.IsOnline,
+                        IsConnecting: peer.IsConnecting));
+                }
+            }
+
+            return list;
+        }
+    }
+
+    private AwSettingsDeviceOption CurrentDevice
+    {
+        get
+        {
+            var matched = EffectiveDevices.FirstOrDefault(d => string.Equals(d.Key, SelectedDeviceKey, StringComparison.Ordinal));
+            if (matched is not null)
+            {
+                return matched;
+            }
+
+            if (SelectedDeviceKey.StartsWith("remote:", StringComparison.Ordinal) && SelectedDeviceKey.Length > "remote:".Length)
+            {
+                var remoteId = SelectedDeviceKey["remote:".Length..];
+                var isCloud = remoteId.StartsWith("cloud", StringComparison.OrdinalIgnoreCase);
+                return new AwSettingsDeviceOption(
+                    SelectedDeviceKey,
+                    remoteId,
+                    isCloud ? "Cloud" : AwSettingsText.Bi("远端主机", "Remote Host"),
+                    isCloud ? "Cloud" : "Remote",
+                    IsLocal: false,
+                    IsCloud: isCloud,
+                    IsOnline: true);
+            }
+
+            return EffectiveDevices[0];
+        }
+    }
+
+    private bool CurrentSectionIsDeviceScoped =>
+        _allNavItems.FirstOrDefault(i => string.Equals(i.Key, SelectedKey, StringComparison.Ordinal))?.IsDeviceScoped ?? true;
+
+    private string? CurrentRemoteHostId =>
+        SelectedDeviceKey.StartsWith("remote:", StringComparison.Ordinal) && SelectedDeviceKey.Length > "remote:".Length
+            ? SelectedDeviceKey["remote:".Length..]
+            : null;
+
+    private string CurrentSectionTitle =>
+        _allNavItems.FirstOrDefault(i => string.Equals(i.Key, SelectedKey, StringComparison.Ordinal))?.Title ?? SelectedKey;
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AwShellStyles.EnsureRegistered();
+        if (!string.IsNullOrWhiteSpace(InitialSection))
+        {
+            SelectSection(InitialSection);
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    public void SelectSection(string key)
+    {
+        var resolved = key switch
+        {
+            "workspaces" => "workspace-cleanup",
+            "workbench-layout" => "appearance",
+            "skills-locations" => "skills",
+            _ => key,
+        };
+        if (key == "skills-locations")
+        {
+            SkillsInitialTab = "locations";
+        }
+        else if (resolved == "skills")
+        {
+            SkillsInitialTab = "skills";
+        }
+
+        if (_allNavItems.Any(i => string.Equals(i.Key, resolved, StringComparison.Ordinal)))
+        {
+            SelectedKey = resolved;
+            OnSectionChanged?.Invoke(resolved);
+        }
+    }
+
+    public void SelectDevice(string deviceKey)
+    {
+        SelectedDeviceKey = deviceKey;
+        IsDevicePickerOpen = false;
+    }
+
+    public void OpenExternalImportDialog(string source = ExternalImportSourceKinds.Orca)
+    {
+        ExternalImportSource = string.IsNullOrWhiteSpace(source) ? ExternalImportSourceKinds.Orca : source.Trim();
+        IsProviderImportOpen = false;
+        IsExternalImportOpen = true;
+    }
+
+    public void OpenProviderImportDialog(string? importUriText = null, ProviderImportPayload? payload = null)
+    {
+        _pendingProviderPayload = payload;
+        ProviderImportUri = importUriText ?? "";
+        IsExternalImportOpen = false;
+        IsProviderImportOpen = true;
+    }
+
+    public void CloseImportDialogs()
+    {
+        IsExternalImportOpen = false;
+        CloseProviderImportDialog();
+    }
+
+    private void CloseProviderImportDialog()
+    {
+        IsProviderImportOpen = false;
+        ProviderImportUri = "";
+        _pendingProviderPayload = null;
+    }
+
+    private void HandleExternalImportRequested(string source)
+    {
+        OpenExternalImportDialog(source);
+        OnExternalImportRequested?.Invoke(source);
+    }
+
+    private void HandleProviderImportRequested()
+    {
+        OpenProviderImportDialog();
+        OnImportDeepLinkRequested?.Invoke();
+    }
+
+    private void HandleProvidersPersisted(IReadOnlyList<ModelProviderRecord> _)
+    {
+        ProvidersRevision++;
+        CloseProviderImportDialog();
+    }
+
+    private void HandleOpenQrPairingRequested()
+    {
+        if (OnOpenQrPairingRequested is not null)
+        {
+            OnOpenQrPairingRequested.Invoke();
+            return;
+        }
+
+        SelectSection("remote");
+    }
+
+    private void OnConfirmPushFromLocal(global::AwAUI.UI.PointerEvent e) => _ = ExecuteSyncFromLocalAsync();
+
+    private async Task ExecuteSyncFromLocalAsync()
+    {
+        if (IsSyncPushing)
+        {
+            return;
+        }
+
+        var hostId = CurrentRemoteHostId;
+        var client = !string.IsNullOrWhiteSpace(hostId) ? EffectiveRemoteClientRuntime?.ClientOf(hostId) : null;
+        if (client is null)
+        {
+            SyncError = AwSettingsText.Bi("目标远端主机当前未连接，无法推送配置。", "Target remote host is not connected.");
+            return;
+        }
+
+        IsSyncPushing = true;
+        SyncError = "";
+        try
+        {
+            var update = new UpdateHostSettingsMessage();
+            var hasChanges = false;
+
+            if (SyncProviders)
+            {
+                IReadOnlyList<ModelProviderRecord> providers = EffectiveProviderService is { } provSvc
+                    ? provSvc.ListProviders()
+                    : EffectiveProviderStore is { } provStore
+                        ? provStore.Current.Providers
+                        : [];
+
+                var upsertList = new List<HostProviderUpsertMessage>();
+                foreach (var p in providers)
+                {
+                    if (CoWorkProviderIds.IsCoWorkProvider(p.Id))
+                    {
+                        continue;
+                    }
+
+                    string? secret = null;
+                    try
+                    {
+                        if (EffectiveProviderService is { } svc)
+                        {
+                            secret = await svc.ReadSecretAsync(p.Id).ConfigureAwait(false);
+                        }
+                        else if (EffectiveSecretStore is { } secrets)
+                        {
+                            secret = await secrets.GetAsync(global::Octopus.Agents.Providers.ModelProviderService.SecretServiceName, p.Id).ConfigureAwait(false);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                    {
+                    }
+
+                    upsertList.Add(new HostProviderUpsertMessage
+                    {
+                        Id = p.Id,
+                        Name = p.Name,
+                        Protocol = ProviderProtocolNames.ToConfigName(p.Protocol),
+                        BaseUrl = p.BaseUrl,
+                        Enabled = p.Enabled,
+                        AllowRemoteTunnel = p.AllowRemoteTunnel,
+                        ApiKey = secret,
+                        ModelVendor = p.ModelVendor ?? "",
+                        AuthEnvPreference = p.AuthEnvPreference ?? "",
+                        IsolateConfigDir = p.IsolateConfigDir,
+                        EnableAutoModeServer = p.EnableAutoModeServer,
+                        ReplaceModels = true,
+                        ModelIds = [.. p.Models.Where(static m => m.Enabled).Select(static m => m.Id)],
+                        Models =
+                        [
+                            .. p.Models.Select(static m => new HostProviderModelMessage
+                            {
+                                Id = m.Id,
+                                DisplayName = m.DisplayName,
+                                Enabled = m.Enabled,
+                                Tier = m.Tier == ModelSlotTier.None ? null : m.Tier.ToString(),
+                            }),
+                        ],
+                    });
+                }
+
+                if (upsertList.Count > 0)
+                {
+                    update.UpsertProviders = upsertList;
+                    hasChanges = true;
+                }
+            }
+
+            if (SyncMcp && EffectiveSettings is { Current.Agents.McpServers: { Count: > 0 } mcps })
+            {
+                update.UpsertMcpServers =
+                [
+                    .. mcps.Select(static m => new HostMcpServerMessage
+                    {
+                        Id = m.Id,
+                        Name = m.Name,
+                        Description = m.Description,
+                        Transport = m.Transport,
+                        Command = m.Command,
+                        Args = [.. m.Args],
+                        Url = m.Url,
+                        Enabled = m.Enabled,
+                        AssignMode = m.AssignMode,
+                        AssignedAgentIds = [.. m.AssignedAgentIds],
+                    }),
+                ];
+                hasChanges = true;
+            }
+
+            if (SyncAgents && EffectiveSettings is { Current.Agents: { } ag })
+            {
+                update.DefaultSurface = ag.DefaultSurface == AgentSurface.Gui ? "gui" : "terminal";
+                update.DefaultPermission = ag.DefaultPermission;
+                update.DefaultModel = ag.DefaultModel;
+                update.ClearDefaultModel = string.IsNullOrWhiteSpace(ag.DefaultModel);
+                update.AcpEnableFormElicitation = ag.AcpEnableFormElicitation;
+                update.AcpEnableUrlElicitation = ag.AcpEnableUrlElicitation;
+                update.CollabEnabled = ag.Collab.Enabled;
+                update.CollabEnableTerminalBridge = ag.Collab.EnableTerminalBridge;
+                hasChanges = true;
+            }
+
+            if (!hasChanges)
+            {
+                AwSettingsUiThread.Post(() => SyncError = AwSettingsText.Bi("当前本机没有选中的可推送配置项。", "No local settings selected or available to push."));
+                return;
+            }
+
+            await client.UpdateHostSettingsAsync(update).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                IsSyncModalOpen = false;
+                RemoteSettingsRevision++;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            AwSettingsUiThread.Post(() => SyncError = ex.Message);
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() => IsSyncPushing = false);
+        }
+    }
+
+    private void OnShellKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        {
+            if (IsExternalImportOpen || IsProviderImportOpen)
+            {
+                CloseImportDialogs();
+                e.StopPropagation();
+            }
+            else if (IsSyncModalOpen)
+            {
+                IsSyncModalOpen = false;
+                e.StopPropagation();
+            }
+            else if (IsDevicePickerOpen)
+            {
+                IsDevicePickerOpen = false;
+                e.StopPropagation();
+            }
+        }
+    }
+
+    private void ActivateSearchHit(string key)
+    {
+        SearchQuery = "";
+        SelectSection(key);
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private static string ResolveExternalImportSourceName(string source) =>
+        ExternalImportSourceKinds.TryParse(source, out var kind)
+            ? ExternalImportSourceKinds.DisplayName(kind)
+            : string.IsNullOrWhiteSpace(source) ? "Orca" : source;
+
+    private IReadOnlyList<AwSettingsNavGroup> BuildNavGroups()
+    {
+        var aiKeys = new HashSet<string>(["agents", "providers", "mcp", "skills", "budget"], StringComparer.Ordinal);
+        var envKeys = new HashSet<string>(["workspace-cleanup", "sandboxes", "terminal", "ssh"], StringComparer.Ordinal);
+        var sysKeys = new HashSet<string>(["general", "remote", "about"], StringComparer.Ordinal);
+        var uiKeys = new HashSet<string>(["appearance", "shortcuts", "experiments"], StringComparer.Ordinal);
+        var acctKeys = new HashSet<string>(["account-devices", "wallet", "remote-hosts"], StringComparer.Ordinal);
+
+        return
+        [
+            new(AwSettingsText.Bi("AI 能力", "AI Capabilities"), true, [.. _allNavItems.Where(i => aiKeys.Contains(i.Key))]),
+            new(AwSettingsText.Bi("环境与运维", "Environment"), true, [.. _allNavItems.Where(i => envKeys.Contains(i.Key))]),
+            new(AwSettingsText.Bi("系统与宿主", "System & Host"), true, [.. _allNavItems.Where(i => sysKeys.Contains(i.Key))]),
+            new(AwSettingsText.Bi("此客户端界面", "This Client"), false, [.. _allNavItems.Where(i => uiKeys.Contains(i.Key))]),
+            new(AwSettingsText.Bi("账号与互联", "Account & Sync"), false, [.. _allNavItems.Where(i => acctKeys.Contains(i.Key))]),
+        ];
+    }
+}

@@ -1,0 +1,112 @@
+@using System.Collections.Specialized
+@using System.ComponentModel
+@using Octopus.App.Localization
+
+<div class="aw-agent-empty" data-slot="agent-conversation-empty">
+    <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="36" />
+
+    <text style="font-size: var(--arc-type-lg, 17px); font-weight: 600; color: var(--arc-foreground); text-align: center;"
+          data-slot="agent-empty-title">
+        @State.EmptyTitle
+    </text>
+
+    <text style="font-size: var(--arc-type-xs, 12.5px); color: var(--arc-text-muted); text-align: center; max-width: 440px; line-height: 1.45;">
+        @AppLangResources.Get(AppLangResourceKind.AgentGuiEmptyHint)
+    </text>
+
+    @if (State.Composer.CapabilityBadges.Count > 0)
+    {
+        <div class="aw-agent-empty-caps" data-slot="agent-empty-capabilities">
+            @for (var i = 0; i < State.Composer.CapabilityBadges.Count; i++)
+            {
+                var badge = State.Composer.CapabilityBadges[i];
+                <span @key="@($"cap-{i}-{badge}")" class="aw-agent-cap-pill">
+                    <text>@badge</text>
+                </span>
+            }
+        </div>
+    }
+
+    @if (State.QuickPrompts.Count > 0)
+    {
+        <div class="aw-agent-empty-chips" data-slot="agent-empty-quick-prompts">
+            @for (var i = 0; i < State.QuickPrompts.Count; i++)
+            {
+                var prompt = State.QuickPrompts[i];
+                <div @key="@($"qp-{i}-{prompt}")"
+                     class="aw-prompt-chip"
+                     data-slot="agent-quick-prompt-chip"
+                     @onclick="@(_ => OnQuickPromptSelected?.Invoke(prompt))">
+                    <text>@prompt</text>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    public AwAgentGuiTabState State { get; set; } = new();
+
+    public Action<string>? OnQuickPromptSelected { get; set; }
+
+    private AwAgentGuiTabState? _subscribedState;
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        SyncStateSubscription();
+    }
+
+    protected override void OnUnmount()
+    {
+        UnsubscribeState();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwAgentConversationEmptyView)other;
+        State = next.State;
+        OnQuickPromptSelected = next.OnQuickPromptSelected;
+        if (IsMounted)
+        {
+            SyncStateSubscription();
+        }
+    }
+
+    private void SyncStateSubscription()
+    {
+        if (ReferenceEquals(_subscribedState, State))
+        {
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = State;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.QuickPrompts.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.Composer.CapabilityBadges.CollectionChanged += HandleCollectionChanged;
+    }
+
+    private void UnsubscribeState()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.QuickPrompts.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.Composer.CapabilityBadges.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState = null;
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        Invalidate();
+    }
+}

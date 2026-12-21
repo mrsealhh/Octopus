@@ -9,6 +9,7 @@ public static class LinuxPlatformServiceCollectionExtensions
     public static IServiceCollection AddLinuxPlatform(this IServiceCollection services)
     {
         services.AddSingleton<IAppPaths>(_ => new LinuxAppPaths());
+        services.AddSingleton<IExternalToolPaths>(_ => new LinuxExternalToolPaths());
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<IShellCommandBuilder, ShellCommandBuilder>();
         services.AddSingleton<IExecutableLocator, UnixExecutableLocator>();
@@ -16,12 +17,17 @@ public static class LinuxPlatformServiceCollectionExtensions
         services.AddSingleton<ILoginEnvironment, UnixLoginEnvironment>();
         services.AddSingleton<ITerminalEnvironment>(_ => new LinuxTerminalEnvironment());
         services.AddSingleton<IFileOpener, LinuxFileOpener>();
+        services.AddSingleton<ISystemNotificationService, NoSystemNotificationService>();
         services.AddSingleton<IAppIcon, NoAppIcon>();
+        services.AddSingleton<ISystemAppearance>(_ => new LinuxSystemAppearance());
         services.AddSingleton<IWindowGlass, NoWindowGlass>();
+        services.AddSingleton<INativeViewRedraw, NoNativeViewRedraw>();
         services.AddSingleton<IWebViewFactory>(_ => new UnsupportedWebViewFactory(
             "Built-in WebView preview is not yet available on Linux in this release. Use 'Open in External Browser' instead."));
         services.AddSingleton<IMemoryTrimmer, LinuxMemoryTrimmer>();
         services.AddSingleton<IAutoStartService>(_ => new LinuxAutoStartService());
+        services.AddSingleton<ISleepInhibitor>(sp => new LinuxSleepInhibitor(sp.GetRequiredService<IExecutableLocator>()));
+        services.AddSingleton<IAppNapInhibitor, NoAppNapInhibitor>();
         services.AddSingleton<ISecretStore>(sp => new LinuxSecretStore(sp.GetRequiredService<IProcessRunner>(), sp.GetRequiredService<IExecutableLocator>()));
         services.AddSingleton<ITrashService>(_ => new LinuxTrashService());
         services.AddSingleton<Updates.IUpdateInstaller>(_ => new LinuxUpdateInstaller());

@@ -125,6 +125,12 @@ public sealed class RemoteHostService : IAsyncDisposable
     /// <summary>Optional host-side loopback proxy for team agent inference tickets (<c>oit1.*</c>).</summary>
     public TeamGatewayLoopbackProxy? TeamGatewayProxy { get; set; }
 
+    /// <summary>Shared coordinator tracking team session ownership, single-driver lease, and spectators (<c>design/team/05</c>).</summary>
+    public TeamSessionCoordinator TeamSessions { get; set; } = new();
+
+    /// <summary>Optional host execution-plane audit collector (<c>design/team/06</c>).</summary>
+    public HostAuditCollector? AuditCollector { get; set; }
+
     /// <summary>Connections, pairing requests or the listening state changed. Raised on any thread.</summary>
     public event Action? Changed;
 
@@ -192,14 +198,17 @@ public sealed class RemoteHostService : IAsyncDisposable
     public async Task StopLanAsync()
     {
         WebSocketListener? listener;
+        CancellationTokenSource? listening;
         lock (_gate)
         {
             listener = _listener;
             _listener = null;
-            _listening?.Cancel();
+            listening = _listening;
             _listening = null;
         }
+        listening?.Cancel();
         if (listener is not null) await listener.DisposeAsync().ConfigureAwait(false);
+        listening?.Dispose();
         Changed?.Invoke();
     }
 
@@ -240,14 +249,17 @@ public sealed class RemoteHostService : IAsyncDisposable
     public async Task StopQuicAsync()
     {
         QuicTransportListener? listener;
+        CancellationTokenSource? listening;
         lock (_gate)
         {
             listener = _quicListener;
             _quicListener = null;
-            _quicListening?.Cancel();
+            listening = _quicListening;
             _quicListening = null;
         }
+        listening?.Cancel();
         if (listener is not null) await listener.DisposeAsync().ConfigureAwait(false);
+        listening?.Dispose();
         Changed?.Invoke();
     }
 
@@ -431,7 +443,9 @@ public sealed class RemoteHostService : IAsyncDisposable
             () => UserInputRecorded?.Invoke(),
             TeamAuthenticator,
             TeamGatewayProxy,
-            (teamId, policyHash) => TeamPolicyHashObserved?.Invoke(teamId, policyHash));
+            (teamId, policyHash) => TeamPolicyHashObserved?.Invoke(teamId, policyHash),
+            TeamSessions,
+            AuditCollector);
         lock (_gate) _connections.Add((connection, remote));
         connection.Start();
         Changed?.Invoke();
@@ -516,7 +530,7 @@ public sealed class RemoteHostService : IAsyncDisposable
         {
             AcceptedTransport accepted;
             try { accepted = await listener.AcceptAsync(cancellationToken).ConfigureAwait(false); }
-            catch (Exception e) when (e is OperationCanceledException or System.Threading.Channels.ChannelClosedException) { return; }
+            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or System.Threading.Channels.ChannelClosedException) { return; }
             // Not tied to the listener: turning "local network access" off does not cut off who is already in.
             _ = ServeAsync(accepted.Transport, accepted.Remote);
         }
@@ -528,7 +542,7 @@ public sealed class RemoteHostService : IAsyncDisposable
         {
             AcceptedTransport accepted;
             try { accepted = await listener.AcceptAsync(cancellationToken).ConfigureAwait(false); }
-            catch (Exception e) when (e is OperationCanceledException or System.Threading.Channels.ChannelClosedException) { return; }
+            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or System.Threading.Channels.ChannelClosedException) { return; }
             _ = ServeAsync(accepted.Transport, accepted.Remote);
         }
     }

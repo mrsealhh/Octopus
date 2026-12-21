@@ -1,14 +1,13 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
-using Octopus.Mobile.Diagnostics;
 
 namespace Octopus.Mobile.Ohos;
 
 /// <summary>
-/// 读取 HarmonyOS NEXT 设备型号、系统版本、应用版本与物理内存信息。
-/// 优先使用 ArkTS 宿主通过 <c>liboctopus_ohos_bridge.so</c> 注入的系统属性环境变量，
-/// 其次回退至 OpenHarmony 系统参数库（<c>libbegetutil.z.so</c>）与 Linux <c>/proc</c> / <c>/etc</c> 节点。
+/// Reads HarmonyOS NEXT device model, OS version, app version, and physical memory details.
+/// Prefers environment variables injected by the ArkTS/NAPI host shell, then falls back to
+/// OpenHarmony <c>libbegetutil.z.so</c> (<c>GetParameter</c>) and Linux <c>/proc</c> / <c>/etc</c> nodes.
 /// </summary>
 internal static class OhosDeviceInfo
 {
@@ -100,7 +99,7 @@ internal static class OhosDeviceInfo
     }
 
     public static string GetAppVersion() =>
-        ReadEnv(AppVersionEnvVar) ?? MobileDiagnostics.AppVersion;
+        ReadEnv(AppVersionEnvVar) ?? typeof(OhosDeviceInfo).Assembly.GetName().Version?.ToString() ?? "1.0.0";
 
     public static long? TryReadTotalMemoryMb()
     {
@@ -128,19 +127,12 @@ internal static class OhosDeviceInfo
                 }
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
         }
 
-        try
-        {
-            var bytes = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
-            return bytes > 0 ? bytes / (1024 * 1024) : null;
-        }
-        catch
-        {
-            return null;
-        }
+        var bytes = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+        return bytes > 0 ? bytes / (1024 * 1024) : null;
     }
 
     private static string? ReadEnv(string name)
@@ -192,7 +184,7 @@ internal static class OhosDeviceInfo
                 return string.IsNullOrWhiteSpace(value) ? null : value;
             }
         }
-        catch
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException or SEHException)
         {
             return null;
         }
@@ -210,7 +202,7 @@ internal static class OhosDeviceInfo
             var raw = File.ReadAllText(path, Encoding.UTF8).Trim('\0', '\r', '\n', ' ', '\t');
             return string.IsNullOrWhiteSpace(raw) ? null : raw;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -236,7 +228,7 @@ internal static class OhosDeviceInfo
                 return string.IsNullOrWhiteSpace(value) ? null : value;
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
         }
 

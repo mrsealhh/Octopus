@@ -8,7 +8,7 @@ namespace Octopus.Agents;
 public sealed class AgentCommandCompiler : IAgentCommandCompiler
 {
     private const string FastSuffix = "-fast";
-    private static readonly string[] KnownEffortSuffixes = ["-low", "-medium", "-high", "-xhigh", "-max"];
+    private static readonly string[] KnownEffortSuffixes = ["-low", "-medium", "-high", "-xhigh", "-max", "-ultra", "-persistent"];
 
     private readonly IShellCommandBuilder _shell;
 

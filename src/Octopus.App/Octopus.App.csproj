@@ -2,51 +2,55 @@
     <PropertyGroup>
         <OutputType>WinExe</OutputType>
         <AssemblyName>Octopus</AssemblyName>
-        <!-- The exe's own icon: explorer, the taskbar and the task manager. Rebuilt from /icon.png by tools/generate-icons.py. -->
-        <ApplicationIcon>Assets/Icon/octopus.ico</ApplicationIcon>
         <RootNamespace>Octopus.App</RootNamespace>
-        <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+        <ApplicationIcon>Assets/Icon/octopus.ico</ApplicationIcon>
+        <ApplicationManifest>app.manifest</ApplicationManifest>
         <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
-        <!-- StartupTrace installs a native SIGHUP handler (records the sender and keeps the app alive). -->
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <!-- The optimized AOT publish drops Avalonia's compiled XAML ("No precompiled XAML found" at start). -->
-        <UseOptimizedPublish>false</UseOptimizedPublish>
-        <!-- Icons are chosen from data (agent icons, item kinds), so compile all of Lucide in. -->
-        <LucideIconsIncludeAll>true</LucideIconsIncludeAll>
+        <!-- Disable AwAUI.Controls built-in tag namespace so Arc controls resolve unambiguously. -->
+        <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+        <!-- No INotifyPropertyChanging subscribers exist; disabling it drops source-generated Changing hooks
+             and trims CommunityToolkit.Mvvm runtime support (smaller binary and lower per-instance overhead). -->
+        <MvvmToolkitEnableINotifyPropertyChangingSupport>false</MvvmToolkitEnableINotifyPropertyChangingSupport>
     </PropertyGroup>
 
-    <!-- Releases (every packaging script publishes for a runtime) are NativeAOT: one native executable with only the code
-         it uses (trimmed), no JIT at start. Measured on osx-arm64 against the plain JIT build: about 80% less CPU in the
-         first seconds (1.35 s to 0.28 s) and a quarter less memory (280 MB to 211 MB), at about the same download size.
-         Code that reflects over types (reflection bindings, JsonValue.Create<T> of non-primitives, XAML loaded by URI)
-         does not work there: use compiled bindings, JsonNode overloads and the x:Class of a XAML file instead.
-         On macOS, .NET 11 NativeAOT sets AppleMinOSVersion=13.0 (Directory.Build.props) to keep targeting macOS 13+. -->
+    <!-- NativeAOT release publishing: optimize for size while keeping IlcDehydrate=false so cold type metadata stays
+         file-backed read-only instead of being hydrated into private RAM at every startup. -->
     <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' And '$(Configuration)' == 'Release'">
         <PublishAot>true</PublishAot>
-        <OptimizationPreference>Speed</OptimizationPreference>
-        <!-- Disable NativeAOT type-metadata dehydration on all desktop platforms so the OS demand-pages read-only
-             segments instead of unpacking ~45 MB into private dirty RAM on every launch. -->
+        <OptimizationPreference>Size</OptimizationPreference>
         <IlcDehydrate>false</IlcDehydrate>
         <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
-        <!-- Symbols go into a separate file next to the executable (.dSYM, .dbg, .pdb); the packaging leaves them out. -->
         <StripSymbols>true</StripSymbols>
         <EventSourceSupport>false</EventSourceSupport>
         <DebuggerSupport>false</DebuggerSupport>
         <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
         <MetricsSupport>false</MetricsSupport>
         <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+        <StartupHookSupport>false</StartupHookSupport>
+        <!-- Drop managed stack-trace RVA tables and frame metadata (~2.9 MB raw / ~1.3 MB zip); release crashes
+             remain symbolicable via the stripped .dSYM / .dbg / .pdb produced alongside the binary. -->
+        <StackTraceSupport>false</StackTraceSupport>
         <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
         <XmlResolverIsNetworkingEnabledByDefault>false</XmlResolverIsNetworkingEnabledByDefault>
         <UseSystemResourceKeys>true</UseSystemResourceKeys>
     </PropertyGroup>
-    <ItemGroup>
-        <!-- Desktop hosts often have 32-64 GB RAM, where low conserve settings leave ~30 MB of startup/scan garbage uncollected. -->
-        <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="6" />
-    </ItemGroup>
+
+    <!-- Trim AwAUI diagnostics, design-mode paths, and runtime Metal shader source fallback in published AOT builds. -->
     <ItemGroup Condition="'$(PublishAot)' == 'true'">
-        <!-- The SVG library looks up unit converters by reflection (TypeDescriptor); kept whole, so trimming never drops one. -->
-        <TrimmerRootAssembly Include="Svg.Custom" />
-        <TrimmerRootAssembly Include="Svg.Model" />
+        <RuntimeHostConfigurationOption Include="AwAUI.Diagnostics.Enabled" Value="false" Trim="true" />
+        <RuntimeHostConfigurationOption Include="AwAUI.UI.DesignMode.Enabled" Value="false" Trim="true" />
+        <RuntimeHostConfigurationOption Include="AwAUI.Rhi.Metal.RuntimeShaderCompilation.Enabled" Value="false" Trim="true" />
+    </ItemGroup>
+
+    <!-- Keep DevTools/Diagnostics available for local dev runs, but exclude them from packaged NativeAOT builds
+         to save binary size and avoid runtime DevToolsPanel attachment overhead. -->
+    <PropertyGroup Condition="'$(PublishAot)' != 'true'">
+        <DefineConstants>$(DefineConstants);OCTOPUS_ENABLE_DEVTOOLS</DefineConstants>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="6" />
     </ItemGroup>
 
     <ItemGroup>
@@ -54,28 +58,54 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Avalonia.Desktop" />
-        <PackageReference Include="Avalonia.Fonts.Inter" />
-        <PackageReference Include="TKCode.Arc" />
-        <PackageReference Include="TKCode.Arc.RichTextEditor" />
-        <PackageReference Include="TKCode.Arc.Blocks.App" />
-        <PackageReference Include="TKCode.Arc.Special" />
-        <PackageReference Include="TKCode.Arc.Special.Ai" />
-        <PackageReference Include="TKCode.Arc.Dock" />
-        <PackageReference Include="TKCode.Arc.Editor.Controls" />
-        <PackageReference Include="TKCode.Arc.Fonts" />
-        <PackageReference Include="TKCode.Arc.Highlighting" />
-        <PackageReference Include="TKCode.Arc.StreamMark.Mermaid" />
-        <PackageReference Include="TKCode.Arc.Icons.Lucide" />
-        <PackageReference Include="TKCode.Arc.Themes.Corners" />
+        <!-- AwAUI core, desktop, media, webview, icons, and DevTools stack (never AwAUI.Shadcn). -->
+        <PackageReference Include="AwAUI.Desktop" />
+        <PackageReference Include="AwAUI.Desktop.macOS" Condition="$([MSBuild]::IsOSPlatform('OSX')) Or $(RuntimeIdentifier.StartsWith('osx'))" />
+        <PackageReference Include="AwAUI.Desktop.Windows" Condition="$([MSBuild]::IsOSPlatform('Windows')) Or $(RuntimeIdentifier.StartsWith('win'))" />
+        <PackageReference Include="AwAUI.Desktop.Linux" Condition="$([MSBuild]::IsOSPlatform('Linux')) Or $(RuntimeIdentifier.StartsWith('linux'))" />
+        <PackageReference Include="AwAUI.UI" />
+        <PackageReference Include="AwAUI.Markup" />
+        <PackageReference Include="AwAUI.Mvvm" />
+        <PackageReference Include="AwAUI.DevTools" Condition="'$(PublishAot)' != 'true'" />
+        <PackageReference Include="AwAUI.Imaging" />
+        <PackageReference Include="AwAUI.Svg" />
+        <PackageReference Include="AwAUI.Charts" />
+        <PackageReference Include="AwAUI.WebView" />
+        <PackageReference Include="AwAUI.WebView.Desktop" />
+        <PackageReference Include="AwAUI.WebView.MacOS" Condition="$([MSBuild]::IsOSPlatform('OSX')) Or $(RuntimeIdentifier.StartsWith('osx'))" />
+        <PackageReference Include="AwAUI.WebView.Win32" Condition="$([MSBuild]::IsOSPlatform('Windows')) Or $(RuntimeIdentifier.StartsWith('win'))" />
+        <PackageReference Include="AwAUI.WebView.Linux" Condition="$([MSBuild]::IsOSPlatform('Linux')) Or $(RuntimeIdentifier.StartsWith('linux'))" />
+        <PackageReference Include="AwAUI.Media" />
+        <PackageReference Include="AwAUI.Media.Desktop" />
+        <PackageReference Include="AwAUI.Media.MacOS" Condition="$([MSBuild]::IsOSPlatform('OSX')) Or $(RuntimeIdentifier.StartsWith('osx'))" />
+        <PackageReference Include="AwAUI.Media.Win32" Condition="$([MSBuild]::IsOSPlatform('Windows')) Or $(RuntimeIdentifier.StartsWith('win'))" />
+        <PackageReference Include="AwAUI.Media.Linux" Condition="$([MSBuild]::IsOSPlatform('Linux')) Or $(RuntimeIdentifier.StartsWith('linux'))" />
+
+        <!-- AwAUI.Arc visual system (only packages actually used by Octopus.App). -->
+        <PackageReference Include="AwAUI.Arc" />
+        <PackageReference Include="AwAUI.Arc.Core" />
+        <PackageReference Include="AwAUI.Arc.Themes.Corners" />
+        <PackageReference Include="AwAUI.Arc.Fonts" />
+        <PackageReference Include="AwAUI.Arc.Dock" />
+        <PackageReference Include="AwAUI.Arc.Markdown" />
+        <PackageReference Include="AwAUI.Arc.StreamMark" />
+        <PackageReference Include="AwAUI.Arc.StreamMark.Mermaid" />
+        <PackageReference Include="AwAUI.Arc.StreamMark.RaTeX" />
+        <PackageReference Include="AwAUI.Arc.Editor.Controls" />
+        <PackageReference Include="AwAUI.Arc.Editor.Controls.Lsp" />
+        <PackageReference Include="AwAUI.Arc.Terminal" />
+        <PackageReference Include="AwAUI.Arc.Video" />
+        <PackageReference Include="AwAUI.Arc.QrCode" />
+        <PackageReference Include="AwAUI.Arc.Special.Motion" />
+        <PackageReference Include="AwAUI.Arc.Special.Surfaces" />
+        <PackageReference Include="AwAUI.Arc.Special.Ai" />
+
         <PackageReference Include="CommunityToolkit.Mvvm" />
-        <PackageReference Include="Svg.Skia" />
-        <PackageReference Include="SkiaSharp.Skottie" />
     </ItemGroup>
 
     <ItemGroup>
+        <!-- UI-free Octopus foundation projects (zero Avalonia dependencies). -->
         <ProjectReference Include="../Octopus.Core/Octopus.Core.csproj" />
-        <ProjectReference Include="../Octopus.Ssh/Octopus.Ssh.csproj" />
         <ProjectReference Include="../Octopus.Storage/Octopus.Storage.csproj" />
         <ProjectReference Include="../Octopus.Platform/Octopus.Platform.csproj" />
         <ProjectReference Include="../Octopus.Platform.MacOS/Octopus.Platform.MacOS.csproj" />
@@ -85,45 +115,53 @@
         <ProjectReference Include="../Octopus.Acp/Octopus.Acp.csproj" />
         <ProjectReference Include="../Octopus.FileSystem/Octopus.FileSystem.csproj" />
         <ProjectReference Include="../Octopus.Git/Octopus.Git.csproj" />
+        <ProjectReference Include="../Octopus.Ssh/Octopus.Ssh.csproj" />
+        <ProjectReference Include="../Octopus.Sandbox/Octopus.Sandbox.csproj" />
         <ProjectReference Include="../Octopus.Terminal/Octopus.Terminal.csproj" />
         <ProjectReference Include="../Octopus.Terminal.MiniPty/Octopus.Terminal.MiniPty.csproj" />
-        <ProjectReference Include="../Octopus.Terminal.Avalonia/Octopus.Terminal.Avalonia.csproj" />
+        <ProjectReference Include="../Octopus.Terminal.AwAUI/Octopus.Terminal.AwAUI.csproj" />
         <ProjectReference Include="../Octopus.Updates/Octopus.Updates.csproj" />
         <ProjectReference Include="../Octopus.Remote/Octopus.Remote.csproj" />
         <ProjectReference Include="../Octopus.Remote.Host/Octopus.Remote.Host.csproj" />
         <ProjectReference Include="../Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
         <ProjectReference Include="../Octopus.Runtime/Octopus.Runtime.csproj" />
-        <ProjectReference Include="../Octopus.Sandbox/Octopus.Sandbox.csproj" />
         <ProjectReference Include="../Octopus.Plugins/Octopus.Plugins.csproj" />
         <ProjectReference Include="../Octopus.Plugins.Jaunt/Octopus.Plugins.Jaunt.csproj" />
-        <!-- Built with the app, not referenced: the signal forwarder is a separate executable (design/plugins/11 §1.5). -->
+        <ProjectReference Include="../Octopus.Localization.Generator/Octopus.Localization.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
         <ProjectReference Include="../Octopus.SignalForwarder/Octopus.SignalForwarder.csproj" ReferenceOutputAssembly="false" Private="false" />
     </ItemGroup>
 
     <ItemGroup>
-        <!-- Agent brand logos, normalized to a tiny path JSON (see Assets/AgentLogos/README.md). -->
-        <AvaloniaResource Include="Assets/AgentLogos/*.json" />
-        <!-- Pixel icons for the project squares, rasterized to 24 x 24 bitmaps (see Assets/PixelIcons/README.md). -->
-        <AvaloniaResource Include="Assets/PixelIcons/pixel-icons.json" />
-        <!-- Colored VS Code style file and folder icons (see Assets/FileIcons/README.md). -->
-        <AvaloniaResource Include="Assets/FileIcons/file-icons.json" />
-        <!-- AI model and provider brand icons from @lobehub/icons (see Assets/ModelIcons/README.md). -->
-        <AvaloniaResource Include="Assets/ModelIcons/model-icons.json" />
-        <!-- Bot connector product brand icons (see Assets/ConnectorIcons/README.md). -->
-        <AvaloniaResource Include="Assets/ConnectorIcons/connector-icons.json" />
-        <!-- The window icon and the in-app logo (octopus.ico / .icns are for the exe and an .app bundle, not loaded at run time). -->
-        <AvaloniaResource Include="Assets/Icon/*.png" />
+        <!-- Compile-time UI-agnostic .xlf localization (all 3,199 AppLangResourceKind entries). -->
+        <AdditionalFiles Include="Localization/en-US.xlf" />
+        <AdditionalFiles Include="Localization/zh-CN.xlf" />
+        <!-- Companion CSS stylesheets minified at compile time via StylesheetGenerator. -->
+        <AdditionalFiles Include="**/*Styles.css" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Built-in JSON and PNG assets, loaded by logical name. -->
+        <EmbeddedResource Include="Assets/AgentLogos/*.json"
+                          LogicalName="Octopus.App.Assets.AgentLogos.%(Filename)%(Extension)" />
+        <EmbeddedResource Include="Assets/PixelIcons/pixel-icons.json"
+                          LogicalName="Octopus.App.Assets.PixelIcons.pixel-icons.json" />
+        <EmbeddedResource Include="Assets/FileIcons/file-icons.json"
+                          LogicalName="Octopus.App.Assets.FileIcons.file-icons.json" />
+        <EmbeddedResource Include="Assets/ModelIcons/model-icons.json"
+                          LogicalName="Octopus.App.Assets.ModelIcons.model-icons.json" />
+        <EmbeddedResource Include="Assets/ConnectorIcons/connector-icons.json"
+                          LogicalName="Octopus.App.Assets.ConnectorIcons.connector-icons.json" />
+        <EmbeddedResource Include="Assets/Icon/*.png"
+                          LogicalName="Octopus.App.Assets.Icon.%(Filename)%(Extension)" />
     </ItemGroup>
 
     <ItemGroup>
         <!-- Built-in plugins ship as plain packages next to the executable (design/plugins/03-清单与生命周期.md §5). -->
-        <None Include="BuiltinPlugins/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+        <None Include="BuiltinPlugins/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <!-- Built-in plugin authoring Skill bundle for offline fallback & atomic overwrite installation. -->
-        <None Include="BuiltinSkills/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+        <None Include="BuiltinSkills/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
 
-    <!-- Development runs: the forwarder's framework-dependent build goes next to the app. A release publishes the
-         NativeAOT forwarder there instead (see design/plugins/11 §1.5). -->
     <Target Name="CopySignalForwarder" AfterTargets="Build">
         <ItemGroup>
             <SignalForwarderFile Include="$(MSBuildThisFileDirectory)../Octopus.SignalForwarder/bin/$(Configuration)/$(TargetFramework)/octopus-signal*" />
@@ -144,16 +182,42 @@
         <Touch Files="$(IntermediateOutputPath)app-icon.stamp" AlwaysCreate="true" />
     </Target>
 
-    <!-- Releases: every publish for a runtime (the macOS, Windows and Linux packaging all start from one) publishes the
-         forwarder with NativeAOT for the same runtime and puts its executable beside the app, where ItemLaunchService
-         looks for it. Its own publish runs apart, so the app's single-file and self-contained settings do not reach it. -->
+    <!-- Releases: compile the tiny (~50 KB) pure-C octopus-signal native executable for the target runtime and place
+         it beside Octopus where ItemLaunchService looks for it (saving ~2.4-4.6 MB vs a separate NativeAOT runtime).
+         Falls back to NativeAOT publishing of Octopus.SignalForwarder if a native C compiler is unavailable on the host. -->
     <Target Name="PublishSignalForwarder" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' != ''">
         <PropertyGroup>
             <SignalForwarderPublishDir>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)signal-forwarder/</SignalForwarderPublishDir>
+            <SignalForwarderNativeSrc>$(MSBuildThisFileDirectory)../Octopus.SignalForwarder/native/octopus_signal.c</SignalForwarderNativeSrc>
             <SignalForwarderExe>octopus-signal</SignalForwarderExe>
             <SignalForwarderExe Condition="$(RuntimeIdentifier.StartsWith('win'))">octopus-signal.exe</SignalForwarderExe>
+            <SignalForwarderOut>$(SignalForwarderPublishDir)$(SignalForwarderExe)</SignalForwarderOut>
+            <_SignalForwarderMacArch Condition="$(RuntimeIdentifier.EndsWith('-arm64'))">arm64</_SignalForwarderMacArch>
+            <_SignalForwarderMacArch Condition="$(RuntimeIdentifier.EndsWith('-x64'))">x86_64</_SignalForwarderMacArch>
+            <_SignalForwarderLinuxCc Condition="'$(CppCompilerAndLinker)' != ''">$(CppCompilerAndLinker)</_SignalForwarderLinuxCc>
+            <_SignalForwarderLinuxCc Condition="'$(_SignalForwarderLinuxCc)' == ''">gcc</_SignalForwarderLinuxCc>
+            <_SignalForwarderBuiltNative>false</_SignalForwarderBuiltNative>
         </PropertyGroup>
-        <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)../Octopus.SignalForwarder/Octopus.SignalForwarder.csproj&quot; -c $(Configuration) -r $(RuntimeIdentifier) -p:Version=$(Version) -p:DebugType=None -p:DebugSymbols=false -p:StripSymbols=true -o &quot;$(SignalForwarderPublishDir)&quot;" />
-        <Copy SourceFiles="$(SignalForwarderPublishDir)$(SignalForwarderExe)" DestinationFolder="$(PublishDir)" />
+        <MakeDir Directories="$(SignalForwarderPublishDir)" />
+
+        <!-- macOS native C build (minos 13.0 verified by pack-desktop.sh) -->
+        <Exec Condition="$(RuntimeIdentifier.StartsWith('osx')) And $([MSBuild]::IsOSPlatform('OSX')) And '$(_SignalForwarderMacArch)' != ''"
+              Command="xcrun clang -O2 -Wall -Wextra -Werror -target $(_SignalForwarderMacArch)-apple-macos$(AppleMinOSVersion) &quot;$(SignalForwarderNativeSrc)&quot; -o &quot;$(SignalForwarderOut)&quot; &amp;&amp; strip -x &quot;$(SignalForwarderOut)&quot;" />
+        <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('osx')) And $([MSBuild]::IsOSPlatform('OSX')) And '$(_SignalForwarderMacArch)' != ''">
+            <_SignalForwarderBuiltNative>true</_SignalForwarderBuiltNative>
+        </PropertyGroup>
+
+        <!-- Linux native C build (glibc <= 2.28 verified by pack-desktop.sh / check-linux-glibc.sh) -->
+        <Exec Condition="$(RuntimeIdentifier.StartsWith('linux')) And $([MSBuild]::IsOSPlatform('Linux'))"
+              Command="$(_SignalForwarderLinuxCc) -O2 -Wall -Wextra -Werror &quot;$(SignalForwarderNativeSrc)&quot; -o &quot;$(SignalForwarderOut)&quot; &amp;&amp; strip --strip-unneeded &quot;$(SignalForwarderOut)&quot;" />
+        <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux')) And $([MSBuild]::IsOSPlatform('Linux'))">
+            <_SignalForwarderBuiltNative>true</_SignalForwarderBuiltNative>
+        </PropertyGroup>
+
+        <!-- Fallback (e.g. Windows without cl/clang on PATH, or cross-OS publish): publish C# NativeAOT forwarder -->
+        <Exec Condition="'$(_SignalForwarderBuiltNative)' != 'true'"
+              Command="dotnet publish &quot;$(MSBuildThisFileDirectory)../Octopus.SignalForwarder/Octopus.SignalForwarder.csproj&quot; -c $(Configuration) -r $(RuntimeIdentifier) -p:Version=$(Version) -p:DebugType=None -p:DebugSymbols=false -p:StripSymbols=true -o &quot;$(SignalForwarderPublishDir)&quot;" />
+
+        <Copy SourceFiles="$(SignalForwarderOut)" DestinationFolder="$(PublishDir)" />
     </Target>
 </Project>

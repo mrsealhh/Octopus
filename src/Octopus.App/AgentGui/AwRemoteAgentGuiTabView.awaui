@@ -1,0 +1,229 @@
+@using System.Collections.Specialized
+@using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Localization
+@using StreamMark.AwAUI.Extensions
+
+<div class="aw-agent-tab" data-slot="remote-agent-gui-tab-view" data-cloud="@(State.IsCloudHost ? "true" : "false")">
+    <div class="aw-agent-header" data-slot="remote-agent-header">
+        <div class="aw-agent-header-left">
+            @if (State.HasParentSession && !string.IsNullOrWhiteSpace(State.ParentSessionTitle))
+            {
+                <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 6px;" data-slot="remote-header-parent">
+                    <span class="aw-parent-crumb" @onclick="@(_ => OnJumpToParent?.Invoke())">
+                        <Icon Document="@ArcIcons.ArrowUp" Size="11px" />
+                        <text>@State.ParentSessionTitle</text>
+                    </span>
+                    <text style="color: var(--arc-text-muted); opacity: 0.55;">/</text>
+                </div>
+            }
+
+            <AgentIcon AgentId="@State.Session.AgentId" AgentName="@State.Session.AgentName" Size="15" />
+            <text style="font-size: var(--arc-type-sm); font-weight: 600;">@State.Session.AgentName</text>
+
+            <span class="aw-acp-pill">
+                <text>@State.Session.AcpProtocolBadgeText</text>
+            </span>
+
+            <Popover Open="@IsHostPopoverOpen" OpenChanged="HandleHostPopoverChanged">
+                <PopoverTrigger>
+                    <span class="@(State.IsCloudHost ? "aw-remote-host-pill cloud" : "aw-remote-host-pill peer")"
+                          data-slot="remote-host-pill">
+                        <Icon Document="@(State.IsCloudHost ? ArcIcons.Cloud : ArcIcons.Monitor)" Size="11px" />
+                        <text>@State.HostName</text>
+                    </span>
+                </PopoverTrigger>
+                <PopoverContent>
+                    <div style="width: 260px; padding: 10px; display: flex; flex-direction: column; gap: 6px;" data-slot="remote-host-popover">
+                        <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
+                            <Icon Document="@(State.IsCloudHost ? ArcIcons.Cloud : ArcIcons.Monitor)" Size="14px" />
+                            <text style="font-weight: 600; font-size: 13px;">@State.HostName</text>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(State.HostConnectionDetail))
+                        {
+                            <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">@State.HostConnectionDetail</text>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(State.ModelSourceDetail))
+                        {
+                            <text style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">@State.ModelSourceDetail</text>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(State.Session.WorkingDirectory))
+                        {
+                            <text style="font-family: var(--arc-font-mono); font-size: 10.5px; color: var(--arc-text-muted);">
+                                @State.Session.WorkingDirectory
+                            </text>
+                        }
+                        @if (OnSwitchToHostDevice is not null)
+                        {
+                            <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnSwitchToHostDevice?.Invoke())">
+                                @AppLangResources.Get(AppLangResourceKind.DeviceManageRemoteHosts)
+                            </ArcButton>
+                        }
+                    </div>
+                </PopoverContent>
+            </Popover>
+
+            @if (!string.IsNullOrWhiteSpace(State.Session.StatusText))
+            {
+                <text style="color: var(--arc-text-muted); font-size: var(--arc-type-xs);">·</text>
+                @if (State.Session.IsBusy)
+                {
+                    <ProgressRing Indeterminate="true" Size="11f" />
+                }
+                <text style="color: var(--arc-text-muted); font-size: var(--arc-type-xs);">@State.Session.StatusText</text>
+            }
+        </div>
+
+        <div class="aw-agent-header-actions">
+            @if (OnReconnect is not null)
+            {
+                <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke())">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
+                    <text style="margin-left: 4px; font-size: var(--arc-type-xs);">
+                        @AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)
+                    </text>
+                </ArcButton>
+            }
+        </div>
+    </div>
+
+    @if (State.ShowLifecycleBanner)
+    {
+        <div class="@(State.IsCloudHost ? "aw-remote-lifecycle-strip cloud" : "aw-remote-lifecycle-strip")"
+             data-slot="remote-lifecycle-strip"
+             data-lifecycle="@State.LifecycleState">
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
+                @if (State.LifecycleState == AwRemoteLifecycleState.Connecting)
+                {
+                    <ProgressRing Indeterminate="true" Size="12f" />
+                }
+                else
+                {
+                    <Icon Document="@ArcIcons.CircleAlert" Size="13px" />
+                }
+                <text style="font-size: var(--arc-type-xs); font-weight: 500;">@State.LifecycleBannerText</text>
+            </div>
+            <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke())">
+                @AppLangResources.Get(State.LifecycleState == AwRemoteLifecycleState.Hibernated
+                    ? AppLangResourceKind.RemoteHostSettingsWakeCloud
+                    : AppLangResourceKind.RemoteHostSettingsConnect)
+            </ArcButton>
+        </div>
+    }
+
+    <div class="aw-agent-body" data-slot="remote-agent-body">
+        @if (State.Session.IsEmpty)
+        {
+            <AwAgentConversationEmptyView State="@State.Session" OnQuickPromptSelected="HandleQuickPromptSelected" />
+        }
+        else
+        {
+            <AwAgentTimelineView State="@State.Session"
+                                 MarkdownServices="@MarkdownServices"
+                                 OnLinkClicked="@OnLinkClicked"
+                                 OnQuoteMessage="HandleQuoteMessage"
+                                 OnCopyMessageText="@OnCopyMessageText" />
+        }
+    </div>
+
+    <div class="aw-agent-dock" data-slot="remote-agent-dock">
+        <AwActivityTrayView State="@State.Session.ActivityTray"
+                            OnDismissBackgroundActivity="@OnDismissBackgroundActivity"
+                            OnClearBackgroundActivities="@OnClearBackgroundActivities"
+                            OnCopyDetail="@OnCopyMessageText" />
+
+        <AwAgentQueuedPromptsTrayView State="@State.Session.QueuedPrompts" />
+
+        <AwAgentComposerView State="@State.Session.Composer"
+                             OnSend="@OnSend"
+                             OnStop="@OnStop"
+                             OnCreateCustomAgent="@OnCreateCustomAgent"
+                             OnEditCustomAgent="@OnEditCustomAgent" />
+    </div>
+
+    <AwAgentScriptPreviewView State="@State.Session.ScriptPreview" />
+</div>
+
+@code {
+    public AwRemoteAgentGuiTabState State { get; set; } = new();
+
+    public MarkdownServices? MarkdownServices { get; set; }
+
+    public Action? OnJumpToParent { get; set; }
+
+    public Action? OnSwitchToHostDevice { get; set; }
+
+    public Action? OnReconnect { get; set; }
+
+    public Action<string>? OnQuickPromptSelected { get; set; }
+
+    public Action<string>? OnLinkClicked { get; set; }
+
+    public Action<string>? OnCopyMessageText { get; set; }
+
+    public Action<string>? OnDismissBackgroundActivity { get; set; }
+
+    public Action? OnClearBackgroundActivities { get; set; }
+
+    public Action<AwComposerSendPayload>? OnSend { get; set; }
+
+    public Action? OnStop { get; set; }
+
+    public Action<string>? OnEditCustomAgent { get; set; }
+
+    public Action? OnCreateCustomAgent { get; set; }
+
+    [State]
+    private bool _isHostPopoverOpen;
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        // Enforce PR #379 safety: remote sessions must never probe or open local file paths.
+        State.Session.LocalPathActionsEnabled = false;
+        State.PropertyChanged += HandleStateChanged;
+        State.Session.PropertyChanged += HandleStateChanged;
+        State.Session.Messages.CollectionChanged += HandleMessagesChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        State.PropertyChanged -= HandleStateChanged;
+        State.Session.PropertyChanged -= HandleStateChanged;
+        State.Session.Messages.CollectionChanged -= HandleMessagesChanged;
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleHostPopoverChanged(bool open)
+    {
+        IsHostPopoverOpen = open;
+    }
+
+    private void HandleQuickPromptSelected(string prompt)
+    {
+        State.Session.Composer.InputText = prompt;
+        OnQuickPromptSelected?.Invoke(prompt);
+        Invalidate();
+    }
+
+    private void HandleQuoteMessage(AwQuoteChip quote)
+    {
+        if (quote is null || string.IsNullOrWhiteSpace(quote.Text))
+        {
+            return;
+        }
+
+        State.Session.Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
+        State.Session.ClearPendingSelectionQuote();
+        Invalidate();
+    }
+}

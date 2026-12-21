@@ -1,0 +1,104 @@
+@using global::System.Globalization
+@using global::Octopus.Core.Bots
+
+<div class="octo-bots-right-panel" data-slot="bot-calendar-inspector" data-lang="@LangVersion">
+    <div class="octo-bots-right-top">
+        <div class="octo-row-inline" style="gap: 7px;">
+            <Icon Document="@ArcIcons.Calendar" Size="14px" />
+            <text style="font-size: 13px; font-weight: 600;">
+                @(SelectedTask is null
+                    ? AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorOverviewTitle)
+                    : AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorTitle))
+            </text>
+        </div>
+        @if (SelectedTask is not null && OnClose is not null)
+        {
+            <div class="octo-bots-icon-btn" @onclick="@(() => OnClose.Invoke())">
+                <Icon Document="@ArcIcons.X" Size="13px" />
+            </div>
+        }
+    </div>
+
+    <div class="octo-bots-right-scroll">
+        @if (SelectedTask is { } task)
+        {
+            <div class="octo-bot-card">
+                <div class="octo-row-inline" style="gap: 8px;">
+                    <div class="octo-bot-avatar" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(task.BotColor)};")">
+                        @AwBotUiHelpers.GetInitial(task.BotName)
+                    </div>
+                    <div class="octo-col" style="gap: 1px; min-width: 0;">
+                        <text style="font-size: 13px; font-weight: 600;">@task.Item.Title</text>
+                        <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@task.BotName</text>
+                    </div>
+                </div>
+                <div class="octo-row-inline" style="gap: 6px;">
+                    <AwA.Arc.Badge Variant="@(task.IsOverdue ? BadgeVariant.Danger : BadgeVariant.Accent)">
+                        @AwBotUiHelpers.FormatWorkItemStatus(task.Item.Status)
+                    </AwA.Arc.Badge>
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@task.Item.Priority.ToString()</AwA.Arc.Badge>
+                </div>
+                <div class="octo-bot-group-box">
+                    <div class="octo-bot-group-row">
+                        <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorStartLabel)</text>
+                        <text class="octo-settings-mono">@task.EffectiveStart.LocalDateTime.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)</text>
+                    </div>
+                    <div class="octo-bot-group-row">
+                        <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorDueLabel)</text>
+                        <text class="octo-settings-mono">@task.EffectiveEnd.LocalDateTime.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)</text>
+                    </div>
+                </div>
+                @if (task.Item.Progress is { } pct)
+                {
+                    <div class="octo-col" style="gap: 4px;">
+                        <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorProgressLabel)</text>
+                        <AwA.Arc.Progress Value="@pct" Max="100" ShowLabel="true" />
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <!-- Overview Summary Counters matching BotCalendarInspectorView.axaml -->
+            <div class="octo-row-inline" style="gap: 6px;">
+                <div class="octo-bot-card" style="flex: 1; align-items: center; padding: 8px 6px; gap: 2px;">
+                    <text style="font-size: 17px; font-weight: 700;">@($"{TodayCount}")</text>
+                    <text style="font-size: 10.5px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarToday)</text>
+                </div>
+                <div class="octo-bot-card" style="flex: 1; align-items: center; padding: 8px 6px; gap: 2px;">
+                    <text style="font-size: 17px; font-weight: 700; color: var(--arc-warning);">@($"{NeedsYouCount}")</text>
+                    <text style="font-size: 10.5px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarFilterNeedsYou)</text>
+                </div>
+                <div class="octo-bot-card" style="flex: 1; align-items: center; padding: 8px 6px; gap: 2px;">
+                    <text style="font-size: 17px; font-weight: 700; color: var(--arc-danger);">@($"{OverdueCount}")</text>
+                    <text style="font-size: 10.5px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarFilterOverdue)</text>
+                </div>
+            </div>
+            <text style="font-size: 12px; color: var(--arc-text-secondary); padding: 4px 2px;">
+                @AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorOverviewEmpty)
+            </text>
+        }
+    </div>
+</div>
+
+@code {
+    public BotCalendarTaskBar? SelectedTask { get; set; }
+    public int TodayCount { get; set; }
+    public int NeedsYouCount { get; set; }
+    public int OverdueCount { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+}

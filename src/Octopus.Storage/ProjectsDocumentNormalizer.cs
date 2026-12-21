@@ -18,6 +18,12 @@ internal static class ProjectsDocumentNormalizer
             ProjectItemOrder.NormalizeMetadata(project);
             if (project.ActiveItemId is not null && project.Items.All(i => i.Id != project.ActiveItemId))
                 project.ActiveItemId = null;
+            project.RightPanelTab = string.IsNullOrWhiteSpace(project.RightPanelTab) ? null : project.RightPanelTab.Trim();
+            project.RememberedActiveItemId = string.IsNullOrWhiteSpace(project.RememberedActiveItemId) ? null : project.RememberedActiveItemId.Trim();
+            project.RememberedDockLayout = string.IsNullOrWhiteSpace(project.RememberedDockLayout) ? null : project.RememberedDockLayout;
+            project.RememberedClosedItemIds ??= [];
+            HashSet<string> closedSeen = [with(StringComparer.Ordinal)];
+            project.RememberedClosedItemIds.RemoveAll(id => string.IsNullOrWhiteSpace(id) || !closedSeen.Add(id));
             project.Workspaces ??= [];
             var workspaceIds = new HashSet<string>();
             project.Workspaces.RemoveAll(w => w is null || string.IsNullOrWhiteSpace(w.Id) || string.IsNullOrWhiteSpace(w.Path) || !workspaceIds.Add(w.Id));

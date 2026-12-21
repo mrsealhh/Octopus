@@ -16,6 +16,7 @@ using Octopus.App.Plugins;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
+using Octopus.Core.Agents;
 using Octopus.Core.Usage;
 using Octopus.FileSystem;
 using Octopus.Git;
@@ -27,6 +28,7 @@ using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Runtime.Modules;
 using Octopus.Plugins.Usage;
 using Octopus.Remote.Protocol;
+using Octopus.Runtime.Activity;
 using Octopus.Runtime.Plugins;
 using Octopus.Runtime.Services;
 using Octopus.Sandbox;
@@ -94,6 +96,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityProtocolV2,
             RemoteMethods.CapabilityCompression,
             RemoteMethods.CapabilityFileStream,
+            RemoteMethods.CapabilityLsp,
             RemoteMethods.CapabilitySessionResume,
             RemoteMethods.CapabilityTransportQuic,
             RemoteMethods.CapabilityTransportP2p,
@@ -104,6 +107,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityBotGroups,
             RemoteMethods.CapabilityLlmTunnel,
             RemoteMethods.CapabilityAcpInbox,
+            RemoteMethods.CapabilitySubagents,
             RemoteMethods.CapabilityUsageSummary,
             RemoteMethods.CapabilitySshTunnels,
             RemoteMethods.CapabilityHostSettings,
@@ -113,6 +117,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityBotAvatars,
             RemoteMethods.CapabilityConditionalBotFileWrite,
             RemoteMethods.CapabilityBotWorkItems,
+            RemoteMethods.CapabilityBotChannels,
             RemoteMethods.CapabilityCrossHostBotGroups,
         ],
         TerminalBuild = null,
@@ -176,8 +181,21 @@ public static class HeadlessRuntimeRegistration
             sp.GetRequiredService<IAgentCatalog>(),
             sp.GetService<ISignalHub>(),
             () => sp.GetService<IBotService>()));
+        services.AddSingleton<IAgentLifecycleEventService>(sp => new AgentLifecycleEventService(
+            sp.GetRequiredService<ILifecycleEventStore>(),
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetService<IItemActivityService>(),
+            sp.GetService<ISignalHub>(),
+            sp.GetService<TimeProvider>()));
         services.AddSingleton<ISessionTelemetryService, SessionTelemetryService>();
         services.AddSingleton<ISubagentService, SubagentService>();
+        services.AddSingleton(sp => new SleepPreventionService(
+            sp.GetService<ISleepInhibitor>() ?? new NoSleepInhibitor(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<IItemActivityService>(),
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetService<ISubagentService>(),
+            () => sp.GetService<IBotService>()));
 
         // System metrics & multi-device services
         services.AddSingleton<ILocalSystemMetricsCollector, LocalSystemMetricsCollector>();
@@ -217,6 +235,7 @@ public static class HeadlessRuntimeRegistration
         services.AddSingleton<IPluginProjectContext>(sp => sp.GetRequiredService<HeadlessProjectContext>());
         services.AddSingleton<AppDeviceContext>();
         services.AddSingleton<IPluginDeviceContext>(sp => sp.GetRequiredService<AppDeviceContext>());
+        services.AddSingleton<IPluginRemoteAgentCatalog, AppRemoteAgentCatalog>();
         services.AddSingleton<IPluginSystemService, AppPluginSystemService>();
         services.AddSingleton<IPluginConsent, HeadlessPluginConsent>();
 
@@ -353,7 +372,8 @@ public static class HeadlessRuntimeRegistration
             sp.GetRequiredService<IHostWorkspaceRuntime>(),
             sp.GetService<RelayAccess>(),
             hello: HeadlessHostHello.Build(),
-            isDark: static () => true));
+            isDark: static () => true,
+            appNapInhibitor: sp.GetService<IAppNapInhibitor>()));
         services.AddSingleton<HeadlessRuntimeBootstrapper>();
 
         return services;

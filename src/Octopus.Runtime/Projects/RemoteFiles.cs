@@ -16,6 +16,9 @@ public sealed class RemoteFiles(IProcessRunner runner, IAppPaths paths, string? 
     /// <summary>The largest file that is copied to this computer (matches <c>MarkdownImagePath.MaxBytes</c> so high-res images open cleanly).</summary>
     public const long MaxCopyBytes = 20 * 1024 * 1024;
 
+    /// <summary>Upper bound when copying a remote video file to the local cache for in-tab playback.</summary>
+    public const long MaxVideoCopyBytes = 100 * 1024 * 1024;
+
     private readonly ConcurrentDictionary<string, SshFileTree> _trees = new(StringComparer.Ordinal);
     private readonly Lazy<string> _control = new(() => controlDirectory ?? CreateControlDirectory());
 
@@ -55,16 +58,23 @@ public sealed class RemoteFiles(IProcessRunner runner, IAppPaths paths, string? 
     /// written back. Throws <see cref="SshCommandException"/> (or <see cref="SshFileTooLargeException"/>) when it cannot be copied.
     /// </summary>
     public Task<string> CopyAsync(string host, string remotePath, CancellationToken cancellationToken = default) =>
-        CopyAsync(TreeFor(host), host, remotePath, cancellationToken);
+        CopyAsync(TreeFor(host), host, remotePath, maxBytes: null, cancellationToken);
 
     /// <summary>
     /// Copies a file of another machine (read through <paramref name="tree"/>) into the app's cache and returns the copy's
     /// path. <paramref name="host"/> names the machine in the cache. Throws <see cref="IOException"/> or the tree's own
     /// exception when it cannot be copied.
     /// </summary>
-    public async Task<string> CopyAsync(Octopus.FileSystem.IRemoteFileTree tree, string host, string remotePath, CancellationToken cancellationToken = default)
+    public Task<string> CopyAsync(Octopus.FileSystem.IRemoteFileTree tree, string host, string remotePath, CancellationToken cancellationToken = default) =>
+        CopyAsync(tree, host, remotePath, maxBytes: null, cancellationToken);
+
+    /// <summary>
+    /// Copies a file of another machine (read through <paramref name="tree"/>) into the app's cache up to
+    /// <paramref name="maxBytes"/> (defaults to <see cref="MaxCopyBytes"/>) and returns the copy's path.
+    /// </summary>
+    public async Task<string> CopyAsync(Octopus.FileSystem.IRemoteFileTree tree, string host, string remotePath, long? maxBytes, CancellationToken cancellationToken = default)
     {
-        var bytes = await tree.ReadAsync(remotePath, MaxCopyBytes, cancellationToken);
+        var bytes = await tree.ReadAsync(remotePath, maxBytes ?? MaxCopyBytes, cancellationToken);
         var name = CacheFileName(remotePath);
         var folder = Path.Combine(paths.CacheDirectory, "remote", Hash(host + "\n" + remotePath));
         Directory.CreateDirectory(folder);

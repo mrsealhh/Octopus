@@ -318,8 +318,9 @@ public sealed partial class CursorAcpDialect : IAcpDialect
     private const string AskQuestionMethod = "cursor/ask_question";
     private const string CreatePlanMethod = "cursor/create_plan";
     private const string GenerateImageMethod = "cursor/generate_image";
+    private const string UpdateTodosMethod = "cursor/update_todos";
+    private const string TaskMethod = "cursor/task";
     private const string QuestionFallbackSkip = "__ask_question_skip__";
-    private static readonly HashSet<string> ReportMethods = ["cursor/update_todos", "cursor/task"];
 
     public string Id => "cursor";
     public AcpSkillProfile SkillProfile { get; } = new('/', [".cursor/skills", ".agents/skills", ".claude/skills", ".codex/skills"]);
@@ -358,9 +359,26 @@ public sealed partial class CursorAcpDialect : IAcpDialect
 
     public AcpDialectRequestHandling? TryHandleRequest(string method, JsonElement? parameters, string requestId)
     {
-        if (ReportMethods.Contains(method))
+        if (method == UpdateTodosMethod)
         {
+            if (TryParseCursorTodos(parameters, out var entries, out var clearPlan))
+            {
+                return new AcpDialectRequestHandling
+                {
+                    ImmediateReply = new JsonObject(),
+                    PlanEntries = entries,
+                    ClearPlan = clearPlan,
+                };
+            }
             return new AcpDialectRequestHandling { ImmediateReply = new JsonObject() };
+        }
+        if (method == TaskMethod)
+        {
+            return new AcpDialectRequestHandling
+            {
+                ImmediateReply = new JsonObject(),
+                ToolCallUpdate = ParseCursorTask(parameters, requestId),
+            };
         }
         if (method == GenerateImageMethod)
         {
@@ -498,6 +516,115 @@ public sealed partial class CursorAcpDialect : IAcpDialect
         return null;
     }
 
+    public AcpRuntimeEvent? TryTranslateNotification(string method, JsonElement? parameters)
+    {
+        var sessionId = DialectJsonHelpers.Str(parameters, "sessionId");
+        if (method == UpdateTodosMethod)
+        {
+            if (!TryParseCursorTodos(parameters, out var entries, out var clearPlan))
+            {
+                return null;
+            }
+            return clearPlan
+                ? new AcpPlanRemovedEvent { SessionId = sessionId }
+                : new AcpPlanEvent(entries ?? []) { SessionId = sessionId };
+        }
+        if (method == TaskMethod)
+        {
+            var update = ParseCursorTask(parameters, fallbackId: null);
+            return update is null ? null : new AcpToolCallEvent(update) { SessionId = sessionId };
+        }
+        return null;
+    }
+
+    private static bool TryParseCursorTodos(
+        JsonElement? parameters,
+        out IReadOnlyList<AcpPlanEntry>? entries,
+        out bool clearPlan)
+    {
+        entries = null;
+        clearPlan = false;
+        if (parameters is not { ValueKind: JsonValueKind.Object } obj)
+        {
+            return false;
+        }
+        if (!AcpProtocolParser.TryExtractTodoWorkflowEntries(obj, out var parsed, out var isClear, out var isReadOnly))
+        {
+            return false;
+        }
+        if (isReadOnly)
+        {
+            return false;
+        }
+        if (isClear)
+        {
+            clearPlan = true;
+            return true;
+        }
+        entries = parsed;
+        return parsed.Count > 0;
+    }
+
+    private static AcpToolCallUpdate? ParseCursorTask(JsonElement? parameters, string? fallbackId)
+    {
+        if (parameters is not { ValueKind: JsonValueKind.Object } obj)
+        {
+            return null;
+        }
+        var meta = DialectJsonHelpers.Obj(obj, "metadata");
+        var callId = DialectJsonHelpers.Str(obj, "toolCallId")
+            ?? DialectJsonHelpers.Str(obj, "taskId")
+            ?? DialectJsonHelpers.Str(obj, "task_id")
+            ?? DialectJsonHelpers.Str(obj, "id")
+            ?? (fallbackId is not null ? $"cursor-task-{fallbackId}" : null);
+        if (string.IsNullOrWhiteSpace(callId))
+        {
+            return null;
+        }
+        var agentType = DialectJsonHelpers.Str(obj, "agentType")
+            ?? DialectJsonHelpers.Str(obj, "subagentType")
+            ?? DialectJsonHelpers.Str(obj, "subagent_type")
+            ?? DialectJsonHelpers.Str(obj, "agent_type")
+            ?? DialectJsonHelpers.Str(meta, "agentType")
+            ?? DialectJsonHelpers.Str(meta, "subagentType")
+            ?? DialectJsonHelpers.Str(meta, "agent_type")
+            ?? "subagent";
+        var description = DialectJsonHelpers.Str(obj, "description")
+            ?? DialectJsonHelpers.Str(obj, "title")
+            ?? DialectJsonHelpers.Str(obj, "summary");
+        var prompt = DialectJsonHelpers.Str(obj, "prompt")
+            ?? DialectJsonHelpers.Str(obj, "task")
+            ?? DialectJsonHelpers.Str(obj, "input");
+        var errorText = DialectJsonHelpers.Str(obj, "error");
+        var rawStatus = DialectJsonHelpers.Str(obj, "status") ?? DialectJsonHelpers.Str(obj, "state");
+        var status = rawStatus?.Trim().ToLowerInvariant() switch
+        {
+            "completed" or "done" or "finished" or "success" or "succeeded" => "completed",
+            "failed" or "error" or "cancelled" or "canceled" or "aborted" => "failed",
+            "pending" or "queued" => "pending",
+            "running" or "in_progress" or "in-progress" or "started" or "active" => "in_progress",
+            _ => !string.IsNullOrWhiteSpace(errorText) ? "failed" : "in_progress",
+        };
+        var output = DialectJsonHelpers.Str(obj, "output") ?? DialectJsonHelpers.Str(obj, "result");
+        return new AcpToolCallUpdate
+        {
+            ToolCallId = callId,
+            Name = TaskMethod,
+            Title = !string.IsNullOrWhiteSpace(description) ? description : $"Subagent: {agentType}",
+            Kind = "think",
+            Status = status,
+            IsSubagentLaunch = true,
+            SubagentType = agentType,
+            Description = description ?? prompt,
+            SubagentPrompt = prompt,
+            SubagentChildSessionId = DialectJsonHelpers.Str(obj, "childSessionId")
+                ?? DialectJsonHelpers.Str(meta, "sessionId")
+                ?? DialectJsonHelpers.Str(meta, "childSessionId"),
+            Stdout = output,
+            Stderr = errorText,
+        };
+    }
+
     [GeneratedRegex(@"^\+\+ b/[^\n]*\n?", RegexOptions.CultureInvariant)]
     private static partial Regex NewFileHeaderRegex();
 
@@ -565,10 +692,289 @@ public sealed class GrokAcpDialect : IAcpDialect
 }
 
 /// <summary>Gemini CLI (<c>gemini --acp</c>, Orca <c>gemini-dialect.ts</c>).</summary>
-public sealed class GeminiAcpDialect : IAcpDialect
+public sealed partial class GeminiAcpDialect : IAcpDialect
 {
+    private static readonly HashSet<string> BuiltInSubagentToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "invoke_agent",
+        "delegate_to_agent",
+        "codebase_investigator",
+        "generalist",
+        "cli_help",
+        "browser_agent",
+    };
+
     public string Id => "gemini";
     public bool LinksFileMentions => true;
+
+    public void NormalizeToolUpdate(AcpToolCallUpdate update)
+    {
+        // gemini --acp omits tool `name` and `rawInput` on tool_call/tool_call_update, encoding the tool name
+        // in toolCallId (`<name>__<rawCallId>` or `<name>-<epochMs>-<counter>`) and invocation description in `title`.
+        if (string.IsNullOrWhiteSpace(update.Name) && !string.IsNullOrWhiteSpace(update.ToolCallId))
+        {
+            var extracted = ExtractToolNameFromCallId(update.ToolCallId);
+            if (!string.IsNullOrEmpty(extracted))
+            {
+                update.Name = extracted;
+                // Re-run generic semantic classification now that Name is known so any RawInput payloads
+                // (e.g. write_todos.todos, tracker_create_task, invoke_agent) are parsed before title fallbacks.
+                AcpProtocolParser.ClassifyToolSemantics(update);
+            }
+        }
+
+        var trimmedTitle = update.Title?.Trim() ?? "";
+        var toolName = update.Name;
+
+        // 1. Subagent delegation / execution (invoke_agent, DelegateInvocation, LocalSubagentInvocation, RemoteAgentInvocation, BrowserAgentInvocation).
+        if (TryNormalizeSubagent(update, toolName, trimmedTitle))
+        {
+            return;
+        }
+
+        // 2. Plan mode transitions (enter_plan_mode / exit_plan_mode).
+        if (string.Equals(toolName, "enter_plan_mode", StringComparison.OrdinalIgnoreCase))
+        {
+            update.WorkflowAction = "enter_plan";
+            return;
+        }
+        if (string.Equals(toolName, "exit_plan_mode", StringComparison.OrdinalIgnoreCase)
+            || trimmedTitle.StartsWith("Requesting plan approval for:", StringComparison.OrdinalIgnoreCase))
+        {
+            update.Name ??= "exit_plan_mode";
+            update.WorkflowAction = "exit_plan";
+            const string prefix = "Requesting plan approval for:";
+            if (trimmedTitle.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var planPath = trimmedTitle[prefix.Length..].Trim();
+                if (!string.IsNullOrEmpty(planPath)
+                    && !update.Locations.Any(l => string.Equals(l.Path, planPath, StringComparison.Ordinal)))
+                {
+                    update.Locations.Add(new AcpToolLocation { Path = planPath });
+                }
+            }
+            return;
+        }
+
+        // 3. Task tracker & todos (tracker_create_task, tracker_update_task, tracker_list_tasks, write_todos).
+        if (string.Equals(toolName, "tracker_create_task", StringComparison.OrdinalIgnoreCase)
+            || trimmedTitle.StartsWith("Creating task:", StringComparison.OrdinalIgnoreCase))
+        {
+            update.Name ??= "tracker_create_task";
+            update.WorkflowAction = "task_create";
+            const string prefix = "Creating task:";
+            if (update.WorkflowTasks.Count == 0 && trimmedTitle.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var subject = trimmedTitle[prefix.Length..].Trim();
+                if (!string.IsNullOrEmpty(subject))
+                {
+                    update.WorkflowTasks =
+                    [
+                        new AcpPlanEntry
+                        {
+                            Content = subject,
+                            Status = "pending",
+                        },
+                    ];
+                }
+            }
+            return;
+        }
+
+        if (string.Equals(toolName, "tracker_update_task", StringComparison.OrdinalIgnoreCase)
+            || UpdatingTaskTitleRegex().IsMatch(trimmedTitle))
+        {
+            update.Name ??= "tracker_update_task";
+            update.WorkflowAction = "task_update";
+            if (update.WorkflowTasks.Count == 0)
+            {
+                var match = UpdatingTaskTitleRegex().Match(trimmedTitle);
+                if (match.Success)
+                {
+                    update.WorkflowTasks =
+                    [
+                        new AcpPlanEntry
+                        {
+                            Id = match.Groups[1].Value,
+                            Content = "",
+                            Status = "",
+                        },
+                    ];
+                }
+            }
+            return;
+        }
+
+        if (string.Equals(toolName, "tracker_get_task", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "tracker_list_tasks", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "tracker_add_dependency", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "tracker_visualize", StringComparison.OrdinalIgnoreCase))
+        {
+            update.WorkflowAction = "tracker_sync";
+            return;
+        }
+
+        if (string.Equals(toolName, "write_todos", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmedTitle, "Cleared todo list", StringComparison.OrdinalIgnoreCase)
+            || SetTodosTitleRegex().IsMatch(trimmedTitle))
+        {
+            update.Name ??= "write_todos";
+            if (string.Equals(trimmedTitle, "Cleared todo list", StringComparison.OrdinalIgnoreCase)
+                && update.WorkflowTasks.Count == 0)
+            {
+                update.WorkflowAction = "todo_clear";
+            }
+            else if (string.IsNullOrEmpty(update.WorkflowAction))
+            {
+                update.WorkflowAction = "todo_write";
+            }
+        }
+    }
+
+    private static bool TryNormalizeSubagent(AcpToolCallUpdate update, string? toolName, string trimmedTitle)
+    {
+        string? agentName = null;
+        string? inputsSummary = null;
+
+        var delegateMatch = DelegatingToAgentRegex().Match(trimmedTitle);
+        if (delegateMatch.Success)
+        {
+            agentName = delegateMatch.Groups[1].Value.Trim();
+        }
+        else
+        {
+            var runningMatch = RunningSubagentRegex().Match(trimmedTitle);
+            if (runningMatch.Success)
+            {
+                agentName = runningMatch.Groups[1].Value.Trim();
+                inputsSummary = runningMatch.Groups[2].Success ? runningMatch.Groups[2].Value.Trim() : null;
+            }
+            else
+            {
+                var remoteMatch = CallingRemoteAgentRegex().Match(trimmedTitle);
+                if (remoteMatch.Success)
+                {
+                    agentName = remoteMatch.Groups[1].Value.Trim();
+                }
+                else
+                {
+                    var browserMatch = RunningBrowserAgentRegex().Match(trimmedTitle);
+                    if (browserMatch.Success)
+                    {
+                        agentName = "browser_agent";
+                        inputsSummary = browserMatch.Groups[1].Success ? browserMatch.Groups[1].Value.Trim() : null;
+                    }
+                }
+            }
+        }
+
+        var isBuiltInTool = !string.IsNullOrEmpty(toolName) && BuiltInSubagentToolNames.Contains(toolName);
+        if (!isBuiltInTool && string.IsNullOrEmpty(agentName))
+        {
+            return false;
+        }
+
+        update.IsSubagentLaunch = true;
+        var hasGenericSubagentType = string.IsNullOrWhiteSpace(update.SubagentType)
+            || string.Equals(update.SubagentType, "subagent", StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrEmpty(agentName))
+        {
+            if (hasGenericSubagentType)
+            {
+                update.SubagentType = agentName;
+            }
+        }
+        else if (!string.IsNullOrEmpty(toolName)
+            && !string.Equals(toolName, "invoke_agent", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(toolName, "delegate_to_agent", StringComparison.OrdinalIgnoreCase))
+        {
+            if (hasGenericSubagentType)
+            {
+                update.SubagentType = toolName;
+            }
+        }
+        else
+        {
+            update.SubagentType ??= "subagent";
+        }
+
+        if (!string.IsNullOrWhiteSpace(inputsSummary))
+        {
+            var extractedPrompt = ExtractPrimaryInputPreview(inputsSummary);
+            if (!string.IsNullOrWhiteSpace(extractedPrompt))
+            {
+                update.SubagentPrompt ??= extractedPrompt;
+                update.Description ??= extractedPrompt.Length > 100 ? extractedPrompt[..100] + "…" : extractedPrompt;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(update.Description) && !string.IsNullOrWhiteSpace(trimmedTitle))
+        {
+            update.Description = trimmedTitle;
+        }
+
+        return true;
+    }
+
+    internal static string? ExtractToolNameFromCallId(string toolCallId)
+    {
+        var trimmed = toolCallId.Trim();
+        var doubleUnderscore = trimmed.IndexOf("__", StringComparison.Ordinal);
+        if (doubleUnderscore > 0)
+        {
+            var prefix = trimmed[..doubleUnderscore];
+            if (ToolIdentifierRegex().IsMatch(prefix))
+            {
+                return prefix;
+            }
+        }
+        var generated = GeneratedCallIdRegex().Match(trimmed);
+        return generated.Success ? generated.Groups[1].Value : null;
+    }
+
+    private static string? ExtractPrimaryInputPreview(string inputsBlock)
+    {
+        var inner = inputsBlock.Trim();
+        if (inner.StartsWith('{') && inner.EndsWith('}'))
+        {
+            inner = inner[1..^1].Trim();
+        }
+        if (string.IsNullOrEmpty(inner)) return null;
+        foreach (var key in (ReadOnlySpan<string>)["objective:", "query:", "prompt:", "task:", "question:"])
+        {
+            var idx = inner.IndexOf(key, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+            {
+                var value = inner[(idx + key.Length)..].Trim();
+                if (!string.IsNullOrEmpty(value)) return value;
+            }
+        }
+        return inner;
+    }
+
+    [GeneratedRegex(@"^[a-zA-Z][a-zA-Z0-9_]*$", RegexOptions.CultureInvariant)]
+    private static partial Regex ToolIdentifierRegex();
+
+    [GeneratedRegex(@"^([a-zA-Z][a-zA-Z0-9_]*)-\d{10,}-\d+$", RegexOptions.CultureInvariant)]
+    private static partial Regex GeneratedCallIdRegex();
+
+    [GeneratedRegex(@"^Delegating to agent ['""]([^'""]+)['""]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex DelegatingToAgentRegex();
+
+    [GeneratedRegex(@"^Running subagent ['""]([^'""]+)['""](?:\s+with inputs:\s*(\{[\s\S]*\}))?", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex RunningSubagentRegex();
+
+    [GeneratedRegex(@"^Calling remote agent\s+(.+)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex CallingRemoteAgentRegex();
+
+    [GeneratedRegex(@"^Running browser agent(?:\s+with inputs:\s*(\{[\s\S]*\}))?", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex RunningBrowserAgentRegex();
+
+    [GeneratedRegex(@"^Updating task\s+([A-Za-z0-9_-]+)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex UpdatingTaskTitleRegex();
+
+    [GeneratedRegex(@"^Set \d+ todo\(s\)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    private static partial Regex SetTodosTitleRegex();
 }
 
 /// <summary>GitHub Copilot CLI (<c>copilot --acp</c>, Orca <c>copilot-dialect.ts</c>).</summary>
@@ -606,10 +1012,33 @@ public sealed class QwenCodeAcpDialect : IAcpDialect
         {
             update.Name = toolName;
         }
+        else if (string.IsNullOrWhiteSpace(update.Name) && !string.IsNullOrWhiteSpace(update.ToolCallId))
+        {
+            var extracted = GeminiAcpDialect.ExtractToolNameFromCallId(update.ToolCallId);
+            if (!string.IsNullOrEmpty(extracted))
+            {
+                update.Name = extracted;
+            }
+        }
         if (DialectJsonHelpers.Str(update.Meta, "phase") == "preparing")
         {
             update.RawInput = null;
             return;
+        }
+        if (string.Equals(update.Name, "exit_plan_mode", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(update.Title))
+        {
+            const string prefix = "Requesting plan approval for:";
+            var trimmed = update.Title.Trim();
+            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var planPath = trimmed[prefix.Length..].Trim();
+                if (!string.IsNullOrEmpty(planPath)
+                    && !update.Locations.Any(l => string.Equals(l.Path, planPath, StringComparison.Ordinal)))
+                {
+                    update.Locations.Add(new AcpToolLocation { Path = planPath });
+                }
+            }
         }
         if (update.RawOutput is { ValueKind: JsonValueKind.Object } raw && DialectJsonHelpers.Str(raw, "type") == "shell_result")
         {
@@ -1093,6 +1522,14 @@ public sealed partial class HermesAcpDialect : IAcpDialect
 public sealed class ClaudeAdapterDialect : IAcpDialect
 {
     public string Id => "claude-acp";
+    public IReadOnlyDictionary<string, JsonNode> ExtraClientCapabilitiesMeta { get; } = new Dictionary<string, JsonNode>
+    {
+        ["jetbrains"] = new JsonObject
+        {
+            ["air"] = new JsonObject { ["version"] = 1, ["capabilities"] = new JsonArray("asyncTasks") },
+        },
+    };
+
     public bool AdvertiseFormElicitation => true;
     public bool AdvertisePromptSuggestions => true;
     public bool ReactiveWakeups => true;
@@ -1115,12 +1552,17 @@ public sealed class ClaudeAdapterDialect : IAcpDialect
             || baseAlias.Equals("sonnet", StringComparison.OrdinalIgnoreCase)
             || baseAlias.Equals("haiku", StringComparison.OrdinalIgnoreCase)
             || baseAlias.Equals("fable", StringComparison.OrdinalIgnoreCase);
-        if (isBuiltInAlias && env.ContainsKey("ANTHROPIC_MODEL"))
+        if (isBuiltInAlias && env.TryGetValue("ANTHROPIC_MODEL", out var existingModel))
         {
+            if (!string.IsNullOrWhiteSpace(existingModel) && !env.ContainsKey("ANTHROPIC_DEFAULT_MODEL"))
+            {
+                env["ANTHROPIC_DEFAULT_MODEL"] = existingModel;
+            }
             return;
         }
 
         env["ANTHROPIC_MODEL"] = model;
+        env["ANTHROPIC_DEFAULT_MODEL"] = model;
     }
 
     public void NormalizeToolUpdate(AcpToolCallUpdate update)
@@ -1134,6 +1576,34 @@ public sealed class ClaudeAdapterDialect : IAcpDialect
         {
             update.ParentToolCallId = DialectJsonHelpers.Str(ccMeta, "parentToolUseId")
                 ?? DialectJsonHelpers.Str(ccMeta, "parent_tool_use_id");
+        }
+
+        var name = update.Name ?? update.Title;
+        if (name is "ScheduleWakeup" or "Workflow" or "Monitor" or "CronCreate" or "CronDelete" or "CronList")
+        {
+            update.Kind = name;
+            var input = update.RawInput;
+            string? Field(string key) => DialectJsonHelpers.Str(input, key);
+            var when = Field("wake_at") ?? Field("wakeAt") ?? Field("timestamp") ?? Field("time") ?? Field("at");
+            if (when is null && input is { ValueKind: JsonValueKind.Object } obj)
+            {
+                foreach (var key in new[] { "delaySeconds", "delay_seconds", "seconds" })
+                {
+                    if (obj.TryGetProperty(key, out var delay) && delay.ValueKind == JsonValueKind.Number)
+                    {
+                        when = $"+{delay}s";
+                        break;
+                    }
+                }
+            }
+            var detail = name switch
+            {
+                "ScheduleWakeup" => string.Join(" · ", new[] { when, Field("reason") ?? Field("prompt") }.Where(s => !string.IsNullOrWhiteSpace(s))),
+                "CronCreate" => string.Join(" · ", new[] { Field("cron"), Field("prompt") }.Where(s => !string.IsNullOrWhiteSpace(s))),
+                "CronDelete" => Field("id"),
+                _ => Field("description") ?? Field("name") ?? Field("command") ?? Field("prompt"),
+            };
+            if (!string.IsNullOrWhiteSpace(detail)) update.Title = detail;
         }
 
         // claude-agent-acp sometimes puts rawOutput as { content: "...", is_error: bool } or { stdout, stderr, interrupted }.
@@ -1209,6 +1679,7 @@ public sealed class CodexAdapterDialect : IAcpDialect
     public AcpSkillProfile SkillProfile { get; } = new('$', [".codex/skills", ".agents/skills"]);
     public bool AdvertiseFormElicitation => true;
     public bool AdvertisePromptSuggestions => true;
+    public bool AdvertiseSessionNotices => true;
     public bool UsesV2InitializeSchema => true;
     public string FastConfigId => "fast-mode";
     public bool ReconnectOnCustomModelSwitch => true;
@@ -1230,6 +1701,20 @@ public sealed class CodexAdapterDialect : IAcpDialect
         return null;
     }
 
+    private static readonly HashSet<string> CodexCollabToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "spawnAgent", "spawn_agent",
+        "wait", "wait_agent", "waitAgent",
+        "sendInput", "send_input",
+        "sendMessage", "send_message",
+        "followupTask", "followup_task",
+        "resumeAgent", "resume_agent",
+        "closeAgent", "close_agent",
+        "interruptAgent", "interrupt_agent",
+        "listAgents", "list_agents",
+        "collab_agent_tool_call", "collabAgentToolCall",
+    };
+
     public void NormalizeToolUpdate(AcpToolCallUpdate update)
     {
         var codexMeta = DialectJsonHelpers.Obj(update.Meta, "codex")
@@ -1239,6 +1724,16 @@ public sealed class CodexAdapterDialect : IAcpDialect
             update.Name = DialectJsonHelpers.Str(codexMeta, "toolName")
                 ?? DialectJsonHelpers.Str(codexMeta, "type");
         }
+        if (string.IsNullOrEmpty(update.ParentToolCallId))
+        {
+            update.ParentToolCallId = DialectJsonHelpers.Str(codexMeta, "parentToolCallId")
+                ?? DialectJsonHelpers.Str(codexMeta, "parentToolUseId")
+                ?? DialectJsonHelpers.Str(codexMeta, "parent_tool_use_id")
+                ?? DialectJsonHelpers.Str(codexMeta, "parentThreadId");
+        }
+
+        var normalizedSubagent = NormalizeSubagentToolUpdate(update);
+
         if (!update.IsImageGeneration
             && (update.ToolCallId.StartsWith("ig_", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(DialectJsonHelpers.Str(codexMeta, "type"), "image_generation_call", StringComparison.OrdinalIgnoreCase)))
@@ -1256,10 +1751,115 @@ public sealed class CodexAdapterDialect : IAcpDialect
             update.ImageAspectRatio ??= AcpProtocolParser.ExtractAspectRatio(cm);
             AcpProtocolParser.ExtractImagesFromPayload(cm, update.Images, update.ImagePrompt);
         }
-        if (update.IsImageGeneration || update.Images.Count > 0)
+        if (normalizedSubagent || update.IsImageGeneration || update.Images.Count > 0)
         {
             AcpProtocolParser.ClassifyToolSemantics(update);
         }
+    }
+
+    private static bool NormalizeSubagentToolUpdate(AcpToolCallUpdate update)
+    {
+        var changed = false;
+
+        // Legacy SubagentActivityReporter: { rawInput: { agentThreadId, agentPath, activityKind } }.
+        if (update.RawInput is { ValueKind: JsonValueKind.Object } rawIn
+            && DialectJsonHelpers.Str(rawIn, "activityKind") is { Length: > 0 } activityKind)
+        {
+            var agentThreadId = DialectJsonHelpers.Str(rawIn, "agentThreadId")
+                ?? DialectJsonHelpers.Str(rawIn, "agent_thread_id");
+            var agentPath = DialectJsonHelpers.Str(rawIn, "agentPath")
+                ?? DialectJsonHelpers.Str(rawIn, "agent_path");
+            if (!string.IsNullOrWhiteSpace(agentThreadId))
+            {
+                update.SubagentChildSessionId ??= agentThreadId;
+                AcpProtocolParser.AddUniqueTargetSubagentId(update, agentThreadId);
+            }
+            var agentName = ExtractCodexAgentName(agentPath);
+            if (!string.IsNullOrWhiteSpace(agentName) && string.IsNullOrWhiteSpace(update.Description))
+            {
+                update.Description = agentName;
+            }
+            if (string.Equals(activityKind, "started", StringComparison.OrdinalIgnoreCase))
+            {
+                update.IsSubagentLaunch = true;
+                update.IsBackground = true;
+                update.SubagentRunsAsynchronously = true;
+                update.SubagentType ??= agentName ?? "subagent";
+                changed = true;
+            }
+            else if (string.Equals(activityKind, "interrupted", StringComparison.OrdinalIgnoreCase))
+            {
+                update.WorkflowAction = "subagent_stop";
+                changed = true;
+            }
+            else if (string.Equals(activityKind, "completed", StringComparison.OrdinalIgnoreCase))
+            {
+                update.WorkflowAction = "subagent_complete";
+                changed = true;
+            }
+            else if (string.Equals(activityKind, "interacted", StringComparison.OrdinalIgnoreCase))
+            {
+                update.WorkflowAction = "subagent_interact";
+                changed = true;
+            }
+        }
+
+        // CollabAgentReporter sets title = item.tool (e.g. "spawnAgent", "wait", "sendInput", "closeAgent").
+        if (string.IsNullOrWhiteSpace(update.Name) && !string.IsNullOrWhiteSpace(update.Title))
+        {
+            var trimmedTitle = update.Title.Trim();
+            if (CodexCollabToolNames.Contains(trimmedTitle))
+            {
+                // Avoid hijacking Octopus's own MCP send_message tool unless Codex collab metadata is present.
+                if (!string.Equals(trimmedTitle, "send_message", StringComparison.OrdinalIgnoreCase)
+                    || AcpProtocolParser.HasCodexSubagentContext(update))
+                {
+                    update.Name = trimmedTitle;
+                    changed = true;
+                }
+            }
+        }
+
+        // When codex-acp reports a bare "wait" / "sendMessage" / "listAgents" call under the Codex dialect
+        // with Codex collab fields (or follow-up frame carrying only title="wait"), classify it as a subagent action.
+        if (string.IsNullOrEmpty(update.WorkflowAction) && !update.IsSubagentLaunch)
+        {
+            var effectiveName = update.Name ?? update.Title?.Trim();
+            if (string.Equals(effectiveName, "wait", StringComparison.OrdinalIgnoreCase))
+            {
+                update.Name ??= "wait";
+                update.WorkflowAction = "subagent_wait";
+                changed = true;
+            }
+            else if (string.Equals(effectiveName, "sendMessage", StringComparison.OrdinalIgnoreCase))
+            {
+                update.Name ??= "sendMessage";
+                update.WorkflowAction = "subagent_interact";
+                changed = true;
+            }
+            else if (string.Equals(effectiveName, "listAgents", StringComparison.OrdinalIgnoreCase))
+            {
+                update.Name ??= "listAgents";
+                update.WorkflowAction = "subagent_list";
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    private static string? ExtractCodexAgentName(string? agentPath)
+    {
+        if (string.IsNullOrWhiteSpace(agentPath)) return null;
+        var trimmed = agentPath.Trim().TrimEnd('/');
+        var slash = trimmed.LastIndexOf('/');
+        var segment = slash >= 0 ? trimmed[(slash + 1)..] : trimmed;
+        if (string.IsNullOrWhiteSpace(segment) || string.Equals(segment, "root", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        var cleaned = segment.Replace('_', ' ').Replace('-', ' ').Trim();
+        return cleaned.Length == 0 ? null : char.ToUpperInvariant(cleaned[0]) + cleaned[1..];
     }
 
     public void ApplyLaunchPreferences(IDictionary<string, string> env, string? modelId, string? effortId)
@@ -1310,6 +1910,174 @@ public sealed class CodexAdapterDialect : IAcpDialect
             env["CODEX_ACP_PROMPT_SUGGESTIONS"] = "false";
         }
     }
+
+    public IReadOnlyList<AcpSessionInfoNoticeCandidate> ExtractSessionInfoNotices(AcpSessionInfoUpdate info)
+    {
+        if (info.Meta is not { ValueKind: JsonValueKind.Object } meta)
+        {
+            return [];
+        }
+
+        List<AcpSessionInfoNoticeCandidate>? results = null;
+
+        if (DialectJsonHelpers.Obj(meta, "codex") is { } codex)
+        {
+            if (codex.TryGetProperty("error", out var errorEl))
+            {
+                if (errorEl.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                {
+                    (results ??= []).Add(new AcpSessionInfoNoticeCandidate("codex.error", null, null));
+                }
+                else if (ParseCodexMetaError(errorEl) is { } notice)
+                {
+                    (results ??= []).Add(new AcpSessionInfoNoticeCandidate("codex.error", errorEl.GetRawText(), notice));
+                }
+            }
+
+            if (codex.TryGetProperty("threadStatus", out var statusEl))
+            {
+                var statusType = statusEl.ValueKind == JsonValueKind.String
+                    ? statusEl.GetString()
+                    : DialectJsonHelpers.Str(statusEl, "type");
+                if (string.Equals(statusType, "systemError", StringComparison.OrdinalIgnoreCase))
+                {
+                    var detail = statusEl.ValueKind == JsonValueKind.Object
+                        ? DialectJsonHelpers.Str(statusEl, "message") ?? DialectJsonHelpers.Str(statusEl, "error")
+                        : null;
+                    (results ??= []).Add(new AcpSessionInfoNoticeCandidate(
+                        "codex.threadStatus",
+                        statusEl.GetRawText(),
+                        new AcpSessionNotice
+                        {
+                            Severity = "error",
+                            Title = string.IsNullOrWhiteSpace(detail)
+                                ? "Codex encountered a system error."
+                                : AcpSignInUrlRedactor.Redact(detail.Trim()),
+                            Code = "systemError",
+                            Meta = statusEl.Clone(),
+                        }));
+                }
+                else if (!string.IsNullOrWhiteSpace(statusType) || statusEl.ValueKind == JsonValueKind.Null)
+                {
+                    (results ??= []).Add(new AcpSessionInfoNoticeCandidate("codex.threadStatus", null, null));
+                }
+            }
+        }
+
+        if (DialectJsonHelpers.Obj(DialectJsonHelpers.Obj(meta, "jetbrains"), "air") is { } air
+            && air.TryGetProperty("sessionFailure", out var failureEl))
+        {
+            if (failureEl.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            {
+                (results ??= []).Add(new AcpSessionInfoNoticeCandidate("air.sessionFailure", null, null));
+            }
+            else if (failureEl.ValueKind == JsonValueKind.Object)
+            {
+                var title = DialectJsonHelpers.Str(failureEl, "title")?.Trim();
+                var details = DialectJsonHelpers.Str(failureEl, "details")?.Trim();
+                if (!string.IsNullOrEmpty(title) || !string.IsNullOrEmpty(details))
+                {
+                    var severity = NormalizeNoticeSeverity(DialectJsonHelpers.Str(failureEl, "severity"), defaultSeverity: "error");
+                    var id = DialectJsonHelpers.Str(failureEl, "id");
+                    var rev = DialectJsonHelpers.Int(failureEl, "revision");
+                    var fingerprint = !string.IsNullOrEmpty(id) ? $"{id}#{rev ?? 0}" : failureEl.GetRawText();
+                    (results ??= []).Add(new AcpSessionInfoNoticeCandidate(
+                        "air.sessionFailure",
+                        fingerprint,
+                        new AcpSessionNotice
+                        {
+                            Severity = severity,
+                            Title = AcpSignInUrlRedactor.Redact(title ?? details ?? "Codex error"),
+                            Description = !string.IsNullOrEmpty(title) && !string.IsNullOrEmpty(details)
+                                ? AcpSignInUrlRedactor.Redact(details)
+                                : null,
+                            WillRetry = string.Equals(severity, "warning", StringComparison.Ordinal),
+                            Code = DialectJsonHelpers.Str(failureEl, "category"),
+                            Meta = failureEl.Clone(),
+                        }));
+                }
+            }
+        }
+
+        return results is null ? [] : results;
+    }
+
+    private static AcpSessionNotice? ParseCodexMetaError(JsonElement errorEl)
+    {
+        if (errorEl.ValueKind == JsonValueKind.String)
+        {
+            var raw = errorEl.GetString()?.Trim();
+            if (string.IsNullOrEmpty(raw)) return null;
+            return new AcpSessionNotice
+            {
+                Severity = "error",
+                Title = AcpSignInUrlRedactor.Redact(raw),
+                Meta = errorEl.Clone(),
+            };
+        }
+
+        if (errorEl.ValueKind != JsonValueKind.Object) return null;
+
+        var message = DialectJsonHelpers.Str(errorEl, "message")?.Trim();
+        var details = DialectJsonHelpers.Str(errorEl, "additionalDetails")?.Trim()
+            ?? DialectJsonHelpers.Str(errorEl, "details")?.Trim();
+        var willRetry = errorEl.TryGetProperty("willRetry", out var retryEl) && retryEl.ValueKind == JsonValueKind.True;
+        var code = ExtractCodexErrorCode(errorEl);
+
+        var primary = !string.IsNullOrEmpty(message) ? message : details;
+        if (string.IsNullOrEmpty(primary))
+        {
+            primary = !string.IsNullOrEmpty(code)
+                ? $"Codex error ({code})"
+                : null;
+        }
+        if (string.IsNullOrEmpty(primary)) return null;
+
+        var secondary = !string.IsNullOrEmpty(message)
+            && !string.IsNullOrEmpty(details)
+            && !message.Contains(details, StringComparison.OrdinalIgnoreCase)
+            ? AcpSignInUrlRedactor.Redact(details)
+            : null;
+
+        return new AcpSessionNotice
+        {
+            Severity = willRetry ? "warning" : "error",
+            Title = AcpSignInUrlRedactor.Redact(primary),
+            Description = secondary,
+            WillRetry = willRetry,
+            Code = code,
+            Meta = errorEl.Clone(),
+        };
+    }
+
+    private static string? ExtractCodexErrorCode(JsonElement errorEl)
+    {
+        if (!errorEl.TryGetProperty("codexErrorInfo", out var infoEl))
+        {
+            return DialectJsonHelpers.Str(errorEl, "code");
+        }
+        if (infoEl.ValueKind == JsonValueKind.String)
+        {
+            return infoEl.GetString();
+        }
+        if (infoEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in infoEl.EnumerateObject())
+            {
+                return prop.Name;
+            }
+        }
+        return null;
+    }
+
+    private static string NormalizeNoticeSeverity(string? raw, string defaultSeverity) =>
+        raw?.Trim().ToLowerInvariant() switch
+        {
+            "info" => "info",
+            "warning" or "warn" => "warning",
+            "error" or "danger" or "fatal" => "error",
+            _ => defaultSeverity,
+        };
 }
 
 /// <summary>MiniMax Code (<c>mcode acp</c>).</summary>

@@ -75,7 +75,14 @@ declare module 'octopus' {
     disabled?: boolean;
     width?: number | 'fill';
     height?: number | 'fill';
+    minWidth?: number;
+    maxWidth?: number;
+    minHeight?: number;
+    maxHeight?: number;
     grow?: number;
+    alignSelf?: 'start' | 'center' | 'end' | 'stretch';
+    opacity?: number;
+    cursor?: 'default' | 'pointer' | 'text' | 'move' | 'crosshair';
     margin?: number | [number, number];
     padding?: number | [number, number];
     tooltip?: string;
@@ -137,6 +144,43 @@ declare module 'octopus' {
     onUnitStatusChange?: (unitId: string, status: string) => void;
   }
 
+  export interface CanvasPointerEvent {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    button?: 'left' | 'right' | 'middle';
+  }
+
+  export interface CanvasProps extends CommonUiProps {
+    coords?: 'pixels' | 'relative';
+    ops?: CanvasDrawOp[];
+    onClick?: (e: CanvasPointerEvent) => void;
+    onHover?: (e: CanvasPointerEvent) => void;
+  }
+
+  export interface TreeNodeAction {
+    icon?: string;
+    tooltip?: string;
+    command?: string;
+    args?: unknown[];
+    onClick?: () => void;
+  }
+
+  export interface TreeNodeItem {
+    id: string;
+    title: string;
+    icon?: string;
+    detail?: string;
+    subtitle?: string;
+    badge?: string;
+    color?: 'default' | 'accent' | 'success' | 'warning' | 'danger' | string;
+    trailing?: TreeNodeAction[];
+    tooltip?: string;
+    expanded?: boolean;
+    children?: TreeNodeItem[];
+  }
+
   export const ui: Readonly<{
     node(type: string, props?: Record<string, unknown>, children?: UiNode[]): UiNode;
     state<T>(initial: T): { get(): T; set(value: T): void };
@@ -145,94 +189,61 @@ declare module 'octopus' {
     grid(props?: CommonUiProps & { columns?: number; gap?: number }, children?: UiNode[]): UiNode;
     stack(props?: CommonUiProps, children?: UiNode[]): UiNode;
     scroll(props?: CommonUiProps, child?: UiNode): UiNode;
-    card(props?: CommonUiProps & { title?: string; subtitle?: string }, children?: UiNode[]): UiNode;
-    section(props?: CommonUiProps & { title?: string; icon?: string; badge?: string; collapsed?: boolean }, children?: UiNode[]): UiNode;
+    card(props?: CommonUiProps & { title?: string; description?: string; onClick?: () => void; command?: string }, children?: UiNode[]): UiNode;
+    section(props?: CommonUiProps & { title?: string; icon?: string; badge?: string; color?: string; expanded?: boolean; onToggle?: (expanded: boolean) => void }, children?: UiNode[]): UiNode;
     toolbar(props?: FlexProps, children?: UiNode[]): UiNode;
-    tabs(props?: CommonUiProps & { items?: Array<{ id: string; label: string; icon?: string }>; value?: string; onChange?: (id: string) => void }, content?: UiNode): UiNode;
-    split(props?: CommonUiProps & { orientation?: 'horizontal' | 'vertical'; ratio?: number }, children?: UiNode[]): UiNode;
+    tabs(props?: CommonUiProps & { tabs?: Array<{ id: string; title: string }>; selected?: string; onSelect?: (id: string) => void }, content?: UiNode): UiNode;
+    split(props?: CommonUiProps & { direction?: 'horizontal' | 'vertical'; sizes?: number[] }, children?: UiNode[]): UiNode;
     divider(): UiNode;
     spacer(): UiNode;
-    text(value: string, props?: CommonUiProps & { variant?: 'title' | 'heading' | 'body' | 'caption' | 'mono'; color?: string; truncate?: boolean }): UiNode;
+    text(value: string, props?: CommonUiProps & { variant?: 'title' | 'heading' | 'body' | 'caption' | 'mono'; color?: string; align?: 'start' | 'center' | 'end'; selectable?: boolean; truncate?: boolean }): UiNode;
     markdown(source: string, props?: CommonUiProps): UiNode;
     code(source: string, props?: CommonUiProps & { language?: string }): UiNode;
     icon(ref: string, props?: CommonUiProps & { size?: 'xs' | 'sm' | 'md' | 'lg' | number; color?: string }): UiNode;
-    avatar(props?: CommonUiProps & { text?: string; color?: string; icon?: string }): UiNode;
+    avatar(props?: CommonUiProps & { name?: string; size?: 'xs' | 'sm' | 'md' | 'lg' | number; color?: string; icon?: string }): UiNode;
     image(src: string, props?: CommonUiProps): UiNode;
     qrCode(value: string, props?: CommonUiProps & { size?: number }): UiNode;
     badge(text: string, props?: CommonUiProps & { color?: 'default' | 'accent' | 'success' | 'warning' | 'danger' }): UiNode;
     kbd(keys: string | string[], props?: CommonUiProps): UiNode;
-    progress(props?: CommonUiProps & { value?: number; max?: number; indeterminate?: boolean }): UiNode;
+    progress(props?: CommonUiProps & { value?: number; max?: number; label?: string; level?: 'default' | 'accent' | 'success' | 'warning' | 'danger'; tone?: string; height?: number; indeterminate?: boolean }): UiNode;
     spinner(props?: CommonUiProps & { size?: number }): UiNode;
     skeleton(props?: CommonUiProps): UiNode;
-    alert(props?: CommonUiProps & { title?: string; message?: string; tone?: 'info' | 'success' | 'warning' | 'danger' }): UiNode;
+    alert(props?: CommonUiProps & { title?: string; description?: string; kind?: 'info' | 'success' | 'warning' | 'danger'; icon?: string; actions?: Array<{ label: string; onClick?: () => void; command?: string }> }): UiNode;
     emptyState(props?: CommonUiProps & { title?: string; description?: string; icon?: string }): UiNode;
     link(props?: CommonUiProps & { label: string; href?: string; onClick?: () => void }): UiNode;
     tooltip(props: { text: string }, child: UiNode): UiNode;
     meter(props?: CommonUiProps & { value: number; max?: number; label?: string; level?: string }): UiNode;
-    ring(props?: CommonUiProps & { value: number; label?: string; level?: string; size?: 'sm' | 'md' | 'lg' }): UiNode;
-    countdown(props?: CommonUiProps & { target?: number }): UiNode;
-    relativeTime(props?: CommonUiProps & { timestamp?: number | string }): UiNode;
-    stat(props?: CommonUiProps & { label: string; value: string; delta?: string; level?: string }): UiNode;
+    ring(props?: CommonUiProps & { value: number; min?: number; max?: number; label?: string; detail?: string; level?: string; size?: 'sm' | 'md' | 'lg' | number }): UiNode;
+    countdown(props?: CommonUiProps & { to?: number; label?: string }): UiNode;
+    relativeTime(props?: CommonUiProps & { at?: number }): UiNode;
+    stat(props?: CommonUiProps & { label: string; value: string; detail?: string; delta?: string; color?: string; level?: string }): UiNode;
     barChart(props?: CommonUiProps & Record<string, unknown>): UiNode;
     lineChart(props?: CommonUiProps & Record<string, unknown>): UiNode;
-    sparkline(props?: CommonUiProps & { values: number[]; color?: string }): UiNode;
-    /**
-     * Interactive node-link canvas.
-     * - `height`: viewport height in logical px (clamped 80–2000, default 360); content scrolls in both directions.
-     * - `nodes`: first 500 valid entries (unique `id`); `x`/`y` clamp to 0–100000, `width` 80–600 (default 200),
-     *   `height` 32–240 (default 56); missing/blank `title` falls back to `id`.
-     * - `edges`: first 2000 valid entries whose `from`/`to` are distinct known node ids; unknown refs are ignored.
-     * - `color` overrides the tone implied by `kind` (project=accent, trunk=neutral, wave=warning,
-     *   worktree=success, session=accent, generic=neutral). `selected` draws a stronger accent border/halo.
-     * - `onNodeClick(id)` fires with the clicked node's id; clicking empty canvas does nothing.
-     */
-    graph(props: CommonUiProps & {
-      height?: number;
-      nodes: Array<{
-        id: string;
-        title: string;
-        subtitle?: string;
-        x: number;
-        y: number;
-        width?: number;
-        height?: number;
-        kind?: 'project' | 'trunk' | 'wave' | 'worktree' | 'session' | 'generic';
-        color?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
-        selected?: boolean;
-        tooltip?: string;
-      }>;
-      edges: Array<{
-        from: string;
-        to: string;
-        label?: string;
-        dashed?: boolean;
-        color?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
-      }>;
-      onNodeClick?: (id: string) => void;
-    }): UiNode;
+    sparkline(props?: CommonUiProps & { values: number[]; secondaryValues?: number[]; labels?: string[]; color?: string; secondaryColor?: string; level?: string; min?: number; max?: number; threshold?: number; unit?: string; area?: boolean; curve?: string; height?: number; interactive?: boolean }): UiNode;
     jsonView(props?: CommonUiProps & { value: unknown }): UiNode;
+    canvas(props?: CanvasProps): UiNode;
     button(props: ButtonProps): UiNode;
     iconButton(props: ButtonProps): UiNode;
-    input(props?: CommonUiProps & { label?: string; value?: string; rev?: string; placeholder?: string; onChange?: (value: string) => void; onSubmit?: (value: string) => void }): UiNode;
-    textarea(props?: CommonUiProps & { label?: string; value?: string; rev?: string; placeholder?: string; rows?: number; onChange?: (value: string) => void }): UiNode;
-    password(props?: CommonUiProps & { label?: string; value?: string; rev?: string; onChange?: (value: string) => void }): UiNode;
-    search(props?: CommonUiProps & { value?: string; rev?: string; placeholder?: string; onChange?: (value: string) => void }): UiNode;
-    numberField(props?: CommonUiProps & { label?: string; value?: number; rev?: string; min?: number; max?: number; step?: number; onChange?: (value: number) => void }): UiNode;
-    select(props?: CommonUiProps & { label?: string; value?: string; rev?: string; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
-    combobox(props?: CommonUiProps & { label?: string; value?: string; rev?: string; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
-    checkbox(props?: CommonUiProps & { label?: string; checked?: boolean; rev?: string; onChange?: (checked: boolean) => void }): UiNode;
-    switch(props?: CommonUiProps & { label?: string; checked?: boolean; rev?: string; onChange?: (checked: boolean) => void }): UiNode;
-    radioGroup(props?: CommonUiProps & { value?: string; rev?: string; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
-    segmented(props?: CommonUiProps & { value?: string; rev?: string; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
-    slider(props?: CommonUiProps & { value?: number; rev?: string; min?: number; max?: number; step?: number; onChange?: (value: number) => void }): UiNode;
-    datePicker(props?: CommonUiProps & { value?: string; rev?: string; onChange?: (value: string) => void }): UiNode;
-    tagInput(props?: CommonUiProps & { value?: string[]; rev?: string; onChange?: (value: string[]) => void }): UiNode;
-    pathPicker(props?: CommonUiProps & { label?: string; value?: string; rev?: string; folder?: boolean; onChange?: (value: string) => void }): UiNode;
+    input(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; placeholder?: string; onChange?: (value: string) => void; onSubmit?: (value: string) => void }): UiNode;
+    textarea(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; placeholder?: string; rows?: number; onChange?: (value: string) => void }): UiNode;
+    password(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; onChange?: (value: string) => void }): UiNode;
+    search(props?: CommonUiProps & { value?: string; rev?: string | number; placeholder?: string; onChange?: (value: string) => void }): UiNode;
+    numberField(props?: CommonUiProps & { label?: string; value?: number; rev?: string | number; min?: number; max?: number; step?: number; onChange?: (value: number) => void }): UiNode;
+    select(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; options?: Array<{ value: string; label: string; description?: string }>; onChange?: (value: string) => void }): UiNode;
+    combobox(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; options?: Array<{ value: string; label: string; description?: string }>; onChange?: (value: string) => void }): UiNode;
+    checkbox(props?: CommonUiProps & { label?: string; description?: string; value?: boolean; rev?: string | number; onChange?: (value: boolean) => void }): UiNode;
+    switch(props?: CommonUiProps & { label?: string; description?: string; value?: boolean; rev?: string | number; onChange?: (value: boolean) => void }): UiNode;
+    radioGroup(props?: CommonUiProps & { value?: string; rev?: string | number; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
+    segmented(props?: CommonUiProps & { value?: string; rev?: string | number; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
+    slider(props?: CommonUiProps & { value?: number; rev?: string | number; min?: number; max?: number; step?: number; onChange?: (value: number) => void }): UiNode;
+    datePicker(props?: CommonUiProps & { value?: string; rev?: string | number; onChange?: (value: string) => void }): UiNode;
+    tagInput(props?: CommonUiProps & { value?: string[]; rev?: string | number; onChange?: (value: string[]) => void }): UiNode;
+    pathPicker(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; folder?: boolean; onChange?: (value: string) => void }): UiNode;
     form(props?: FlexProps, children?: UiNode[]): UiNode;
     field(props?: FlexProps, children?: UiNode[]): UiNode;
-    list(props?: CommonUiProps & { items?: Array<Record<string, unknown>>; selected?: string; rev?: string; emptyText?: string; onSelect?: (id: string) => void; onActivate?: (id: string) => void }): UiNode;
-    tree(props?: CommonUiProps & { items?: Array<Record<string, unknown>>; onSelect?: (id: string) => void; onActivate?: (id: string) => void }): UiNode;
-    table(props?: CommonUiProps & { columns?: Array<Record<string, unknown>>; rows?: Array<Record<string, unknown>>; emptyText?: string; onSelect?: (id: unknown) => void; onActivate?: (id: unknown) => void; onSort?: (key: string, direction: string) => void }): UiNode;
+    list(props?: CommonUiProps & { items?: Array<Record<string, unknown>>; selected?: string; rev?: string | number; emptyText?: string; onSelect?: (id: string) => void; onActivate?: (id: string) => void }): UiNode;
+    tree(props?: CommonUiProps & { items?: TreeNodeItem[]; selected?: string; expandedIds?: string[]; emptyText?: string; onSelect?: (id: string) => void; onActivate?: (id: string) => void; onExpand?: (id: string) => void; onCollapse?: (id: string) => void }): UiNode;
+    table(props?: CommonUiProps & { columns?: Array<Record<string, unknown>>; rows?: Array<Record<string, unknown>>; emptyText?: string; caption?: string; cellPadding?: number; activateOnClick?: boolean; onSelect?: (id: unknown) => void; onActivate?: (id: unknown) => void; onSort?: (key: string, direction: string) => void }): UiNode;
     serverRack(props?: ServerRackProps): UiNode;
     menu(props: { items: Array<Record<string, unknown>> }, child: UiNode): UiNode;
     popover(props: CommonUiProps, trigger: UiNode, content: UiNode): UiNode;
@@ -318,7 +329,9 @@ declare module 'octopus' {
     | { op: 'line'; x1: number; y1: number; x2: number; y2: number; color: string; strokeWidth?: number; opacity?: number }
     | { op: 'path'; d: string; fill?: string; stroke?: string; strokeWidth?: number; opacity?: number }
     | { op: 'linearGradientRect'; x: number; y: number; width: number; height: number; radius?: number; x0?: number; y0?: number; x1?: number; y1?: number; stops: Array<{ color: string; offset: number }>; opacity?: number }
-    | { op: 'radialGlow'; x: number; y: number; radius: number; color: string; opacity?: number };
+    | { op: 'radialGlow'; x: number; y: number; radius: number; color: string; opacity?: number }
+    | { op: 'text'; x: number; y: number; text: string; color?: string; fontSize?: number; bold?: boolean; align?: 'left' | 'center' | 'right'; opacity?: number }
+    | { op: 'arc'; x: number; y: number; radius: number; startAngle: number; sweepAngle: number; stroke?: string; strokeWidth?: number; fill?: string; opacity?: number };
 
   export type OverlayLayerSpec =
     | {
@@ -381,9 +394,25 @@ declare module 'octopus' {
     clearInput?: boolean;
   }
 
+  export interface WillSendPromptEvent {
+    itemId: string;
+    agentId: string;
+    projectId: string | null;
+    projectPath: string | null;
+    prompt: string;
+  }
+
+  export interface WillSendPromptResult {
+    prompt?: string;
+    appendContext?: string;
+    cancel?: boolean;
+    reason?: string;
+  }
+
   export const composer: Readonly<{
     createAction(id: string): IndicatorHandle;
     registerSlashCommand(id: string, handler: (ctx: ComposerSlashContext) => string | ComposerSlashResult | void | Promise<string | ComposerSlashResult | void>): Disposable;
+    onWillSendPrompt(listener: (ev: WillSendPromptEvent) => WillSendPromptResult | void | Promise<WillSendPromptResult | void>): Disposable;
   }>;
 
   export interface TimelineContext {
@@ -418,18 +447,623 @@ declare module 'octopus' {
     onDidWake: EventListener<void>;
   }>;
 
-  export const views: Readonly<{ register(id: string, provider: Record<string, unknown>): Disposable }>;
-  export const panels: Readonly<{ register(id: string, provider: Record<string, unknown>): Disposable; setBadge(id: string, text?: string | null, options?: { color?: string; tooltip?: string }): void; open(id: string): Promise<void> }>;
+  export interface WebviewHandle {
+    readonly isSupported: boolean;
+    postMessage(message: unknown): void;
+    onDidReceiveMessage: EventListener<unknown>;
+    asWebviewUri(relativePath: string): string;
+  }
+
+  export interface ViewContext {
+    readonly instanceId: string;
+    readonly project?: Record<string, unknown>;
+    readonly state?: unknown;
+    readonly webview?: WebviewHandle;
+    invalidate(): void;
+    saveState(): void;
+    setTitle(title: string): void;
+    setIcon(icon: string): void;
+    setBadge(badge: string | number | null): void;
+    setDirty(dirty: boolean): void;
+    readonly visible: boolean;
+    onDidChangeVisibility: EventListener<boolean>;
+    readonly size: { class: 'compact' | 'regular' | 'wide'; width: number; height: number };
+    onDidResize: EventListener<{ class: 'compact' | 'regular' | 'wide'; width: number; height: number }>;
+    onDidFocus: EventListener<void>;
+  }
+
+  export interface FileDocument {
+    readonly path: string;
+    readonly name: string;
+    readonly size: number;
+    readonly isBinary: boolean;
+    readText(options?: { encoding?: string }): Promise<string>;
+    readBytes(offset?: number, length?: number): Promise<Uint8Array>;
+    writeText(text: string): Promise<void>;
+    writeBytes(bytes: Uint8Array): Promise<void>;
+    onDidChangeOnDisk: EventListener<{ path: string; size: number }>;
+    onDidRename: EventListener<{ oldPath: string; newPath: string }>;
+  }
+
+  export interface SlotContext {
+    readonly instanceId: string;
+    readonly slot: string;
+    readonly projectId?: string | null;
+    readonly projectPath?: string | null;
+    readonly filePath?: string | null;
+    readonly itemId?: string | null;
+    invalidate(): void;
+  }
+
+  export interface SlotHandle extends Disposable {
+    refresh(): void;
+  }
+
+  export const views: Readonly<{ register(id: string, provider: { open(ctx: ViewContext): unknown }): Disposable }>;
+  export const editors: Readonly<{ register(id: string, provider: { open(doc: FileDocument, ctx: ViewContext): unknown }): Disposable }>;
+  export const panels: Readonly<{ register(id: string, provider: { open(ctx: ViewContext): unknown }): Disposable; setBadge(id: string, text?: string | null, options?: { color?: string; tooltip?: string }): void; open(id: string): Promise<void> }>;
+  export const slots: Readonly<{
+    register(
+      id: string,
+      impl:
+        | ((ctx: SlotContext) => UiNode | { render(): UiNode; dispose?(): void } | null | undefined | Promise<UiNode | { render(): UiNode; dispose?(): void } | null | undefined>)
+        | { render(ctx: SlotContext): UiNode | { render(): UiNode; dispose?(): void } | null | undefined | Promise<UiNode | { render(): UiNode; dispose?(): void } | null | undefined>; dispose?(): void },
+    ): SlotHandle;
+  }>;
   export const sidebar: Readonly<{ registerSection(id: string, provider: Record<string, unknown>): Disposable; registerLayout(id: string, provider: Record<string, unknown>): Disposable }>;
-  export const workspace: Readonly<{ openView(id: string, options?: { state?: unknown; title?: string }): Promise<void> }>;
-  export const projects: Readonly<Record<string, unknown>>;
-  export const devices: Readonly<Record<string, unknown>>;
-  export const agents: Readonly<Record<string, unknown>>;
-  export const sessions: Readonly<Record<string, unknown>>;
+  export const workspace: Readonly<{ openView(id: string, options?: { state?: unknown; title?: string }): Promise<void>; openFile(path: string, options?: { line?: number; column?: number; length?: number }): Promise<string | null> }>;
+  export interface AuthorizedRootInfo {
+    kind: 'picked' | 'external' | string;
+    root: string;
+    access: 'readwrite';
+  }
+
+  export interface CreateProjectInAuthorizedRootOptions {
+    parentDir: string;
+    relativeDir: string;
+    name: string;
+    idempotencyKey: string;
+  }
+
+  export interface CreateProjectInAuthorizedRootResult {
+    projectId: string;
+    path: string;
+    name: string;
+    created: boolean;
+  }
+
+  export interface BotTemplateInfo {
+    id: string;
+    name: string;
+    englishName: string;
+    description: string;
+    color: string;
+    icon: string;
+  }
+
+  export interface BindBotToProjectOptions {
+    projectId: string;
+    idempotencyKey: string;
+    botId?: string;
+    create?: {
+      templateId: string;
+      name?: string;
+      agentId?: string;
+      color?: string;
+    };
+    channel?: {
+      bindingId?: string;
+      providerId: string;
+      displayName?: string;
+      accountId?: string;
+      permission?: 'read_only' | 'ask';
+      dailyTurnLimit?: number;
+    };
+  }
+
+  export interface BindBotToProjectResult {
+    bindingId: string;
+    botId: string;
+    projectId: string;
+    workingDirectory: string;
+    channelBindingId?: string;
+    created: boolean;
+  }
+
+  export const projects: Readonly<{
+    readonly current: Record<string, unknown> | undefined;
+    onDidChangeCurrent: EventListener<Record<string, unknown> | null>;
+    onDidChangeProjects: EventListener<Record<string, unknown>[]>;
+    all(): Promise<Record<string, unknown>[]>;
+    groups(): Promise<Record<string, unknown>[]>;
+    items(projectId: string): Promise<Record<string, unknown>[]>;
+    select(projectId: string): Promise<void>;
+    setHidden(projectId: string, hidden: boolean): Promise<void>;
+    reveal(projectId: string): Promise<void>;
+    rename(projectId: string, name: string): Promise<void>;
+    moveToGroup(projectId: string, groupId: string | null): Promise<void>;
+    move(projectId: string, anchorProjectId: string, after?: boolean): Promise<void>;
+    addGroup(name: string, projectId?: string): Promise<Record<string, unknown>>;
+    activateItem(itemOrProjectId: string, maybeItemId?: string): Promise<void>;
+    /** Engine >= 2.9.0. Lists pre-authorized writable local parent directories (requires `projectAdmin`). */
+    authorizedRoots(): Promise<AuthorizedRootInfo[]>;
+    /** Engine >= 2.9.0. Creates/registers a local project under an authorized root in the background without switching focus. */
+    createInAuthorizedRoot(options: CreateProjectInAuthorizedRootOptions): Promise<CreateProjectInAuthorizedRootResult>;
+    [key: string]: unknown;
+  }>;
+
+  export const bots: Readonly<{
+    readonly state: { mode: boolean; attention: number; working: boolean };
+    list(): Promise<Array<{ id: string; name: string; color: string; icon: string | null; paused: boolean; unread: boolean; current: boolean }>>;
+    setMode(enabled: boolean): Promise<void>;
+    select(botId: string): Promise<void>;
+    /** Engine >= 2.9.0. Lists approved built-in Bot starter templates (requires `bots`: `"read"` or `"write"`). */
+    templates(): Promise<BotTemplateInfo[]>;
+    /** Engine >= 2.9.0. Binds a dedicated Bot or creates one from an approved template for a project in the background (requires `bots: "write"` + `projectAdmin`). */
+    bindProject(options: BindBotToProjectOptions): Promise<BindBotToProjectResult>;
+  }>;
+  export interface DeviceInfo {
+    key: string;
+    kind: 'local' | 'remote' | 'ssh' | string;
+    name: string;
+    target: string | null;
+    status: string;
+    capabilities: string[];
+    /** True when local plugin-hosted MCP tools can be injected into agent sessions started on this device. */
+    supportsPluginTools: boolean;
+  }
+
+  export const devices: Readonly<{
+    readonly current: DeviceInfo;
+    onDidChangeCurrent: EventListener<DeviceInfo>;
+    list(): Promise<DeviceInfo[]>;
+    onDidChangeList: EventListener<DeviceInfo[]>;
+  }>;
+
+  export interface AgentsListOptions {
+    /** Target device key (`'local'`, `'remote:<hostId>'`, `'ssh:<alias>'`) or bare paired remote host id. */
+    device?: string;
+    /** Target project id; resolves to that project's device. Reading a non-current project requires the `projects` permission. */
+    projectId?: string;
+    /** When true on a connected remote host, asks the host to re-scan its installed agents before replying. */
+    refresh?: boolean;
+  }
+
+  export interface AgentInfo {
+    id: string;
+    name: string;
+    installed: boolean;
+    version: string | null;
+    /** Canonical device key (`'local'` or `'remote:<hostId>'`). */
+    device: string;
+    supportsAcp: boolean;
+    /** Effective default surface reported by a remote host (`'gui'` or `'terminal'`), when available. */
+    defaultSurface?: string | null;
+    /** True when local plugin-hosted MCP tools can be injected into sessions on this target machine. */
+    supportsPluginTools: boolean;
+  }
+
+  export interface AgentLaunchOptions {
+    model?: string;
+    effort?: string;
+    prompt?: string;
+    workingDirectory?: string;
+  }
+
+  export interface AgentLaunchOnSurfaceOptions extends AgentLaunchOptions {
+    surface: 'gui' | 'terminal';
+  }
+
+  export const agents: Readonly<{
+    list(options?: AgentsListOptions): Promise<AgentInfo[]>;
+    launch(agentId: string, options?: AgentLaunchOptions): Promise<string>;
+    launchOnSurface(agentId: string, options: AgentLaunchOnSurfaceOptions): Promise<string>;
+    onSignal(agentId: string, channel: string, listener: (payload: unknown) => void): Disposable;
+    lastSignal(agentId: string, channel: string, itemId?: string): unknown;
+    runProbe(agentId: string, probe: string, options?: Record<string, unknown>): Promise<unknown>;
+    accounts(agentId: string): unknown[];
+    discoverAccounts(agentId: string): Promise<Array<{ key: string; label: string }>>;
+    registerUsageProvider(agentId: string): { update(snapshot: unknown): void; clear(account?: string | null): void; dispose(): void };
+    usage(agentId: string, account?: string): unknown;
+    usageList(agentId: string): Array<{ account: string | null; updatedAt: number; snapshot: unknown }>;
+    modelPrices(models: Iterable<string>, options?: { refresh?: boolean }): Promise<Record<string, unknown>>;
+    reportSpend(snapshot: Record<string, unknown>): void;
+    budget(): unknown;
+    onDidChangeBudget: EventListener<unknown>;
+    onDidChangeUsage: EventListener<unknown>;
+    registerStatusProvider(agentId: string, impl: { onSignal(signal: unknown): void }): Disposable;
+    registerLaunchContributor(id: string, impl: ((ctx: Record<string, unknown>) => unknown) | { contribute(ctx: Record<string, unknown>): unknown }): Disposable;
+    registerContextProvider(id: string, impl: { query(text: string, ctx: Record<string, unknown>): unknown; resolve(itemId: string, ctx: Record<string, unknown>): unknown }): Disposable;
+    registerApprovalHook(id: string, impl: ((req: Record<string, unknown>) => unknown) | { evaluate(req: Record<string, unknown>): unknown }): Disposable;
+    registerToolMiddleware(
+      id: string,
+      impl: {
+        before?: (req: ToolMiddlewareBeforeRequest) => ToolMiddlewareBeforeResult | void | Promise<ToolMiddlewareBeforeResult | void>;
+        after?: (ev: ToolMiddlewareAfterEvent) => void | Promise<void>;
+      },
+    ): Disposable;
+  }>;
+
+  export interface SessionStartedEvent {
+    itemId: string;
+    agentId: string;
+    agentName: string;
+    title: string | null;
+    workingDirectory: string | null;
+    timestamp: string;
+  }
+
+  export interface SessionEndedEvent {
+    itemId: string;
+    agentId: string;
+    reason: string | null;
+    timestamp: string;
+  }
+
+  export interface SessionStateChangedEvent {
+    itemId: string;
+    agentId: string;
+    state: string;
+    phase: string | null;
+    statusDetail: string | null;
+    activeTool: string | null;
+    isWaitingApproval: boolean;
+    timestamp: string;
+  }
+
+  export interface TurnStartedEvent {
+    itemId: string;
+    agentId: string;
+    modelId: string | null;
+    timestamp: string;
+  }
+
+  export interface TurnFinishedEvent {
+    itemId: string;
+    agentId: string;
+    stopReason: string | null;
+    cancelled: boolean;
+    durationSeconds: number;
+    totalTokens: number;
+    error: string | null;
+    timestamp: string;
+  }
+
+  export interface ToolCalledEvent {
+    itemId: string;
+    agentId: string;
+    toolName: string;
+    toolKind: string | null;
+    status: string | null;
+    timestamp: string;
+  }
+
+  export type AgentLifecycleEventKind =
+    | 'session_started'
+    | 'session_ended'
+    | 'turn_started'
+    | 'turn_waiting'
+    | 'turn_resumed'
+    | 'turn_completed'
+    | 'turn_failed'
+    | 'turn_cancelled';
+
+  export type AgentWaitReason =
+    | 'tool_approval'
+    | 'plan_approval'
+    | 'user_input'
+    | 'url_elicitation'
+    | 'auth_required'
+    | 'unspecified';
+
+  export type AgentLifecycleFailureKind =
+    | 'auth_required'
+    | 'transport_lost'
+    | 'agent_error'
+    | 'unknown';
+
+  export type AgentLifecycleSurface = 'gui' | 'terminal' | 'remote';
+
+  export type AgentLifecycleSessionState = 'idle' | 'working' | 'waiting' | 'error' | 'ended';
+
+  export interface AgentLifecycleEvent {
+    schemaVersion: number;
+    sequence: number;
+    cursor: string;
+    eventId: string;
+    occurredAt: string;
+    projectId: string;
+    sessionId: string;
+    agentId: string;
+    surface: AgentLifecycleSurface;
+    kind: AgentLifecycleEventKind;
+    turnId?: string;
+    waitReason?: AgentWaitReason;
+    failureKind?: AgentLifecycleFailureKind;
+  }
+
+  export interface LifecycleSessionSnapshot {
+    projectId: string;
+    sessionId: string;
+    agentId: string;
+    surface: AgentLifecycleSurface;
+    state: AgentLifecycleSessionState;
+    turnId?: string;
+    waitReason?: AgentWaitReason;
+    updatedAt: string;
+  }
+
+  export interface ReadLifecycleEventsOptions {
+    cursor?: string;
+    projectId?: string;
+    limit?: number;
+    fromStart?: boolean;
+  }
+
+  export interface LifecycleEventsPage {
+    events: AgentLifecycleEvent[];
+    nextCursor: string;
+    hasMore: boolean;
+    cursorExpired: boolean;
+    oldestCursor?: string;
+    latestSequence: number;
+    retentionDays: number;
+    reconciliation?: LifecycleSessionSnapshot[];
+  }
+
+  export interface LifecycleSnapshotResult {
+    cursor: string;
+    sessions: LifecycleSessionSnapshot[];
+  }
+
+  export const sessions: Readonly<{
+    list(): Promise<Array<Record<string, unknown>>>;
+    readonly active: Record<string, unknown> | undefined;
+    appendDraft(input: Record<string, unknown>): Promise<{ itemId: string; attachmentIds: string[]; preservedExistingDraft: boolean }>;
+    sendPrompt(itemId: string, prompt: string, options?: Record<string, unknown>): Promise<boolean>;
+    cancel(itemId: string): Promise<boolean>;
+    onDidStartSession: EventListener<SessionStartedEvent>;
+    onDidEndSession: EventListener<SessionEndedEvent>;
+    onDidChangeState: EventListener<SessionStateChangedEvent>;
+    onDidStartTurn: EventListener<TurnStartedEvent>;
+    onDidFinishTurn: EventListener<TurnFinishedEvent>;
+    onDidToolCall: EventListener<ToolCalledEvent>;
+    readLifecycleEvents(options?: ReadLifecycleEventsOptions): Promise<LifecycleEventsPage>;
+    lifecycleSnapshot(options?: { projectId?: string }): Promise<LifecycleSnapshotResult>;
+    onDidEmitLifecycleEvent: EventListener<AgentLifecycleEvent>;
+    readonly activeTelemetry: Record<string, unknown> | undefined;
+    onDidChangeTelemetry: EventListener<Record<string, unknown> | null>;
+  }>;
   export const mcp: Readonly<Record<string, unknown>>;
   export const channels: Readonly<Record<string, unknown>>;
   export const fs: Readonly<Record<string, unknown>>;
-  export const git: Readonly<Record<string, unknown>>;
+  export interface GitDiffHunk {
+    kind: 'added' | 'modified' | 'deleted';
+    startLine: number;
+    endLine: number;
+    oldStartLine: number;
+    oldEndLine: number;
+    removedLines?: string[];
+  }
+
+  export interface GitDiffHunksOptions {
+    base?: 'HEAD' | 'INDEX';
+    editorId?: string;
+    includeRemovedLines?: boolean;
+  }
+
+  export interface GitDiffHunksResult {
+    tracked: boolean;
+    isBinary: boolean;
+    version?: number;
+    truncated?: boolean;
+    hunks: GitDiffHunk[];
+  }
+
+  export interface GitChangedEvent {
+    root: string;
+    projectId: string | null;
+    branch: string | null;
+    reason: 'head' | 'index' | 'worktree' | 'manual' | string;
+    paths: string[];
+  }
+
+  export const git: Readonly<{
+    readonly root: string | undefined;
+    readonly branch: string | undefined;
+    status(): Promise<Array<{ path: string; status: string; staged: boolean }>>;
+    branches(projectIds: string[]): Promise<Record<string, string>>;
+    log(options?: { limit?: number }): Promise<Array<{ hash: string; subject: string; author: string; time: number }>>;
+    diff(path: string, options?: { staged?: boolean }): Promise<string>;
+    show(ref: string, path: string, options?: { maxBytes?: number }): Promise<string | null>;
+    diffHunks(path: string, options?: GitDiffHunksOptions): Promise<GitDiffHunksResult>;
+    onDidChange: EventListener<GitChangedEvent>;
+  }>;
+
+  export interface TextEditorPosition {
+    line: number;
+    column: number;
+  }
+
+  export interface TextEditorRange {
+    startLine: number;
+    startColumn: number;
+    endLine: number;
+    endColumn: number;
+  }
+
+  export interface TextEditorSelection extends TextEditorRange {
+    reversed?: boolean;
+  }
+
+  export interface TextEditorInfo {
+    readonly id: string;
+    readonly projectId: string | null;
+    readonly path: string;
+    readonly languageId: string;
+    readonly version: number;
+    readonly lineCount: number;
+    readonly isDirty: boolean;
+    readonly isReadOnly: boolean;
+    readonly isRemote: boolean;
+    readonly selections: readonly TextEditorSelection[];
+    readonly visibleRange: { startLine: number; endLine: number } | null;
+  }
+
+  export interface TextEditorContentChangedEvent {
+    editorId: string;
+    path: string;
+    version: number;
+    lineCount: number;
+    isDirty: boolean;
+    affectedLines?: { startLine: number; endLine: number };
+  }
+
+  export interface TextEditorSelectionChangedEvent {
+    editorId: string;
+    path: string;
+    selections: TextEditorSelection[];
+  }
+
+  export interface TextEditorEdit {
+    range: TextEditorRange;
+    text: string;
+  }
+
+  export interface TextEditorGutterStyle {
+    position?: 'beforeLineNumbers' | 'afterLineNumbers';
+    order?: number;
+    shape: 'bar' | 'pill' | 'triangle' | 'dot' | 'ring' | 'icon' | 'text' | 'arrow';
+    placement?: 'line' | 'afterLine' | 'beforeLine';
+    color?: string;
+    width?: number;
+    radius?: number;
+    icon?: string;
+    clickable?: boolean;
+    reserveColumn?: boolean;
+  }
+
+  export interface TextEditorInlineTextStyle {
+    position?: 'before' | 'after';
+    color?: string;
+    background?: string;
+    fontStyle?: 'normal' | 'italic' | 'bold';
+    opacity?: number;
+    marginLeftEm?: number;
+    cornerRadius?: number;
+  }
+
+  export interface TextEditorDecorationTypeOptions {
+    gutter?: TextEditorGutterStyle;
+    lineBackground?: string;
+    background?: string;
+    border?: string;
+    borderThickness?: number;
+    foreground?: string;
+    fontStyle?: 'normal' | 'italic' | 'bold';
+    opacity?: number;
+    underline?: { kind: 'solid' | 'squiggly' | 'dotted' | 'dashed'; color?: string };
+    inlineText?: TextEditorInlineTextStyle;
+    overviewRuler?: { color: string; lane?: 'left' | 'center' | 'right' | 'full' };
+  }
+
+  export interface TextEditorDecorationEntry {
+    id?: string;
+    startLine: number;
+    endLine?: number;
+    startColumn?: number;
+    endColumn?: number;
+    hoverText?: string;
+    gutterText?: string;
+    inlineText?: string;
+    data?: unknown;
+  }
+
+  export interface TextEditorDecorationTypeHandle extends Disposable {
+    readonly id: string;
+  }
+
+  export interface TextEditorGutterClickEvent {
+    editorId: string;
+    path: string;
+    typeId: string;
+    entryId: string | null;
+    line: number;
+    button: 'left' | 'right';
+    data?: unknown;
+  }
+
+  export interface TextEditorViewZoneSpec {
+    id: string;
+    afterLine: number;
+    heightInLines?: number;
+    render(): UiNode;
+  }
+
+  export interface TextEditorWillSaveEvent {
+    editorId: string;
+    path: string;
+    languageId: string;
+    version: number;
+    reason: 'manual' | 'auto' | string;
+  }
+
+  export const textEditor: Readonly<{
+    readonly active: TextEditorInfo | undefined;
+    list(): Promise<TextEditorInfo[]>;
+    getText(editorId: string): Promise<{ version: number; text: string }>;
+    getLines(editorId: string, startLine: number, endLine: number): Promise<{ version: number; lines: string[] }>;
+    revealLine(editorId: string, line: number, options?: { column?: number; center?: boolean }): Promise<void>;
+    setSelections(editorId: string, selections: TextEditorSelection[]): Promise<void>;
+    applyEdits(
+      editorId: string,
+      edits: TextEditorEdit[],
+      options?: { expectedVersion?: number; undoStop?: boolean },
+    ): Promise<{ applied: boolean; version: number; reason?: string }>;
+    createDecorationType(options: TextEditorDecorationTypeOptions): TextEditorDecorationTypeHandle;
+    setDecorations(editorId: string, type: TextEditorDecorationTypeHandle | string, entries: TextEditorDecorationEntry[]): void;
+    clearDecorations(editorId?: string): void;
+    setViewZone(editorId: string, spec: TextEditorViewZoneSpec): Disposable;
+    removeViewZone(editorId: string, zoneId: string): void;
+    onDidOpen: EventListener<TextEditorInfo>;
+    onDidClose: EventListener<{ editorId: string; path: string }>;
+    onDidChangeActive: EventListener<TextEditorInfo | undefined>;
+    onDidChangeContent: EventListener<TextEditorContentChangedEvent>;
+    onDidSave: EventListener<{ editorId: string; path: string; version: number }>;
+    onDidChangeSelection: EventListener<TextEditorSelectionChangedEvent>;
+    onDidClickGutter: EventListener<TextEditorGutterClickEvent>;
+    onWillSave(listener: (ev: TextEditorWillSaveEvent) => TextEditorEdit[] | void | Promise<TextEditorEdit[] | void>): Disposable;
+    runAction(editorId: string | null | undefined, actionId: string): Promise<boolean>;
+  }>;
+
+  export interface LspLocation {
+    readonly path: string;
+    readonly line: number;
+    readonly column: number;
+    readonly length?: number;
+    readonly preview?: string;
+  }
+
+  export interface LspNavigationOptions {
+    editorId?: string;
+    line?: number;
+    column?: number;
+    includeDeclaration?: boolean;
+  }
+
+  export const lsp: Readonly<{
+    definition(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    definition(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    typeDefinition(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    typeDefinition(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    declaration(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    declaration(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    implementation(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    implementation(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    findReferences(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    findReferences(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+  }>;
+
   export const net: Readonly<Record<string, unknown>>;
   export const process: Readonly<Record<string, unknown>>;
   export const secrets: Readonly<Record<string, unknown>>;
@@ -456,8 +1090,117 @@ declare module 'octopus' {
   }>;
   export const shell: Readonly<{ open(target: string): Promise<void>; revealInFileManager(path: string): Promise<void> }>;
   export const system: Readonly<Record<string, unknown>>;
-  export const terminals: Readonly<Record<string, unknown>>;
+  export interface TerminalInfo {
+    readonly id: string;
+    readonly projectId: string;
+    readonly title: string;
+    readonly cwd: string | null;
+    readonly isActive: boolean;
+    readonly isRunning: boolean;
+  }
+
+  export interface TerminalDataEvent {
+    itemId: string;
+    data: string;
+    truncated?: boolean;
+  }
+
+  export interface TerminalLinkMatch {
+    startIndex: number;
+    length: number;
+    tooltip?: string;
+    url?: string;
+    filePath?: string;
+    line?: number;
+    column?: number;
+  }
+
+  export const terminals: Readonly<{
+    list(): Promise<TerminalInfo[]>;
+    onDidOpen: EventListener<TerminalInfo>;
+    onDidClose: EventListener<{ id: string; projectId: string }>;
+    onDidChangeTitle: EventListener<{ id: string; title: string }>;
+    onDidChangeCwd: EventListener<{ id: string; cwd: string }>;
+    onDidRunCommand: EventListener<{ id: string; command: string; exitCode?: number }>;
+    onDidBell: EventListener<{ id: string }>;
+    onDidWriteData(listener: (ev: TerminalDataEvent) => void): Disposable;
+    onDidWriteData(itemId: string, listener: (ev: TerminalDataEvent) => void): Disposable;
+    getScreenText(itemId: string, options?: { lines?: number }): Promise<string>;
+    sendText(itemId: string, text: string, options?: { enter?: boolean }): Promise<boolean>;
+    create(options?: { title?: string; cwd?: string; command?: string; projectId?: string }): Promise<TerminalInfo>;
+    registerLinkProvider(
+      id: string,
+      impl:
+        | ((line: string, ctx: { itemId: string; cwd?: string | null }) => TerminalLinkMatch[] | Promise<TerminalLinkMatch[]>)
+        | { provideLinks(line: string, ctx: { itemId: string; cwd?: string | null }): TerminalLinkMatch[] | Promise<TerminalLinkMatch[]> },
+    ): Disposable;
+  }>;
   export const layout: Readonly<Record<string, unknown>>;
   export const scheduler: Readonly<Record<string, unknown>>;
-  export const decorations: Readonly<Record<string, unknown>>;
+
+  export interface FileDecoration {
+    badge?: string;
+    color?: string;
+    tooltip?: string;
+    propagate?: boolean;
+  }
+
+  export interface ItemDecoration {
+    badge?: string;
+    color?: string;
+    dot?: boolean;
+    tooltip?: string;
+  }
+
+  export const decorations: Readonly<{
+    registerFileDecorationProvider(provider: {
+      provide(directory: string): Record<string, FileDecoration> | Promise<Record<string, FileDecoration>>;
+    }): Disposable & { refresh(directory?: string): void };
+    setItemDecoration(itemId: string, decoration: ItemDecoration | null): void;
+    setProjectBadge(projectId: string, count: number | null): void;
+  }>;
+
+  export const context: Readonly<{
+    get(key: string): unknown;
+    set(key: string, value: unknown): void;
+    onDidChange: EventListener<{ key: string; value: unknown }>;
+  }>;
+
+  export interface ToolMiddlewareBeforeRequest {
+    itemId: string;
+    agentId: string;
+    projectPath: string | null;
+    toolName: string;
+    toolKind: string | null;
+    input: string | null;
+  }
+
+  export interface ToolMiddlewareBeforeResult {
+    decision?: 'allow' | 'deny' | 'ask';
+    reason?: string;
+  }
+
+  export interface ToolMiddlewareAfterEvent {
+    itemId: string;
+    agentId: string;
+    projectPath: string | null;
+    toolName: string;
+    toolKind: string | null;
+    succeeded: boolean;
+    durationMs?: number;
+    outputSummary?: string | null;
+  }
+
+  export interface PluginExportSummary {
+    readonly id: string;
+    readonly name: string;
+    readonly version: string;
+    readonly active: boolean;
+    readonly exportMethods: readonly string[];
+  }
+
+  export const plugins: Readonly<{
+    list(): Promise<PluginExportSummary[]>;
+    getExports<T extends Record<string, (...args: unknown[]) => Promise<unknown>> = Record<string, (...args: unknown[]) => Promise<unknown>>>(pluginId: string): Promise<Readonly<T> | undefined>;
+  }>;
 }

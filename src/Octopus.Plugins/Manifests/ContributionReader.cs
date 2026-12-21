@@ -18,14 +18,21 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
         "commands", "views", "editors", "panels", "sidebarSections", "sidebarLayouts", "statusBar", "indicators",
         "usageProviders", "taskProviders", "statusProviders",
         "mcpTools", "mcpServers", "contextProviders", "launchContributors", "approvalHooks", "channels",
-        "composerActions", "slashCommands", "timelineActions", "timelineCards",
+        "composerActions", "slashCommands", "timelineActions", "timelineCards", "slots",
+    ];
+
+    /// <summary>Named UI slots hosted by <c>&lt;plugins:PluginSlot /&gt;</c> across the workbench.</summary>
+    private static readonly string[] KnownSlots =
+    [
+        "file.header.actions", "editor.banner", "diff.header.actions", "terminal.header.actions",
+        "explorer.header.actions", "sidebar.footer", "composer.header", "composer.footer", "home.widgets",
     ];
 
     /// <summary>Menu locations (design/plugins/08-扩展点总览.md §2).</summary>
     private static readonly string[] MenuLocations =
     [
         "launcher", "toolbar", "explorer/context", "explorer/title", "search/context", "git/change/context", "git/title",
-        "sidebar/item/context", "sidebar/project/context", "editor/title", "terminal/context", "emptyProject", "tab/context",
+        "sidebar/item/context", "sidebar/project/context", "editor/title", "editor/context", "terminal/context", "emptyProject", "tab/context",
     ];
 
     private readonly HashSet<string> _ids = new(StringComparer.Ordinal);
@@ -42,7 +49,7 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
         var commands = Each(c, "commands", item => new CommandContribution(
             item.String("id", true)!, item.String("title", true)!, item.String("icon"), item.String("category"), item.Localized()),
             "id", "title", "icon", "category", "localized");
-        var views = Each(c, "views", ReadView, "id", "title", "icon", "launcher", "singleton", "restore", "localized");
+        var views = Each(c, "views", ReadView, "id", "title", "icon", "launcher", "singleton", "restore", "renderer", "entry", "localized");
         _commands.UnionWith(commands.Select(command => command.Id));
         _commands.UnionWith(views.Select(view => $"{view.Id}.open"));
         var prompts = Each(c, "prompts", item => new PromptContribution(
@@ -73,8 +80,8 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
             Binaries = ReadBinaries(c),
             Commands = commands,
             Views = views,
-            Editors = Each(c, "editors", ReadEditor, "id", "title", "icon", "selector", "priority", "access", "maxSize", "binary", "localized"),
-            Panels = Each(c, "panels", ReadPanel, "id", "title", "icon", "scope", "when", "order", "localized"),
+            Editors = Each(c, "editors", ReadEditor, "id", "title", "icon", "selector", "priority", "access", "maxSize", "binary", "renderer", "entry", "localized"),
+            Panels = Each(c, "panels", ReadPanel, "id", "title", "icon", "scope", "when", "order", "renderer", "entry", "localized"),
             SidebarSections = Named(c, "sidebarSections"),
             SidebarLayouts = Each(c, "sidebarLayouts", ReadSidebarLayout, "id", "title", "description", "icon", "hideActivityBar", "localized"),
             StatusBar = Each(c, "statusBar", ReadStatusBar, "id", "title", "icon", "alignment", "order", "localized"),
@@ -92,6 +99,7 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
             SlashCommands = Each(c, "slashCommands", ReadSlashCommand, "id", "name", "title", "description", "icon", "localized"),
             TimelineActions = Each(c, "timelineActions", ReadTimelineAction, "id", "title", "icon", "tooltip", "role", "order", "localized"),
             TimelineCards = Each(c, "timelineCards", ReadTimelineCard, "id", "title", "icon", "role", "order", "localized"),
+            Slots = Each(c, "slots", ReadSlot, "id", "slot", "when", "order", "localized"),
         };
         return result;
     }
@@ -203,14 +211,49 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
         Each(c, kind, item => new NamedContribution(item.String("id", true)!, item.String("title"), item.String("icon"), item.Localized()),
             "id", "title", "icon", "localized");
 
-    private static PanelContribution ReadPanel(ManifestObject item)
+    private PanelContribution ReadPanel(ManifestObject item)
     {
         var id = item.String("id", true)!;
         var title = item.String("title") ?? id;
         var scope = Choice(item, "scope", PanelScope.Device,
             ("project", PanelScope.Project), ("device", PanelScope.Device), ("global", PanelScope.Global));
         var order = (int)(item.Integer("order") ?? 100);
-        return new PanelContribution(id, title, item.String("icon"), scope, item.String("when"), order, item.Localized());
+        var (renderer, entry) = ReadRenderer(item);
+        return new PanelContribution(id, title, item.String("icon"), scope, item.String("when"), order, item.Localized(), renderer, entry);
+    }
+
+    private static SlotContribution ReadSlot(ManifestObject item)
+    {
+        var id = item.String("id", true)!;
+        var slot = item.String("slot", true)?.Trim() ?? "";
+        if (slot.Length > 0 && !KnownSlots.Contains(slot, StringComparer.Ordinal))
+        {
+            item.Log.Warn(item.At("slot"), $"\"{slot}\" is not a slot known to this version of Octopus");
+        }
+        var order = (int)(item.Integer("order") ?? 100);
+        return new SlotContribution(id, slot, item.String("when"), order, item.Localized());
+    }
+
+    private (ViewRendererKind Renderer, string? Entry) ReadRenderer(ManifestObject item)
+    {
+        var renderer = Choice(item, "renderer", ViewRendererKind.Ui,
+            ("ui", ViewRendererKind.Ui), ("webview", ViewRendererKind.Webview));
+        if (renderer == ViewRendererKind.Webview)
+        {
+            var entry = File(item, "entry");
+            if (entry is not null && (Path.IsPathRooted(entry) || entry.StartsWith('/') || entry.Contains('\\')
+                || entry.Split('/').Any(seg => seg is ".." or "")))
+            {
+                item.Log.Error(item.At("entry"), $"\"{entry}\" must be a relative file path inside the plugin package");
+                entry = null;
+            }
+            return (renderer, entry);
+        }
+        if (item.Has("entry"))
+        {
+            item.Log.Warn(item.At("entry"), "\"entry\" is only used when \"renderer\" is \"webview\"");
+        }
+        return (ViewRendererKind.Ui, null);
     }
 
     private static SidebarLayoutContribution ReadSidebarLayout(ManifestObject item)
@@ -645,23 +688,28 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
         return new KeybindingContribution(Command(item)!, mac, other, item.String("when"));
     }
 
-    private static ViewContribution ReadView(ManifestObject item) => new(
-        item.String("id", true)!, item.String("title", true)!, item.String("icon"), item.Bool("launcher"),
-        Choice(item, "singleton", ViewSingleton.None, ("none", ViewSingleton.None), ("project", ViewSingleton.Project), ("app", ViewSingleton.App)),
-        item.Bool("restore", fallback: true), item.Localized());
+    private ViewContribution ReadView(ManifestObject item)
+    {
+        var (renderer, entry) = ReadRenderer(item);
+        return new ViewContribution(
+            item.String("id", true)!, item.String("title", true)!, item.String("icon"), item.Bool("launcher"),
+            Choice(item, "singleton", ViewSingleton.None, ("none", ViewSingleton.None), ("project", ViewSingleton.Project), ("app", ViewSingleton.App)),
+            item.Bool("restore", fallback: true), item.Localized(), renderer, entry);
+    }
 
-    private static EditorContribution ReadEditor(ManifestObject item)
+    private EditorContribution ReadEditor(ManifestObject item)
     {
         var selector = item.Strings("selector").Where(s => s.Trim().Length > 0).ToList();
         if (selector.Count == 0)
         {
             item.Log.Error(item.At("selector"), "must list at least one file pattern, e.g. \"*.csv\"");
         }
+        var (renderer, entry) = ReadRenderer(item);
         return new EditorContribution(
             item.String("id", true)!, item.String("title", true)!, item.String("icon"), selector,
             Choice(item, "priority", EditorPriority.Default, ("default", EditorPriority.Default), ("option", EditorPriority.Option)),
             Choice(item, "access", FileAccessKind.Read, ("read", FileAccessKind.Read), ("readwrite", FileAccessKind.ReadWrite)),
-            item.Integer("maxSize", min: 1), item.Bool("binary"), item.Localized());
+            item.Integer("maxSize", min: 1), item.Bool("binary"), item.Localized(), renderer, entry);
     }
 
     private IReadOnlyDictionary<string, IReadOnlyList<MenuEntryContribution>> ReadMenus(ManifestObject c)

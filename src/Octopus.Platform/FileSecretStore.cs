@@ -12,6 +12,10 @@ namespace Octopus.Platform;
 public sealed class FileSecretStore(IAppPaths paths) : ISecretStore
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private Dictionary<string, string>? _cache;
+    private bool _cacheFileExists;
+    private long _cacheFileLength;
+    private long _cacheLastWriteUtcTicks;
 
     public bool IsAvailable => true;
 
@@ -24,7 +28,7 @@ public sealed class FileSecretStore(IAppPaths paths) : ISecretStore
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var all = await ReadAsync(cancellationToken).ConfigureAwait(false);
+            var all = await ReadCachedAsync(cancellationToken).ConfigureAwait(false);
             return all.TryGetValue(Key(service, name), out var value) ? value : null;
         }
         finally
@@ -38,8 +42,11 @@ public sealed class FileSecretStore(IAppPaths paths) : ISecretStore
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var all = await ReadAsync(cancellationToken).ConfigureAwait(false);
-            all[Key(service, name)] = value;
+            var current = await ReadCachedAsync(cancellationToken).ConfigureAwait(false);
+            var all = new Dictionary<string, string>(current, StringComparer.Ordinal)
+            {
+                [Key(service, name)] = value,
+            };
             await WriteAsync(all, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -53,8 +60,12 @@ public sealed class FileSecretStore(IAppPaths paths) : ISecretStore
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var all = await ReadAsync(cancellationToken).ConfigureAwait(false);
-            if (all.Remove(Key(service, name))) await WriteAsync(all, cancellationToken).ConfigureAwait(false);
+            var current = await ReadCachedAsync(cancellationToken).ConfigureAwait(false);
+            var key = Key(service, name);
+            if (!current.ContainsKey(key)) return;
+            var all = new Dictionary<string, string>(current, StringComparer.Ordinal);
+            all.Remove(key);
+            await WriteAsync(all, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -62,18 +73,49 @@ public sealed class FileSecretStore(IAppPaths paths) : ISecretStore
         }
     }
 
-    private async Task<Dictionary<string, string>> ReadAsync(CancellationToken cancellationToken)
+    private async Task<Dictionary<string, string>> ReadCachedAsync(CancellationToken cancellationToken)
     {
-        if (!File.Exists(FilePath)) return new Dictionary<string, string>(StringComparer.Ordinal);
+        var info = new FileInfo(FilePath);
+        if (!info.Exists)
+        {
+            if (_cache is not null && !_cacheFileExists)
+            {
+                return _cache;
+            }
+            _cache = new Dictionary<string, string>(StringComparer.Ordinal);
+            _cacheFileExists = false;
+            _cacheFileLength = 0;
+            _cacheLastWriteUtcTicks = 0;
+            return _cache;
+        }
+
+        var length = info.Length;
+        var lastWriteUtcTicks = info.LastWriteTimeUtc.Ticks;
+        if (_cache is not null
+            && _cacheFileExists
+            && _cacheFileLength == length
+            && _cacheLastWriteUtcTicks == lastWriteUtcTicks)
+        {
+            return _cache;
+        }
+
+        Dictionary<string, string> loaded;
         try
         {
             var json = await File.ReadAllTextAsync(FilePath, cancellationToken).ConfigureAwait(false);
-            return JsonSerializer.Deserialize(json, SecretJson.Default.DictionaryStringString) ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            loaded = JsonSerializer.Deserialize(json, SecretJson.Default.DictionaryStringString)
+                ?? new Dictionary<string, string>(StringComparer.Ordinal);
         }
         catch (JsonException)
         {
-            return new Dictionary<string, string>(StringComparer.Ordinal);
+            loaded = new Dictionary<string, string>(StringComparer.Ordinal);
         }
+
+        _cache = loaded;
+        _cacheFileExists = true;
+        _cacheFileLength = length;
+        _cacheLastWriteUtcTicks = lastWriteUtcTicks;
+        return loaded;
     }
 
     private async Task WriteAsync(Dictionary<string, string> all, CancellationToken cancellationToken)
@@ -103,6 +145,12 @@ public sealed class FileSecretStore(IAppPaths paths) : ISecretStore
             UnixFile.StripGroupAndOtherPermissions(temp);
         }
         File.Move(temp, FilePath, overwrite: true);
+
+        var info = new FileInfo(FilePath);
+        _cache = all;
+        _cacheFileExists = info.Exists;
+        _cacheFileLength = info.Exists ? info.Length : 0;
+        _cacheLastWriteUtcTicks = info.Exists ? info.LastWriteTimeUtc.Ticks : 0;
     }
 }
 

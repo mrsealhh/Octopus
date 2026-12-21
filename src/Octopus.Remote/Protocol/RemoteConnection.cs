@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Octopus.Remote.Security;
+using Octopus.Remote.Transport;
 
 namespace Octopus.Remote.Protocol;
 
@@ -18,6 +19,10 @@ public sealed class RemoteConnection : IAsyncDisposable
     private const int HighPriorityJsonMaxBytes = 4 * 1024;
     /// <summary>Maximum time a single frame send may block on a stalled/zombie socket before the connection is declared dead.</summary>
     private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(15);
+    /// <summary>Default idle interval before sending an application-layer <see cref="FrameType.Ping"/>.</summary>
+    public static readonly TimeSpan DefaultHeartbeatInterval = TimeSpan.FromSeconds(15);
+    /// <summary>Default maximum silence from the peer before declaring the connection dead.</summary>
+    public static readonly TimeSpan DefaultReceiveIdleTimeout = TimeSpan.FromSeconds(40);
     private delegate Task<byte[]> RequestHandler(JsonElement parameters, CancellationToken cancellationToken);
 
     private SecureChannel _channel;
@@ -28,8 +33,9 @@ public sealed class RemoteConnection : IAsyncDisposable
     private readonly PrioritySendGate _sendGate = new();
     private readonly ConcurrentDictionary<string, RequestHandler> _requests = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Action<JsonElement>> _notifications = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> _pending = new();
+    private readonly ConcurrentDictionary<long, TaskCompletionSource<OwnedJsonDocument>> _pending = new();
     private readonly ConcurrentDictionary<long, TaskCompletionSource<TimeSpan>> _pings = new();
+    private readonly ConcurrentDictionary<uint, StreamCompressionTracker> _streamCompression = new();
     private readonly CancellationTokenSource _closed = new();
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long _nextId;
@@ -40,13 +46,29 @@ public sealed class RemoteConnection : IAsyncDisposable
     private volatile int _maxChunkBytes = RemoteMethods.StreamChunkBytes;
     private volatile int _maxPayloadBytes = SecureChannel.MaxMessageLength;
     private long _lastRttTicks;
+    private long _lastReceivedTick = Environment.TickCount64;
+    private long _sendStartedTick;
+    private int _pingInFlight;
     private int _migrationCount;
 
     public RemoteConnection(SecureChannel channel) => _channel = channel;
 
+    /// <summary>
+    /// How long the connection may remain silent before sending a <see cref="FrameType.Ping"/> keepalive.
+    /// Set to <see cref="Timeout.InfiniteTimeSpan"/> or <see cref="TimeSpan.Zero"/> to disable the background watchdog.
+    /// </summary>
+    public TimeSpan HeartbeatInterval { get; set; } = DefaultHeartbeatInterval;
+
+    /// <summary>
+    /// Maximum time with zero incoming frames from the peer before the watchdog tears down the connection.
+    /// Only active when <see cref="HeartbeatInterval"/> is positive and <see cref="ReceiveIdleTimeout"/> &gt; <see cref="HeartbeatInterval"/>.
+    /// </summary>
+    public TimeSpan ReceiveIdleTimeout { get; set; } = DefaultReceiveIdleTimeout;
+
     /// <summary>The device at the other end.</summary>
     public DevicePublicKey Peer => Volatile.Read(ref _channel).Peer;
     public DeviceDescription PeerDescription => Volatile.Read(ref _channel).PeerDescription;
+    public bool HasPendingRequests => !_pending.IsEmpty;
 
     /// <summary>The negotiated protocol version after <see cref="RemoteHello"/> (1 for legacy peers, 2 for v2 peers).</summary>
     public int NegotiatedVersion => _negotiatedVersion;
@@ -87,14 +109,17 @@ public sealed class RemoteConnection : IAsyncDisposable
     public void Handle<TParams, TResult>(string method, JsonTypeInfo<TParams> parameters, JsonTypeInfo<TResult> result,
         Func<TParams, CancellationToken, Task<TResult>> handler)
     {
-        _requests[method] = async (json, cancellationToken) =>
+        _requests[method] = (json, cancellationToken) =>
         {
             if (json.ValueKind == JsonValueKind.Undefined) throw new RemoteException(RemoteProtocol.InvalidParams, "Parameters are missing.");
             TParams? value;
             try { value = json.Deserialize(parameters); }
             catch (JsonException e) { throw new RemoteException(RemoteProtocol.InvalidParams, e.Message); }
             if (value is null) throw new RemoteException(RemoteProtocol.InvalidParams, "Parameters are missing.");
-            return JsonSerializer.SerializeToUtf8Bytes(await handler(value, cancellationToken).ConfigureAwait(false), result);
+            return InvokeAsync(value, cancellationToken);
+
+            async Task<byte[]> InvokeAsync(TParams parsed, CancellationToken ct) =>
+                JsonSerializer.SerializeToUtf8Bytes(await handler(parsed, ct).ConfigureAwait(false), result);
         };
     }
 
@@ -110,7 +135,15 @@ public sealed class RemoteConnection : IAsyncDisposable
     /// <summary>Begins receiving. Everything registered before this is in place for the first message.</summary>
     public void Start()
     {
-        if (Interlocked.Exchange(ref _started, 1) == 0) _ = Task.Run(ReceiveLoopAsync);
+        if (Interlocked.Exchange(ref _started, 1) == 0)
+        {
+            Volatile.Write(ref _lastReceivedTick, Environment.TickCount64);
+            _ = Task.Run(ReceiveLoopAsync);
+            if (HeartbeatInterval > TimeSpan.Zero && HeartbeatInterval != Timeout.InfiniteTimeSpan)
+            {
+                _ = Task.Run(HeartbeatLoopAsync);
+            }
+        }
     }
 
     /// <summary>
@@ -122,36 +155,60 @@ public sealed class RemoteConnection : IAsyncDisposable
         JsonTypeInfo<TResult> resultType, CancellationToken cancellationToken = default)
     {
         var id = Interlocked.Increment(ref _nextId);
-        var answer = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource<OwnedJsonDocument>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[id] = answer;
         using var registration = cancellationToken.UnsafeRegister(static (state, token) =>
-            ((TaskCompletionSource<JsonElement>)state!).TrySetCanceled(token), answer);
+            ((TaskCompletionSource<OwnedJsonDocument>)state!).TrySetCanceled(token), answer);
+        OwnedJsonDocument? responseDoc = null;
         try
         {
-            _ = SendRequestAsync();
-            var json = await answer.Task.ConfigureAwait(false);
-            return json.Deserialize(resultType) ?? throw new RemoteException(RemoteProtocol.InternalError, "The answer is empty.");
+            if (cancellationToken.CanBeCanceled)
+            {
+                await AwaitSendCancelableAsync(SendJsonAsync(FrameType.Request, WriteRequest, cancellationToken), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await SendJsonAsync(FrameType.Request, WriteRequest, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (_closed.IsCancellationRequested) throw new IOException("The connection ended.");
+            responseDoc = await answer.Task.ConfigureAwait(false);
+            var resultElement = responseDoc.Value.Document.RootElement.GetProperty("result");
+            return resultElement.Deserialize(resultType) ?? throw new RemoteException(RemoteProtocol.InternalError, "The answer is empty.");
         }
         finally
         {
             _pending.TryRemove(id, out _);
+            if (responseDoc is { } owned)
+            {
+                owned.Dispose();
+            }
+            else if (!answer.TrySetCanceled() && answer.Task.IsCompletedSuccessfully)
+            {
+                answer.Task.Result.Dispose();
+            }
         }
 
-        async Task SendRequestAsync()
+        void WriteRequest(Utf8JsonWriter writer)
         {
-            try
-            {
-                await SendJsonAsync(FrameType.Request, writer =>
-                {
-                    writer.WriteNumber("id", id);
-                    writer.WriteString("method", method);
-                    writer.WritePropertyName("params");
-                    JsonSerializer.Serialize(writer, parameters, parametersType);
-                }, cancellationToken).ConfigureAwait(false);
-                if (_closed.IsCancellationRequested) answer.TrySetException(new IOException("The connection ended."));
-            }
-            catch (OperationCanceledException e) { answer.TrySetCanceled(e.CancellationToken); }
-            catch (Exception e) { answer.TrySetException(e); }
+            writer.WriteNumber("id", id);
+            writer.WriteString("method", method);
+            writer.WritePropertyName("params");
+            JsonSerializer.Serialize(writer, parameters, parametersType);
+        }
+    }
+
+    private static async Task AwaitSendCancelableAsync(ValueTask sendValueTask, CancellationToken cancellationToken)
+    {
+        var sendTask = sendValueTask.AsTask();
+        try
+        {
+            await sendTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _ = sendTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            throw;
         }
     }
 
@@ -179,7 +236,8 @@ public sealed class RemoteConnection : IAsyncDisposable
     public async Task<TimeSpan> PingAsync(CancellationToken cancellationToken = default)
     {
         var stamp = Stopwatch.GetTimestamp();
-        while (!_pings.TryAdd(stamp, new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously)))
+        var waiter = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        while (!_pings.TryAdd(stamp, waiter))
         {
             stamp++;
         }
@@ -190,7 +248,7 @@ public sealed class RemoteConnection : IAsyncDisposable
             var header = new FrameHeader(FrameType.Ping, FrameFlags.Droppable | FrameFlags.HighPriority, 0);
             await SendFrameAsync(header, payload, cancellationToken).ConfigureAwait(false);
             if (_closed.IsCancellationRequested) throw new IOException("The connection ended.");
-            return await _pings[stamp].Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return await waiter.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -290,11 +348,12 @@ public sealed class RemoteConnection : IAsyncDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         var channel = EndReceiving();
         try { await _closed.CancelAsync().ConfigureAwait(false); } catch (ObjectDisposedException) { }
+        CancelActiveSend();
         try { await _channelReceiveCts.CancelAsync().ConfigureAwait(false); } catch (ObjectDisposedException) { }
         // Unblock pending requests and completion listeners immediately before waiting on network close handshake.
         Finish(new IOException("The connection was closed."));
         await channel.DisposeAsync().ConfigureAwait(false);
-        try { _reusableSendCts?.Dispose(); } catch (ObjectDisposedException) { }
+        DisposeSendCts();
         try { _channelReceiveCts.Dispose(); } catch (ObjectDisposedException) { }
         try { _closed.Dispose(); } catch (ObjectDisposedException) { }
     }
@@ -304,7 +363,9 @@ public sealed class RemoteConnection : IAsyncDisposable
         : type is FrameType.Ping or FrameType.Pong ? FrameFlags.Droppable | FrameFlags.HighPriority
         : FrameFlags.None;
 
+    private readonly Lock _sendCtsGate = new();
     private CancellationTokenSource? _reusableSendCts;
+    private bool _sendCtsDisposed;
 
     private async ValueTask SendJsonAsync(FrameType type, Action<Utf8JsonWriter> write, CancellationToken cancellationToken)
     {
@@ -322,44 +383,82 @@ public sealed class RemoteConnection : IAsyncDisposable
 
     private async ValueTask SendFrameAsync(FrameHeader header, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
-        await _sendGate.WaitAsync(header.IsHighPriority, cancellationToken).ConfigureAwait(false);
+        var compression = _compression;
+        var threshold = _compressThreshold;
+        StreamCompressionTracker? streamTracker = null;
+        var trackCompressionOutcome = false;
+
+        if (header.Type == FrameType.StreamEnd)
+        {
+            _streamCompression.TryRemove(header.Channel, out _);
+        }
+        else if (header.Type == FrameType.StreamData
+            && compression != FrameCompressionKind.None
+            && payload.Length >= Math.Max(64, threshold)
+            && FrameHeader.Length + payload.Length <= SecureChannel.MaxMessageLength)
+        {
+            streamTracker = _streamCompression.GetOrAdd(header.Channel, static _ => new StreamCompressionTracker());
+            if (!streamTracker.ShouldCompress())
+            {
+                compression = FrameCompressionKind.None;
+            }
+            else
+            {
+                trackCompressionOutcome = true;
+            }
+        }
+
+        // Pack and compress before acquiring _sendGate so CPU compression never stalls high-priority frames behind bulk traffic.
+        // Reserve 4B prefix headroom (FramedStreamTransport) and 16B suffix tailroom (AES-GCM tag) for single-buffer in-place encryption.
+        const int prefixHeadroom = FramedStreamTransport.FrameHeaderBytes;
+        if (!FrameCodec.TryPackPooledWithEnvelope(
+            header,
+            payload.Span,
+            compression,
+            threshold,
+            _maxPayloadBytes,
+            prefixHeadroom,
+            CryptoPrimitives.TagLength,
+            out var buffer,
+            out var length,
+            out var wasCompressed))
+        {
+            throw new RemoteException(RemoteProtocol.MessageTooLarge,
+                $"A message of {payload.Length:N0} bytes is too large for the remote link (at most {_maxPayloadBytes:N0} bytes, compressed into {SecureChannel.MaxMessageLength:N0}).");
+        }
+        if (trackCompressionOutcome)
+        {
+            streamTracker!.RecordOutcome(wasCompressed);
+        }
         try
         {
-            if (!FrameCodec.TryPackPooled(header, payload.Span, _compression, _compressThreshold, _maxPayloadBytes, out var buffer, out var length))
-            {
-                throw new RemoteException(RemoteProtocol.MessageTooLarge,
-                    $"A message of {payload.Length:N0} bytes is too large for the remote link (at most {_maxPayloadBytes:N0} bytes, compressed into {SecureChannel.MaxMessageLength:N0}).");
-            }
+            await _sendGate.WaitAsync(header.IsHighPriority, cancellationToken).ConfigureAwait(false);
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                CancellationTokenSource? transientLimit = null;
-                CancellationTokenSource sendLimit;
-                if (!cancellationToken.CanBeCanceled)
+                // Never pass a caller's CancellationToken into SecureChannel.SendInPlaceAsync: once AES-GCM Seal()
+                // increments the outgoing record counter, cancelling mid-write would desynchronize both sides' nonces.
+                CancellationToken sendToken;
+                lock (_sendCtsGate)
                 {
-                    if (_reusableSendCts is null || !_reusableSendCts.TryReset())
+                    if (_sendCtsDisposed || _closed.IsCancellationRequested)
+                    {
+                        throw new IOException("The connection was closed.");
+                    }
+                    if (_reusableSendCts is null || _reusableSendCts.IsCancellationRequested)
                     {
                         _reusableSendCts?.Dispose();
                         _reusableSendCts = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
                     }
-                    sendLimit = _reusableSendCts;
+                    sendToken = _reusableSendCts.Token;
                 }
-                else
-                {
-                    // A caller can drop a queued request, but interrupting an encrypted record mid-write
-                    // can invalidate the shared connection's record sequence for every other caller.
-                    transientLimit = header.Type == FrameType.Request
-                        ? CancellationTokenSource.CreateLinkedTokenSource(_closed.Token)
-                        : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closed.Token);
-                    sendLimit = transientLimit;
-                }
-
-                sendLimit.CancelAfter(SendTimeout);
+                var startedTick = Environment.TickCount64;
+                Volatile.Write(ref _sendStartedTick, startedTick == 0 ? 1 : startedTick);
                 try
                 {
-                    await Volatile.Read(ref _channel).SendAsync(buffer.AsMemory(0, length), sendLimit.Token).ConfigureAwait(false);
+                    await Volatile.Read(ref _channel).SendInPlaceAsync(buffer, prefixHeadroom, length, sendToken).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (!_closed.IsCancellationRequested && (header.Type == FrameType.Request || !cancellationToken.IsCancellationRequested))
+                catch (OperationCanceledException) when (!_closed.IsCancellationRequested)
                 {
                     // Stalled/half-open socket (e.g. after mobile backgrounding): tear down the dead connection so callers reconnect.
                     _ = Task.Run(() => DisposeAsync().AsTask());
@@ -367,25 +466,48 @@ public sealed class RemoteConnection : IAsyncDisposable
                 }
                 finally
                 {
-                    if (transientLimit is not null)
-                    {
-                        transientLimit.Dispose();
-                    }
-                    else
-                    {
-                        // Disarm timeout timer before returning to idle so TimerQueue has no active entry.
-                        sendLimit.CancelAfter(Timeout.InfiniteTimeSpan);
-                    }
+                    Volatile.Write(ref _sendStartedTick, 0);
                 }
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(buffer);
+                _sendGate.Release();
             }
         }
         finally
         {
-            _sendGate.Release();
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private void CancelActiveSend()
+    {
+        CancellationTokenSource? cts;
+        lock (_sendCtsGate)
+        {
+            if (_sendCtsDisposed) return;
+            cts = _reusableSendCts;
+        }
+        if (cts is not null)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void DisposeSendCts()
+    {
+        CancellationTokenSource? cts;
+        lock (_sendCtsGate)
+        {
+            _sendCtsDisposed = true;
+            cts = _reusableSendCts;
+            _reusableSendCts = null;
+        }
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -409,10 +531,10 @@ public sealed class RemoteConnection : IAsyncDisposable
                         linked = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token, linkedForCts.Token);
                     }
                 }
-                byte[]? message;
+                RentedBuffer message;
                 try
                 {
-                    message = await currentChannel.ReceiveAsync(linked.Token).ConfigureAwait(false);
+                    message = await currentChannel.ReceivePooledAsync(linked.Token).ConfigureAwait(false);
                 }
                 catch (Exception e)
                 {
@@ -421,54 +543,74 @@ public sealed class RemoteConnection : IAsyncDisposable
                     break;
                 }
 
-                if (message is null)
+                if (!message.HasValue)
                 {
                     if (await WaitForReplacementAsync(currentChannel).ConfigureAwait(false)) continue;
                     break;
                 }
 
-                if (!FrameHeader.TryRead(message, out var header)) throw new IOException("A frame is too short.");
-                var payload = message.AsMemory(FrameHeader.Length);
-                if (header.Flags.HasFlag(FrameFlags.Compressed))
+                var frameBuffer = message;
+                try
                 {
-                    payload = FrameCodec.Decompress(payload.Span);
-                }
+                    Volatile.Write(ref _lastReceivedTick, Environment.TickCount64);
+                    if (!FrameHeader.TryRead(frameBuffer.Span, out var header)) throw new IOException("A frame is too short.");
+                    ReadOnlyMemory<byte> payload;
+                    if (header.Flags.HasFlag(FrameFlags.Compressed))
+                    {
+                        var decompressed = FrameCodec.DecompressPooled(frameBuffer.Span[FrameHeader.Length..]);
+                        // Immediately return the incoming ciphertext buffer once decompressed.
+                        frameBuffer.Dispose();
+                        frameBuffer = decompressed;
+                        payload = frameBuffer.Memory;
+                    }
+                    else
+                    {
+                        payload = frameBuffer.Memory[FrameHeader.Length..];
+                    }
 
-                switch (header.Type)
+                    switch (header.Type)
+                    {
+                        case FrameType.Request:
+                            DispatchRequest(payload, ref frameBuffer);
+                            break;
+                        case FrameType.Response:
+                            CompleteResponse(payload, ref frameBuffer);
+                            break;
+                        case FrameType.Notification:
+                            DispatchNotification(payload);
+                            break;
+                        case FrameType.Ping:
+                            if (payload.Length >= 8)
+                            {
+                                var echo = payload.Slice(0, 8).ToArray();
+                                _ = SendFrameAsync(new FrameHeader(FrameType.Pong, FrameFlags.Droppable | FrameFlags.HighPriority, 0), echo, _closed.Token).AsTask();
+                            }
+                            break;
+                        case FrameType.Pong:
+                            if (payload.Length >= 8)
+                            {
+                                var sentStamp = BinaryPrimitives.ReadInt64LittleEndian(payload.Span);
+                                if (_pings.TryRemove(sentStamp, out var waiter))
+                                {
+                                    var rtt = Stopwatch.GetElapsedTime(sentStamp);
+                                    Interlocked.Exchange(ref _lastRttTicks, Math.Max(1, rtt.Ticks));
+                                    waiter.TrySetResult(rtt);
+                                }
+                            }
+                            break;
+                        case FrameType.Output or FrameType.Record or FrameType.Input or FrameType.Ack or FrameType.Snapshot
+                            or FrameType.StreamData or FrameType.StreamEnd or FrameType.StreamWindow:
+                            DataReceived?.Invoke(header, payload);
+                            break;
+                        default:
+                            // A newer peer may send what this one does not know; only what it marked as optional may be skipped.
+                            if (!header.Flags.HasFlag(FrameFlags.Droppable)) throw new IOException($"Unknown frame type 0x{(byte)header.Type:X2}.");
+                            break;
+                    }
+                }
+                finally
                 {
-                    case FrameType.Request:
-                        DispatchRequest(payload);
-                        break;
-                    case FrameType.Response:
-                        CompleteResponse(payload);
-                        break;
-                    case FrameType.Notification:
-                        DispatchNotification(payload);
-                        break;
-                    case FrameType.Ping:
-                        if (payload.Length >= 8)
-                        {
-                            var echo = payload.Slice(0, 8).ToArray();
-                            _ = SendFrameAsync(new FrameHeader(FrameType.Pong, FrameFlags.Droppable | FrameFlags.HighPriority, 0), echo, _closed.Token).AsTask();
-                        }
-                        break;
-                    case FrameType.Pong:
-                        if (payload.Length >= 8)
-                        {
-                            var sentStamp = BinaryPrimitives.ReadInt64LittleEndian(payload.Span);
-                            var rtt = Stopwatch.GetElapsedTime(sentStamp);
-                            Interlocked.Exchange(ref _lastRttTicks, Math.Max(1, rtt.Ticks));
-                            if (_pings.TryRemove(sentStamp, out var waiter)) waiter.TrySetResult(rtt);
-                        }
-                        break;
-                    case FrameType.Output or FrameType.Record or FrameType.Input or FrameType.Ack or FrameType.Snapshot
-                        or FrameType.StreamData or FrameType.StreamEnd or FrameType.StreamWindow:
-                        DataReceived?.Invoke(header, payload);
-                        break;
-                    default:
-                        // A newer peer may send what this one does not know; only what it marked as optional may be skipped.
-                        if (!header.Flags.HasFlag(FrameFlags.Droppable)) throw new IOException($"Unknown frame type 0x{(byte)header.Type:X2}.");
-                        break;
+                    frameBuffer.Dispose();
                 }
             }
         }
@@ -483,6 +625,67 @@ public sealed class RemoteConnection : IAsyncDisposable
         try { await EndReceiving().DisposeAsync().ConfigureAwait(false); }
         catch { }
         Finish(end);
+    }
+
+    private async Task HeartbeatLoopAsync()
+    {
+        var interval = HeartbeatInterval;
+        var idleTimeout = ReceiveIdleTimeout;
+        if (interval <= TimeSpan.Zero || interval == Timeout.InfiniteTimeSpan) return;
+
+        // Tick frequently enough to catch stalled sends promptly without per-frame TimerQueue churn.
+        var tickPeriod = interval > TimeSpan.FromSeconds(5) ? TimeSpan.FromSeconds(5) : interval;
+        using var timer = new PeriodicTimer(tickPeriod);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_closed.Token).ConfigureAwait(false))
+            {
+                var now = Environment.TickCount64;
+                var sendStarted = Volatile.Read(ref _sendStartedTick);
+                if (sendStarted != 0 && now - sendStarted >= (long)SendTimeout.TotalMilliseconds)
+                {
+                    CancelActiveSend();
+                    await DisposeAsync().ConfigureAwait(false);
+                    return;
+                }
+
+                var silentMs = now - Volatile.Read(ref _lastReceivedTick);
+                if (idleTimeout > interval && silentMs >= idleTimeout.TotalMilliseconds)
+                {
+                    await DisposeAsync().ConfigureAwait(false);
+                    return;
+                }
+
+                if (sendStarted == 0
+                    && silentMs >= interval.TotalMilliseconds * 0.75
+                    && Interlocked.Exchange(ref _pingInFlight, 1) == 0)
+                {
+                    _ = SendKeepalivePingAsync();
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or RemoteException)
+        {
+            // Connection closed or send timed out (SendFrameAsync already initiates disposal on timeout).
+        }
+    }
+
+    private async Task SendKeepalivePingAsync()
+    {
+        try
+        {
+            var payload = new byte[8];
+            BinaryPrimitives.WriteInt64LittleEndian(payload, Stopwatch.GetTimestamp());
+            var header = new FrameHeader(FrameType.Ping, FrameFlags.Droppable | FrameFlags.HighPriority, 0);
+            await SendFrameAsync(header, payload, _closed.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or RemoteException)
+        {
+        }
+        finally
+        {
+            Volatile.Write(ref _pingInFlight, 0);
+        }
     }
 
     private async Task<bool> WaitForReplacementAsync(SecureChannel previous)
@@ -514,15 +717,26 @@ public sealed class RemoteConnection : IAsyncDisposable
         }
     }
 
-    private void DispatchRequest(ReadOnlyMemory<byte> payload)
+    private void DispatchRequest(ReadOnlyMemory<byte> payload, ref RentedBuffer frameBuffer)
     {
-        using var document = JsonDocument.Parse(payload);
-        var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object) throw new JsonException("A message is not an object.");
-        if (!root.TryGetProperty("id", out var idElement) || !idElement.TryGetInt64(out var id)) return;
-        var method = root.TryGetProperty("method", out var name) ? name.GetString() ?? "" : "";
-        var parameters = root.TryGetProperty("params", out var p) ? p.Clone() : default;
-        _ = AnswerAsync(id, method, parameters);
+        var document = JsonDocument.Parse(payload);
+        var transferred = false;
+        try
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) throw new JsonException("A message is not an object.");
+            if (!root.TryGetProperty("id", out var idElement) || !idElement.TryGetInt64(out var id)) return;
+            var method = root.TryGetProperty("method", out var name) ? name.GetString() ?? "" : "";
+            var parameters = root.TryGetProperty("params", out var p) ? p : default;
+            var owned = new OwnedJsonDocument(document, frameBuffer);
+            frameBuffer = default;
+            transferred = true;
+            _ = AnswerAsync(id, method, parameters, owned);
+        }
+        finally
+        {
+            if (!transferred) document.Dispose();
+        }
     }
 
     private void DispatchNotification(ReadOnlyMemory<byte> payload)
@@ -538,32 +752,54 @@ public sealed class RemoteConnection : IAsyncDisposable
         }
     }
 
-    private void CompleteResponse(ReadOnlyMemory<byte> payload)
+    private void CompleteResponse(ReadOnlyMemory<byte> payload, ref RentedBuffer frameBuffer)
     {
-        using var document = JsonDocument.Parse(payload);
-        var response = document.RootElement;
-        if (response.ValueKind != JsonValueKind.Object) throw new JsonException("A message is not an object.");
-        if (!response.TryGetProperty("id", out var idElement) || !idElement.TryGetInt64(out var id) || !_pending.TryGetValue(id, out var answer)) return;
-        if (response.TryGetProperty("error", out var error))
+        var document = JsonDocument.Parse(payload);
+        var transferred = false;
+        try
         {
-            var code = error.TryGetProperty("code", out var c) && c.TryGetInt32(out var number) ? number : RemoteProtocol.InternalError;
-            answer.TrySetException(new RemoteException(code, error.TryGetProperty("message", out var m) ? m.GetString() ?? "" : ""));
+            var response = document.RootElement;
+            if (response.ValueKind != JsonValueKind.Object) throw new JsonException("A message is not an object.");
+            if (!response.TryGetProperty("id", out var idElement) || !idElement.TryGetInt64(out var id) || !_pending.TryGetValue(id, out var answer)) return;
+            if (response.TryGetProperty("error", out var error))
+            {
+                var code = error.TryGetProperty("code", out var c) && c.TryGetInt32(out var number) ? number : RemoteProtocol.InternalError;
+                answer.TrySetException(new RemoteException(code, error.TryGetProperty("message", out var m) ? m.GetString() ?? "" : ""));
+            }
+            else if (response.TryGetProperty("result", out _))
+            {
+                var owned = new OwnedJsonDocument(document, frameBuffer);
+                if (answer.TrySetResult(owned))
+                {
+                    frameBuffer = default;
+                    transferred = true;
+                }
+            }
         }
-        else if (response.TryGetProperty("result", out var result))
+        finally
         {
-            answer.TrySetResult(result.Clone());
+            if (!transferred) document.Dispose();
         }
     }
 
-    private async Task AnswerAsync(long id, string method, JsonElement parameters)
+    private async Task AnswerAsync(long id, string method, JsonElement parameters, OwnedJsonDocument document)
     {
         byte[]? result = null;
         (int Code, string Message)? error = null;
         try
         {
-            if (RequestAuthorizer is { } authorizer && authorizer(method) is { } denied) throw denied;
-            if (!_requests.TryGetValue(method, out var handler)) throw new RemoteException(RemoteProtocol.MethodNotFound, $"Unknown method '{method}'.");
-            result = await handler(parameters, _closed.Token).ConfigureAwait(false);
+            Task<byte[]> execution;
+            try
+            {
+                if (RequestAuthorizer is { } authorizer && authorizer(method) is { } denied) throw denied;
+                if (!_requests.TryGetValue(method, out var handler)) throw new RemoteException(RemoteProtocol.MethodNotFound, $"Unknown method '{method}'.");
+                execution = handler(parameters, _closed.Token);
+            }
+            finally
+            {
+                document.Dispose();
+            }
+            result = await execution.ConfigureAwait(false);
         }
         catch (RemoteException e) { error = (e.Code, e.Message); }
         catch (OperationCanceledException) { return; }
@@ -584,6 +820,17 @@ public sealed class RemoteConnection : IAsyncDisposable
         catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or RemoteException) { }
     }
 
+    private readonly struct OwnedJsonDocument(JsonDocument document, RentedBuffer buffer) : IDisposable
+    {
+        public JsonDocument Document => document;
+
+        public void Dispose()
+        {
+            document.Dispose();
+            buffer.Dispose();
+        }
+    }
+
     private ValueTask SendAnswerAsync(long id, byte[]? result, (int Code, string Message)? error) =>
         SendJsonAsync(FrameType.Response, writer =>
         {
@@ -598,7 +845,7 @@ public sealed class RemoteConnection : IAsyncDisposable
             else
             {
                 writer.WritePropertyName("result");
-                writer.WriteRawValue(result!);
+                writer.WriteRawValue(result!, skipInputValidation: true);
             }
         }, _closed.Token);
 
@@ -607,6 +854,12 @@ public sealed class RemoteConnection : IAsyncDisposable
         try { _closed.Cancel(); } catch (ObjectDisposedException) { }
         foreach (var answer in _pending.Values) answer.TrySetException(new IOException("The connection ended before the answer arrived.", reason));
         foreach (var ping in _pings.Values) ping.TrySetException(new IOException("The connection ended before the pong arrived.", reason));
+        _requests.Clear();
+        _notifications.Clear();
+        _streamCompression.Clear();
+        DataReceived = null;
+        RequestAuthorizer = null;
+        TransportMigrated = null;
         _completion.TrySetResult();
     }
 
@@ -677,6 +930,54 @@ public sealed class RemoteConnection : IAsyncDisposable
                 }
                 next.Registration.Dispose();
                 if (next.TrySetResult()) return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Tracks per-channel compressibility of <see cref="FrameType.StreamData"/> chunks: after 2 consecutive chunks fail
+    /// to shrink, skips compression for the next 16 chunks before probing again (avoids wasting CPU on PNG/ZIP/video).
+    /// </summary>
+    private sealed class StreamCompressionTracker
+    {
+        private const int IncompressibleThreshold = 2;
+        private const int SkipChunks = 16;
+
+        private readonly Lock _gate = new();
+        private int _consecutiveIncompressible;
+        private int _skipRemaining;
+
+        public bool ShouldCompress()
+        {
+            lock (_gate)
+            {
+                if (_skipRemaining > 0)
+                {
+                    _skipRemaining--;
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        public void RecordOutcome(bool compressed)
+        {
+            lock (_gate)
+            {
+                if (compressed)
+                {
+                    _consecutiveIncompressible = 0;
+                    _skipRemaining = 0;
+                }
+                else
+                {
+                    _consecutiveIncompressible++;
+                    if (_consecutiveIncompressible >= IncompressibleThreshold)
+                    {
+                        _skipRemaining = SkipChunks;
+                        _consecutiveIncompressible = 0;
+                    }
+                }
             }
         }
     }

@@ -4,7 +4,7 @@ namespace Octopus.Plugins.Manifests;
 /// Resolves a path written in a manifest (relative, forward slashes) against the package directory, and refuses any
 /// path that leaves the package: absolute paths, <c>..</c> segments that climb out, and symbolic links that point out.
 /// </summary>
-internal static class PackagePath
+public static class PackagePath
 {
     public static bool TryResolve(string packageDirectory, string relative, out string fullPath, out string error)
     {
@@ -55,7 +55,7 @@ internal static class PackagePath
     /// The path with every symbolic link on the way resolved, including links in the directories a link points into
     /// (on macOS <c>/var</c> is itself a link to <c>/private/var</c>). Missing parts are kept as written.
     /// </summary>
-    internal static string RealPath(string path) => RealPath(path, depth: 0);
+    public static string RealPath(string path) => RealPath(path, depth: 0);
 
     private static string RealPath(string path, int depth)
     {

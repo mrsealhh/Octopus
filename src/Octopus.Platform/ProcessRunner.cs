@@ -89,12 +89,22 @@ public sealed class ProcessRunner : IProcessRunner
         // Read both pipes concurrently: a child that fills one pipe while we wait on the other would block forever.
         var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
         var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
-        // The input (when there is some) is written while the child runs; without input the pipe is closed at once.
-        var writing = inputStream is not null
-            ? WriteInputStreamAsync(process, inputStream, bytesWritten, linked.Token)
-            : input is { } data
-                ? WriteInputAsync(process, data)
-                : Task.Run(() => CloseInput(process));
+        // The input (when there is some) is written while the child runs; without input close stdin inline to avoid
+        // queuing a thread-pool work item and allocating a WaitAsync timer per child process.
+        Task? writing;
+        if (inputStream is not null)
+        {
+            writing = WriteInputStreamAsync(process, inputStream, bytesWritten, linked.Token);
+        }
+        else if (input is { } data)
+        {
+            writing = WriteInputAsync(process, data);
+        }
+        else
+        {
+            CloseInput(process);
+            writing = null;
+        }
 
         var timedOut = false;
         try
@@ -105,14 +115,17 @@ public sealed class ProcessRunner : IProcessRunner
         {
             KillTree(process);
             await DrainAsync(process, stdout, stderr).ConfigureAwait(false);
-            try { await writing.WaitAsync(DrainGrace).ConfigureAwait(false); }
-            catch (Exception) { }
+            if (writing is not null)
+            {
+                try { await writing.WaitAsync(DrainGrace).ConfigureAwait(false); }
+                catch (Exception) { }
+            }
             if (cancellationToken.IsCancellationRequested)
                 throw;
             timedOut = true;
         }
 
-        if (!timedOut)
+        if (!timedOut && writing is not null)
         {
             try { await writing.WaitAsync(DrainGrace).ConfigureAwait(false); }
             catch (TimeoutException) { }

@@ -1,0 +1,398 @@
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-shortcuts-page" data-lang="@LangVersion" data-rev="@Revision">
+    <!-- Header matching 08-14-settings-shortcuts-full.dark.png -->
+    <div class="octo-settings-page-header">
+        <div class="octo-col" style="gap: 4px; flex: 1; min-width: 0;">
+            <div class="octo-settings-title-row">
+                <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsShortcutsTitle)</text>
+                <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsShortcutsSubtitle)" />
+            </div>
+            <text class="octo-settings-row-desc">
+                @AwSettingsText.Bi("点击右侧快捷键可录制新组合，支持清除与恢复默认。", "Click any editable shortcut on the right to record a new key combination, clear, or restore defaults.")
+            </text>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(!HasAnyOverride)" OnClick="OnResetAll">
+            <Icon Document="@ArcIcons.RotateCcw" Size="13px" />
+            <span>@AwSettingsText.Bi("恢复全部默认", "Reset All Defaults")</span>
+        </AwA.Arc.Button>
+    </div>
+
+    <!-- Composer send & newline shortcut row matching 08-14 -->
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsComposerSendShortcut)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsComposerSendShortcutHint)">
+            <div style="width: 280px;">
+                <AwA.Arc.Select Value="@ComposerSendMode"
+                                ValueChanged="OnComposerSendModeChanged"
+                                Options="@ComposerModeOptions"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwA.Arc.SearchField Value="@Query"
+                         ValueChanged="@(v => Query = v)"
+                         Placeholder="@AwSettingsText.Bi("搜索快捷键或按键组合…", "Search shortcuts or keybindings…")"
+                         Size="ControlSize.Small" />
+
+    <!-- Pending conflict warning banner -->
+    @if (!string.IsNullOrWhiteSpace(ConflictTargetCommandId) && !string.IsNullOrWhiteSpace(ConflictExistingCommandId))
+    {
+        <div class="octo-settings-card-muted" style="border-color: var(--arc-warning);" data-slot="shortcut-conflict-banner">
+            <div class="octo-row-between" style="flex-wrap: wrap;">
+                <div class="octo-row-inline" style="flex: 1; min-width: 0;">
+                    <Icon Document="@ArcIcons.TriangleAlert" Size="15px" />
+                    <text style="font-size: var(--arc-type-sm);">
+                        @AwSettingsText.Bi(
+                            $"快捷键「{FormatGestureDisplay(ConflictGesture)}」已被「{ResolveTitle(ConflictExistingCommandId)}」占用，是否替换？",
+                            $"Shortcut \"{FormatGestureDisplay(ConflictGesture)}\" is already assigned to \"{ResolveTitle(ConflictExistingCommandId)}\". Replace it?")
+                    </text>
+                </div>
+                <div class="octo-row-inline">
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnResolveConflictReplace">
+                        @AwSettingsText.Bi("替换", "Replace")
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnResolveConflictCancel">
+                        @AppLangResources.Get(AppLangResourceKind.Cancel)
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Full Shortcut List matching 08-14-settings-shortcuts-full.dark.png -->
+    <AwSettingsGroup>
+        @foreach (var item in FilteredBindings)
+        {
+            var captured = item;
+            var isModified = !captured.IsBuiltIn && !string.Equals(captured.Gesture, captured.DefaultGesture, StringComparison.OrdinalIgnoreCase);
+            var isCapturing = !captured.IsBuiltIn && string.Equals(CapturingCommandId, captured.CommandId, StringComparison.Ordinal);
+            var caps = SplitKeycaps(captured.Gesture);
+            <div @key="@captured.CommandId" class="octo-settings-row" data-slot="shortcut-row" data-command-id="@captured.CommandId">
+                <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 8px;">
+                    <text style="font-size: var(--arc-type-sm); font-weight: 400; color: var(--arc-foreground);">@captured.Title</text>
+                    @if (captured.IsBuiltIn)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Outline">@AwSettingsText.Bi("内置", "Built-in")</AwA.Arc.Badge>
+                    }
+                    else if (isModified)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwSettingsText.Bi("已修改", "Modified")</AwA.Arc.Badge>
+                    }
+                </div>
+
+                <div class="octo-settings-row-control">
+                    @if (captured.IsBuiltIn)
+                    {
+                        <div class="octo-row-inline" style="gap: 4px;">
+                            @foreach (var cap in caps)
+                            {
+                                <div @key="@cap" style="@KeycapStyle">
+                                    <text style="@KeycapTextStyle">@cap</text>
+                                </div>
+                            }
+                        </div>
+                    }
+                    else if (isCapturing)
+                    {
+                        <AwA.Arc.ShortcutRecorder Shortcut="@captured.Gesture"
+                                                  ResetShortcut="@captured.DefaultGesture"
+                                                  ShortcutChanged="@(g => TryUpdateBinding(captured.CommandId, g))" />
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CapturingCommandId = "")">
+                            <Icon Document="@ArcIcons.Check" Size="13px" />
+                        </AwA.Arc.Button>
+                    }
+                    else
+                    {
+                        <div style="display: flex; flex-direction: row; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 6px; cursor: pointer;"
+                             title="@AwSettingsText.Bi("点击录制新快捷键", "Click to record a new shortcut")"
+                             @onclick="@(() => CapturingCommandId = captured.CommandId)">
+                            @if (caps.Count == 0)
+                            {
+                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("未设置", "Not set")</text>
+                            }
+                            else
+                            {
+                                @foreach (var cap in caps)
+                                {
+                                    <div @key="@cap" style="@KeycapStyle">
+                                        <text style="@KeycapTextStyle">@cap</text>
+                                    </div>
+                                }
+                            }
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(captured.Gesture))
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ClearBinding(captured.CommandId))">
+                                <Icon Document="@ArcIcons.X" Size="13px" />
+                            </AwA.Arc.Button>
+                        }
+                        @if (isModified)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ResetBinding(captured.CommandId))">
+                                <Icon Document="@ArcIcons.RotateCcw" Size="13px" />
+                            </AwA.Arc.Button>
+                        }
+                    }
+                </div>
+            </div>
+        }
+    </AwSettingsGroup>
+</div>
+
+@code {
+    private sealed record ShortcutRow(
+        string CommandId,
+        Func<string> TitleFactory,
+        string DefaultGesture,
+        string Gesture,
+        bool IsBuiltIn = false)
+    {
+        public string Title => TitleFactory();
+    }
+
+    private const string KeycapStyle =
+        "display: inline-flex; align-items: center; justify-content: center; min-width: 26px; padding: 2px 7px; border-radius: 6px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border);";
+
+    private const string KeycapTextStyle =
+        "font-family: var(--arc-font-mono); font-size: 12px; font-weight: 500; color: var(--arc-foreground);";
+
+    public ISettingsStore? Settings { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _query = "";
+
+    [State]
+    private string _composerSendMode = ComposerSendShortcuts.Enter;
+
+    [State]
+    private string _capturingCommandId = "";
+
+    [State]
+    private string _conflictTargetCommandId = "";
+
+    [State]
+    private string _conflictExistingCommandId = "";
+
+    [State]
+    private string _conflictGesture = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<ShortcutRow> _bindings =
+    [
+        new("ToggleSidebar", () => AppLangResources.Get(AppLangResourceKind.SettingsKeyToggleSidebar), "Mod+B", "Mod+B"),
+        new("ToggleRightPanel", () => AppLangResources.Get(AppLangResourceKind.SettingsKeyToggleRightPanel), "Mod+Alt+B", "Mod+Alt+B"),
+        new("NewBot", () => AwSettingsText.Bi("新建 Bot", "New Bot"), "Mod+Shift+B", "Mod+Shift+B"),
+        new("SplitRight", () => AppLangResources.Get(AppLangResourceKind.SettingsKeySplitRight), "Mod+\\", "Mod+\\"),
+        new("NewTerminal", () => AppLangResources.Get(AppLangResourceKind.SettingsKeyNewTerminal), "Mod+T", "Mod+T"),
+        new("LaunchDefaultAgent", () => AppLangResources.Get(AppLangResourceKind.SettingsKeyNewDefaultAgent), "Mod+Alt+T", "Mod+Alt+T"),
+        new("CloseTab", () => AppLangResources.Get(AppLangResourceKind.SettingsKeyCloseTab), "Mod+W", "Mod+W"),
+        new("GoToTab1To9", () => AppLangResources.Get(AppLangResourceKind.SettingsKeyGotoTab), "Mod+1-9", "Mod+1-9", IsBuiltIn: true),
+        new("PreviousTab", () => AwSettingsText.Bi("上一个标签", "Previous tab"), "Mod+Shift+[", "Mod+Shift+["),
+        new("NextTab", () => AwSettingsText.Bi("下一个标签", "Next tab"), "Mod+Shift+]", "Mod+Shift+]"),
+        new("QuickJump", () => AwSettingsText.Bi("快速跳转", "Quick jump"), "Mod+P", "Mod+P"),
+        new("CommandPalette", () => AwSettingsText.Bi("命令面板", "Command palette"), "Mod+Shift+P", "Mod+Shift+P"),
+        new("OpenSettings", () => AppLangResources.Get(AppLangResourceKind.SettingsKeyOpenSettings), "Mod+,", "Mod+,"),
+        new("TogglePluginMarketplace", () => AppLangResources.Get(AppLangResourceKind.SettingsKeyTogglePluginMarketplace), "Mod+Shift+X", "Mod+Shift+X"),
+        new("FindInTerminal", () => AppLangResources.Get(AppLangResourceKind.SettingsKeyFindInTerminal), "Mod+F", "Mod+F", IsBuiltIn: true),
+        new("FindInEditor", () => AwSettingsText.Bi("编辑器内查找", "Find in editor"), "Mod+F", "Mod+F", IsBuiltIn: true),
+        new("ReplaceInEditor", () => AwSettingsText.Bi("编辑器内替换", "Replace in editor"), "Mod+Alt+F", "Mod+Alt+F", IsBuiltIn: true),
+        new("GoToLine", () => AwSettingsText.Bi("跳转到行", "Go to line"), "Mod+G", "Mod+G", IsBuiltIn: true),
+        new("SelectNextOccurrence", () => AwSettingsText.Bi("多光标：选中下一个相同词", "Multi-cursor: select next occurrence"), "Mod+D", "Mod+D", IsBuiltIn: true),
+        new("SelectAllOccurrences", () => AwSettingsText.Bi("多光标：选中所有相同词", "Multi-cursor: select all occurrences"), "Mod+Shift+L", "Mod+Shift+L", IsBuiltIn: true),
+        new("InlineAi", () => AwSettingsText.Bi("编辑器内 AI 编辑 / 问答", "Inline AI edit / ask"), "Mod+K", "Mod+K", IsBuiltIn: true),
+    ];
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private bool HasAnyOverride => _bindings.Any(static b =>
+        !b.IsBuiltIn && !string.Equals(b.Gesture, b.DefaultGesture, StringComparison.OrdinalIgnoreCase));
+
+    private IReadOnlyList<SelectOption> ComposerModeOptions =>
+    [
+        new(ComposerSendShortcuts.Enter, AppLangResources.Get(AppLangResourceKind.SettingsComposerSendEnterOption)),
+        new(ComposerSendShortcuts.ModEnter, AppLangResources.Get(AppLangResourceKind.SettingsComposerSendModEnterOption)),
+    ];
+
+    private IEnumerable<ShortcutRow> FilteredBindings => _bindings.Where(b =>
+        string.IsNullOrWhiteSpace(Query)
+        || b.Title.Contains(Query, StringComparison.OrdinalIgnoreCase)
+        || b.CommandId.Contains(Query, StringComparison.OrdinalIgnoreCase)
+        || b.Gesture.Contains(Query, StringComparison.OrdinalIgnoreCase)
+        || FormatGestureDisplay(b.Gesture).Contains(Query, StringComparison.OrdinalIgnoreCase));
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        if (EffectiveSettings is { } store)
+        {
+            ComposerSendMode = ComposerSendShortcuts.Normalize(store.Current.ComposerSendShortcut);
+            for (var i = 0; i < _bindings.Count; i++)
+            {
+                if (!_bindings[i].IsBuiltIn && store.Current.ShortcutOverrides.TryGetValue(_bindings[i].CommandId, out var custom))
+                {
+                    _bindings[i] = _bindings[i] with { Gesture = custom };
+                }
+            }
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnComposerSendModeChanged(string value)
+    {
+        var normalized = ComposerSendShortcuts.Normalize(value);
+        ComposerSendMode = normalized;
+        EffectiveSettings?.Update(s => s.ComposerSendShortcut = normalized);
+    }
+
+    private void TryUpdateBinding(string commandId, string gesture)
+    {
+        var trimmed = gesture?.Trim() ?? "";
+        if (!string.IsNullOrWhiteSpace(trimmed))
+        {
+            var conflict = _bindings.FirstOrDefault(b =>
+                !b.IsBuiltIn
+                && !string.Equals(b.CommandId, commandId, StringComparison.Ordinal)
+                && string.Equals(NormalizeForCompare(b.Gesture), NormalizeForCompare(trimmed), StringComparison.OrdinalIgnoreCase));
+            if (conflict is not null)
+            {
+                ConflictTargetCommandId = commandId;
+                ConflictExistingCommandId = conflict.CommandId;
+                ConflictGesture = trimmed;
+                CapturingCommandId = "";
+                return;
+            }
+        }
+
+        ApplyBinding(commandId, trimmed);
+        CapturingCommandId = "";
+    }
+
+    private void ApplyBinding(string commandId, string gesture)
+    {
+        var idx = _bindings.FindIndex(b => string.Equals(b.CommandId, commandId, StringComparison.Ordinal));
+        if (idx < 0 || _bindings[idx].IsBuiltIn)
+        {
+            return;
+        }
+
+        _bindings[idx] = _bindings[idx] with { Gesture = gesture };
+        EffectiveSettings?.Update(s =>
+        {
+            if (string.Equals(gesture, _bindings[idx].DefaultGesture, StringComparison.OrdinalIgnoreCase))
+            {
+                s.ShortcutOverrides.Remove(commandId);
+            }
+            else
+            {
+                s.ShortcutOverrides[commandId] = gesture;
+            }
+        });
+        Revision++;
+    }
+
+    private void ClearBinding(string commandId) => ApplyBinding(commandId, "");
+
+    private void ResetBinding(string commandId)
+    {
+        var idx = _bindings.FindIndex(b => string.Equals(b.CommandId, commandId, StringComparison.Ordinal));
+        if (idx >= 0 && !_bindings[idx].IsBuiltIn)
+        {
+            ApplyBinding(commandId, _bindings[idx].DefaultGesture);
+        }
+    }
+
+    private void OnResolveConflictReplace(global::AwAUI.UI.PointerEvent _)
+    {
+        if (!string.IsNullOrEmpty(ConflictExistingCommandId))
+        {
+            ApplyBinding(ConflictExistingCommandId, "");
+        }
+
+        if (!string.IsNullOrEmpty(ConflictTargetCommandId))
+        {
+            ApplyBinding(ConflictTargetCommandId, ConflictGesture);
+        }
+
+        ClearConflict();
+    }
+
+    private void OnResolveConflictCancel(global::AwAUI.UI.PointerEvent _) => ClearConflict();
+
+    private void ClearConflict()
+    {
+        ConflictTargetCommandId = "";
+        ConflictExistingCommandId = "";
+        ConflictGesture = "";
+    }
+
+    private void OnResetAll(global::AwAUI.UI.PointerEvent _)
+    {
+        ClearConflict();
+        CapturingCommandId = "";
+        for (var i = 0; i < _bindings.Count; i++)
+        {
+            if (!_bindings[i].IsBuiltIn)
+            {
+                _bindings[i] = _bindings[i] with { Gesture = _bindings[i].DefaultGesture };
+            }
+        }
+
+        EffectiveSettings?.Update(s => s.ShortcutOverrides.Clear());
+        Revision++;
+    }
+
+    private string ResolveTitle(string commandId) =>
+        _bindings.FirstOrDefault(b => string.Equals(b.CommandId, commandId, StringComparison.Ordinal))?.Title ?? commandId;
+
+    private static string NormalizeForCompare(string gesture) =>
+        gesture
+            .Replace("Cmd", "Mod", StringComparison.OrdinalIgnoreCase)
+            .Replace("Meta", "Mod", StringComparison.OrdinalIgnoreCase)
+            .Replace("⌘", "Mod", StringComparison.Ordinal)
+            .Replace("⌥", "Alt", StringComparison.Ordinal)
+            .Replace("⇧", "Shift", StringComparison.Ordinal)
+            .Trim();
+
+    private static string FormatGestureDisplay(string gesture) =>
+        string.Join(" ", SplitKeycaps(gesture));
+
+    private static IReadOnlyList<string> SplitKeycaps(string? gesture)
+    {
+        if (string.IsNullOrWhiteSpace(gesture))
+        {
+            return [];
+        }
+
+        var isMac = OperatingSystem.IsMacOS();
+        var parts = gesture.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var caps = new List<string>(parts.Length);
+        foreach (var raw in parts)
+        {
+            var token = raw.Trim();
+            var label = token.ToLowerInvariant() switch
+            {
+                "mod" or "cmd" or "meta" or "command" => isMac ? "⌘" : "Ctrl",
+                "ctrl" or "control" => isMac ? "⌃" : "Ctrl",
+                "alt" or "option" or "opt" => isMac ? "⌥" : "Alt",
+                "shift" => isMac ? "⇧" : "Shift",
+                _ => token.Length == 1 ? token.ToUpperInvariant() : token,
+            };
+            caps.Add(label);
+        }
+
+        return caps;
+    }
+}

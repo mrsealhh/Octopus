@@ -1,0 +1,1250 @@
+@using global::Octopus.App.Bots.Groups
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Sidebar
+@using global::Octopus.Core.Bots
+
+@{
+    var bots = EffectiveBots;
+    var groups = EffectiveGroups;
+    var filteredBots = GetFilteredBots(bots);
+    var activeMode = EffectiveActiveMode;
+    var selectedBotId = EffectiveSelectedBotId;
+    var selectedGroupId = EffectiveSelectedGroupId;
+    var selectedChatId = EffectiveSelectedChatId;
+    var hasAnyContent = bots.Count > 0 || groups.Count > 0;
+    var hasRemoteBots = bots.Any(AwBotUiHelpers.IsRemote);
+}
+
+<div class="octo-bots-sidebar" data-slot="bot-panel-view" data-bot-count="@bots.Count" data-lang="@LangVersion" data-rev="@Revision">
+    <!-- Top Header + Primary Action Row + Pinned Calendar + Search (07a & 07b PNGs) -->
+    <div class="octo-bots-sidebar-header">
+        <div class="octo-bots-header-row">
+            <div class="octo-bots-header-title-wrap">
+                <text class="octo-bots-header-title">@AwBotUiHelpers.L(AppLangResourceKind.BotsTitle)</text>
+                @if (bots.Count > 0)
+                {
+                    <text class="octo-bots-header-count">@($"{bots.Count}")</text>
+                }
+            </div>
+            <div class="octo-bots-icon-btn"
+                 data-slot="bot-panel-back-projects"
+                 title="@AwBotUiHelpers.L(AppLangResourceKind.BackToProjects)"
+                 @onclick="@(_ => OnBackToProjects?.Invoke())">
+                <Icon Document="@ArcIcons.LayoutGrid" Size="14px" />
+            </div>
+        </div>
+
+        <!-- Always-at-top high-contrast "+ 新建 Bot" + 3 compact 28x28 secondary icon buttons -->
+        <div class="octo-bots-action-row" data-slot="bot-panel-action-row">
+            <div class="octo-bot-primary-btn"
+                 style="flex: 1;"
+                 data-slot="bot-panel-new-bot-btn"
+                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotNewButton)"
+                 @onclick="TriggerNewBot">
+                <Icon Document="@ArcIcons.Plus" Size="14px" />
+                <text>@AwBotUiHelpers.L(AppLangResourceKind.BotNewButton)</text>
+            </div>
+            <div class="octo-bot-secondary-icon-btn"
+                 data-slot="bot-panel-new-group-btn"
+                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupNewButton)"
+                 @onclick="TriggerNewGroup">
+                <Icon Document="@ArcIcons.Users" Size="14px" />
+            </div>
+            <div class="octo-bot-secondary-icon-btn"
+                 data-slot="bot-panel-new-category-btn"
+                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotCategoryNewButton)"
+                 @onclick="TriggerNewCategory">
+                <Icon Document="@AwBotIcons.Tags" Size="14px" />
+            </div>
+            <div class="octo-bot-secondary-icon-btn"
+                 data-slot="bot-panel-import-btn"
+                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotImportFromLinkButton)"
+                 @onclick="TriggerImportBot">
+                <Icon Document="@ArcIcons.Link2" Size="14px" />
+            </div>
+        </div>
+
+        <!-- Optional '+' Action Menu preserved for programmatic TogglePlusMenu callers -->
+        @if (ShowPlusMenu)
+        {
+            <div class="octo-bots-plus-menu" data-slot="bot-panel-plus-menu">
+                <div class="octo-bots-menu-item" data-action="new-bot" @onclick="TriggerNewBot">
+                    <Icon Document="@ArcIcons.Sparkles" Size="13px" />
+                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotNewButton)</text>
+                </div>
+                @if (bots.Count > 0)
+                {
+                    <div class="octo-bots-menu-item" data-action="new-group" @onclick="TriggerNewGroup">
+                        <Icon Document="@ArcIcons.Users" Size="13px" />
+                        <text>@AwBotUiHelpers.L(AppLangResourceKind.BotGroupNewButton)</text>
+                    </div>
+                }
+                <div class="octo-bots-menu-item" data-action="import-bot" @onclick="TriggerImportBot">
+                    <Icon Document="@ArcIcons.Link2" Size="13px" />
+                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotImportFromLinkButton)</text>
+                </div>
+            </div>
+        }
+
+        <!-- Pinned Bot Task Calendar full-width row (07b & 07f PNGs) -->
+        @if (bots.Count > 0)
+        {
+            <div class="@(activeMode == "calendar" ? "octo-bots-calendar-row selected" : "octo-bots-calendar-row")"
+                 data-bot-nav="calendar"
+                 @onclick="HandleOpenCalendar">
+                <Icon Document="@AwBotIcons.CalendarRange" Size="14px" />
+                <text style="flex: 1;">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarTitle)</text>
+            </div>
+        }
+
+        <!-- SearchField (always shown when at least one bot or group exists, 07b PNG) -->
+        @if (hasAnyContent)
+        {
+            <AwA.Arc.SearchField Value="@SearchQuery"
+                                 ValueChanged="@(v => SearchQuery = v)"
+                                 Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSearchPlaceholder)"
+                                 Size="ControlSize.Small" />
+        }
+
+        <!-- Compact Host Filter (only shown when remote/cloud bots exist) -->
+        @if (hasRemoteBots)
+        {
+            <div class="octo-bots-host-pills" data-slot="bot-panel-host-filter">
+                <div class="@(HostFilter == "all" ? "octo-bots-host-pill selected" : "octo-bots-host-pill")"
+                     @onclick="@(() => HostFilter = "all")">
+                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarFilterAll)</text>
+                </div>
+                <div class="@(HostFilter == "local" ? "octo-bots-host-pill selected" : "octo-bots-host-pill")"
+                     @onclick="@(() => HostFilter = "local")">
+                    <text>@AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionLocal)</text>
+                </div>
+                <div class="@(HostFilter == "remote" ? "octo-bots-host-pill selected" : "octo-bots-host-pill")"
+                     @onclick="@(() => HostFilter = "remote")">
+                    <text>@AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionRemote)</text>
+                </div>
+            </div>
+        }
+    </div>
+
+    <!-- Scrollable Tree Area or Empty Intro + Starter Templates -->
+    <div class="octo-bots-tree">
+        @if (!hasAnyContent)
+        {
+            <!-- Empty state intro card + starter template cards (07a-bots-empty.dark.png) -->
+            <div class="octo-bots-sidebar-empty" data-slot="bot-panel-empty">
+                <div class="octo-bots-empty-icon-box">
+                    <Icon Document="@AwBotIcons.Bot" Size="17px" />
+                </div>
+                <text style="font-size: 13px; font-weight: 600; color: var(--arc-foreground); margin-top: 2px;">
+                    @AwBotUiHelpers.L(AppLangResourceKind.BotEmptyTitle)
+                </text>
+                <text style="font-size: 11.5px; line-height: 1.45; color: var(--arc-text-muted);">
+                    @AwBotUiHelpers.L(AppLangResourceKind.BotEmptyDescription)
+                </text>
+            </div>
+
+            <text class="octo-bots-section-caption" style="padding: 6px 6px 4px 6px;">
+                @AwBotUiHelpers.L(AppLangResourceKind.BotEmptyTemplatesHeading)
+            </text>
+
+            <div class="octo-col" style="gap: 6px;" data-slot="bot-panel-templates">
+                @foreach (var tpl in StarterTemplates)
+                {
+                    var capturedTpl = tpl;
+                    <div @key="@capturedTpl.Id"
+                         class="octo-bot-template-card"
+                         data-template-id="@capturedTpl.Id"
+                         @onclick="@(_ => HandleTemplateClicked(capturedTpl))">
+                        <div class="octo-bot-template-icon"
+                             style="@($"background-color:{AwBotUiHelpers.NormalizeColor(capturedTpl.Color)};")">
+                            <Icon Document="@ResolveTemplateIcon(capturedTpl.IconName)" Size="14px" />
+                        </div>
+                        <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
+                            <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                @(AwBotUiHelpers.IsZh ? capturedTpl.DefaultName : capturedTpl.EnglishName)
+                            </text>
+                            <text style="font-size: 11px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                @(AwBotUiHelpers.IsZh ? capturedTpl.DefaultSoulZh : capturedTpl.DefaultSoulEn)
+                            </text>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <!-- Bot Groups Section (群组) -->
+            @if (groups.Count > 0)
+            {
+                <div class="octo-col" style="gap: 2px; margin-bottom: 4px;" data-slot="bot-panel-groups">
+                    <text class="octo-bots-section-caption">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupSectionGroups)</text>
+                    @foreach (var grp in groups)
+                    {
+                        var capturedGroup = grp;
+                        var groupSelected = activeMode == "group" && string.Equals(selectedGroupId, capturedGroup.Id, StringComparison.Ordinal);
+                        var groupExpanded = IsGroupExpanded(capturedGroup.Id);
+                        var memberBots = ResolveGroupMembers(bots, capturedGroup);
+                        var threads = GetGroupThreads(capturedGroup.Id);
+
+                        <div @key="@capturedGroup.Id" class="octo-bot-node" data-group-id="@capturedGroup.Id">
+                            <ContextMenu Items="@BuildGroupContextMenu(capturedGroup)">
+                                <div class="@(groupSelected ? "octo-bot-row selected" : "octo-bot-row")">
+                                    @if (string.Equals(RenamingKind, "group", StringComparison.Ordinal) && string.Equals(RenamingId, capturedGroup.Id, StringComparison.Ordinal))
+                                    {
+                                        <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 4px;" data-slot="bot-inline-rename">
+                                            <div style="flex: 1; min-width: 0;">
+                                                <AwA.Arc.Input Value="@RenameDraft"
+                                                               ValueChanged="@(v => RenameDraft = v)"
+                                                               Size="ControlSize.Small" />
+                                            </div>
+                                            <div class="octo-bots-icon-btn" @onclick="@(() => CommitRename())">
+                                                <Icon Document="@ArcIcons.Check" Size="12px" />
+                                            </div>
+                                            <div class="octo-bots-icon-btn" @onclick="@(() => CancelRename())">
+                                                <Icon Document="@ArcIcons.X" Size="12px" />
+                                            </div>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <div class="octo-row-inline"
+                                             style="flex: 1; min-width: 0; gap: 7px;"
+                                             @onclick="@(() => HandleGroupClick(capturedGroup.Id))">
+                                            <!-- 2x2 Mini Member Avatar Cluster (24x24 rounded-6px box) -->
+                                            <div class="octo-group-avatar-cluster" data-slot="group-avatar-cluster">
+                                                @if (memberBots.Count == 0)
+                                                {
+                                                    <Icon Document="@ArcIcons.Users" Size="12px" />
+                                                }
+                                                else if (memberBots.Count == 1)
+                                                {
+                                                    var single = memberBots[0];
+                                                    <div class="octo-group-avatar-tile-single"
+                                                         style="@($"background-color:{AwBotUiHelpers.NormalizeColor(single.Color)};")">
+                                                        @AwBotUiHelpers.GetInitial(single.Name)
+                                                    </div>
+                                                }
+                                                else
+                                                {
+                                                    @foreach (var member in memberBots.Take(4))
+                                                    {
+                                                        <div @key="@member.Id"
+                                                             class="octo-group-avatar-tile"
+                                                             style="@($"background-color:{AwBotUiHelpers.NormalizeColor(member.Color)};")">
+                                                            @AwBotUiHelpers.GetInitial(member.Name)
+                                                        </div>
+                                                    }
+                                                }
+                                            </div>
+
+                                            <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
+                                                <text style="font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                    @capturedGroup.Name
+                                                </text>
+                                                <text style="font-size: 10.5px; color: var(--arc-text-muted);">
+                                                    @AwBotUiHelpers.Format(AppLangResourceKind.BotGroupMemberCount, capturedGroup.MemberBotIds.Count)
+                                                </text>
+                                            </div>
+
+                                            @if (capturedGroup.PendingApprovals > 0)
+                                            {
+                                                <AwA.Arc.Badge Variant="BadgeVariant.Warning">@($"{capturedGroup.PendingApprovals}")</AwA.Arc.Badge>
+                                            }
+                                            <span style="display: inline-flex; color: var(--arc-text-muted);">
+                                                <Icon Document="@(groupExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="12px" />
+                                            </span>
+                                        </div>
+
+                                        <div class="octo-bot-row-action"
+                                             data-action="new-group-thread"
+                                             title="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupNewThread)"
+                                             @onclick="@(() => HandleNewGroupThread(capturedGroup.Id))">
+                                            <Icon Document="@ArcIcons.Plus" Size="13px" />
+                                        </div>
+                                    }
+                                </div>
+                            </ContextMenu>
+
+                            @if (groupExpanded)
+                            {
+                                <div class="octo-bot-children-rail">
+                                    <div class="@(groupSelected && string.IsNullOrEmpty(SelectedThreadId) ? "octo-bot-child-row selected" : "octo-bot-child-row")"
+                                         @onclick="@(() => SelectGroupRoom(capturedGroup.Id, ""))">
+                                        <div class="octo-bot-child-icon">
+                                            <Icon Document="@ArcIcons.MessageSquare" Size="11px" />
+                                        </div>
+                                        <text style="flex: 1; font-weight: 500;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupMainRoom)</text>
+                                    </div>
+
+                                    @foreach (var thread in threads)
+                                    {
+                                        var capturedThread = thread;
+                                        var threadSelected = groupSelected && string.Equals(SelectedThreadId, capturedThread.Id, StringComparison.Ordinal);
+                                        <div @key="@capturedThread.Id"
+                                             class="@(threadSelected ? "octo-bot-child-row selected" : "octo-bot-child-row")"
+                                             @onclick="@(() => SelectGroupRoom(capturedGroup.Id, capturedThread.Id))">
+                                            <div class="octo-bot-child-icon">
+                                                <Icon Document="@ArcIcons.Hash" Size="11px" />
+                                            </div>
+                                            <text style="flex: 1;">@capturedThread.Title</text>
+                                        </div>
+                                    }
+
+                                    <div class="octo-bot-child-row"
+                                         data-action="inline-new-thread"
+                                         @onclick="@(() => HandleNewGroupThread(capturedGroup.Id))">
+                                        <Icon Document="@ArcIcons.Plus" Size="11px" />
+                                        <text style="color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupNewThread)</text>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+
+            <!-- Bots Section -->
+            @if (groups.Count > 0 && filteredBots.Count > 0)
+            {
+                <text class="octo-bots-section-caption">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupSectionBots)</text>
+            }
+
+            <div class="octo-col" style="gap: 2px;" data-slot="bot-panel-bots">
+                @foreach (var section in GroupBotsByCategory(filteredBots))
+                {
+                    var capturedSection = section;
+                    var showCatHeader = !string.IsNullOrWhiteSpace(capturedSection.Category);
+                    var catExpanded = !showCatHeader || IsCategoryExpanded(capturedSection.Category);
+
+                    @if (showCatHeader)
+                    {
+                        <div @key="@($"cat:{capturedSection.Category}")"
+                             class="octo-bots-category-row"
+                             @onclick="@(() => ToggleCategory(capturedSection.Category))">
+                            <Icon Document="@ArcIcons.Folder" Size="12px" />
+                            <text style="flex: 1;">@capturedSection.Category</text>
+                            <text style="font-size: 10.5px;">@($"{capturedSection.Bots.Count}")</text>
+                            <Icon Document="@(catExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="11px" />
+                        </div>
+                    }
+
+                    @if (catExpanded)
+                    {
+                        @foreach (var bot in capturedSection.Bots)
+                        {
+                            var capturedBot = bot;
+                            var botSelected = activeMode == "bot" && string.Equals(selectedBotId, capturedBot.Id, StringComparison.Ordinal);
+                            var botExpanded = IsBotExpanded(capturedBot);
+                            var statusKind = AwBotUiHelpers.GetBotStatusKind(capturedBot);
+                            var openChats = GetVisibleChats(capturedBot);
+                            var isRemote = AwBotUiHelpers.IsRemote(capturedBot);
+
+                            <div @key="@capturedBot.Id" class="octo-bot-node" data-bot-id="@capturedBot.Id">
+                                <ContextMenu Items="@BuildBotContextMenu(capturedBot)">
+                                    <div class="@(botSelected ? "octo-bot-row selected" : "octo-bot-row")">
+                                        @if (string.Equals(RenamingKind, "bot", StringComparison.Ordinal) && string.Equals(RenamingId, capturedBot.Id, StringComparison.Ordinal))
+                                        {
+                                            <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 4px;" data-slot="bot-inline-rename">
+                                                <div style="flex: 1; min-width: 0;">
+                                                    <AwA.Arc.Input Value="@RenameDraft"
+                                                                   ValueChanged="@(v => RenameDraft = v)"
+                                                                   Size="ControlSize.Small" />
+                                                </div>
+                                                <div class="octo-bots-icon-btn" @onclick="@(() => CommitRename())">
+                                                    <Icon Document="@ArcIcons.Check" Size="12px" />
+                                                </div>
+                                                <div class="octo-bots-icon-btn" @onclick="@(() => CancelRename())">
+                                                    <Icon Document="@ArcIcons.X" Size="12px" />
+                                                </div>
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            var avatarImg = AwSidebarStyles.TryLoadIconImage(capturedBot.Image, "bot-" + capturedBot.Id);
+                                            var avatarIcon = avatarImg is null ? AwBotIcons.ResolveAvatarIcon(capturedBot.Icon) : null;
+                                            <div class="octo-row-inline"
+                                                 style="flex: 1; min-width: 0; gap: 7px;"
+                                                 @onclick="@(() => HandleBotClick(capturedBot))">
+                                                <!-- 22x22 rounded-6px avatar + 8px bottom-right status dot (07b PNG) -->
+                                                <div class="octo-bot-avatar-wrap">
+                                                    <div class="octo-bot-avatar"
+                                                         style="@($"background-color:{AwBotUiHelpers.NormalizeColor(capturedBot.Color)};")">
+                                                        @if (avatarImg is not null)
+                                                        {
+                                                            <Image Source="@avatarImg" Alt="@capturedBot.Name" Class="@("octo-bot-avatar-img")" />
+                                                        }
+                                                        else if (avatarIcon is not null)
+                                                        {
+                                                            <Icon Document="@avatarIcon" Size="12px" />
+                                                        }
+                                                        else
+                                                        {
+                                                            @AwBotUiHelpers.GetInitial(capturedBot.Name)
+                                                        }
+                                                    </div>
+                                                    <div class="@($"octo-bot-status-dot {statusKind}")" data-status="@statusKind" />
+                                                </div>
+
+                                                <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 4px;">
+                                                    <text style="font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                        @capturedBot.Name
+                                                    </text>
+                                                    @if (capturedBot.IsPaused)
+                                                    {
+                                                        <text class="octo-bot-inline-tag">@AwBotUiHelpers.L(AppLangResourceKind.BotPausedTag)</text>
+                                                    }
+                                                    else if (isRemote)
+                                                    {
+                                                        <text class="octo-bot-inline-tag remote">@AwBotUiHelpers.FormatHostLabel(capturedBot.HostDeviceKey)</text>
+                                                    }
+                                                </div>
+
+                                                @if (capturedBot.IsUnread)
+                                                {
+                                                    <div class="octo-bot-pip accent" />
+                                                }
+                                                <span style="display: inline-flex; color: var(--arc-text-muted);">
+                                                    <Icon Document="@(botExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="12px" />
+                                                </span>
+                                            </div>
+
+                                            <!-- Quick '+' new chat button -->
+                                            <div class="octo-bot-row-action"
+                                                 data-action="new-bot-chat"
+                                                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotNewChat)"
+                                                 @onclick="@(() => HandleNewChat(capturedBot.Id))">
+                                                <Icon Document="@ArcIcons.Plus" Size="13px" />
+                                            </div>
+                                        }
+                                    </div>
+                                </ContextMenu>
+
+                                <!-- Expandable Chat / Session Child Rows with 1px left guide rail -->
+                                @if (botExpanded)
+                                {
+                                    <div class="octo-bot-children-rail">
+                                        @foreach (var chat in openChats)
+                                        {
+                                            var capturedChat = chat;
+                                            var chatSelected = botSelected && string.Equals(selectedChatId, capturedChat.Id, StringComparison.Ordinal);
+                                            var chatTitle = string.IsNullOrWhiteSpace(capturedChat.DisplayTitle)
+                                                ? "Home Chat"
+                                                : capturedChat.DisplayTitle;
+                                            var chatSubtitle = !string.IsNullOrWhiteSpace(capturedChat.Subtitle)
+                                                ? capturedChat.Subtitle
+                                                : (capturedChat.Kind == BotChatKind.Home
+                                                    ? AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, capturedBot.Name)
+                                                    : null);
+                                            <ContextMenu @key="@capturedChat.Id" Items="@BuildChatContextMenu(capturedBot, capturedChat)">
+                                                <div class="@(chatSelected ? "octo-bot-child-row selected" : "octo-bot-child-row")"
+                                                     data-chat-id="@capturedChat.Id">
+                                                    @if (string.Equals(RenamingKind, "chat", StringComparison.Ordinal) && string.Equals(RenamingId, capturedChat.Id, StringComparison.Ordinal))
+                                                    {
+                                                        <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 4px;" data-slot="bot-inline-rename">
+                                                            <div style="flex: 1; min-width: 0;">
+                                                                <AwA.Arc.Input Value="@RenameDraft"
+                                                                               ValueChanged="@(v => RenameDraft = v)"
+                                                                               Size="ControlSize.Small" />
+                                                            </div>
+                                                            <div class="octo-bots-icon-btn" @onclick="@(() => CommitRename())">
+                                                                <Icon Document="@ArcIcons.Check" Size="11px" />
+                                                            </div>
+                                                            <div class="octo-bots-icon-btn" @onclick="@(() => CancelRename())">
+                                                                <Icon Document="@ArcIcons.X" Size="11px" />
+                                                            </div>
+                                                        </div>
+                                                    }
+                                                    else
+                                                    {
+                                                        <div class="octo-row-inline"
+                                                             style="flex: 1; min-width: 0; gap: 6px; align-items: center;"
+                                                             @onclick="@(() => HandleSelectChat(capturedBot.Id, capturedChat.Id))">
+                                                            <div class="octo-bot-child-icon">
+                                                                <Icon Document="@(capturedChat.Kind == BotChatKind.Home ? AwBotIcons.Home : ArcIcons.MessageSquare)" Size="11.5px" />
+                                                            </div>
+                                                            <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
+                                                                <text style="font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                                    @chatTitle
+                                                                </text>
+                                                                @if (!string.IsNullOrWhiteSpace(chatSubtitle))
+                                                                {
+                                                                    <text style="font-size: 10.5px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                                        @chatSubtitle
+                                                                    </text>
+                                                                }
+                                                            </div>
+                                                            @if (capturedChat.Status == BotChatStatus.NeedsYou)
+                                                            {
+                                                                <div class="octo-bot-pip warning" />
+                                                            }
+                                                            else if (capturedChat.Status == BotChatStatus.Working)
+                                                            {
+                                                                <div class="octo-bot-pip accent" />
+                                                            }
+                                                            else
+                                                            {
+                                                                <text style="font-size: 10.5px; color: var(--arc-text-muted); flex-shrink: 0;">
+                                                                    @AwBotUiHelpers.FormatRelativeTime(capturedChat.LastActivityAt)
+                                                                </text>
+                                                            }
+                                                        </div>
+
+                                                        <div class="octo-bot-row-hover-action"
+                                                             data-action="close-bot-chat"
+                                                             @onclick="@(() => HandleCloseChat(capturedBot.Id, capturedChat.Id))">
+                                                            <Icon Document="@ArcIcons.X" Size="11px" />
+                                                        </div>
+                                                    }
+                                                </div>
+                                            </ContextMenu>
+                                        }
+
+                                        <div class="octo-bot-child-row"
+                                             data-action="inline-new-chat"
+                                             @onclick="@(() => HandleNewChat(capturedBot.Id))">
+                                            <Icon Document="@ArcIcons.Plus" Size="11px" />
+                                            <text style="color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotNewChat)</text>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    }
+                }
+            </div>
+        }
+    </div>
+
+    <!-- Subtle Bottom Footer preserving quick Connectors navigation -->
+    <div class="octo-bots-sidebar-footer" data-slot="bot-panel-footer">
+        <div class="@(activeMode == "connectors" ? "octo-bot-row selected" : "octo-bot-row")"
+             style="min-height: 28px; padding: 3px 8px;"
+             data-bot-nav="connectors"
+             @onclick="HandleOpenConnectors">
+            <Icon Document="@AwBotIcons.Plug" Size="13px" />
+            <text style="flex: 1; font-size: 12px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotRightTabConnectors)</text>
+        </div>
+    </div>
+</div>
+
+@code {
+    private sealed record CategorySection(string Category, IReadOnlyList<BotDefinition> Bots);
+    private sealed record LocalGroupThread(string Id, string Title);
+
+    public AwBotRuntimeBridge? Bridge { get; set; }
+    public IReadOnlyList<BotDefinition> Bots { get; set; } = [];
+    public IReadOnlyList<AwBotGroupEntry> Groups { get; set; } = [];
+    public string ActiveMode { get; set; } = "bot";
+    public string SelectedBotId { get; set; } = "";
+    public string SelectedGroupId { get; set; } = "";
+    public string SelectedChatId { get; set; } = "";
+    public Action<string>? OnSelectBot { get; set; }
+    public Action<string>? OnSelectGroup { get; set; }
+    public Action<string, string>? OnSelectChat { get; set; }
+    public Action<string>? OnNewChat { get; set; }
+    public Action<string, string>? OnCloseChat { get; set; }
+    public Action<string>? OnNewGroupThread { get; set; }
+    public Action? OnOpenCalendar { get; set; }
+    public Action? OnOpenConnectors { get; set; }
+    public Action? OnOpenAuthorizedRoots { get; set; }
+    public Action? OnNewBotRequested { get; set; }
+    public Action? OnNewGroupRequested { get; set; }
+    public Action? OnNewCategoryRequested { get; set; }
+    public Action? OnImportBotRequested { get; set; }
+    public Action? OnBackToProjects { get; set; }
+    public Action<BotTemplateDefinition>? OnSelectTemplate { get; set; }
+    public Action<string, string>? OnRenameBot { get; set; }
+    public Action<string, bool>? OnToggleBotPaused { get; set; }
+    public Action<string>? OnShareBotRequested { get; set; }
+    public Action<string>? OnEditBotSoul { get; set; }
+    public Action<string>? OnRevealBotHome { get; set; }
+    public Action<string>? OnDeleteBot { get; set; }
+    public Action<string>? OnDeleteGroup { get; set; }
+
+    [State]
+    private string _renamingKind = "";
+
+    [State]
+    private string _renamingId = "";
+
+    [State]
+    private string _renamingParentId = "";
+
+    [State]
+    private string _renameDraft = "";
+
+    [State]
+    private string _hostFilter = "all";
+
+    [State]
+    private string _searchQuery = "";
+
+    [State]
+    private bool _showSearch;
+
+    [State]
+    private bool _showPlusMenu;
+
+    [State]
+    private string _selectedThreadId = "";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    private readonly HashSet<string> _collapsedBotIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _collapsedGroupIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _collapsedCategories = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<LocalGroupThread>> _localGroupThreads = new(StringComparer.Ordinal);
+    private AwBotRuntimeBridge? _subscribedBridge;
+
+    private static IReadOnlyList<BotTemplateDefinition> StarterTemplates =>
+        BotCatalog.Templates.Where(static t => !string.Equals(t.Id, "blank", StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private IReadOnlyList<BotDefinition> EffectiveBots => Bridge is not null ? Bridge.Bots : Bots;
+    private IReadOnlyList<AwBotGroupEntry> EffectiveGroups => Bridge is not null ? Bridge.Groups : Groups;
+    private string EffectiveActiveMode => Bridge is not null && string.IsNullOrEmpty(ActiveMode) ? Bridge.ActiveMode : ActiveMode;
+    private string EffectiveSelectedBotId => !string.IsNullOrEmpty(SelectedBotId) ? SelectedBotId : Bridge?.SelectedBotId ?? "";
+    private string EffectiveSelectedGroupId => !string.IsNullOrEmpty(SelectedGroupId) ? SelectedGroupId : Bridge?.SelectedGroupId ?? "";
+    private string EffectiveSelectedChatId => !string.IsNullOrEmpty(SelectedChatId) ? SelectedChatId : Bridge?.SelectedChatId ?? "";
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        if (Bridge is not null)
+        {
+            _subscribedBridge = Bridge;
+            _subscribedBridge.Changed += OnBridgeChanged;
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed -= OnBridgeChanged;
+            _subscribedBridge = null;
+        }
+    }
+
+    public void TogglePlusMenu() => ShowPlusMenu = !ShowPlusMenu;
+
+    public void ToggleSearch()
+    {
+        ShowSearch = !ShowSearch;
+        if (!ShowSearch)
+        {
+            SearchQuery = "";
+        }
+    }
+
+    private static SvgDocument ResolveTemplateIcon(string iconName) => iconName switch
+    {
+        "GitPullRequest" => AwBotIcons.GitPullRequest,
+        "Activity" => ArcIcons.Activity,
+        "CalendarClock" => AwBotIcons.CalendarClock,
+        _ => ArcIcons.Sparkles,
+    };
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnBridgeChanged(object? sender, EventArgs e) => Revision++;
+
+    private IReadOnlyList<BotDefinition> GetFilteredBots(IReadOnlyList<BotDefinition> bots) =>
+    [
+        .. bots.Where(b =>
+            (HostFilter == "all"
+                || (HostFilter == "local" && !AwBotUiHelpers.IsRemote(b))
+                || (HostFilter == "remote" && AwBotUiHelpers.IsRemote(b)))
+            && (string.IsNullOrWhiteSpace(SearchQuery)
+                || b.Name.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
+                || b.Chats.Any(c => c.DisplayTitle.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)))),
+    ];
+
+    private static IReadOnlyList<CategorySection> GroupBotsByCategory(IReadOnlyList<BotDefinition> bots)
+    {
+        var ungrouped = bots.Where(b => string.IsNullOrWhiteSpace(b.Group)).ToList();
+        var grouped = bots
+            .Where(b => !string.IsNullOrWhiteSpace(b.Group))
+            .GroupBy(b => b.Group!.Trim(), StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new CategorySection(g.Key, g.ToList()))
+            .ToList();
+
+        var result = new List<CategorySection>();
+        if (ungrouped.Count > 0)
+        {
+            result.Add(new CategorySection("", ungrouped));
+        }
+
+        result.AddRange(grouped);
+        return result;
+    }
+
+    private static IReadOnlyList<BotDefinition> ResolveGroupMembers(IReadOnlyList<BotDefinition> bots, AwBotGroupEntry group) =>
+        [.. bots.Where(b => group.MemberBotIds.Contains(b.Id, StringComparer.Ordinal))];
+
+    private static IReadOnlyList<BotChat> GetVisibleChats(BotDefinition bot) =>
+        [.. bot.Chats.Where(c => c.Kind != BotChatKind.GroupMember && c.IsOpen && c.Status != BotChatStatus.Closed)];
+
+    private bool IsBotExpanded(BotDefinition bot) =>
+        bot.IsExpanded && !_collapsedBotIds.Contains(bot.Id);
+
+    private bool IsGroupExpanded(string groupId) => !_collapsedGroupIds.Contains(groupId);
+
+    private bool IsCategoryExpanded(string category) => !_collapsedCategories.Contains(category);
+
+    private IReadOnlyList<LocalGroupThread> GetGroupThreads(string groupId)
+    {
+        if (Bridge?.GroupService?.FindGroup(groupId) is { Threads.Count: > 0 } liveGroup)
+        {
+            return
+            [
+                .. liveGroup.Threads.Select(t => new LocalGroupThread(
+                    t.Id,
+                    string.IsNullOrWhiteSpace(t.Title) ? AwBotUiHelpers.L(AppLangResourceKind.BotGroupUntitledThread) : t.Title!)),
+            ];
+        }
+
+        return _localGroupThreads.TryGetValue(groupId, out var list) ? list : [];
+    }
+
+    private IReadOnlyList<ArcMenuItem> BuildBotContextMenu(BotDefinition bot) =>
+    [
+        new ArcMenuItem(
+            Id: $"bot-ctx-new-chat-{bot.Id}",
+            Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuNewChat),
+            Icon: ArcIcons.Plus,
+            OnClick: () => HandleNewChat(bot.Id)),
+        new ArcMenuItem(
+            Id: $"bot-ctx-rename-{bot.Id}",
+            Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuRename),
+            Icon: ArcIcons.Pencil,
+            OnClick: () => BeginRename("bot", bot.Id, string.Empty, bot.Name)),
+        new ArcMenuItem(
+            Id: $"bot-ctx-pause-{bot.Id}",
+            Label: bot.IsPaused
+                ? AwBotUiHelpers.L(AppLangResourceKind.BotMenuResumeBot)
+                : AwBotUiHelpers.L(AppLangResourceKind.BotMenuPauseBot),
+            Icon: bot.IsPaused ? ArcIcons.Play : ArcIcons.Pause,
+            OnClick: () => HandleTogglePauseBot(bot)),
+        ArcMenuItem.Separator($"bot-ctx-sep-share-{bot.Id}"),
+        new ArcMenuItem(
+            Id: $"bot-ctx-share-{bot.Id}",
+            Label: AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare),
+            Icon: ArcIcons.Share2,
+            OnClick: () => HandleShareBot(bot.Id)),
+        new ArcMenuItem(
+            Id: $"bot-ctx-soul-{bot.Id}",
+            Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuEditSoul),
+            Icon: ArcIcons.FileText,
+            OnClick: () => HandleEditBotSoul(bot)),
+        new ArcMenuItem(
+            Id: $"bot-ctx-reveal-{bot.Id}",
+            Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuRevealFolder),
+            Icon: ArcIcons.FolderOpen,
+            OnClick: () => HandleRevealBotHome(bot)),
+        ArcMenuItem.Separator($"bot-ctx-sep-del-{bot.Id}"),
+        new ArcMenuItem(
+            Id: $"bot-ctx-delete-{bot.Id}",
+            Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuDeleteBot),
+            Icon: ArcIcons.Trash2,
+            Danger: true,
+            OnClick: () => HandleDeleteBot(bot.Id)),
+    ];
+
+    private IReadOnlyList<ArcMenuItem> BuildChatContextMenu(BotDefinition bot, BotChat chat)
+    {
+        var items = new List<ArcMenuItem>
+        {
+            new(
+                Id: $"chat-ctx-open-{chat.Id}",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotChatOpen),
+                Icon: ArcIcons.MessageSquare,
+                OnClick: () => HandleSelectChat(bot.Id, chat.Id)),
+            new(
+                Id: $"chat-ctx-rename-{chat.Id}",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotChatRenameTitle),
+                Icon: ArcIcons.Pencil,
+                OnClick: () => BeginRename("chat", chat.Id, bot.Id, chat.DisplayTitle)),
+            new(
+                Id: $"chat-ctx-close-{chat.Id}",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotChatClose),
+                Icon: ArcIcons.X,
+                OnClick: () => HandleCloseChat(bot.Id, chat.Id)),
+        };
+
+        if (chat.Kind != BotChatKind.Home)
+        {
+            items.Add(ArcMenuItem.Separator($"chat-ctx-sep-del-{chat.Id}"));
+            items.Add(new ArcMenuItem(
+                Id: $"chat-ctx-delete-{chat.Id}",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotChatDelete),
+                Icon: ArcIcons.Trash2,
+                Danger: true,
+                OnClick: () => HandleDeleteChat(bot.Id, chat.Id)));
+        }
+
+        return items;
+    }
+
+    private IReadOnlyList<ArcMenuItem> BuildGroupContextMenu(AwBotGroupEntry group) =>
+    [
+        new ArcMenuItem(
+            Id: $"grp-ctx-new-thread-{group.Id}",
+            Label: AwBotUiHelpers.L(AppLangResourceKind.BotGroupMenuNewThread),
+            Icon: ArcIcons.Plus,
+            OnClick: () => HandleNewGroupThread(group.Id)),
+        new ArcMenuItem(
+            Id: $"grp-ctx-rename-{group.Id}",
+            Label: AwBotUiHelpers.L(AppLangResourceKind.BotGroupMenuRename),
+            Icon: ArcIcons.Pencil,
+            OnClick: () => BeginRename("group", group.Id, string.Empty, group.Name)),
+        ArcMenuItem.Separator($"grp-ctx-sep-del-{group.Id}"),
+        new ArcMenuItem(
+            Id: $"grp-ctx-delete-{group.Id}",
+            Label: AwBotUiHelpers.L(AppLangResourceKind.BotGroupMenuDelete),
+            Icon: ArcIcons.Trash2,
+            Danger: true,
+            OnClick: () => HandleDeleteGroup(group.Id)),
+    ];
+
+    private void BeginRename(string kind, string id, string parentId, string currentName)
+    {
+        RenamingKind = kind;
+        RenamingId = id;
+        RenamingParentId = parentId;
+        RenameDraft = currentName;
+        Revision++;
+    }
+
+    private void CancelRename()
+    {
+        RenamingKind = "";
+        RenamingId = "";
+        RenamingParentId = "";
+        RenameDraft = "";
+        Revision++;
+    }
+
+    private void CommitRename()
+    {
+        var nextName = RenameDraft.Trim();
+        var kind = RenamingKind;
+        var id = RenamingId;
+        var parentId = RenamingParentId;
+        CancelRename();
+
+        if (nextName.Length == 0 || string.IsNullOrWhiteSpace(id))
+        {
+            return;
+        }
+
+        if (string.Equals(kind, "bot", StringComparison.Ordinal))
+        {
+            if (OnRenameBot is not null)
+            {
+                OnRenameBot.Invoke(id, nextName);
+            }
+            else if (Bridge is not null)
+            {
+                Bridge.RenameBot(id, nextName);
+            }
+            else if (Bots.FirstOrDefault(b => string.Equals(b.Id, id, StringComparison.Ordinal)) is { } localBot)
+            {
+                localBot.Name = nextName;
+            }
+        }
+        else if (string.Equals(kind, "chat", StringComparison.Ordinal))
+        {
+            if (Bridge is not null && !string.IsNullOrWhiteSpace(parentId))
+            {
+                Bridge.BotService.RenameChat(parentId, id, nextName);
+                Bridge.BotStore.Flush();
+                Bridge.PassiveSync();
+            }
+            else if (Bots.FirstOrDefault(b => string.Equals(b.Id, parentId, StringComparison.Ordinal))?.Chats
+                .FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.Ordinal)) is { } localChat)
+            {
+                localChat.CustomTitle = nextName;
+            }
+        }
+        else if (string.Equals(kind, "group", StringComparison.Ordinal))
+        {
+            if (Bridge?.GroupService?.FindGroup(id) is { } liveGroup)
+            {
+                _ = Bridge.UpdateGroupAsync(new UpdateBotGroupRequest(liveGroup.Id, liveGroup.Revision, Name: nextName));
+            }
+        }
+
+        Revision++;
+    }
+
+    private void HandleTogglePauseBot(BotDefinition bot)
+    {
+        var nextPaused = !bot.IsPaused;
+        if (OnToggleBotPaused is not null)
+        {
+            OnToggleBotPaused.Invoke(bot.Id, nextPaused);
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.SetBotPaused(bot.Id, nextPaused);
+        }
+        else
+        {
+            bot.IsPaused = nextPaused;
+        }
+
+        Revision++;
+    }
+
+    private void HandleShareBot(string botId)
+    {
+        if (OnSelectBot is not null)
+        {
+            OnSelectBot.Invoke(botId);
+        }
+        else
+        {
+            Bridge?.SelectBot(botId);
+        }
+
+        OnShareBotRequested?.Invoke(botId);
+    }
+
+    private void HandleEditBotSoul(BotDefinition bot)
+    {
+        if (OnEditBotSoul is not null)
+        {
+            OnEditBotSoul.Invoke(bot.Id);
+            return;
+        }
+
+        if (Bridge is not null)
+        {
+            Bridge.Home.EnsureHome(bot);
+            Bridge.BotService.OpenFile(bot.Id, Bridge.Home.GetSoulPath(bot));
+        }
+    }
+
+    private void HandleRevealBotHome(BotDefinition bot)
+    {
+        var homePath = Bridge?.Home.GetHomePath(bot) ?? bot.WorkingDirectory;
+        if (string.IsNullOrWhiteSpace(homePath))
+        {
+            return;
+        }
+
+        if (OnRevealBotHome is not null)
+        {
+            OnRevealBotHome.Invoke(homePath);
+            return;
+        }
+
+        var platform = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null;
+        if (platform is { Launcher.IsSupported: true } && Directory.Exists(homePath))
+        {
+            _ = RevealFolderAsync(platform, homePath);
+        }
+    }
+
+    private static async Task RevealFolderAsync(AwPlatformServices platform, string folderPath)
+    {
+        try
+        {
+            if (platform.StoragePicker.IsSupported
+                && await platform.StoragePicker.TryGetFolderFromPathAsync(folderPath).ConfigureAwait(false) is { } folder)
+            {
+                await platform.Launcher.LaunchFolderAsync(folder).ConfigureAwait(false);
+                return;
+            }
+
+            if (Uri.TryCreate(folderPath, UriKind.Absolute, out var uri))
+            {
+                await platform.Launcher.LaunchUriAsync(uri).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private void HandleDeleteBot(string botId)
+    {
+        if (OnDeleteBot is not null)
+        {
+            OnDeleteBot.Invoke(botId);
+        }
+        else
+        {
+            Bridge?.DeleteBot(botId);
+        }
+
+        Revision++;
+    }
+
+    private void HandleDeleteChat(string botId, string chatId)
+    {
+        if (Bridge is not null)
+        {
+            Bridge.BotService.DeleteChat(botId, chatId);
+            Bridge.BotStore.Flush();
+            Bridge.PassiveSync();
+        }
+        else if (Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal)) is { } localBot)
+        {
+            localBot.Chats.RemoveAll(c => string.Equals(c.Id, chatId, StringComparison.Ordinal));
+        }
+
+        Revision++;
+    }
+
+    private void HandleDeleteGroup(string groupId)
+    {
+        if (OnDeleteGroup is not null)
+        {
+            OnDeleteGroup.Invoke(groupId);
+        }
+        else if (Bridge is not null)
+        {
+            _ = Bridge.DeleteGroupAsync(groupId);
+        }
+
+        Revision++;
+    }
+
+    private void ToggleCategory(string category)
+    {
+        if (!_collapsedCategories.Add(category))
+        {
+            _collapsedCategories.Remove(category);
+        }
+
+        Revision++;
+    }
+
+    private void HandleBotClick(BotDefinition bot)
+    {
+        if (string.Equals(EffectiveSelectedBotId, bot.Id, StringComparison.Ordinal) && EffectiveActiveMode == "bot")
+        {
+            if (!_collapsedBotIds.Add(bot.Id))
+            {
+                _collapsedBotIds.Remove(bot.Id);
+            }
+
+            Revision++;
+        }
+        else
+        {
+            _collapsedBotIds.Remove(bot.Id);
+            if (OnSelectBot is not null)
+            {
+                OnSelectBot.Invoke(bot.Id);
+            }
+            else if (Bridge is not null)
+            {
+                Bridge.SelectBot(bot.Id);
+            }
+        }
+    }
+
+    private void HandleGroupClick(string groupId)
+    {
+        if (string.Equals(EffectiveSelectedGroupId, groupId, StringComparison.Ordinal) && EffectiveActiveMode == "group")
+        {
+            if (!_collapsedGroupIds.Add(groupId))
+            {
+                _collapsedGroupIds.Remove(groupId);
+            }
+
+            Revision++;
+        }
+        else
+        {
+            _collapsedGroupIds.Remove(groupId);
+            SelectedThreadId = "";
+            if (OnSelectGroup is not null)
+            {
+                OnSelectGroup.Invoke(groupId);
+            }
+            else if (Bridge is not null)
+            {
+                Bridge.SelectGroup(groupId);
+            }
+        }
+    }
+
+    private void SelectGroupRoom(string groupId, string threadId)
+    {
+        SelectedThreadId = threadId;
+        if (OnSelectGroup is not null)
+        {
+            OnSelectGroup.Invoke(groupId);
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.SelectGroup(groupId, string.IsNullOrEmpty(threadId) ? null : threadId);
+        }
+    }
+
+    private void HandleNewGroupThread(string groupId)
+    {
+        _collapsedGroupIds.Remove(groupId);
+        if (OnNewGroupThread is not null)
+        {
+            OnNewGroupThread.Invoke(groupId);
+        }
+        else if (Bridge?.GroupService is not null)
+        {
+            _ = CreateGroupThreadViaBridgeAsync(Bridge, groupId);
+        }
+        else
+        {
+            if (!_localGroupThreads.TryGetValue(groupId, out var list))
+            {
+                list = [];
+                _localGroupThreads[groupId] = list;
+            }
+
+            var thread = new LocalGroupThread(
+                Guid.NewGuid().ToString("N"),
+                $"{AwBotUiHelpers.L(AppLangResourceKind.BotGroupUntitledThread)} {list.Count + 1}");
+            list.Add(thread);
+            SelectedThreadId = thread.Id;
+            OnSelectGroup?.Invoke(groupId);
+            Revision++;
+        }
+    }
+
+    private async Task CreateGroupThreadViaBridgeAsync(AwBotRuntimeBridge bridge, string groupId)
+    {
+        try
+        {
+            var created = await bridge.CreateGroupThreadAsync(groupId).ConfigureAwait(false);
+            if (created is not null)
+            {
+                var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
+                Action apply = () =>
+                {
+                    SelectedThreadId = created.Id;
+                    OnSelectGroup?.Invoke(groupId);
+                    Revision++;
+                };
+                if (dispatcher is not null && !dispatcher.CheckAccess())
+                {
+                    dispatcher.Post(apply);
+                }
+                else
+                {
+                    apply();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+        }
+    }
+
+    private void HandleSelectChat(string botId, string chatId)
+    {
+        if (OnSelectChat is not null)
+        {
+            OnSelectChat.Invoke(botId, chatId);
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.OpenChatExplicitly(botId, chatId);
+        }
+        else
+        {
+            OnSelectBot?.Invoke(botId);
+        }
+    }
+
+    private void HandleNewChat(string botId)
+    {
+        _collapsedBotIds.Remove(botId);
+        if (OnNewChat is not null)
+        {
+            OnNewChat.Invoke(botId);
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.CreateChat(botId);
+        }
+        else
+        {
+            OnSelectBot?.Invoke(botId);
+        }
+    }
+
+    private void HandleCloseChat(string botId, string chatId)
+    {
+        if (OnCloseChat is not null)
+        {
+            OnCloseChat.Invoke(botId, chatId);
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.CloseChat(botId, chatId);
+        }
+    }
+
+    private void HandleOpenCalendar()
+    {
+        if (OnOpenCalendar is not null)
+        {
+            OnOpenCalendar.Invoke();
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.OpenCalendar();
+        }
+    }
+
+    private void HandleOpenConnectors() => OnOpenConnectors?.Invoke();
+
+    private void HandleTemplateClicked(BotTemplateDefinition tpl)
+    {
+        if (OnSelectTemplate is not null)
+        {
+            OnSelectTemplate.Invoke(tpl);
+        }
+        else
+        {
+            TriggerNewBot();
+        }
+    }
+
+    private void TriggerNewBot()
+    {
+        ShowPlusMenu = false;
+        OnNewBotRequested?.Invoke();
+    }
+
+    private void TriggerNewGroup()
+    {
+        ShowPlusMenu = false;
+        OnNewGroupRequested?.Invoke();
+    }
+
+    private void TriggerNewCategory()
+    {
+        ShowPlusMenu = false;
+        OnNewCategoryRequested?.Invoke();
+    }
+
+    private void TriggerImportBot()
+    {
+        ShowPlusMenu = false;
+        OnImportBotRequested?.Invoke();
+    }
+}

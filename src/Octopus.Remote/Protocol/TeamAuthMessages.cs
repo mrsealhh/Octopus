@@ -25,3 +25,58 @@ public sealed class TeamAuthenticateResultMessage
     public string? EnforcedPolicyHash { get; set; }
     public long ExpiresAtUnix { get; set; }
 }
+
+/// <summary>Reference to a team-tracked session/item for <c>team/sessionMeta</c>.</summary>
+public sealed class TeamSessionRefMessage
+{
+    public string ItemId { get; set; } = "";
+}
+
+/// <summary>One spectator currently attached to a team session.</summary>
+public sealed class TeamSessionSpectatorMessage
+{
+    public string AccountId { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string AccessLevel { get; set; } = "";
+    public bool IsDriver { get; set; }
+}
+
+/// <summary>Ownership, visibility, driver lease, and spectator state of a team session (<c>design/team/05</c> §2–3).</summary>
+public sealed class TeamSessionMetaMessage
+{
+    public string ItemId { get; set; } = "";
+    public string TeamId { get; set; } = "";
+    public string OwnerAccountId { get; set; } = "";
+    public string OwnerDisplayName { get; set; } = "";
+    public string ActiveDriverAccountId { get; set; } = "";
+    public string ActiveDriverDisplayName { get; set; } = "";
+    public string Visibility { get; set; } = "team_readonly";
+    public long HandoffEpoch { get; set; }
+    public string? PendingHandoffRequesterId { get; set; }
+    public string? PendingHandoffRequesterName { get; set; }
+    public string? PendingHandoffReason { get; set; }
+    public List<TeamSessionSpectatorMessage> Spectators { get; set; } = [];
+}
+
+/// <summary>Request to update visibility of a team session.</summary>
+public sealed class TeamSessionShareUpdateMessage
+{
+    public string ItemId { get; set; } = "";
+    public string Visibility { get; set; } = "team_readonly";
+}
+
+/// <summary>Request to take over driving a collaborative team session.</summary>
+public sealed class TeamSessionHandoffRequestMessage
+{
+    public string ItemId { get; set; } = "";
+    public string? Reason { get; set; }
+    public bool Force { get; set; }
+}
+
+/// <summary>Driver/Maintainer response to a pending handoff request.</summary>
+public sealed class TeamSessionHandoffRespondMessage
+{
+    public string ItemId { get; set; } = "";
+    public string RequesterAccountId { get; set; } = "";
+    public bool Approve { get; set; }
+}

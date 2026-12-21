@@ -1,6 +1,6 @@
 <Project>
     <PropertyGroup>
-        <TargetFramework>net11.0</TargetFramework>
+        <TargetFramework Condition="'$(TargetFramework)' == '' And '$(TargetFrameworks)' == ''">net11.0</TargetFramework>
         <LangVersion>latest</LangVersion>
         <!-- Keep macOS NativeAOT binaries stamped with minos 13.0 (matching packaging/macos/Info.plist) so macOS 13 stays launchable on .NET 11. -->
         <AppleMinOSVersion Condition="'$(RuntimeIdentifier)' != '' And $(RuntimeIdentifier.StartsWith('osx'))">13.0</AppleMinOSVersion>
@@ -26,7 +26,7 @@
              sign-in, default relay, and update checks go here. Override with -p:OctopusServiceUrl=… -->
         <OctopusServiceUrl Condition="'$(OctopusServiceUrl)' == ''">https://octoterm.si</OctopusServiceUrl>
     </PropertyGroup>
-    <ItemGroup Condition="'$(MSBuildProjectName)' != 'Octopus.SignalForwarder'">
+    <ItemGroup Condition="'$(MSBuildProjectName)' != 'Octopus.SignalForwarder' And '$(MSBuildProjectName)' != 'Octopus.Localization.Generator'">
         <!-- Shared DI container reference for desktop/host/test projects. -->
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     </ItemGroup>

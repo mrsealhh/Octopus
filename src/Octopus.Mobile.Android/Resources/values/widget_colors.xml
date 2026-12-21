@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="octopus_widget_bg">#F8FAFC</color>
+    <color name="octopus_widget_stroke">#E2E8F0</color>
+    <color name="octopus_widget_surface">#EFF3F8</color>
+    <color name="octopus_widget_chip_bg">#E2E8F0</color>
+    <color name="octopus_widget_text_primary">#0F172A</color>
+    <color name="octopus_widget_text_secondary">#475569</color>
+    <color name="octopus_widget_accent">#0284C7</color>
+    <color name="octopus_widget_on_accent">#FFFFFF</color>
+    <color name="octopus_widget_status_idle">#64748B</color>
+    <color name="octopus_widget_status_running">#0284C7</color>
+    <color name="octopus_widget_status_approval">#D97706</color>
+    <color name="octopus_widget_status_error">#DC2626</color>
+    <color name="octopus_widget_status_completed">#16A34A</color>
+</resources>

@@ -15,7 +15,7 @@ internal sealed class TreeWatcher : IDisposable
 
     private readonly string _root;
     private readonly Action<string> _onChanged;
-    private readonly FileSystemWatcher? _watcher;
+    private readonly IDisposable? _watcher;
     private readonly Timer _timer;
     private readonly Lock _gate = new();
     private readonly HashSet<string> _pending = new(StringComparer.Ordinal);
@@ -23,33 +23,24 @@ internal sealed class TreeWatcher : IDisposable
 
     public TreeWatcher(string root, Action<string> onChanged)
     {
-        _root = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        if (_root.Length == 0) _root = Path.DirectorySeparatorChar.ToString();
+        _root = RepoFileWatcher.NormalizeRoot(root) ?? root;
         _onChanged = onChanged;
         _timer = new Timer(static s => ((TreeWatcher)s!).Flush(), this, Timeout.Infinite, Timeout.Infinite);
-        try
+        _watcher = RepoFileWatcher.TrySubscribe(_root, OnRepoEvent, _ => Add(null), includeChanged: false);
+    }
+
+    private void OnRepoEvent(RepoFileEvent fileEvent)
+    {
+        switch (fileEvent.Kind)
         {
-            _watcher = new FileSystemWatcher(_root)
-            {
-                IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
-                InternalBufferSize = 64 * 1024,
-            };
-            _watcher.Created += (_, e) => Add(e.FullPath);
-            _watcher.Deleted += (_, e) => Add(e.FullPath);
-            _watcher.Renamed += (_, e) =>
-            {
-                Add(e.OldFullPath);
-                Add(e.FullPath);
-            };
-            _watcher.Error += (_, _) => Add(null);
-            _watcher.EnableRaisingEvents = true;
-        }
-        catch (Exception)
-        {
-            // A folder that cannot be watched simply never reports.
-            _watcher?.Dispose();
-            _watcher = null;
+            case RepoFileChangeKind.Created:
+            case RepoFileChangeKind.Deleted:
+                Add(fileEvent.FullPath);
+                break;
+            case RepoFileChangeKind.Renamed:
+                if (fileEvent.OldFullPath is not null) Add(fileEvent.OldFullPath);
+                Add(fileEvent.FullPath);
+                break;
         }
     }
 

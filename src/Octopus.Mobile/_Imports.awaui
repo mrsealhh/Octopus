@@ -1,0 +1,7 @@
+@using global::AwA.Arc
+@using global::AwA.Arc.Mobile
+@using global::AwA.Arc.Themes.Corners
+@using global::AwAUI.Icons.Lucide
+@using global::AwAUI.Svg
+@using Octopus.Mobile.Common
+@using Octopus.Mobile.Localization

@@ -12,7 +12,11 @@ public sealed class AcpDialectRequestHandling
     public JsonNode? ImmediateReply { get; init; }
     /// <summary>Optional markdown plan emitted alongside an immediate settlement.</summary>
     public string? PlanMarkdown { get; init; }
-    /// <summary>Optional normalized tool call update emitted alongside an immediate settlement (e.g. <c>cursor/generate_image</c>).</summary>
+    /// <summary>Optional structured plan/todo entries emitted alongside an immediate settlement (e.g. <c>cursor/update_todos</c>).</summary>
+    public IReadOnlyList<AcpPlanEntry>? PlanEntries { get; init; }
+    /// <summary>When true, clears the active plan/workflow task list alongside an immediate settlement.</summary>
+    public bool ClearPlan { get; init; }
+    /// <summary>Optional normalized tool call update emitted alongside an immediate settlement (e.g. <c>cursor/generate_image</c>, <c>cursor/task</c>).</summary>
     public AcpToolCallUpdate? ToolCallUpdate { get; init; }
     /// <summary>Interactive question card shown to the user (never auto-approved even in full-access mode).</summary>
     public AcpQuestionRequest? Question { get; init; }
@@ -34,6 +38,9 @@ public sealed record AcpSkillProfile(char SkillPrefix, IReadOnlyList<string> Loc
 /// <summary>Dialect-specific JSON-RPC request used to pull follow-up prompt suggestions after a completed turn.</summary>
 public sealed record AcpPromptSuggestionPullRequest(string Method, JsonObject Params, TimeSpan? Timeout = null);
 
+/// <summary>Deduplicated notice candidate extracted from a <c>session_info_update</c> metadata patch.</summary>
+public sealed record AcpSessionInfoNoticeCandidate(string Key, string? Fingerprint, AcpSessionNotice? Notice);
+
 /// <summary>
 /// Per-agent ACP compatibility adapter modeled directly on Orca's <c>src/main/acp/acp-dialects/acp-dialect.ts</c>.
 /// Keeps protocol core and GUI completely free of per-agent conditionals.
@@ -50,6 +57,9 @@ public interface IAcpDialect
 
     /// <summary>Whether to advertise prompt suggestions in the client session capabilities.</summary>
     bool AdvertisePromptSuggestions => false;
+
+    /// <summary>Whether to advertise <c>session.notices</c> in v2 client capabilities so structured notices are emitted.</summary>
+    bool AdvertiseSessionNotices => false;
 
     /// <summary>Whether this dialect supports native follow-up prompt suggestions (standard ACP, AIR metadata, custom notification, or post-turn RPC).</summary>
     bool SupportsPromptSuggestions => AdvertisePromptSuggestions;
@@ -126,6 +136,14 @@ public interface IAcpDialect
 
     /// <summary>Extracts a clean user-facing error detail from a prompt error when available.</summary>
     string? FormatPromptError(AcpRpcException error) => null;
+
+    /// <summary>
+    /// Extracts user-facing notices/errors carried inside <c>session_info_update._meta</c>
+    /// (for example Codex <c>_meta.codex.error</c> retries or <c>_meta.codex.threadStatus=systemError</c>).
+    /// Each entry carries a slot <c>Key</c> and a <c>Fingerprint</c> so merged metadata snapshots do not re-emit
+    /// unchanged entries; returning <c>Notice = null</c> clears the slot when a transient state recovers.
+    /// </summary>
+    IReadOnlyList<AcpSessionInfoNoticeCandidate> ExtractSessionInfoNotices(AcpSessionInfoUpdate info) => [];
 
     /// <summary>
     /// True when switching to a custom model id not listed by the ACP server requires reconnecting/resuming the

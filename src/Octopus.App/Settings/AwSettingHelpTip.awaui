@@ -1,0 +1,12 @@
+@if (!string.IsNullOrWhiteSpace(Tip))
+{
+    <div class="octo-settings-help-tip" data-slot="setting-help-tip" title="@Tip">
+        <AwA.Arc.Tooltip Content="@Tip">
+            <Icon Document="@ArcIcons.CircleHelp" Size="13px" />
+        </AwA.Arc.Tooltip>
+    </div>
+}
+
+@code {
+    public string? Tip { get; set; }
+}

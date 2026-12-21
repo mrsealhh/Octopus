@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using AuthenticationServices;
 
@@ -6,13 +7,13 @@ namespace Octopus.Mobile.iOS;
 /// <summary>
 /// Native iOS authentication helpers:
 /// <list type="bullet">
-///   <item>Native Sign in with Apple via <see cref="ASAuthorizationController"/> (Face ID / Touch ID bottom sheet).</item>
-///   <item>In-app OAuth sign-in via <see cref="ASWebAuthenticationSession"/> for GitHub, Google, and Apple OAuth fallback.</item>
+///   <item>Native Sign in with Apple via <see cref="ASAuthorizationController"/>.</item>
+///   <item>In-app OAuth sign-in via <see cref="ASWebAuthenticationSession"/>.</item>
 /// </list>
 /// </summary>
 internal static class IosAuth
 {
-    private static readonly object Gate = new();
+    private static readonly Lock Gate = new();
     private static object? s_activeAppleFlow;
     private static object? s_activeWebFlow;
 
@@ -43,7 +44,11 @@ internal static class IosAuth
                 controller.Delegate = flow;
                 controller.PresentationContextProvider = flow;
 
-                lock (Gate) s_activeAppleFlow = flow;
+                lock (Gate)
+                {
+                    s_activeAppleFlow = flow;
+                }
+
                 var reg = cancellationToken.Register(() =>
                     tcs.TrySetResult(new NativeAppleSignInResult(NativeAppleSignInStatus.Cancelled)));
                 _ = tcs.Task.ContinueWith(_ =>
@@ -57,9 +62,9 @@ internal static class IosAuth
 
                 controller.PerformRequests();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is InvalidOperationException or NSErrorException)
             {
-                Diagnostics.MobileDiagnostics.Warn("AUTH", $"Native Apple Sign In could not start: {ex.Message}");
+                Debug.WriteLine($"[iOS AUTH] Native Apple Sign In could not start: {ex.Message}");
                 tcs.TrySetResult(new NativeAppleSignInResult(NativeAppleSignInStatus.Unavailable, ErrorMessage: ex.Message));
             }
         });
@@ -101,6 +106,7 @@ internal static class IosAuth
                         {
                             tcs.TrySetException(new IOException(error.LocalizedDescription ?? "Web authentication failed."));
                         }
+
                         return;
                     }
 
@@ -121,7 +127,7 @@ internal static class IosAuth
                 }
                 else
                 {
-#pragma warning disable CA1422 // Fallback constructor for iOS 15.0–17.3
+#pragma warning disable CA1422 // Fallback constructor for iOS 15.0-17.3
                     session = new ASWebAuthenticationSession(nsUrl, callbackScheme, HandleCallback);
 #pragma warning restore CA1422
                 }
@@ -130,7 +136,11 @@ internal static class IosAuth
                 session.PresentationContextProvider = flow;
                 session.PrefersEphemeralWebBrowserSession = false;
 
-                lock (Gate) s_activeWebFlow = flow;
+                lock (Gate)
+                {
+                    s_activeWebFlow = flow;
+                }
+
                 var reg = cancellationToken.Register(() =>
                     UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
                     {
@@ -145,10 +155,11 @@ internal static class IosAuth
                     {
                         if (ReferenceEquals(s_activeWebFlow, flow)) s_activeWebFlow = null;
                     }
+
                     tcs.TrySetException(new IOException("Could not start ASWebAuthenticationSession."));
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is InvalidOperationException or NSErrorException)
             {
                 tcs.TrySetException(new IOException(ex.Message, ex));
             }
@@ -169,6 +180,7 @@ internal static class IosAuth
                 {
                     if (window.IsKeyWindow) return window;
                 }
+
                 if (windowScene.Windows.Length > 0) return windowScene.Windows[0];
             }
         }
@@ -184,7 +196,6 @@ internal static class IosAuth
         TaskCompletionSource<NativeAppleSignInResult> tcs)
         : NSObject, IASAuthorizationControllerDelegate, IASAuthorizationControllerPresentationContextProviding
     {
-        // Keep strong reference to controller for the lifetime of the native request.
         private readonly ASAuthorizationController _controller = controller;
 
         public UIWindow GetPresentationAnchor(ASAuthorizationController controller) => FindPresentationAnchor();
@@ -222,11 +233,9 @@ internal static class IosAuth
                 return;
             }
 
-            // Unknown (1000) / NotHandled / InvalidResponse commonly occur when Sign in with Apple entitlement is missing
-            // or on an unsigned simulator build: let the caller fall back to ASWebAuthenticationSession Apple OAuth.
             if (code is ASAuthorizationError.Unknown or ASAuthorizationError.NotHandled or ASAuthorizationError.Failed or ASAuthorizationError.NotInteractive)
             {
-                Diagnostics.MobileDiagnostics.Warn("AUTH", $"Native Apple Sign In unavailable ({code}: {error.LocalizedDescription}); falling back to web OAuth.");
+                Debug.WriteLine($"[iOS AUTH] Native Apple Sign In unavailable ({code}: {error.LocalizedDescription}).");
                 tcs.TrySetResult(new NativeAppleSignInResult(NativeAppleSignInStatus.Unavailable, ErrorMessage: error.LocalizedDescription));
                 return;
             }
@@ -248,7 +257,7 @@ internal static class IosAuth
         }
 
         private static bool IsCjk(string text) =>
-            text.Any(c => c is (>= '\u3040' and <= '\u30FF') or (>= '\u3400' and <= '\u4DBF') or (>= '\u4E00' and <= '\u9FFF') or (>= '\uAC00' and <= '\uD7AF') or (>= '\uF900' and <= '\uFAFF'));
+            text.Any(static c => c is (>= '\u3040' and <= '\u30FF') or (>= '\u3400' and <= '\u4DBF') or (>= '\u4E00' and <= '\u9FFF') or (>= '\uAC00' and <= '\uD7AF') or (>= '\uF900' and <= '\uFAFF'));
     }
 
     private sealed class WebAuthFlow(ASWebAuthenticationSession session)

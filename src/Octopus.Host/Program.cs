@@ -25,7 +25,8 @@ internal static class Program
     {
         _ = args;
         var options = CloudHostOptions.FromEnvironment();
-        var logDirectory = CrashLogCore.ResolveLogDirectory(options.DataDirectory);
+        var resolvedPaths = CloudDataMigration.ResolvePaths(options);
+        var logDirectory = CrashLogCore.ResolveLogDirectory(resolvedPaths.StateDirectory);
         CrashLogCore.Install(logDirectory, out _);
 
         using var cts = new CancellationTokenSource();
@@ -49,7 +50,13 @@ internal static class Program
         try
         {
             Console.WriteLine("[octopus-host] booting pure headless runtime...");
-            services = BuildHostServices(options);
+            using var bootValidation = CloudHostBootValidation.Load(
+                Environment.GetEnvironmentVariable("OCTOPUS_RUNTIME_DIR") ?? "/var/lib/octopus/runtime",
+                Environment.GetEnvironmentVariable("OCTOPUS_BAKED_HOST_DIR") ?? "/opt/octopus-host",
+                CloudHostUpdater.ResolveCurrentVersion(), resolvedPaths.RemoteDirectory, options.DataDirectory);
+            // Exit 75 also works on already deployed supervisors, which cannot be replaced by a host-only update.
+            bootValidation.Start(() => Environment.Exit(CloudHostUpdater.HotReloadExitCode));
+            services = BuildHostServices(options, resolvedPaths with { RemoteDirectory = bootValidation.RemoteDirectory });
 
             using var deviceTrust = new AccountDeviceTrust(services.GetRequiredService<RelayAccess>());
             var hotReloadRequested = 0;
@@ -61,6 +68,7 @@ internal static class Program
                     services,
                     options,
                     deviceTrust,
+                    bootValidation,
                     () =>
                     {
                         Interlocked.Exchange(ref hotReloadRequested, 1);
@@ -92,7 +100,7 @@ internal static class Program
         }
     }
 
-    private static ServiceProvider BuildHostServices(CloudHostOptions options)
+    private static ServiceProvider BuildHostServices(CloudHostOptions options, CloudDataMigration.ResolvedCloudPaths resolvedPaths)
     {
         var services = new ServiceCollection();
         AddCurrentPlatform(services);
@@ -103,7 +111,7 @@ internal static class Program
                 .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
         });
         services.Replace(ServiceDescriptor.Singleton<IPluginRuntimeFactory, JauntPluginRuntimeFactory>());
-        ConfigureCloudOverrides(services, options);
+        ConfigureCloudOverrides(services, options, resolvedPaths);
         var provider = services.BuildServiceProvider();
         provider.GetRequiredService<ISettingsStore>().Load();
         provider.GetRequiredService<IPluginStateStore>().Load();
@@ -134,15 +142,26 @@ internal static class Program
 #endif
     }
 
-    internal static void ConfigureCloudOverrides(IServiceCollection services, CloudHostOptions options)
+    internal static void ConfigureCloudOverrides(
+        IServiceCollection services, CloudHostOptions options, CloudDataMigration.ResolvedCloudPaths? resolvedPaths = null)
     {
-        if (!string.IsNullOrWhiteSpace(options.DataDirectory))
+        if (!string.IsNullOrWhiteSpace(options.DataDirectory)
+            || !string.IsNullOrWhiteSpace(options.StateDirectory)
+            || !string.IsNullOrWhiteSpace(options.IdentityDirectory)
+            || !string.IsNullOrWhiteSpace(options.MachineId))
         {
-            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(_ => new CloudAppPaths(options.DataDirectory)));
+            var resolved = resolvedPaths ?? CloudDataMigration.ResolvePaths(options);
+            var migrated = CloudDataMigration.MigrateLegacyDataIfNeeded(resolved);
+            if (migrated > 0)
+            {
+                Console.WriteLine($"[octopus-host] migrated {migrated} persistent data item(s) to {resolved.DataDirectory}");
+            }
+            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(_ =>
+                new CloudAppPaths(resolved.DataDirectory, resolved.CacheDirectory, resolved.RemoteDirectory)));
         }
 
         // Containers have no OS keyring (D-Bus/libsecret); keep remote identity/session files under
-        // <DataDirectory>/remote/ and persist provider/MCP/other secrets in 0600 <DataDirectory>/secrets.json.
+        // <RemoteDirectory>/ and persist provider/MCP/other secrets in 0600 <DataDirectory>/secrets.json.
         services.Replace(ServiceDescriptor.Singleton<ISecretStore>(sp => new CloudSecretStore(sp.GetRequiredService<IAppPaths>())));
     }
 
@@ -150,6 +169,7 @@ internal static class Program
         IServiceProvider services,
         CloudHostOptions options,
         AccountDeviceTrust deviceTrust,
+        CloudHostBootValidation bootValidation,
         Action requestHotReload,
         CancellationToken cancellationToken)
     {
@@ -175,7 +195,18 @@ internal static class Program
         // Fast-path init: load projects, bots, bot groups, and cached agent scan without blocking on CLI --version probes,
         // provision a default ~/workspace project on brand-new cloud machines, and start local signal/MCP listeners so
         // Relay connects immediately while full agent scanning & plugin activation run concurrently in the background.
+        // Capture the bots registry existence before initialization: orphan recovery must only run when the registry
+        // itself was lost, otherwise bots the user deliberately deleted would resurrect on every host restart.
+        var botsRegistryExisted = File.Exists(Path.Combine(paths.DataDirectory, "bots.json"));
         await workspace.InitializeAsync(deferAgentScan: true, cancellationToken).ConfigureAwait(false);
+        var recoveredBots = CloudDataMigration.RecoverOrphanedBotHomes(
+            services.GetRequiredService<IBotStore>(),
+            services.GetRequiredService<Octopus.App.Bots.BotHomeManager>(),
+            botsRegistryExisted);
+        if (recoveredBots > 0)
+        {
+            Console.WriteLine($"[octopus-host] recovered {recoveredBots} orphaned bot definition(s) from ~/.octopus/bots/");
+        }
         await EnsureDefaultWorkspaceProjectAsync(projects, options.TeamId).ConfigureAwait(false);
         bootstrapper.StartCoreServices();
 
@@ -206,14 +237,20 @@ internal static class Program
             Console.WriteLine($"[octopus-host] idle hibernation warning: {seconds}s remaining");
         };
 
-        hostRuntime.Changed += () =>
+        void ConfirmRelayConnection()
         {
-            Console.WriteLine($"[octopus-host] relay state={hostRuntime.RelayState?.ToString() ?? "off"} error={hostRuntime.RelayError ?? "none"}");
-            if (hostRuntime.RelayState == RelayLinkState.Online)
+            if (hostRuntime.RelayState == RelayLinkState.Online && bootValidation.ConfirmOnline(hostRuntime.Service?.Identity.Id))
             {
                 updater.MarkBootHealthy();
             }
+        }
+
+        hostRuntime.Changed += () =>
+        {
+            Console.WriteLine($"[octopus-host] relay state={hostRuntime.RelayState?.ToString() ?? "off"} error={hostRuntime.RelayError ?? "none"}");
+            ConfirmRelayConnection();
         };
+        ConfirmRelayConnection();
 
         hostRuntime.RelayHostUpdateRequested += request =>
         {
@@ -239,7 +276,7 @@ internal static class Program
 
         await relay.LoadAsync().ConfigureAwait(false);
         var usable = await EnsureSessionUsableAsync(relay, options, cancellationToken).ConfigureAwait(false);
-        if (!usable && !string.IsNullOrWhiteSpace(options.EnrollToken))
+        if (!usable && !bootValidation.IsPending && !string.IsNullOrWhiteSpace(options.EnrollToken))
         {
             await EnrollWithRetryAsync(relay, options, cancellationToken).ConfigureAwait(false);
         }
@@ -262,6 +299,7 @@ internal static class Program
         var service = await hostRuntime.GetAsync().ConfigureAwait(false);
         Octopus.Remote.Host.HostTeamAuthenticator? teamAuthenticator = null;
         Octopus.Remote.Host.TeamGatewayLoopbackProxy? teamProxy = null;
+        Octopus.Remote.Host.HostAuditCollector? auditCollector = null;
         TeamConfigSyncService? teamConfigSync = null;
         Action<string, string?>? onPolicyHashObserved = null;
         try
@@ -293,6 +331,13 @@ internal static class Program
                 {
                     teamProxy = new Octopus.Remote.Host.TeamGatewayLoopbackProxy(serverUri, options.TeamId, options.MachineId);
                     teamProxy.EnsureStarted();
+                    var spoolPath = Path.Combine(paths.DataDirectory, "audit-spool.jsonl");
+                    auditCollector = new Octopus.Remote.Host.HostAuditCollector(
+                        serverUri,
+                        service.Identity.Id,
+                        options.TeamHostCredential,
+                        spoolPath);
+                    service.AuditCollector = auditCollector;
                     hostRuntime.TeamGatewayProxy = teamProxy;
                 }
 
@@ -358,6 +403,15 @@ internal static class Program
                 hostRuntime.TeamGatewayProxy = null;
             }
             teamConfigSync?.Dispose();
+            if (auditCollector is not null)
+            {
+                await auditCollector.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                auditCollector.Dispose();
+                if (ReferenceEquals(service.AuditCollector, auditCollector))
+                {
+                    service.AuditCollector = null;
+                }
+            }
             if (teamProxy is not null)
             {
                 await teamProxy.DisposeAsync().ConfigureAwait(false);

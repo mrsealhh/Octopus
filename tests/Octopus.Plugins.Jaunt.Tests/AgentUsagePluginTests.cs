@@ -184,6 +184,9 @@ public sealed class AgentUsagePluginTests
         Assert.Contains("\"value\":\"5h\"", compactText);
         Assert.Null(Find(compact, "Badge"));
         Assert.Equal(400, compact["p"]!["width"]!.GetValue<int>());
+        // The reset time is short text that fits its column, not the large countdown clock (#396).
+        Assert.Null(Find(compact, "Countdown"));
+        Assert.Matches("\"value\":\"(1h59|2h00)\"", compactText);
 
         var manifest = PluginManifestReader.ReadPackage(Path.Combine(harness.BuiltinRoot, Id), PluginSource.Builtin, requireDirectoryName: true).Manifest!;
         harness.Config.Set(manifest, "octopus.agent-usage.style", JsonValue.Create("comfortable"), byUser: true);
@@ -192,6 +195,7 @@ public sealed class AgentUsagePluginTests
         Assert.NotNull(Find(comfortable, "Badge"));
         Assert.DoesNotContain("\"value\":\"5h\"", comfortable.ToJsonString());
         Assert.Equal(440, comfortable["p"]!["width"]!.GetValue<int>());
+        Assert.Null(Find(comfortable, "Countdown"));
     }
 
     /// <summary>The first node of a rendered tree with the type <paramref name="type"/>, depth first.</summary>

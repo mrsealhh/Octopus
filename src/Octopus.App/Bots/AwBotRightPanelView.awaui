@@ -1,0 +1,2425 @@
+@using global::System.Globalization
+@using global::AwA.Arc
+@using global::AwAUI.Platform
+@using global::Octopus.Agents
+@using global::Octopus.App.Bots.Channels
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Common
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Explorer
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Sidebar
+@using global::Octopus.Core.Bots
+
+@{
+    var bot = EffectiveBot;
+    var channels = EffectiveChannels;
+    var selectedChatId = EffectiveSelectedChatId;
+}
+
+<div class="octo-bots-right-panel" data-slot="bot-right-panel" data-tab="@ActiveTab" data-has-bot="@(bot is not null ? "true" : "false")" data-lang="@LangVersion" data-rev="@Revision">
+    @BuildTopBar(bot)
+
+    @if (bot is null)
+    {
+        <div class="octo-bot-right-empty" data-slot="bot-right-empty">
+            <div class="octo-bots-empty-icon-box">
+                <Icon Document="@ArcIcons.Sparkles" Size="18px" />
+            </div>
+            <text style="font-size: 13.5px; font-weight: 600; color: var(--arc-foreground);">
+                @AwBotUiHelpers.L(AppLangResourceKind.BotRightEmptyTitle)
+            </text>
+            <text style="font-size: 12px; color: var(--arc-text-secondary); max-width: 240px;">
+                @AwBotUiHelpers.L(AppLangResourceKind.BotRightEmptyDescription)
+            </text>
+        </div>
+    }
+    else
+    {
+        <div class="octo-bots-right-stage" data-slot="bot-right-stage">
+            <AwBotStageMotionHost MotionRef="@_stageMotionRef" Class="octo-bots-right-stage-motion" DataSlot="bot-right-stage-motion">
+                <div @key="@($"pane-{ActiveTab}")" class="octo-bots-right-scroll">
+            @if (ActiveTab == "home")
+            {
+                @if (IsSettingsOpen)
+                {
+                    <!-- In-Panel Bot Settings Sub-Page (< BotName / 设置) -->
+                    <div class="octo-col" style="gap: 14px;" data-slot="bot-right-settings">
+                        <div class="octo-row-inline"
+                             style="cursor: pointer; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--arc-border-subtle);"
+                             @onclick="@(() => IsSettingsOpen = false)">
+                            <Icon Document="@ArcIcons.ChevronLeft" Size="15px" />
+                            <text style="font-size: 12.5px; color: var(--arc-text-secondary);">@bot.Name</text>
+                            <text style="font-size: 12px; color: var(--arc-text-muted);">/</text>
+                            <text style="font-size: 13px; font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsTitle)</text>
+                        </div>
+
+                        <!-- Compact Identity Card -->
+                        <div class="octo-bot-group-box" style="padding: 9px 10px;">
+                            <div class="octo-row-between" style="gap: 10px;">
+                                <div class="octo-row-inline" style="gap: 10px; min-width: 0;">
+                                    <div class="octo-bot-avatar-lg-wrap sm"
+                                         title="@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle)"
+                                         @onclick="@(() => ShowAvatarPicker = !ShowAvatarPicker)">
+                                        <div class="octo-bot-avatar-lg sm"
+                                             style="@($"background-color:{AwBotUiHelpers.NormalizeColor(bot.Color)};")">
+                                            @BuildAvatarInner(bot, iconSizePx: 19)
+                                            <div class="octo-avatar-edit-overlay">
+                                                <Icon Document="@ArcIcons.Pencil" Size="13px" />
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <text style="font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@bot.Name</text>
+                                </div>
+                                <div class="octo-bots-icon-btn"
+                                     title="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare)"
+                                     @onclick="@(() => OnShareRequested?.Invoke())">
+                                    <Icon Document="@ArcIcons.Share2" Size="15px" />
+                                </div>
+                            </div>
+                        </div>
+
+                        @if (ShowAvatarPicker)
+                        {
+                            <div class="octo-bot-card" data-slot="bot-inline-avatar-picker">
+                                <AwBotAvatarPickerView BotId="@bot.Id"
+                                                       Initial="@AwBotUiHelpers.GetInitial(bot.Name)"
+                                                       InitialColor="@AwBotUiHelpers.NormalizeColor(bot.Color)"
+                                                       InitialIcon="@bot.Icon"
+                                                       InitialImage="@bot.Image"
+                                                       OnColorChanged="@(hex => ApplyAvatarColor(bot, hex))"
+                                                       OnAvatarChanged="@(choice => ApplyAvatarChoice(bot, choice))" />
+                            </div>
+                        }
+
+                        <div class="octo-col" style="gap: 6px;">
+                            <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsSectionAgent)</text>
+                            <div class="octo-bot-group-box inset-seps">
+                                <div class="octo-bot-group-row" data-slot="bot-setting-agent">
+                                    <div class="octo-row-inline" style="gap: 8px;">
+                                        <Icon Document="@AwBotIcons.Bot" Size="14px" />
+                                        <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogAgentLabel)</text>
+                                    </div>
+                                    <div style="min-width: 126px;">
+                                        <AwA.Arc.Select Value="@bot.AgentId"
+                                                        ValueChanged="@(v => PersistBotSetting(bot, b => b.AgentId = v))"
+                                                        Options="@BuildAgentOptions(bot)"
+                                                        Size="ControlSize.Small" />
+                                    </div>
+                                </div>
+                                <div class="octo-bot-group-sep" />
+                                <div class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 5px;" data-slot="bot-setting-model">
+                                    <div class="octo-row-inline" style="gap: 8px;">
+                                        <Icon Document="@ArcIcons.Sparkles" Size="14px" />
+                                        <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsDefaultModel)</text>
+                                    </div>
+                                    <div class="octo-row-inline" style="gap: 5px;">
+                                        <div style="flex: 1; min-width: 0;">
+                                            <AwA.Arc.Input Value="@GetModelDraft(bot)"
+                                                           ValueChanged="@(v => ModelDraft = v)"
+                                                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsModelFollowAgent)"
+                                                           Size="ControlSize.Small" />
+                                        </div>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                        Size="ControlSize.Small"
+                                                        OnClick="@(_ => ApplyModelSetting(bot))">
+                                            @AwBotUiHelpers.L(AppLangResourceKind.CommonConfirm)
+                                        </AwA.Arc.Button>
+                                    </div>
+                                </div>
+                                <div class="octo-bot-group-sep" />
+                                <div class="octo-bot-group-row" data-slot="bot-setting-permission">
+                                    <div class="octo-row-inline" style="gap: 8px;">
+                                        <Icon Document="@ArcIcons.Shield" Size="14px" />
+                                        <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermission)</text>
+                                    </div>
+                                    <div style="min-width: 126px;">
+                                        <AwA.Arc.Select Value="@bot.PermissionMode"
+                                                        ValueChanged="@(v => PersistBotSetting(bot, b => b.PermissionMode = v))"
+                                                        Options="@PermissionModeOptions"
+                                                        Size="ControlSize.Small" />
+                                    </div>
+                                </div>
+                                <div class="octo-bot-group-sep" />
+                                <div class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 5px;" data-slot="bot-setting-workdir">
+                                    <div class="octo-row-inline" style="gap: 8px;">
+                                        <Icon Document="@ArcIcons.FolderOpen" Size="14px" />
+                                        <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
+                                    </div>
+                                    <div class="octo-row-inline" style="gap: 4px;">
+                                        <div style="flex: 1; min-width: 0;">
+                                            <AwA.Arc.Input Value="@GetWorkDirDraft(bot)"
+                                                           ValueChanged="@(v => WorkDirDraft = v)"
+                                                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryPlaceholder)"
+                                                           Size="ControlSize.Small" />
+                                        </div>
+                                        <div class="octo-bots-icon-btn"
+                                             title="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryChoose)"
+                                             @onclick="@(() => HandleBrowseWorkingDirectory(bot))">
+                                            <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                        </div>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                        Size="ControlSize.Small"
+                                                        OnClick="@(_ => ApplyWorkingDirectory(bot))">
+                                            @AwBotUiHelpers.L(AppLangResourceKind.CommonConfirm)
+                                        </AwA.Arc.Button>
+                                    </div>
+                                </div>
+                                <div class="octo-bot-group-sep" />
+                                <div class="octo-bot-group-row">
+                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsEnabled)</text>
+                                    <AwA.Arc.Switch Checked="@(!bot.IsPaused)" CheckedChanged="@(enabled => SetPaused(bot, !enabled))" />
+                                </div>
+                                <div class="octo-bot-group-sep" />
+                                <div class="octo-bot-group-row">
+                                    <text style="flex: 1;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsAllowLocalBotDelegation)</text>
+                                    <AwA.Arc.Switch Checked="@bot.AllowLocalBotDelegation" CheckedChanged="@(v => SetDelegation(bot, v))" />
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Authorized Roots (multi-root persisted via IBotService) -->
+                        @{
+                            var currentRoots = ResolveEffectiveAuthorizedRoots(bot);
+                        }
+                        <div class="octo-col" style="gap: 6px;" data-slot="bot-setting-authorized-roots">
+                            <text class="octo-settings-group-header">@(AwBotUiHelpers.IsZh ? "授权目录" : "Authorized Roots")</text>
+                            <div class="octo-bot-group-box inset-seps">
+                                @foreach (var root in currentRoots)
+                                {
+                                    var capturedRoot = root;
+                                    <div @key="@capturedRoot.Path" class="octo-bot-group-row" style="gap: 6px;">
+                                        <text class="octo-settings-mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@capturedRoot.Path</text>
+                                        <AwA.Arc.Switch Checked="@(!capturedRoot.ReadOnly)"
+                                                        CheckedChanged="@(rw => ToggleAuthorizedRootWritable(bot, capturedRoot.Path, rw))" />
+                                        <div class="octo-bots-icon-btn"
+                                             data-action="remove-authorized-root"
+                                             @onclick="@(() => RemoveAuthorizedRoot(bot, capturedRoot.Path))">
+                                            <Icon Document="@ArcIcons.Trash2" Size="12px" />
+                                        </div>
+                                    </div>
+                                    <div @key="@($"sep-{capturedRoot.Path}")" class="octo-bot-group-sep" />
+                                }
+                                <div class="octo-bot-group-row" style="gap: 5px;">
+                                    <div style="flex: 1; min-width: 0;">
+                                        <AwA.Arc.Input Value="@NewAuthorizedRootDraft"
+                                                       ValueChanged="@(v => NewAuthorizedRootDraft = v)"
+                                                       Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryPlaceholder)"
+                                                       Size="ControlSize.Small" />
+                                    </div>
+                                    <div class="octo-bots-icon-btn"
+                                         title="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryChoose)"
+                                         @onclick="@(() => HandleBrowseAuthorizedRoot(bot))">
+                                        <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                    </div>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                    Size="ControlSize.Small"
+                                                    OnClick="@(_ => AddAuthorizedRoot(bot, NewAuthorizedRootDraft))">
+                                        <Icon Document="@ArcIcons.Plus" Size="12px" />
+                                    </AwA.Arc.Button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Automations & Access Settings -->
+                        <div class="octo-col" style="gap: 6px;" data-slot="bot-setting-automations">
+                            <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsSectionSchedule)</text>
+                            <div class="octo-bot-group-box inset-seps">
+                                <div class="octo-bot-group-row">
+                                    <text style="flex: 1;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsLookAround)</text>
+                                    <AwA.Arc.Switch Checked="@bot.LookAroundEnabled"
+                                                    CheckedChanged="@(v => PersistBotSetting(bot, b => b.LookAroundEnabled = v))" />
+                                </div>
+                                <div class="octo-bot-group-sep" />
+                                <div class="octo-bot-group-row">
+                                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.Format(AppLangResourceKind.BotSettingsEveryHours, bot.LookAroundIntervalHours)</text>
+                                    <div style="min-width: 96px;">
+                                        <AwA.Arc.Select Value="@bot.LookAroundIntervalHours.ToString(CultureInfo.InvariantCulture)"
+                                                        ValueChanged="@(v => { if (int.TryParse(v, out var hrs)) PersistBotSetting(bot, b => b.LookAroundIntervalHours = hrs); })"
+                                                        Options="@LookAroundIntervalOptions"
+                                                        Size="ControlSize.Small" />
+                                    </div>
+                                </div>
+                                <div class="octo-bot-group-sep" />
+                                <div class="octo-bot-group-row">
+                                    <text style="flex: 1;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsMemoryMaintenance)</text>
+                                    <AwA.Arc.Switch Checked="@bot.TidyUpMemoryEnabled"
+                                                    CheckedChanged="@(v => PersistBotSetting(bot, b => b.TidyUpMemoryEnabled = v))" />
+                                </div>
+                                <div class="octo-bot-group-sep" />
+                                <div class="octo-bot-group-row" data-slot="bot-setting-who-can-ask">
+                                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWhoCanAsk)</text>
+                                    <div style="min-width: 112px;">
+                                        <AwA.Arc.Select Value="@NormalizeWhoCanAsk(bot.WhoCanAsk)"
+                                                        ValueChanged="@(v => PersistBotSetting(bot, b => b.WhoCanAsk = v))"
+                                                        Options="@WhoCanAskOptions"
+                                                        Size="ControlSize.Small" />
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="octo-col" style="gap: 6px;">
+                            <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsSectionSoulMemory)</text>
+                            <div class="octo-bot-group-box inset-seps">
+                                <div class="octo-bot-group-row clickable" @onclick="@(() => OpenBotFile(bot, "SOUL.md"))">
+                                    <div class="octo-row-inline" style="gap: 8px;">
+                                        <Icon Document="@ArcIcons.FileText" Size="14px" />
+                                        <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsSoul)</text>
+                                    </div>
+                                    <Icon Document="@ArcIcons.ChevronRight" Size="13px" />
+                                </div>
+                                <div class="octo-bot-group-sep" />
+                                <div class="octo-bot-group-row clickable" @onclick="@(() => OpenBotFile(bot, "MEMORY.md"))">
+                                    <div class="octo-row-inline" style="gap: 8px;">
+                                        <Icon Document="@ArcIcons.Brain" Size="14px" />
+                                        <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsMemory)</text>
+                                    </div>
+                                    <Icon Document="@ArcIcons.ChevronRight" Size="13px" />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="octo-bot-group-box inset-seps">
+                            <div class="octo-bot-group-row clickable" @onclick="@(() => OnShareRequested?.Invoke())">
+                                <div class="octo-row-inline" style="gap: 8px;">
+                                    <Icon Document="@ArcIcons.Share2" Size="14px" />
+                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare)</text>
+                                </div>
+                                <Icon Document="@ArcIcons.ChevronRight" Size="13px" />
+                            </div>
+                            <div class="octo-bot-group-sep" />
+                            <div class="octo-bot-group-row clickable" style="color: var(--arc-danger);" @onclick="@(() => HandleDeleteBot(bot.Id))">
+                                <div class="octo-row-inline" style="gap: 8px;">
+                                    <Icon Document="@ArcIcons.Trash2" Size="14px" />
+                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsDeleteEllipsis)</text>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <!-- Tab 1: Home Overview (1:1 matching Avalonia BotRightPanelView) -->
+                    var statusKind = AwBotUiHelpers.GetBotStatusKind(bot);
+                    <div class="octo-col" style="gap: 16px;" data-slot="bot-right-home">
+                        <!-- Bot identity header: 44x44 rounded-12px clickable avatar + name + status + Settings & More -->
+                        <div class="octo-bots-identity-header" data-slot="bot-identity-header">
+                            <div class="octo-bot-avatar-lg-wrap"
+                                 data-action="edit-avatar"
+                                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle)"
+                                 @onclick="@(() => ShowAvatarPicker = !ShowAvatarPicker)">
+                                <div class="octo-bot-avatar-lg"
+                                     style="@($"background-color:{AwBotUiHelpers.NormalizeColor(bot.Color)};")">
+                                    @BuildAvatarInner(bot, iconSizePx: 22)
+                                    <div class="octo-avatar-edit-overlay">
+                                        <Icon Document="@ArcIcons.Pencil" Size="15px" />
+                                    </div>
+                                </div>
+                                <div class="@($"octo-bot-status-dot-lg {statusKind}")" data-slot="bot-identity-status-dot" />
+                            </div>
+
+                            <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
+                                <text style="font-size: 15px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                    @bot.Name
+                                </text>
+                                <text style="font-size: 11.5px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                    @AwBotUiHelpers.FormatBotStatusSubtitle(bot)
+                                </text>
+                            </div>
+
+                            <div class="octo-row-inline" style="gap: 2px;">
+                                <div class="octo-bots-icon-btn"
+                                     data-action="bot-settings"
+                                     title="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsTitle)"
+                                     @onclick="OpenSettingsSubpage">
+                                    <Icon Document="@ArcIcons.Settings" Size="15px" />
+                                </div>
+                                <div class="@(ShowOverflowMenu ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
+                                     data-action="bot-overflow"
+                                     title="@AwBotUiHelpers.L(AppLangResourceKind.ExplorerMore)"
+                                     @onclick="@(() => ShowOverflowMenu = !ShowOverflowMenu)">
+                                    <Icon Document="@ArcIcons.Ellipsis" Size="15px" />
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Overflow Action Menu -->
+                        @if (ShowOverflowMenu)
+                        {
+                            <div class="octo-bots-plus-menu" data-slot="bot-overflow-menu">
+                                <div class="octo-bots-menu-item" @onclick="@(() => { ShowOverflowMenu = false; OnShareRequested?.Invoke(); })">
+                                    <Icon Document="@ArcIcons.Share2" Size="13px" />
+                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare)</text>
+                                </div>
+                                <div class="octo-bots-menu-item" @onclick="@(() => { ShowOverflowMenu = false; OpenBotFile(bot, "SOUL.md"); })">
+                                    <Icon Document="@ArcIcons.FileText" Size="13px" />
+                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotMenuEditSoul)</text>
+                                </div>
+                                <div class="octo-bots-menu-item" @onclick="@(() => { ShowOverflowMenu = false; OnOpenAuthorizedRoots?.Invoke(); })">
+                                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
+                                </div>
+                                <div class="octo-bots-menu-sep" />
+                                <div class="octo-bots-menu-item" @onclick="@(() => { ShowOverflowMenu = false; SetPaused(bot, !bot.IsPaused); })">
+                                    <Icon Document="@(bot.IsPaused ? ArcIcons.Play : ArcIcons.Pause)" Size="13px" />
+                                    <text>@(bot.IsPaused ? AwBotUiHelpers.L(AppLangResourceKind.BotMenuResumeBot) : AwBotUiHelpers.L(AppLangResourceKind.BotMenuPauseBot))</text>
+                                </div>
+                                <div class="octo-bots-menu-item danger" @onclick="@(() => { ShowOverflowMenu = false; HandleDeleteBot(bot.Id); })">
+                                    <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsDeleteEllipsis)</text>
+                                </div>
+                            </div>
+                        }
+
+                        <!-- Inline Avatar Picker when clicked -->
+                        @if (ShowAvatarPicker)
+                        {
+                            <div class="octo-bot-card" data-slot="bot-inline-avatar-picker">
+                                <AwBotAvatarPickerView BotId="@bot.Id"
+                                                       Initial="@AwBotUiHelpers.GetInitial(bot.Name)"
+                                                       InitialColor="@AwBotUiHelpers.NormalizeColor(bot.Color)"
+                                                       InitialIcon="@bot.Icon"
+                                                       InitialImage="@bot.Image"
+                                                       OnColorChanged="@(hex => ApplyAvatarColor(bot, hex))"
+                                                       OnAvatarChanged="@(choice => ApplyAvatarChoice(bot, choice))" />
+                            </div>
+                        }
+
+                        <!-- Work Items Section: centered frameless empty state (07b PNG) OR item cards -->
+                        @if (bot.Items.Count == 0)
+                        {
+                            <div class="octo-bot-workitems-empty" data-slot="bot-workitems-empty">
+                                <span style="color: var(--arc-text-muted); display: inline-flex;">
+                                    <Icon Document="@ArcIcons.ListChecks" Size="24px" />
+                                </span>
+                                <text style="font-size: 14px; font-weight: 600; color: var(--arc-foreground);">
+                                    @AwBotUiHelpers.L(AppLangResourceKind.BotHomeEmptyItemsTitle)
+                                </text>
+                                <text style="font-size: 12px; color: var(--arc-text-muted); line-height: 1.45; max-width: 248px;">
+                                    @AwBotUiHelpers.Format(AppLangResourceKind.BotHomeEmptyItemsDescription, bot.Name)
+                                </text>
+                                <div style="margin-top: 4px;">
+                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnAddWorkItem?.Invoke())">
+                                        <Icon Document="@ArcIcons.Plus" Size="13px" />
+                                        <span>@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemNewButton)</span>
+                                    </AwA.Arc.Button>
+                                </div>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="octo-col" style="gap: 6px;">
+                                <div class="octo-row-between">
+                                    <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotHomeItemsHeading)</text>
+                                    <div class="octo-row-inline" style="gap: 2px;">
+                                        @if (OnOpenCalendar is not null)
+                                        {
+                                            <div class="octo-bots-icon-btn" @onclick="@(() => OnOpenCalendar.Invoke())">
+                                                <Icon Document="@AwBotIcons.CalendarRange" Size="13px" />
+                                            </div>
+                                        }
+                                        <div class="octo-bots-icon-btn" data-action="add-work-item" @onclick="@(() => OnAddWorkItem?.Invoke())">
+                                            <Icon Document="@ArcIcons.Plus" Size="14px" />
+                                        </div>
+                                    </div>
+                                </div>
+                                @foreach (var item in bot.Items)
+                                {
+                                    var capturedItem = item;
+                                    var pipClass = capturedItem.Status switch
+                                    {
+                                        BotWorkItemStatus.NeedsYou => "octo-bot-pip warning",
+                                        BotWorkItemStatus.Working => "octo-bot-pip accent",
+                                        BotWorkItemStatus.Done => "octo-bot-pip success",
+                                        BotWorkItemStatus.Canceled => "octo-bot-pip canceled",
+                                        _ => "octo-bot-pip muted",
+                                    };
+                                    <div @key="@capturedItem.Id" class="octo-bot-card" data-slot="bot-workitem-card" data-status="@capturedItem.Status.ToString().ToLowerInvariant()">
+                                        <div class="octo-row-between" style="gap: 6px;">
+                                            <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 6px;">
+                                                @if (capturedItem.Number > 0)
+                                                {
+                                                    <text class="octo-settings-mono">@($"#{capturedItem.Number}")</text>
+                                                }
+                                                <text class="@(capturedItem.IsClosed ? "octo-workitem-title closed" : "octo-workitem-title")"
+                                                      data-slot="bot-workitem-title">
+                                                    @capturedItem.Title
+                                                </text>
+                                            </div>
+                                            <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
+                                                <div class="octo-bots-icon-btn"
+                                                     data-action="edit-work-item"
+                                                     title="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemEdit)"
+                                                     @onclick="@(() => BeginEditWorkItem(capturedItem))">
+                                                    <Icon Document="@ArcIcons.Pencil" Size="11px" />
+                                                </div>
+                                                <div class="octo-bot-status-pill"
+                                                     data-slot="bot-workitem-status-pill"
+                                                     title="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusMenu)"
+                                                     @onclick="@(() => CycleWorkItemStatus(bot, capturedItem))">
+                                                    <div class="@pipClass" />
+                                                    <text>@AwBotUiHelpers.FormatWorkItemStatus(capturedItem.Status)</text>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(capturedItem.Question))
+                                        {
+                                            <text style="font-size: 11.5px; color: var(--arc-text-muted); line-height: 1.4;">@capturedItem.Question</text>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(capturedItem.Meta))
+                                        {
+                                            <text style="font-size: 11px; color: var(--arc-text-muted); line-height: 1.35;">@capturedItem.Meta</text>
+                                        }
+                                        @if (capturedItem.Progress is { } pct)
+                                        {
+                                            <AwA.Arc.Progress Value="@pct" Max="100" />
+                                        }
+                                    </div>
+                                }
+
+                                @if (_editingWorkItem is { } editingItem)
+                                {
+                                    <div data-slot="bot-inline-workitem-editor">
+                                        <AwBotWorkItemDialogView Bridge="@Bridge"
+                                                                 BotId="@bot.Id"
+                                                                 ExistingItem="@editingItem"
+                                                                 Inline="true"
+                                                                 OnSaved="@(_ => { _editingWorkItem = null; Revision++; })"
+                                                                 OnDeleted="@(_ => { _editingWorkItem = null; Revision++; })"
+                                                                 OnClose="@(() => { _editingWorkItem = null; Revision++; })" />
+                                    </div>
+                                }
+                            </div>
+                        }
+
+                        <!-- Scheduled Tasks CRUD + Run Now + Recent Runs Logs -->
+                        <div class="octo-col" style="gap: 6px;" data-slot="bot-schedules-section">
+                            <div class="octo-row-between">
+                                <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotScheduledTasksHeading)</text>
+                                <div class="octo-row-inline" style="gap: 2px;">
+                                    @if (OnOpenCalendar is not null)
+                                    {
+                                        <div class="octo-bots-icon-btn" @onclick="@(() => OnOpenCalendar.Invoke())">
+                                            <Icon Document="@AwBotIcons.CalendarRange" Size="13px" />
+                                        </div>
+                                    }
+                                    <div class="octo-bots-icon-btn"
+                                         data-action="schedule-new"
+                                         title="@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarNewSchedule)"
+                                         @onclick="BeginCreateSchedule">
+                                        <Icon Document="@ArcIcons.Plus" Size="14px" />
+                                    </div>
+                                </div>
+                            </div>
+
+                            @if (IsScheduleEditorOpen)
+                            {
+                                <div class="octo-bot-card" style="gap: 7px;" data-slot="bot-schedule-editor">
+                                    <text style="font-size: 12px; font-weight: 600;">
+                                        @(string.IsNullOrEmpty(EditingScheduleId)
+                                            ? AwBotUiHelpers.L(AppLangResourceKind.BotCalendarNewSchedule)
+                                            : (AwBotUiHelpers.IsZh ? "编辑定时任务" : "Edit Schedule"))
+                                    </text>
+                                    <AwA.Arc.Input Value="@ScheduleTitleDraft"
+                                                   ValueChanged="@(v => ScheduleTitleDraft = v)"
+                                                   Placeholder="@(AwBotUiHelpers.IsZh ? "任务名称（可选）" : "Title (optional)")"
+                                                   Size="ControlSize.Small" />
+                                    <AwA.Arc.Textarea Value="@SchedulePromptDraft"
+                                                      ValueChanged="@(v => SchedulePromptDraft = v)"
+                                                      Rows="2"
+                                                      Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogFollowUpPromptPlaceholder)" />
+                                    <AwA.Arc.SegmentedControl Value="@ScheduleModeDraft"
+                                                              ValueChanged="@(v => ScheduleModeDraft = v)"
+                                                              Options="@ScheduleModeOptions"
+                                                              Size="ControlSize.Small" />
+                                    @if (ScheduleModeDraft == "cron")
+                                    {
+                                        <AwA.Arc.Input Value="@ScheduleCronDraft"
+                                                       ValueChanged="@(v => ScheduleCronDraft = v)"
+                                                       Placeholder="0 9 * * 1-5"
+                                                       Size="ControlSize.Small" />
+                                        <div class="octo-row-inline" style="gap: 4px; flex-wrap: wrap;">
+                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ScheduleCronDraft = "0 9 * * *")">
+                                                @AwBotUiHelpers.L(AppLangResourceKind.BotScheduleDaily)
+                                            </AwA.Arc.Button>
+                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ScheduleCronDraft = "0 9 * * 1-5")">
+                                                @AwBotUiHelpers.L(AppLangResourceKind.BotScheduleWeekdays)
+                                            </AwA.Arc.Button>
+                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ScheduleCronDraft = "0 * * * *")">
+                                                @AwBotUiHelpers.L(AppLangResourceKind.BotScheduleHourly)
+                                            </AwA.Arc.Button>
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <AwA.Arc.Input Value="@ScheduleRunAtDraft"
+                                                       ValueChanged="@(v => ScheduleRunAtDraft = v)"
+                                                       Placeholder="2026-12-20 09:00"
+                                                       Size="ControlSize.Small" />
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(ScheduleEditorError))
+                                    {
+                                        <div class="octo-channel-danger-banner">
+                                            <text>@ScheduleEditorError</text>
+                                        </div>
+                                    }
+                                    <div class="octo-row-between">
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelScheduleEditor())">
+                                            @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
+                                        </AwA.Arc.Button>
+                                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => SaveSchedule(bot))">
+                                            @AwBotUiHelpers.L(AppLangResourceKind.CommonConfirm)
+                                        </AwA.Arc.Button>
+                                    </div>
+                                </div>
+                            }
+
+                            @if (bot.Schedules.Count > 0)
+                            {
+                                <div class="octo-bot-group-box inset-seps">
+                                    @foreach (var sch in bot.Schedules)
+                                    {
+                                        var capturedSch = sch;
+                                        var logsExpanded = _expandedScheduleLogs.Contains(capturedSch.Id);
+                                        <div @key="@capturedSch.Id" class="octo-col" data-slot="bot-schedule-row" data-schedule-id="@capturedSch.Id">
+                                            <div class="octo-bot-group-row" style="gap: 6px;">
+                                                <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
+                                                    <text style="font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                                        @(string.IsNullOrWhiteSpace(capturedSch.Title) ? capturedSch.Prompt : capturedSch.Title)
+                                                    </text>
+                                                    <div class="octo-row-inline" style="gap: 5px; flex-wrap: wrap;">
+                                                        <text class="octo-settings-mono">
+                                                            @(string.IsNullOrWhiteSpace(capturedSch.Cron)
+                                                                ? (capturedSch.RunAt?.LocalDateTime.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) ?? AwBotUiHelpers.L(AppLangResourceKind.BotScheduleOnce))
+                                                                : capturedSch.Cron)
+                                                        </text>
+                                                        @if (capturedSch.NextRunAt is { } nextRun)
+                                                        {
+                                                            <text style="font-size: 10.5px; color: var(--arc-text-muted);">
+                                                                @AwBotUiHelpers.Format(AppLangResourceKind.BotScheduleNext, nextRun.LocalDateTime.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture))
+                                                            </text>
+                                                        }
+                                                    </div>
+                                                </div>
+                                                <div class="octo-row-inline" style="gap: 2px; flex-shrink: 0;">
+                                                    <div class="octo-bots-icon-btn"
+                                                         data-action="schedule-run-now"
+                                                         title="@AwBotUiHelpers.L(AppLangResourceKind.BotScheduleRunNow)"
+                                                         @onclick="@(() => HandleRunScheduleNow(bot.Id, capturedSch))">
+                                                        <Icon Document="@ArcIcons.Play" Size="11px" />
+                                                    </div>
+                                                    <div class="@(logsExpanded ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
+                                                         data-action="schedule-logs"
+                                                         title="@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorRunHistory)"
+                                                         @onclick="@(() => ToggleScheduleLogs(capturedSch.Id))">
+                                                        <Icon Document="@ArcIcons.Clock" Size="11px" />
+                                                    </div>
+                                                    @if (!capturedSch.IsBuiltIn)
+                                                    {
+                                                        <div class="octo-bots-icon-btn"
+                                                             data-action="schedule-edit"
+                                                             title="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemEdit)"
+                                                             @onclick="@(() => BeginEditSchedule(capturedSch))">
+                                                            <Icon Document="@ArcIcons.Pencil" Size="11px" />
+                                                        </div>
+                                                        <div class="octo-bots-icon-btn"
+                                                             data-action="schedule-delete"
+                                                             title="@AwBotUiHelpers.L(AppLangResourceKind.BotScheduleDelete)"
+                                                             @onclick="@(() => HandleDeleteSchedule(bot, capturedSch.Id))">
+                                                            <Icon Document="@ArcIcons.Trash2" Size="11px" />
+                                                        </div>
+                                                    }
+                                                    <AwA.Arc.Switch Checked="@capturedSch.Enabled" CheckedChanged="@(v => ToggleSchedule(bot.Id, capturedSch, v))" />
+                                                </div>
+                                            </div>
+
+                                            @if (logsExpanded)
+                                            {
+                                                <div class="octo-schedule-runs-log" data-slot="bot-schedule-runs-log">
+                                                    @if (capturedSch.RecentRuns.Count == 0)
+                                                    {
+                                                        <text style="font-size: 11px; color: var(--arc-text-muted);">
+                                                            @AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorNoRuns)
+                                                        </text>
+                                                    }
+                                                    else
+                                                    {
+                                                        @foreach (var run in capturedSch.RecentRuns.AsEnumerable().Reverse().Take(8))
+                                                        {
+                                                            var badgeVar = run.Status switch
+                                                            {
+                                                                BotScheduleRunStatus.Failed => BadgeVariant.Danger,
+                                                                BotScheduleRunStatus.Missed => BadgeVariant.Warning,
+                                                                _ => BadgeVariant.Success,
+                                                            };
+                                                            <div @key="@($"{capturedSch.Id}:{run.ExecutedAt.ToUnixTimeMilliseconds()}")" class="octo-col" style="gap: 2px;">
+                                                                <div class="octo-row-between" style="gap: 6px;">
+                                                                    <text class="octo-settings-mono" style="font-size: 10.5px;">
+                                                                        @run.ExecutedAt.LocalDateTime.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)
+                                                                    </text>
+                                                                    <div class="octo-row-inline" style="gap: 4px;">
+                                                                        @if (run.DurationMs is { } ms)
+                                                                        {
+                                                                            <text class="octo-settings-mono" style="font-size: 10px; color: var(--arc-text-muted);">@($"{ms}ms")</text>
+                                                                        }
+                                                                        <AwA.Arc.Badge Variant="@badgeVar">@run.Status</AwA.Arc.Badge>
+                                                                    </div>
+                                                                </div>
+                                                                @if (!string.IsNullOrWhiteSpace(run.Summary))
+                                                                {
+                                                                    <text style="font-size: 11px; color: var(--arc-text-secondary);">@run.Summary</text>
+                                                                }
+                                                                @if (!string.IsNullOrWhiteSpace(run.Error))
+                                                                {
+                                                                    <text style="font-size: 11px; color: var(--arc-danger);">@run.Error</text>
+                                                                }
+                                                            </div>
+                                                        }
+                                                    }
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        <!-- Built-in Automations Grouped Card (1:1 matching Avalonia BotRightPanelView) -->
+                        <div class="octo-col" style="gap: 6px;" data-slot="bot-quick-info">
+                            <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotHomeAutomationsHeading)</text>
+                            <div class="octo-bot-group-box inset-seps">
+                                <div class="octo-bot-group-row">
+                                    <div class="octo-row-inline" style="gap: 9px; flex: 1;">
+                                        <span style="display: inline-flex; color: var(--arc-text-secondary);">
+                                            <Icon Document="@ArcIcons.Eye" Size="15px" />
+                                        </span>
+                                        <text style="font-size: 12.5px;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsLookAround)</text>
+                                    </div>
+                                    <text style="font-size: 11.5px; color: var(--arc-text-muted);">
+                                        @AwBotUiHelpers.Format(AppLangResourceKind.BotSettingsEveryHours, bot.LookAroundIntervalHours)
+                                    </text>
+                                    <AwA.Arc.Switch Checked="@bot.LookAroundEnabled" CheckedChanged="@(v => PersistBotSetting(bot, b => b.LookAroundEnabled = v))" />
+                                </div>
+                                <div class="octo-bot-group-sep" />
+                                <div class="octo-bot-group-row">
+                                    <div class="octo-row-inline" style="gap: 9px; flex: 1;">
+                                        <span style="display: inline-flex; color: var(--arc-text-secondary);">
+                                            <Icon Document="@AwBotIcons.Moon" Size="15px" />
+                                        </span>
+                                        <text style="font-size: 12.5px;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsMemoryMaintenance)</text>
+                                    </div>
+                                    <text style="font-size: 11.5px; color: var(--arc-text-muted);">
+                                        @AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNightly)
+                                    </text>
+                                    <AwA.Arc.Switch Checked="@bot.TidyUpMemoryEnabled" CheckedChanged="@(v => PersistBotSetting(bot, b => b.TidyUpMemoryEnabled = v))" />
+                                </div>
+                            </div>
+                            <text style="font-size: 11.5px; color: var(--arc-text-muted); line-height: 1.45; padding: 2px 2px 0 2px;">
+                                @AwBotUiHelpers.Format(AppLangResourceKind.BotScheduledTasksHint, bot.Name)
+                            </text>
+                        </div>
+                    </div>
+                }
+            }
+            else if (ActiveTab == "channels")
+            {
+                <!-- Tab 2: IM Channels (1:1 matching 07c-bot-right-channels.dark.png) -->
+                var activeChannel = !string.IsNullOrEmpty(SelectedChannelId)
+                    ? channels.FirstOrDefault(c => string.Equals(c.Id, SelectedChannelId, StringComparison.Ordinal))
+                    : null;
+                <div class="octo-col" style="gap: 12px; flex: 1; min-height: 0;" data-slot="bot-right-channels">
+                    @if (activeChannel is not null)
+                    {
+                        var capturedActive = activeChannel;
+                        <AwChannelDetailView Bridge="@Bridge"
+                                             BotId="@bot.Id"
+                                             Channel="@capturedActive"
+                                             Inline="true"
+                                             OnBack="@(() => SelectedChannelId = "")"
+                                             OnReconnect="@(_ => HandleReconnectChannel(capturedActive))"
+                                             OnToggleEnabled="@(enabled => HandleToggleChannel(capturedActive, enabled))"
+                                             OnDelete="@(() => HandleDeleteChannel(capturedActive))" />
+                    }
+                    else
+                    {
+                        <div class="octo-row-inline" style="gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--arc-border-subtle);">
+                            <Icon Document="@ArcIcons.Users" Size="14px" />
+                            <text style="font-size: 12.5px; white-space: nowrap;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWhoCanAsk)</text>
+                            <div style="flex: 1; min-width: 0;">
+                                <AwA.Arc.Select Value="@NormalizeWhoCanAsk(bot.WhoCanAsk)"
+                                                ValueChanged="@(v => PersistBotSetting(bot, b => b.WhoCanAsk = v))"
+                                                Options="@WhoCanAskOptions"
+                                                Size="ControlSize.Small" />
+                            </div>
+                        </div>
+
+                        @if (channels.Count == 0)
+                        {
+                            <div class="octo-bot-right-empty">
+                                <text style="font-size: 13.5px; font-weight: 600; color: var(--arc-foreground);">
+                                    @AwBotUiHelpers.L(AppLangResourceKind.BotChannelsEmptyTitle)
+                                </text>
+                                <text style="font-size: 12px; color: var(--arc-text-muted); line-height: 1.45; max-width: 240px;">
+                                    @AwBotUiHelpers.L(AppLangResourceKind.BotChannelsEmptyDescription)
+                                </text>
+                                <div class="octo-bot-primary-btn"
+                                     style="margin-top: 6px; padding: 0 16px;"
+                                     @onclick="@(_ => OnAddChannel?.Invoke())">
+                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsAddButton)</text>
+                                </div>
+                                <text style="font-size: 11.5px; color: var(--arc-text-muted); margin-top: 4px; cursor: pointer;"
+                                      @onclick="@(_ => OnOpenConnectorCatalog?.Invoke())">
+                                    @AwBotUiHelpers.L(AppLangResourceKind.BotChannelsBrowseMarketplace)
+                                </text>
+                            </div>
+                        }
+                        else
+                        {
+                            <div data-action="add-channel" style="display: flex; flex-direction: column;">
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnAddChannel?.Invoke())">
+                                    <Icon Document="@ArcIcons.Plus" Size="12px" />
+                                    <span>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsAddButton)</span>
+                                </AwA.Arc.Button>
+                            </div>
+
+                            @foreach (var ch in channels)
+                            {
+                                var capturedCh = ch;
+                                var localizedStatus = AwBotUiHelpers.FormatChannelStatus(capturedCh.StatusText, capturedCh.IsConnected);
+                                var platformLabel = AwBotUiHelpers.FormatChannelPlatformTitle(capturedCh.Platform);
+                                <div @key="@capturedCh.Id"
+                                     class="octo-channel-card"
+                                     data-slot="bot-channel-card"
+                                     data-channel-id="@capturedCh.Id"
+                                     @onclick="@(() => HandleSelectChannelCard(capturedCh))">
+                                    <div class="octo-row-between" style="gap: 8px; min-width: 0;">
+                                        <div class="octo-row-inline" style="gap: 8px; flex: 1; min-width: 0; overflow: hidden;">
+                                            <div class="octo-channel-card-icon">
+                                                <Icon Document="@AwBotIcons.ResolveChannelIcon(capturedCh.Platform)" Size="15px" />
+                                            </div>
+                                            <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                                                <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                                    @capturedCh.DisplayName
+                                                </text>
+                                                <div class="octo-row-inline" style="gap: 5px; min-width: 0;">
+                                                    <div class="@(capturedCh.IsConnected ? "octo-bot-pip success" : "octo-bot-pip muted")" style="flex-shrink: 0;" />
+                                                    <text data-slot="bot-channel-status" style="font-size: 11px; color: var(--arc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                        @localizedStatus
+                                                    </text>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
+                                            <AwA.Arc.Badge Variant="@(capturedCh.IsConnected ? BadgeVariant.Success : BadgeVariant.Outline)">
+                                                @platformLabel
+                                            </AwA.Arc.Badge>
+                                            <span style="display: inline-flex; color: var(--arc-text-muted);">
+                                                <Icon Document="@ArcIcons.ChevronRight" Size="13px" />
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        }
+                    }
+                </div>
+            }
+            else if (ActiveTab == "connectors")
+            {
+                <!-- Tab 3: Connectors (1:1 matching 07c-bot-right-connectors.dark.png) -->
+                <div class="octo-col" style="gap: 12px; flex: 1; min-height: 0;" data-slot="bot-right-connectors">
+                    @if (channels.Count == 0 && bot.Connectors.Count == 0)
+                    {
+                        <div class="octo-bot-right-empty" style="gap: 14px;">
+                            <div class="octo-row-inline" style="gap: 8px; justify-content: center;">
+                                <ConnectorIconView AppId="slack" Size="38" CornerRadius="10" IconPadding="8" />
+                                <ConnectorIconView AppId="google" Size="38" CornerRadius="10" IconPadding="8" />
+                                <ConnectorIconView AppId="linear" Size="38" CornerRadius="10" IconPadding="8" />
+                                <ConnectorIconView AppId="github" Size="38" CornerRadius="10" IconPadding="8" />
+                            </div>
+                            <text style="font-size: 12px; color: var(--arc-text-secondary); line-height: 1.5; max-width: 248px;">
+                                @AwBotUiHelpers.Format(AppLangResourceKind.BotConnectorsEmptyDescription, bot.Name)
+                            </text>
+                            <div class="octo-bot-primary-btn"
+                                 style="padding: 0 16px; height: 32px;"
+                                 @onclick="@(_ => OnOpenConnectorCatalog?.Invoke())">
+                                <Icon Document="@ArcIcons.Plus" Size="14px" />
+                                <text>@AwBotUiHelpers.L(AppLangResourceKind.BotConnectorsAddButton)</text>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="octo-row-between" style="gap: 6px;">
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnOpenConnectorCatalog?.Invoke())">
+                                <Icon Document="@ArcIcons.Plus" Size="12px" />
+                                <span>@AwBotUiHelpers.L(AppLangResourceKind.BotConnectorsAddButton)</span>
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnAddChannel?.Invoke())">
+                                <Icon Document="@AwBotIcons.Radio" Size="12px" />
+                                <span>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsAddButton)</span>
+                            </AwA.Arc.Button>
+                        </div>
+
+                        @if (channels.Count > 0)
+                        {
+                            <div class="octo-col" style="gap: 6px;">
+                                <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotRightTabChannels)</text>
+                                @foreach (var ch in channels)
+                                {
+                                    var capturedCh = ch;
+                                    var localizedStatus = AwBotUiHelpers.FormatChannelStatus(capturedCh.StatusText, capturedCh.IsConnected);
+                                    var platformLabel = AwBotUiHelpers.FormatChannelPlatformTitle(capturedCh.Platform);
+                                    <div @key="@capturedCh.Id"
+                                         class="octo-channel-card"
+                                         @onclick="@(() => HandleOpenChannelFromConnectors(capturedCh))">
+                                        <div class="octo-row-between" style="gap: 8px;">
+                                            <div class="octo-row-inline" style="gap: 7px; flex: 1; min-width: 0; overflow: hidden;">
+                                                <div class="@(capturedCh.IsConnected ? "octo-bot-pip success" : "octo-bot-pip muted")" style="flex-shrink: 0;" />
+                                                <text style="font-size: 12.5px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@capturedCh.DisplayName</text>
+                                            </div>
+                                            <div style="flex-shrink: 0;">
+                                                <AwA.Arc.Badge Variant="@(capturedCh.IsConnected ? BadgeVariant.Success : BadgeVariant.Outline)">
+                                                    @platformLabel
+                                                </AwA.Arc.Badge>
+                                            </div>
+                                        </div>
+                                        <text style="font-size: 11px; color: var(--arc-text-secondary);">@localizedStatus</text>
+                                    </div>
+                                }
+                            </div>
+                        }
+
+                        @if (bot.Connectors.Count > 0)
+                        {
+                            <div class="octo-col" style="gap: 6px;">
+                                <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotRightTabConnectors)</text>
+                                @foreach (var conn in bot.Connectors)
+                                {
+                                    var capturedConn = conn;
+                                    <div @key="@capturedConn.Id" class="octo-bot-card">
+                                        <div class="octo-row-between">
+                                            <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
+                                                <ConnectorIconView AppId="@capturedConn.AppId" Size="26" CornerRadius="6" IconPadding="5" />
+                                                <div class="octo-col" style="gap: 1px; min-width: 0;">
+                                                    <text style="font-size: 12.5px; font-weight: 600;">@capturedConn.DisplayName</text>
+                                                    <text style="font-size: 10.5px; color: var(--arc-text-muted);">
+                                                        @(capturedConn.Enabled ? AwBotUiHelpers.L(AppLangResourceKind.BotConnectorConnected) : AwBotUiHelpers.L(AppLangResourceKind.BotScheduleOff))
+                                                    </text>
+                                                </div>
+                                            </div>
+                                            <AwA.Arc.Switch Checked="@capturedConn.Enabled" CheckedChanged="@(v => ToggleConnector(bot, capturedConn, v))" />
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+
+                        <text style="font-size: 11px; color: var(--arc-text-muted);">
+                            @AwBotUiHelpers.L(AppLangResourceKind.BotConnectorMcpHint)
+                        </text>
+                    }
+                </div>
+            }
+            else if (ActiveTab == "chats")
+            {
+                <!-- Tab 4: Bot Conversation Threads (1:1 matching 07c-bot-right-chats.dark.png) -->
+                var filteredChats = GetFilteredChats(bot);
+                <div class="octo-col" style="gap: 8px;" data-slot="bot-right-chats">
+                    <div class="octo-row-inline" style="gap: 6px;">
+                        <div style="flex: 1; min-width: 0;">
+                            <AwA.Arc.SearchField Value="@ChatSearchQuery"
+                                                 ValueChanged="@(v => ChatSearchQuery = v)"
+                                                 Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotChatsSearchPlaceholder)"
+                                                 Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandleNewChat(bot.Id))">
+                            <Icon Document="@ArcIcons.Plus" Size="12px" />
+                            <span>@AwBotUiHelpers.L(AppLangResourceKind.BotNewChatButton)</span>
+                        </AwA.Arc.Button>
+                    </div>
+
+                    @if (filteredChats.Count == 0)
+                    {
+                        <div class="octo-bot-right-empty" style="padding: 20px 10px;">
+                            <text style="font-size: 12px; color: var(--arc-text-muted);">
+                                @AwBotUiHelpers.L(AppLangResourceKind.BotChatsEmpty)
+                            </text>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="octo-col" style="gap: 2px;">
+                            @foreach (var chat in filteredChats)
+                            {
+                                var capturedChat = chat;
+                                var isSelected = string.Equals(selectedChatId, capturedChat.Id, StringComparison.Ordinal);
+                                var chatTitle = string.IsNullOrWhiteSpace(capturedChat.DisplayTitle)
+                                    ? "Home Chat"
+                                    : capturedChat.DisplayTitle;
+                                var chatSub = !string.IsNullOrWhiteSpace(capturedChat.Subtitle)
+                                    ? capturedChat.Subtitle
+                                    : (capturedChat.Kind == BotChatKind.Home
+                                        ? AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, bot.Name)
+                                        : null);
+                                <div @key="@capturedChat.Id"
+                                     class="@(isSelected ? "octo-bot-chat-row selected" : "octo-bot-chat-row")"
+                                     data-chat-id="@capturedChat.Id">
+                                    <div class="octo-row-inline"
+                                         style="flex: 1; min-width: 0; gap: 8px;"
+                                         @onclick="@(() => HandleSelectChat(bot.Id, capturedChat.Id))">
+                                        <span style="display: inline-flex; color: var(--arc-text-muted); flex-shrink: 0;">
+                                            <Icon Document="@(capturedChat.Kind == BotChatKind.Home ? AwBotIcons.Home : ArcIcons.MessageSquare)" Size="13.5px" />
+                                        </span>
+                                        <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
+                                            <text style="font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                @chatTitle
+                                            </text>
+                                            @if (!string.IsNullOrWhiteSpace(chatSub))
+                                            {
+                                                <text style="font-size: 11px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                    @chatSub
+                                                </text>
+                                            }
+                                        </div>
+                                        @if (capturedChat.Status == BotChatStatus.NeedsYou)
+                                        {
+                                            <div class="octo-bot-pip warning" />
+                                        }
+                                        else if (capturedChat.Status == BotChatStatus.Working)
+                                        {
+                                            <div class="octo-bot-pip accent" />
+                                        }
+                                        else
+                                        {
+                                            <text style="font-size: 10.5px; color: var(--arc-text-muted); flex-shrink: 0;">
+                                                @AwBotUiHelpers.FormatRelativeTime(capturedChat.LastActivityAt)
+                                            </text>
+                                        }
+                                    </div>
+
+                                    <div class="octo-bot-row-hover-action"
+                                         data-action="close-chat"
+                                         @onclick="@(() => HandleCloseChat(bot.Id, capturedChat.Id))">
+                                        <Icon Document="@ArcIcons.X" Size="12px" />
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <!-- Tab 5: Bot Workspace Files & Authorized Roots (1:1 matching 07c-bot-right-files.dark.png) -->
+                var homeRoot = Bridge?.Home.GetHomePath(bot);
+                var effectiveHomeRoot = !string.IsNullOrWhiteSpace(homeRoot)
+                    ? homeRoot
+                    : !string.IsNullOrWhiteSpace(bot.WorkingDirectory)
+                        ? bot.WorkingDirectory
+                        : null;
+                var fileTreeRoots = GetBotFileTree(bot, homeRoot);
+                var isSearchingFiles = !string.IsNullOrWhiteSpace(FileSearchQuery);
+                var displayNodes = isSearchingFiles
+                    ? AwBotUiHelpers.FilterBotFileTree(fileTreeRoots, FileSearchQuery)
+                    : FlattenVisibleFileNodes(fileTreeRoots);
+                <div class="octo-col" style="gap: 8px;" data-slot="bot-right-files">
+                    <div class="octo-row-between" style="gap: 6px;">
+                        <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">
+                            @bot.Slug
+                        </text>
+                        <div class="octo-row-inline" style="gap: 2px; flex-shrink: 0;">
+                            <div class="octo-bots-icon-btn"
+                                 data-action="files-collapse-all"
+                                 title="@AwBotUiHelpers.L(AppLangResourceKind.ExplorerCollapseAll)"
+                                 @onclick="CollapseAllDirectories">
+                                <Icon Document="@AwBotIcons.ListCollapse" Size="13px" />
+                            </div>
+                            <div class="octo-bots-icon-btn"
+                                 data-action="files-refresh"
+                                 title="@AwBotUiHelpers.L(AppLangResourceKind.ExplorerRefresh)"
+                                 @onclick="RefreshFiles">
+                                <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                            </div>
+                            <div class="octo-bots-icon-btn"
+                                 data-action="files-reveal-home"
+                                 title="@AwBotUiHelpers.L(AppLangResourceKind.ExplorerReveal)"
+                                 @onclick="@(() => HandleRevealHomeFolder(effectiveHomeRoot))">
+                                <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div data-slot="bot-files-search">
+                        <AwA.Arc.SearchField Value="@FileSearchQuery"
+                                             ValueChanged="@(v => FileSearchQuery = v)"
+                                             Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.ExplorerSearchNamePlaceholder)"
+                                             Size="ControlSize.Small" />
+                    </div>
+
+                    <div class="octo-bot-files-tree" data-slot="bot-files-tree" data-searching="@(isSearchingFiles ? "true" : "false")">
+                        @if (displayNodes.Count == 0 && isSearchingFiles)
+                        {
+                            <div class="octo-bot-right-empty" style="padding: 18px 8px;" data-slot="bot-files-empty-search">
+                                <text style="font-size: 12px; color: var(--arc-text-muted);">
+                                    @AwBotUiHelpers.L(AppLangResourceKind.ExplorerNoMatches)
+                                </text>
+                            </div>
+                        }
+                        else if (isSearchingFiles)
+                        {
+                            @foreach (var node in displayNodes)
+                            {
+                                var capturedNode = node;
+                                <div @key="@($"search:{capturedNode.FullPath}")"
+                                     class="octo-bot-file-row"
+                                     data-slot="bot-file-row"
+                                     data-file-name="@capturedNode.Name"
+                                     data-file-path="@capturedNode.RelativePath"
+                                     data-is-dir="@(capturedNode.IsDirectory ? "true" : "false")"
+                                     @onclick="@(() => HandleSearchFileClick(capturedNode, fileTreeRoots))">
+                                    <div class="octo-row-inline" style="gap: 7px; flex: 1; min-width: 0;">
+                                        <FileIconView IconKey="@FileIcons.KeyFor(capturedNode.Name, capturedNode.IsDirectory)" Size="14" />
+                                        <div class="octo-col" style="gap: 1px; flex: 1; min-width: 0;">
+                                            <text class="octo-bot-file-name">@capturedNode.Name</text>
+                                            <text class="octo-bot-file-relpath">@capturedNode.RelativePath</text>
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        }
+                        else
+                        {
+                            @foreach (var node in displayNodes)
+                            {
+                                var capturedNode = node;
+                                var isExpanded = capturedNode.IsDirectory && _expandedFileDirs.Contains(capturedNode.FullPath);
+                                var indentStyle = FormattableString.Invariant($"padding-left: {8 + capturedNode.Depth * 14}px;");
+                                <div @key="@capturedNode.FullPath"
+                                     class="octo-bot-file-row"
+                                     style="@indentStyle"
+                                     data-slot="bot-file-row"
+                                     data-file-name="@capturedNode.Name"
+                                     data-file-path="@capturedNode.RelativePath"
+                                     data-is-dir="@(capturedNode.IsDirectory ? "true" : "false")"
+                                     data-expanded="@(isExpanded ? "true" : "false")"
+                                     @onclick="@(() => HandleTreeNodeClick(capturedNode))">
+                                    <div class="octo-row-inline" style="gap: 5px; flex: 1; min-width: 0;">
+                                        <span class="octo-bot-file-chevron">
+                                            @if (capturedNode.IsDirectory)
+                                            {
+                                                <Icon Document="@(isExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="12px" />
+                                            }
+                                        </span>
+                                        <FileIconView IconKey="@FileIcons.KeyFor(capturedNode.Name, capturedNode.IsDirectory, isExpanded)" Size="14" />
+                                        <text class="octo-bot-file-name">@capturedNode.Name</text>
+                                    </div>
+                                    @if (capturedNode.IsDirectory && capturedNode.Children.Count > 0)
+                                    {
+                                        <text class="octo-bot-file-count">@capturedNode.Children.Count</text>
+                                    }
+                                </div>
+                            }
+                        }
+                    </div>
+
+                    <!-- Authorized Roots Quick Section -->
+                    @if (AuthorizedRoots is { Count: > 0 } || !string.IsNullOrWhiteSpace(bot.WorkingDirectory))
+                    {
+                        <div class="octo-col" style="gap: 6px; margin-top: 6px;">
+                            <div class="octo-row-between">
+                                <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
+                                @if (OnOpenAuthorizedRoots is not null)
+                                {
+                                    <div class="octo-bots-icon-btn"
+                                         data-action="open-authorized-roots"
+                                         @onclick="@(() => OnOpenAuthorizedRoots.Invoke())">
+                                        <Icon Document="@ArcIcons.SlidersHorizontal" Size="12px" />
+                                    </div>
+                                }
+                            </div>
+
+                            @if (AuthorizedRoots is { Count: > 0 })
+                            {
+                                <div class="octo-bot-group-box">
+                                    @foreach (var root in AuthorizedRoots)
+                                    {
+                                        <div @key="@root.Path" class="octo-bot-group-row">
+                                            <text class="octo-settings-mono">@root.Path</text>
+                                            <AwA.Arc.Badge Variant="@(root.ReadOnly ? BadgeVariant.Outline : BadgeVariant.Success)">
+                                                @(root.ReadOnly ? AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionReadOnly) : root.Scope)
+                                            </AwA.Arc.Badge>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                            else if (!string.IsNullOrWhiteSpace(bot.WorkingDirectory))
+                            {
+                                <div class="octo-bot-card" style="padding: 8px 10px;">
+                                    <text class="octo-settings-mono">@bot.WorkingDirectory</text>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+                </div>
+            </AwBotStageMotionHost>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly string[] TabOrder = ["home", "channels", "connectors", "chats", "files"];
+
+    private readonly Ref<Element> _stageMotionRef = new();
+    private readonly HashSet<string> _expandedFileDirs = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _expandedScheduleLogs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<AwBotAuthorizedRoot>> _localAuthorizedRoots = new(StringComparer.Ordinal);
+    private AwProjectSwitchMotion.ContentEntranceTransition? _stageTransition;
+    private AwExplorerTabStrip? _mountedTabStrip;
+    private string _lastAnimatedTab = "home";
+    private string? _cachedTreeBotId;
+    private string? _cachedTreeBaseDir;
+    private int _cachedTreeRefreshToken = -1;
+    private int _fileTreeRefreshToken;
+    private IReadOnlyList<AwBotFileTreeNode> _cachedTreeNodes = [];
+    private BotWorkItem? _editingWorkItem;
+    private string? _settingsDraftBotId;
+
+    public AwBotRuntimeBridge? Bridge { get; set; }
+    public BotDefinition? Bot { get; set; }
+    public IReadOnlyList<AwBotChannelEntry> Channels { get; set; } = [];
+    public IReadOnlyList<AwBotAuthorizedRoot>? AuthorizedRoots { get; set; }
+    public string? SelectedChatId { get; set; }
+
+    public Node? TopBarTrailing { get; set; }
+    public Action? OnTopBarDragStart { get; set; }
+    public Action? OnTopBarDoubleClick { get; set; }
+
+    /// <summary>Optional test clock override for deterministic headless animation tests.</summary>
+    public UIClock? ClockOverride { get; set; }
+
+    /// <summary>Optional motion level override for deterministic headless tests.</summary>
+    public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
+
+    public Action? OnAddWorkItem { get; set; }
+    public Action<BotWorkItem>? OnEditWorkItem { get; set; }
+    public Action? OnAddChannel { get; set; }
+    public Action<AwBotChannelEntry>? OnSelectChannel { get; set; }
+    public Action<AwBotChannelEntry, bool>? OnToggleChannel { get; set; }
+    public Action<AwBotChannelEntry>? OnDeleteChannel { get; set; }
+    public Action<string>? OnRevealHomeFolder { get; set; }
+    public Action? OnOpenConnectorCatalog { get; set; }
+    public Action? OnOpenAuthorizedRoots { get; set; }
+    public Action<IReadOnlyList<AwBotAuthorizedRoot>>? OnAuthorizedRootsChanged { get; set; }
+    public Action? OnShareRequested { get; set; }
+    public Action<string>? OnDeleteBot { get; set; }
+    public Action? OnOpenCalendar { get; set; }
+    public Action<string, string>? OnSelectChat { get; set; }
+    public Action<string>? OnNewChat { get; set; }
+    public Action<string, string>? OnCloseChat { get; set; }
+    public Action<string>? OnOpenFile { get; set; }
+    public Action<string>? OnAvatarColorChanged { get; set; }
+    public Action<AwBotAvatarChoice>? OnAvatarChanged { get; set; }
+
+    [State]
+    private string _activeTab = "home";
+
+    [State]
+    private bool _isSettingsOpen;
+
+    [State]
+    private bool _showOverflowMenu;
+
+    [State]
+    private bool _showAvatarPicker;
+
+    [State]
+    private string _chatSearchQuery = "";
+
+    [State]
+    private string _fileSearchQuery = "";
+
+    [State]
+    private string _selectedChannelId = "";
+
+    [State]
+    private string _modelDraft = "";
+
+    [State]
+    private string _workDirDraft = "";
+
+    [State]
+    private string _newAuthorizedRootDraft = "";
+
+    [State]
+    private bool _isScheduleEditorOpen;
+
+    [State]
+    private string _editingScheduleId = "";
+
+    [State]
+    private string _scheduleTitleDraft = "";
+
+    [State]
+    private string _schedulePromptDraft = "";
+
+    [State]
+    private string _scheduleModeDraft = "cron";
+
+    [State]
+    private string _scheduleCronDraft = "0 9 * * *";
+
+    [State]
+    private string _scheduleRunAtDraft = "";
+
+    [State]
+    private string _scheduleEditorError = "";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    private AwBotRuntimeBridge? _subscribedBridge;
+
+    public string CurrentTab => ActiveTab;
+
+    /// <summary>True while the tab content stage is running its horizontal entrance animation.</summary>
+    public bool IsStageAnimating => _stageTransition?.IsAnimating == true;
+
+    /// <summary>Mounted <see cref="AwExplorerTabStrip"/> instance when a bot is selected.</summary>
+    public AwExplorerTabStrip? TabStrip => _mountedTabStrip is { IsMounted: true } strip ? strip : null;
+
+    /// <summary>Count of items, pending channel approvals, and chats needing user attention on the current bot.</summary>
+    public int NeedsCount => ComputeNeedsCount(EffectiveBot);
+
+    private BotDefinition? EffectiveBot => Bot ?? Bridge?.SelectedBot;
+
+    private IReadOnlyList<AwBotChannelEntry> EffectiveChannels =>
+        Channels.Count > 0 ? Channels : Bridge?.Channels ?? [];
+
+    private string EffectiveSelectedChatId =>
+        !string.IsNullOrEmpty(SelectedChatId) ? SelectedChatId : Bridge?.SelectedChatId ?? EffectiveBot?.ActiveChatId ?? "";
+
+    private IReadOnlyList<SelectOption> WhoCanAskOptions =>
+    [
+        new("only_you", AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWhoOnlyYou)),
+        new("members", AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWhoMembers)),
+        new("anyone", AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWhoAnyone)),
+    ];
+
+    private IReadOnlyList<SelectOption> PermissionModeOptions =>
+    [
+        new("same_as_chat", AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionSameAsChat)),
+        new("ask", AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionAsk)),
+        new("read_only", AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionReadOnly)),
+        new("auto", AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionAuto)),
+    ];
+
+    private static IReadOnlyList<SelectOption> LookAroundIntervalOptions =>
+    [
+        new("1", "1h"),
+        new("2", "2h"),
+        new("4", "4h"),
+        new("8", "8h"),
+        new("12", "12h"),
+        new("24", "24h"),
+    ];
+
+    private IReadOnlyList<SegmentedOption> ScheduleModeOptions =>
+    [
+        new("cron", AwBotUiHelpers.IsZh ? "周期 (Cron)" : "Recurring (Cron)"),
+        new("once", AwBotUiHelpers.L(AppLangResourceKind.BotScheduleOnce)),
+    ];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwExplorerStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        _stageTransition = new AwProjectSwitchMotion.ContentEntranceTransition(
+            () => _stageMotionRef.Current,
+            () => Root,
+            () => ClockOverride,
+            () => AwProjectSwitchMotion.ResolveEffectiveMotionLevel(Root, MotionLevelOverride, ClockOverride));
+        _lastAnimatedTab = ActiveTab;
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        if (Bridge is not null)
+        {
+            _subscribedBridge = Bridge;
+            _subscribedBridge.Changed += OnBridgeChanged;
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed -= OnBridgeChanged;
+            _subscribedBridge = null;
+        }
+
+        _stageTransition?.Dispose();
+        _stageTransition = null;
+        _mountedTabStrip = null;
+    }
+
+    public void SelectTab(string tabKey) => OnTabChanged(tabKey);
+
+    public void SetFileSearchQuery(string query) => FileSearchQuery = query ?? string.Empty;
+
+    public void ToggleDirectory(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            return;
+        }
+
+        if (!_expandedFileDirs.Add(fullPath))
+        {
+            _expandedFileDirs.Remove(fullPath);
+        }
+
+        Revision++;
+    }
+
+    public void CollapseAllDirectories()
+    {
+        if (_expandedFileDirs.Count == 0)
+        {
+            return;
+        }
+
+        _expandedFileDirs.Clear();
+        Revision++;
+    }
+
+    public void RefreshFiles()
+    {
+        _fileTreeRefreshToken++;
+        Revision++;
+    }
+
+    public void OpenChannelDetail(string channelId)
+    {
+        if (!string.Equals(ActiveTab, "channels", StringComparison.Ordinal))
+        {
+            OnTabChanged("channels");
+        }
+
+        SelectedChannelId = channelId;
+    }
+
+    public void CloseChannelDetail() => SelectedChannelId = "";
+
+    public void OpenSettingsSubpage()
+    {
+        ShowOverflowMenu = false;
+        if (!string.Equals(ActiveTab, "home", StringComparison.Ordinal))
+        {
+            OnTabChanged("home");
+        }
+
+        IsSettingsOpen = true;
+    }
+
+    private Node BuildTopBar(BotDefinition? bot)
+    {
+        var children = new NodeList();
+        if (bot is not null)
+        {
+            var strip = new AwExplorerTabStrip
+            {
+                Items = BuildTabItems(bot),
+                ActiveKey = ActiveTab,
+                ClockOverride = ClockOverride,
+                MotionLevelOverride = MotionLevelOverride,
+            };
+            if (_mountedTabStrip is null || !_mountedTabStrip.IsMounted)
+            {
+                _mountedTabStrip = strip;
+            }
+
+            children.Add(new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; min-width: 0; overflow: hidden;",
+                Attributes = { ["data-window-region"] = "client" },
+                OnPointerDown = e => e.StopPropagation(),
+                Children = { strip },
+            });
+        }
+
+        children.Add(new Div
+        {
+            Style = "flex: 1; height: 100%; min-width: 8px;",
+            Attributes = { ["data-window-region"] = "caption" },
+        });
+
+        if (TopBarTrailing is not null)
+        {
+            children.Add(new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 3px; flex-shrink: 0;",
+                Attributes = { ["data-window-region"] = "client" },
+                OnPointerDown = e => e.StopPropagation(),
+                Children = { TopBarTrailing },
+            });
+        }
+
+        return new Div
+        {
+            Class = "octo-bots-right-top",
+            Attributes =
+            {
+                ["data-slot"] = "bot-right-tabs",
+                ["data-window-region"] = "caption",
+            },
+            OnPointerDown = e =>
+            {
+                if (e.Button == PointerButtons.Left)
+                {
+                    OnTopBarDragStart?.Invoke();
+                }
+            },
+            OnDoubleTap = _ => OnTopBarDoubleClick?.Invoke(),
+            Children = children,
+        };
+    }
+
+    private List<AwExplorerTabItem> BuildTabItems(BotDefinition bot)
+    {
+        var needsCount = ComputeNeedsCount(bot);
+        return
+        [
+            new(
+                Key: "home",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabHome),
+                Tooltip: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabHome),
+                Icon: AwBotIcons.Home,
+                Slot: "bot-tab-home",
+                BadgeCount: needsCount > 0 ? needsCount : null,
+                OnClick: () => OnTabChanged("home"),
+                BadgeColorCss: "var(--arc-warning)"),
+            new(
+                Key: "channels",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabChannels),
+                Tooltip: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabChannels),
+                Icon: AwBotIcons.Radio,
+                Slot: "bot-tab-channels",
+                OnClick: () => OnTabChanged("channels")),
+            new(
+                Key: "connectors",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabConnectors),
+                Tooltip: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabConnectors),
+                Icon: AwBotIcons.Plug,
+                Slot: "bot-tab-connectors",
+                OnClick: () => OnTabChanged("connectors")),
+            new(
+                Key: "chats",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabChats),
+                Tooltip: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabChats),
+                Icon: ArcIcons.MessageSquare,
+                Slot: "bot-tab-chats",
+                OnClick: () => OnTabChanged("chats")),
+            new(
+                Key: "files",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabFiles),
+                Tooltip: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabFiles),
+                Icon: ArcIcons.FileText,
+                Slot: "bot-tab-files",
+                OnClick: () => OnTabChanged("files")),
+        ];
+    }
+
+    private static Node BuildAvatarInner(BotDefinition bot, int iconSizePx)
+    {
+        var image = AwSidebarStyles.TryLoadIconImage(bot.Image, "bot-" + bot.Id);
+        if (image is not null)
+        {
+            return new Image
+            {
+                Source = image,
+                Alt = bot.Name,
+                Class = "octo-bot-avatar-img",
+            };
+        }
+
+        var lucide = AwBotIcons.ResolveAvatarIcon(bot.Icon) ?? AwSidebarStyles.ResolveProjectLucideIcon(bot.Icon);
+        if (lucide is not null)
+        {
+            return new Icon
+            {
+                Document = lucide,
+                Size = FormattableString.Invariant($"{iconSizePx}px"),
+            };
+        }
+
+        return new Text(AwBotUiHelpers.GetInitial(bot.Name));
+    }
+
+    private static int ComputeNeedsCount(BotDefinition? bot)
+    {
+        if (bot is null)
+        {
+            return 0;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var itemNeeds = bot.Items.Count(static i => i.Status == BotWorkItemStatus.NeedsYou);
+        var channelNeeds = bot.Channels
+            .Where(static c => c.Enabled)
+            .Sum(c => c.Access?.PendingRequests.Count(r => r is not null && r.ExpiresAt > now) ?? 0);
+        var chatNeeds = bot.Chats
+            .Where(static c => c.Kind != BotChatKind.GroupMember)
+            .Count(static c => c.Status == BotChatStatus.NeedsYou);
+        return itemNeeds + channelNeeds + chatNeeds;
+    }
+
+    private static int ResolveTabIndex(string tabKey)
+    {
+        for (var i = 0; i < TabOrder.Length; i++)
+        {
+            if (string.Equals(TabOrder[i], tabKey, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnBridgeChanged(object? sender, EventArgs e) => Revision++;
+
+    private void OnTabChanged(string value)
+    {
+        var prevTab = _lastAnimatedTab;
+        var changed = !string.Equals(ActiveTab, value, StringComparison.Ordinal);
+        ActiveTab = value;
+        ShowOverflowMenu = false;
+        if (value != "home")
+        {
+            IsSettingsOpen = false;
+            ShowAvatarPicker = false;
+        }
+
+        if (value != "channels")
+        {
+            SelectedChannelId = "";
+        }
+
+        if (changed && IsMounted && _stageTransition is not null)
+        {
+            var prevIndex = ResolveTabIndex(prevTab);
+            var nextIndex = ResolveTabIndex(value);
+            var direction = prevIndex >= 0 && nextIndex >= 0 && nextIndex != prevIndex
+                ? (nextIndex > prevIndex ? 1 : -1)
+                : 1;
+            _lastAnimatedTab = value;
+            _stageTransition.Play(direction, AwProjectSwitchMotion.TabStageEnterOffset, horizontal: true);
+        }
+        else
+        {
+            _lastAnimatedTab = value;
+        }
+    }
+
+    private static string NormalizeWhoCanAsk(string? scope) => (scope ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "anyone" => "anyone",
+        "members" => "members",
+        _ => "only_you",
+    };
+
+    private static IReadOnlyList<SelectOption> BuildAgentOptions(BotDefinition bot)
+    {
+        var options = new List<SelectOption>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<IAgentCatalog>() is { Definitions.Count: > 0 } catalog)
+        {
+            foreach (var def in catalog.Definitions)
+            {
+                if (seen.Add(def.Id))
+                {
+                    options.Add(new SelectOption(def.Id, string.IsNullOrWhiteSpace(def.Name) ? def.Id : def.Name));
+                }
+            }
+        }
+        else
+        {
+            foreach (var (id, label) in new[] { ("claude", "Claude Code"), ("codex", "Codex CLI"), ("gemini", "Gemini CLI"), ("agy", "Antigravity CLI") })
+            {
+                if (seen.Add(id))
+                {
+                    options.Add(new SelectOption(id, label));
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(bot.AgentId) && seen.Add(bot.AgentId))
+        {
+            options.Insert(0, new SelectOption(bot.AgentId, bot.AgentId));
+        }
+
+        return options;
+    }
+
+    private string GetModelDraft(BotDefinition bot)
+    {
+        EnsureSettingsDraftsForBot(bot);
+        return ModelDraft;
+    }
+
+    private string GetWorkDirDraft(BotDefinition bot)
+    {
+        EnsureSettingsDraftsForBot(bot);
+        return WorkDirDraft;
+    }
+
+    private void EnsureSettingsDraftsForBot(BotDefinition bot)
+    {
+        if (string.Equals(_settingsDraftBotId, bot.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _settingsDraftBotId = bot.Id;
+        ModelDraft = bot.Model ?? string.Empty;
+        WorkDirDraft = bot.WorkingDirectory ?? string.Empty;
+    }
+
+    private void PersistBotSetting(BotDefinition bot, Action<BotDefinition> mutate, bool modelExplicit = false)
+    {
+        if (Bridge is not null)
+        {
+            Bridge.UpdateBotSettings(bot.Id, mutate, modelExplicit);
+        }
+        else
+        {
+            mutate(bot);
+        }
+
+        Revision++;
+    }
+
+    private void ApplyModelSetting(BotDefinition bot)
+    {
+        var nextModel = string.IsNullOrWhiteSpace(ModelDraft) ? null : ModelDraft.Trim();
+        PersistBotSetting(bot, b => b.Model = nextModel, modelExplicit: true);
+    }
+
+    private void ApplyWorkingDirectory(BotDefinition bot)
+    {
+        var nextDir = string.IsNullOrWhiteSpace(WorkDirDraft) ? null : WorkDirDraft.Trim();
+        PersistBotSetting(bot, b => b.WorkingDirectory = nextDir);
+    }
+
+    private void HandleBrowseWorkingDirectory(BotDefinition bot)
+    {
+        var platform = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null;
+        if (platform is not { StoragePicker.IsSupported: true })
+        {
+            return;
+        }
+
+        _ = BrowseFolderAndApplyAsync(platform, path =>
+        {
+            WorkDirDraft = path;
+            PersistBotSetting(bot, b => b.WorkingDirectory = path);
+        });
+    }
+
+    private void HandleBrowseAuthorizedRoot(BotDefinition bot)
+    {
+        var platform = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null;
+        if (platform is not { StoragePicker.IsSupported: true })
+        {
+            return;
+        }
+
+        _ = BrowseFolderAndApplyAsync(platform, path => AddAuthorizedRoot(bot, path));
+    }
+
+    private async Task BrowseFolderAndApplyAsync(AwPlatformServices platform, Action<string> onPicked)
+    {
+        try
+        {
+            var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+            {
+                Title = AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel),
+            }).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(folder?.Path))
+            {
+                return;
+            }
+
+            if (!platform.Dispatcher.CheckAccess())
+            {
+                platform.Dispatcher.Post(() => onPicked(folder.Path));
+            }
+            else
+            {
+                onPicked(folder.Path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private IReadOnlyList<AwBotAuthorizedRoot> ResolveEffectiveAuthorizedRoots(BotDefinition bot)
+    {
+        if (Bridge is not null)
+        {
+            return Bridge.GetAuthorizedRoots(bot.Id);
+        }
+
+        if (_localAuthorizedRoots.TryGetValue(bot.Id, out var localList))
+        {
+            return localList;
+        }
+
+        if (AuthorizedRoots is { Count: > 0 })
+        {
+            return AuthorizedRoots;
+        }
+
+        if (!string.IsNullOrWhiteSpace(bot.WorkingDirectory))
+        {
+            return [new AwBotAuthorizedRoot(
+                bot.WorkingDirectory!,
+                AwBotUiHelpers.FormatHostLabel(bot.HostDeviceKey),
+                ReadOnly: string.Equals(bot.PermissionMode, "read_only", StringComparison.OrdinalIgnoreCase),
+                Exists: !AwBotUiHelpers.IsRemote(bot) && Directory.Exists(bot.WorkingDirectory))];
+        }
+
+        return [];
+    }
+
+    private void AddAuthorizedRoot(BotDefinition bot, string rawPath)
+    {
+        var path = (rawPath ?? string.Empty).Trim();
+        if (path.Length == 0)
+        {
+            return;
+        }
+
+        var next = ResolveEffectiveAuthorizedRoots(bot).ToList();
+        if (!next.Any(r => string.Equals(r.Path, path, StringComparison.Ordinal)))
+        {
+            next.Add(new AwBotAuthorizedRoot(
+                path,
+                AwBotUiHelpers.FormatHostLabel(bot.HostDeviceKey),
+                ReadOnly: false,
+                Exists: !AwBotUiHelpers.IsRemote(bot) && Directory.Exists(path)));
+            SaveAuthorizedRoots(bot, next);
+        }
+
+        NewAuthorizedRootDraft = "";
+        Revision++;
+    }
+
+    private void ToggleAuthorizedRootWritable(BotDefinition bot, string path, bool writable)
+    {
+        var next = ResolveEffectiveAuthorizedRoots(bot).ToList();
+        var idx = next.FindIndex(r => string.Equals(r.Path, path, StringComparison.Ordinal));
+        if (idx >= 0)
+        {
+            next[idx] = next[idx] with { ReadOnly = !writable };
+            SaveAuthorizedRoots(bot, next);
+        }
+    }
+
+    private void RemoveAuthorizedRoot(BotDefinition bot, string path)
+    {
+        var next = ResolveEffectiveAuthorizedRoots(bot)
+            .Where(r => !string.Equals(r.Path, path, StringComparison.Ordinal))
+            .ToList();
+        SaveAuthorizedRoots(bot, next);
+    }
+
+    private void SaveAuthorizedRoots(BotDefinition bot, List<AwBotAuthorizedRoot> next)
+    {
+        if (Bridge is not null)
+        {
+            Bridge.SaveAuthorizedRoots(bot.Id, next);
+        }
+        else
+        {
+            _localAuthorizedRoots[bot.Id] = next;
+            bot.WorkingDirectory = next.FirstOrDefault()?.Path;
+        }
+
+        WorkDirDraft = bot.WorkingDirectory ?? string.Empty;
+        OnAuthorizedRootsChanged?.Invoke(next);
+        Revision++;
+    }
+
+    private void BeginEditWorkItem(BotWorkItem item)
+    {
+        if (OnEditWorkItem is not null)
+        {
+            OnEditWorkItem.Invoke(item);
+            return;
+        }
+
+        _editingWorkItem = item;
+        Revision++;
+    }
+
+    private void CycleWorkItemStatus(BotDefinition bot, BotWorkItem item)
+    {
+        var nextStatus = item.Status switch
+        {
+            BotWorkItemStatus.Planned => BotWorkItemStatus.Working,
+            BotWorkItemStatus.Working => BotWorkItemStatus.NeedsYou,
+            BotWorkItemStatus.NeedsYou => BotWorkItemStatus.Done,
+            BotWorkItemStatus.Done => BotWorkItemStatus.Canceled,
+            _ => BotWorkItemStatus.Planned,
+        };
+        if (Bridge is not null)
+        {
+            Bridge.SetWorkItemStatus(bot.Id, item.Id, nextStatus);
+        }
+        else
+        {
+            item.Status = nextStatus;
+        }
+
+        Revision++;
+    }
+
+    private void BeginCreateSchedule()
+    {
+        EditingScheduleId = "";
+        ScheduleTitleDraft = "";
+        SchedulePromptDraft = "";
+        ScheduleModeDraft = "cron";
+        ScheduleCronDraft = "0 9 * * *";
+        ScheduleRunAtDraft = DateTimeOffset.Now.AddHours(1).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        ScheduleEditorError = "";
+        IsScheduleEditorOpen = true;
+    }
+
+    private void BeginEditSchedule(BotSchedule schedule)
+    {
+        EditingScheduleId = schedule.Id;
+        ScheduleTitleDraft = schedule.Title ?? string.Empty;
+        SchedulePromptDraft = schedule.Prompt;
+        ScheduleModeDraft = schedule.IsRecurring ? "cron" : "once";
+        ScheduleCronDraft = schedule.Cron ?? "0 9 * * *";
+        ScheduleRunAtDraft = schedule.RunAt?.LocalDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) ?? string.Empty;
+        ScheduleEditorError = "";
+        IsScheduleEditorOpen = true;
+    }
+
+    private void CancelScheduleEditor()
+    {
+        IsScheduleEditorOpen = false;
+        EditingScheduleId = "";
+        ScheduleEditorError = "";
+    }
+
+    private void SaveSchedule(BotDefinition bot)
+    {
+        ScheduleEditorError = "";
+        var prompt = SchedulePromptDraft.Trim();
+        if (prompt.Length == 0)
+        {
+            ScheduleEditorError = AwBotUiHelpers.IsZh ? "请输入定时任务指令。" : "Prompt is required.";
+            return;
+        }
+
+        string? cron = null;
+        DateTimeOffset? runAt = null;
+        if (ScheduleModeDraft == "cron")
+        {
+            cron = ScheduleCronDraft.Trim();
+            if (!CronExpression.TryParse(cron, out _))
+            {
+                ScheduleEditorError = AwBotUiHelpers.IsZh
+                    ? "请输入有效的 5 段 Cron 表达式（例如 0 9 * * 1-5）。"
+                    : "Enter a valid 5-field cron expression (e.g. 0 9 * * 1-5).";
+                return;
+            }
+        }
+        else
+        {
+            if (!DateTimeOffset.TryParse(ScheduleRunAtDraft.Trim(), CultureInfo.CurrentCulture, DateTimeStyles.AssumeLocal, out var parsed))
+            {
+                ScheduleEditorError = AwBotUiHelpers.IsZh
+                    ? "请输入有效的执行时间（例如 2026-12-20 09:00）。"
+                    : "Enter a valid run date/time (e.g. 2026-12-20 09:00).";
+                return;
+            }
+
+            runAt = parsed.ToUniversalTime();
+        }
+
+        var title = string.IsNullOrWhiteSpace(ScheduleTitleDraft) ? null : ScheduleTitleDraft.Trim();
+
+        try
+        {
+            if (Bridge is not null)
+            {
+                if (string.IsNullOrEmpty(EditingScheduleId))
+                {
+                    Bridge.CreateSchedule(bot.Id, prompt, cron, runAt, title: title);
+                }
+                else
+                {
+                    Bridge.UpdateSchedule(bot.Id, EditingScheduleId, title, prompt, cron, runAt, enabled: true);
+                }
+            }
+            else if (string.IsNullOrEmpty(EditingScheduleId))
+            {
+                var created = new BotSchedule
+                {
+                    Kind = BotScheduleKinds.Custom,
+                    Title = title,
+                    Prompt = prompt,
+                    Cron = cron,
+                    RunAt = runAt,
+                    CreatedBy = "user",
+                    Enabled = true,
+                };
+                created.NextRunAt = BotScheduler.ComputeNext(created, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
+                bot.Schedules.Add(created);
+            }
+            else if (bot.Schedules.FirstOrDefault(s => string.Equals(s.Id, EditingScheduleId, StringComparison.Ordinal)) is { } existing)
+            {
+                existing.Title = title;
+                existing.Prompt = prompt;
+                existing.Cron = cron;
+                existing.RunAt = runAt;
+                existing.NextRunAt = BotScheduler.ComputeNext(existing, DateTimeOffset.UtcNow, TimeZoneInfo.Local);
+            }
+
+            CancelScheduleEditor();
+            Revision++;
+        }
+        catch (ArgumentException ex)
+        {
+            ScheduleEditorError = ex.Message;
+        }
+    }
+
+    private void HandleDeleteSchedule(BotDefinition bot, string scheduleId)
+    {
+        if (Bridge is not null)
+        {
+            Bridge.RemoveSchedule(bot.Id, scheduleId);
+        }
+        else
+        {
+            bot.Schedules.RemoveAll(s => string.Equals(s.Id, scheduleId, StringComparison.Ordinal) && !s.IsBuiltIn);
+        }
+
+        _expandedScheduleLogs.Remove(scheduleId);
+        Revision++;
+    }
+
+    private void HandleRunScheduleNow(string botId, BotSchedule schedule)
+    {
+        if (Bridge is not null)
+        {
+            _ = RunScheduleNowViaBridgeAsync(Bridge, botId, schedule.Id);
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        schedule.LastRunAt = now;
+        schedule.LastRunStatus = BotScheduleRunStatus.Sent;
+        schedule.RunCount++;
+        schedule.RecentRuns.Add(new BotScheduleRunRecord
+        {
+            ScheduledAt = now,
+            ExecutedAt = now,
+            Status = BotScheduleRunStatus.Sent,
+        });
+        _expandedScheduleLogs.Add(schedule.Id);
+        Revision++;
+    }
+
+    private async Task RunScheduleNowViaBridgeAsync(AwBotRuntimeBridge bridge, string botId, string scheduleId)
+    {
+        try
+        {
+            await bridge.RunScheduleNowAsync(botId, scheduleId).ConfigureAwait(false);
+            var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
+            Action refresh = () =>
+            {
+                _expandedScheduleLogs.Add(scheduleId);
+                Revision++;
+            };
+            if (dispatcher is not null && !dispatcher.CheckAccess())
+            {
+                dispatcher.Post(refresh);
+            }
+            else
+            {
+                refresh();
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+        }
+    }
+
+    private void ToggleScheduleLogs(string scheduleId)
+    {
+        if (!_expandedScheduleLogs.Add(scheduleId))
+        {
+            _expandedScheduleLogs.Remove(scheduleId);
+        }
+
+        Revision++;
+    }
+
+    private void ToggleConnector(BotDefinition bot, BotConnectorBinding conn, bool enabled)
+    {
+        if (Bridge is not null)
+        {
+            Bridge.BotService.SetConnectorEnabled(bot.Id, conn.Id, enabled);
+            Bridge.BotStore.Flush();
+            Bridge.PassiveSync();
+        }
+        else
+        {
+            conn.Enabled = enabled;
+        }
+
+        Revision++;
+    }
+
+    private void SetPaused(BotDefinition bot, bool paused)
+    {
+        if (Bridge is not null)
+        {
+            Bridge.SetBotPaused(bot.Id, paused);
+        }
+        else
+        {
+            bot.IsPaused = paused;
+        }
+
+        Revision++;
+    }
+
+    private void SetDelegation(BotDefinition bot, bool allow)
+    {
+        PersistBotSetting(bot, b => b.AllowLocalBotDelegation = allow);
+    }
+
+    private void ToggleSchedule(string botId, BotSchedule schedule, bool enabled)
+    {
+        if (Bridge is not null)
+        {
+            Bridge.SetScheduleEnabled(botId, schedule.Id, enabled);
+        }
+        else
+        {
+            schedule.Enabled = enabled;
+        }
+
+        Revision++;
+    }
+
+    private void ApplyAvatarColor(BotDefinition bot, string hex)
+    {
+        if (Bridge is not null)
+        {
+            Bridge.SetBotAppearance(bot.Id, hex, bot.Icon, bot.Image);
+        }
+        else
+        {
+            bot.Color = hex;
+        }
+
+        OnAvatarColorChanged?.Invoke(hex);
+        Revision++;
+    }
+
+    private void ApplyAvatarChoice(BotDefinition bot, AwBotAvatarChoice choice)
+    {
+        if (Bridge is not null)
+        {
+            Bridge.SetBotAppearance(bot.Id, choice.Color, choice.Icon, choice.Image);
+        }
+        else
+        {
+            bot.Color = choice.Color;
+            bot.Icon = choice.Icon;
+            bot.Image = choice.Image;
+        }
+
+        OnAvatarColorChanged?.Invoke(choice.Color);
+        OnAvatarChanged?.Invoke(choice);
+        Revision++;
+    }
+
+    private void HandleDeleteBot(string botId)
+    {
+        IsSettingsOpen = false;
+        if (OnDeleteBot is not null)
+        {
+            OnDeleteBot.Invoke(botId);
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.DeleteBot(botId);
+        }
+
+        Revision++;
+    }
+
+    private IReadOnlyList<BotChat> GetFilteredChats(BotDefinition bot) =>
+    [
+        .. bot.Chats
+            .Where(c => c.Kind != BotChatKind.GroupMember)
+            .Where(c => string.IsNullOrWhiteSpace(ChatSearchQuery)
+                || c.DisplayTitle.Contains(ChatSearchQuery, StringComparison.OrdinalIgnoreCase)
+                || (c.Subtitle?.Contains(ChatSearchQuery, StringComparison.OrdinalIgnoreCase) ?? false))
+            .OrderByDescending(c => c.Kind == BotChatKind.Home)
+            .ThenByDescending(c => c.LastActivityAt),
+    ];
+
+    private void HandleSelectChat(string botId, string chatId)
+    {
+        if (OnSelectChat is not null)
+        {
+            OnSelectChat.Invoke(botId, chatId);
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.OpenChatExplicitly(botId, chatId);
+        }
+    }
+
+    private void HandleNewChat(string botId)
+    {
+        if (OnNewChat is not null)
+        {
+            OnNewChat.Invoke(botId);
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.CreateChat(botId);
+        }
+        else if (EffectiveBot is { } bot)
+        {
+            var chat = new BotChat
+            {
+                Kind = BotChatKind.Chat,
+                Title = AwBotUiHelpers.L(AppLangResourceKind.BotNewChat),
+                Status = BotChatStatus.Idle,
+            };
+            bot.Chats.Add(chat);
+            bot.ActiveChatId = chat.Id;
+            Revision++;
+        }
+    }
+
+    private void HandleCloseChat(string botId, string chatId)
+    {
+        if (OnCloseChat is not null)
+        {
+            OnCloseChat.Invoke(botId, chatId);
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.CloseChat(botId, chatId);
+        }
+        else if (EffectiveBot is { } bot)
+        {
+            var target = bot.Chats.FirstOrDefault(c => string.Equals(c.Id, chatId, StringComparison.Ordinal));
+            if (target is not null)
+            {
+                target.IsOpen = false;
+                target.Status = BotChatStatus.Closed;
+                Revision++;
+            }
+        }
+    }
+
+    private void OpenBotFile(BotDefinition bot, string fileName)
+    {
+        var baseDir = Bridge?.Home.GetHomePath(bot) ?? bot.WorkingDirectory ?? bot.Slug;
+        OnOpenFile?.Invoke(Path.Combine(baseDir, fileName));
+    }
+
+    private IReadOnlyList<AwBotFileTreeNode> GetBotFileTree(BotDefinition bot, string? homeRoot)
+    {
+        var baseDir = !string.IsNullOrWhiteSpace(homeRoot)
+            ? homeRoot
+            : !string.IsNullOrWhiteSpace(bot.WorkingDirectory)
+                ? bot.WorkingDirectory
+                : bot.Slug;
+
+        if (!string.Equals(_cachedTreeBotId, bot.Id, StringComparison.Ordinal)
+            || !string.Equals(_cachedTreeBaseDir, baseDir, StringComparison.Ordinal)
+            || _cachedTreeRefreshToken != _fileTreeRefreshToken)
+        {
+            if (!string.Equals(_cachedTreeBotId, bot.Id, StringComparison.Ordinal))
+            {
+                _expandedFileDirs.Clear();
+            }
+
+            _cachedTreeBotId = bot.Id;
+            _cachedTreeBaseDir = baseDir;
+            _cachedTreeRefreshToken = _fileTreeRefreshToken;
+            _cachedTreeNodes = AwBotUiHelpers.BuildBotFileTree(bot, homeRoot);
+        }
+
+        return _cachedTreeNodes;
+    }
+
+    private IReadOnlyList<AwBotFileTreeNode> FlattenVisibleFileNodes(IReadOnlyList<AwBotFileTreeNode> roots)
+    {
+        var list = new List<AwBotFileTreeNode>(roots.Count);
+        AppendVisible(roots, list);
+        return list;
+
+        void AppendVisible(IReadOnlyList<AwBotFileTreeNode> nodes, List<AwBotFileTreeNode> acc)
+        {
+            foreach (var node in nodes)
+            {
+                acc.Add(node);
+                if (node.IsDirectory && _expandedFileDirs.Contains(node.FullPath) && node.Children.Count > 0)
+                {
+                    AppendVisible(node.Children, acc);
+                }
+            }
+        }
+    }
+
+    private void HandleTreeNodeClick(AwBotFileTreeNode node)
+    {
+        if (node.IsDirectory)
+        {
+            ToggleDirectory(node.FullPath);
+        }
+        else
+        {
+            OnOpenFile?.Invoke(node.FullPath);
+        }
+    }
+
+    private void HandleSearchFileClick(AwBotFileTreeNode node, IReadOnlyList<AwBotFileTreeNode> roots)
+    {
+        if (node.IsDirectory)
+        {
+            ExpandAncestorsAndTarget(roots, node.FullPath);
+            FileSearchQuery = "";
+            Revision++;
+        }
+        else
+        {
+            OnOpenFile?.Invoke(node.FullPath);
+        }
+    }
+
+    private bool ExpandAncestorsAndTarget(IReadOnlyList<AwBotFileTreeNode> nodes, string targetFullPath)
+    {
+        foreach (var node in nodes)
+        {
+            if (string.Equals(node.FullPath, targetFullPath, StringComparison.Ordinal))
+            {
+                if (node.IsDirectory)
+                {
+                    _expandedFileDirs.Add(node.FullPath);
+                }
+
+                return true;
+            }
+
+            if (node.IsDirectory && node.Children.Count > 0 && ExpandAncestorsAndTarget(node.Children, targetFullPath))
+            {
+                _expandedFileDirs.Add(node.FullPath);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void HandleRevealHomeFolder(string? effectiveHomeRoot)
+    {
+        if (OnRevealHomeFolder is not null && !string.IsNullOrWhiteSpace(effectiveHomeRoot))
+        {
+            OnRevealHomeFolder.Invoke(effectiveHomeRoot);
+        }
+        else
+        {
+            OnOpenAuthorizedRoots?.Invoke();
+        }
+    }
+
+    private void HandleSelectChannelCard(AwBotChannelEntry channel)
+    {
+        SelectedChannelId = channel.Id;
+        OnSelectChannel?.Invoke(channel);
+    }
+
+    private void HandleOpenChannelFromConnectors(AwBotChannelEntry channel)
+    {
+        OnTabChanged("channels");
+        SelectedChannelId = channel.Id;
+        OnSelectChannel?.Invoke(channel);
+    }
+
+    private void HandleReconnectChannel(AwBotChannelEntry channel)
+    {
+        if (Bridge is not null)
+        {
+            _ = Bridge.ReconnectChannelAsync(channel.Id);
+            return;
+        }
+
+        HandleToggleChannel(channel, enabled: true);
+    }
+
+    private void HandleToggleChannel(AwBotChannelEntry channel, bool enabled)
+    {
+        if (OnToggleChannel is not null)
+        {
+            OnToggleChannel.Invoke(channel, enabled);
+        }
+        else if (EffectiveBot is { } bot && Bridge is not null)
+        {
+            _ = Bridge.UpdateChannelAsync(bot.Id, channel.Id, target => target.Enabled = enabled, restartRuntime: true);
+        }
+        else if (EffectiveBot is { } localBot
+            && localBot.Channels.FirstOrDefault(c => string.Equals(c.Id, channel.Id, StringComparison.Ordinal)) is { } binding)
+        {
+            binding.Enabled = enabled;
+        }
+
+        Revision++;
+    }
+
+    private void HandleDeleteChannel(AwBotChannelEntry channel)
+    {
+        SelectedChannelId = "";
+        if (OnDeleteChannel is not null)
+        {
+            OnDeleteChannel.Invoke(channel);
+        }
+        else if (EffectiveBot is { } bot && Bridge is not null)
+        {
+            _ = Bridge.DeleteChannelAsync(bot.Id, channel.Id);
+        }
+        else if (EffectiveBot is { } localBot)
+        {
+            localBot.Channels.RemoveAll(c => string.Equals(c.Id, channel.Id, StringComparison.Ordinal));
+        }
+
+        Revision++;
+    }
+}

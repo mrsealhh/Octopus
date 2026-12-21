@@ -7,6 +7,7 @@ using System.Text.Json;
 using Octopus.Remote.Client;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
+using Octopus.Remote.Relay;
 using Octopus.Remote.Security;
 using Octopus.Remote.Transport;
 using Xunit;
@@ -599,6 +600,40 @@ public sealed class TeamConnectClientTests
             await Task.Delay(25, ct);
         }
         Assert.True(predicate(), "Timed out waiting for condition.");
+    }
+
+    [Fact]
+    public async Task TeamConnectClient_Timeout_ThrowsReadableRelayException_WhileCallerCancellationPropagates()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var timeoutHttp = new HttpClient(new HangingHttpHandler())
+        {
+            Timeout = TimeSpan.FromMilliseconds(50),
+        };
+        using var client = new TeamConnectClient(timeoutHttp);
+
+        var timeoutEx = await Assert.ThrowsAsync<RelayException>(() =>
+            client.ListTeamsAsync(new Uri("https://octo.example.com"), "oa1.token", ct));
+        Assert.Equal(RelayFailure.Unreachable, timeoutEx.Failure);
+        Assert.Equal("The server did not answer in time.", timeoutEx.Message);
+
+        using var cancelHttp = new HttpClient(new HangingHttpHandler())
+        {
+            Timeout = TimeSpan.FromSeconds(30),
+        };
+        using var cancelClient = new TeamConnectClient(cancelHttp);
+        using var callerCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            cancelClient.ListTeamsAsync(new Uri("https://octo.example.com"), "oa1.token", callerCts.Token));
+    }
+
+    private sealed class HangingHttpHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("Unreachable");
+        }
     }
 
     private static int FreePort()

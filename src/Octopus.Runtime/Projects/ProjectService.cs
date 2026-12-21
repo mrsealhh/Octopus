@@ -17,6 +17,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     private readonly object _saveGate = new();
     private ProjectsDocument _document = new();
     private readonly HashSet<string> _restored = [];
+    private readonly HashSet<string> _pendingRememberedActiveProjects = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pendingRememberedLayoutProjects = new(StringComparer.Ordinal);
     private CancellationTokenSource? _pending;
     private Task _lastSave = Task.CompletedTask;
 
@@ -35,6 +37,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     {
         _document = await store.LoadAsync();
         _restored.Clear();
+        _pendingRememberedActiveProjects.Clear();
+        _pendingRememberedLayoutProjects.Clear();
         var dropped = DropRunnableItems();
         foreach (var project in _document.Projects)
         {
@@ -43,6 +47,17 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                 _restored.Add(item.Id);
             }
             Normalize(project);
+            if (!string.IsNullOrEmpty(project.RememberedActiveItemId)
+                && !string.Equals(project.ActiveItemId, project.RememberedActiveItemId, StringComparison.Ordinal))
+            {
+                _pendingRememberedActiveProjects.Add(project.Id);
+            }
+            if (ProjectLocation.IsOnRemoteHost(project)
+                && !string.IsNullOrEmpty(project.RememberedDockLayout)
+                && string.IsNullOrEmpty(project.DockLayout))
+            {
+                _pendingRememberedLayoutProjects.Add(project.Id);
+            }
         }
         var current = _document.ActiveProjectId is { } savedActive
             ? _document.Projects.FirstOrDefault(p => p.Id == savedActive)
@@ -78,6 +93,11 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         var any = false;
         foreach (var project in _document.Projects)
         {
+            if (ProjectLocation.IsOnRemoteHost(project))
+            {
+                project.RememberedActiveItemId ??= project.ActiveItemId;
+                project.RememberedDockLayout ??= project.DockLayout;
+            }
             if (project.Items.RemoveAll(item => IsTransientItem(project, item)) > 0)
             {
                 project.DockLayout = null;
@@ -1357,6 +1377,20 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.Items, project, item);
     }
 
+    public void SetItemMcpServers(string itemId, IReadOnlyList<string>? mcpServers)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null)
+        {
+            return;
+        }
+        var normalized = mcpServers?.ToList();
+        item.Launch ??= new Octopus.Core.Agents.AgentLaunchOptions();
+        item.Launch.McpServers = normalized;
+        Raise(ProjectChangeKind.Items, project, item);
+    }
+
     public void SetProjectSandbox(string projectId, Octopus.Core.Sandboxes.ProjectSandboxConfig? sandbox)
     {
         var project = Find(projectId);
@@ -1910,6 +1944,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             return;
         }
         project.ActiveItemId = item.Id;
+        project.RememberedActiveItemId = item.Id;
+        _pendingRememberedActiveProjects.Remove(project.Id);
         Raise(ProjectChangeKind.Items, project, item);
         Raise(ProjectChangeKind.Active, project, item, save: false);
     }
@@ -1925,6 +1961,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         var position = project.Items.IndexOf(item);
         project.Items.Remove(item);
         project.RemoteItemBackends?.Remove(itemId);
+        project.RememberedClosedItemIds?.Remove(itemId);
         if (!ProjectLocation.IsOnRemoteHost(project))
         {
             ProjectItemOrder.TrackRemovedItem(project, itemId);
@@ -1933,6 +1970,14 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         if (project.ActiveItemId == itemId)
         {
             project.ActiveItemId = NeighbourWithTab(project, position);
+            if (!string.Equals(project.RememberedActiveItemId, itemId, StringComparison.Ordinal))
+            {
+                // Keep pending remembered item if removing a different or already superseded item.
+            }
+            else if (!_pendingRememberedActiveProjects.Contains(project.Id))
+            {
+                project.RememberedActiveItemId = project.ActiveItemId;
+            }
         }
         Raise(ProjectChangeKind.Items, project, item);
     }
@@ -1946,9 +1991,19 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             return;
         }
         item.TabClosed = true;
+        if (ProjectLocation.IsOnRemoteHost(project))
+        {
+            project.RememberedClosedItemIds ??= [];
+            if (!project.RememberedClosedItemIds.Contains(itemId, StringComparer.Ordinal))
+            {
+                project.RememberedClosedItemIds.Add(itemId);
+            }
+        }
         if (project.ActiveItemId == itemId)
         {
             project.ActiveItemId = NeighbourWithTab(project, project.Items.IndexOf(item));
+            project.RememberedActiveItemId = project.ActiveItemId;
+            _pendingRememberedActiveProjects.Remove(project.Id);
         }
         Raise(ProjectChangeKind.Items, project, item);
     }
@@ -2112,6 +2167,9 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.Order, project, save: false);
     }
 
+    public void NotifyRemoteItemMetadataChanged(Project project, ProjectItem item) =>
+        Raise(ProjectChangeKind.Items, project, item, save: false);
+
     public void RenameItem(string itemId, string? customTitle)
     {
         var item = FindItem(itemId);
@@ -2244,6 +2302,17 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         ScheduleSave();
     }
 
+    public void SetItemPendingTurn(string itemId, bool pending)
+    {
+        var item = FindItem(itemId);
+        if (item is null || item.Kind != ProjectItemKind.Agent || item.PendingTurn == pending)
+        {
+            return;
+        }
+        item.PendingTurn = pending;
+        Raise(ProjectChangeKind.Layout, FindProjectOf(itemId), item);
+    }
+
     public void SwitchItemAgent(
         string itemId,
         string agentId,
@@ -2328,27 +2397,134 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         {
             // Its tab comes back in front: made active first, so the dock opens it as the front tab, not behind.
             item.TabClosed = false;
+            project.RememberedClosedItemIds?.Remove(itemId);
             project.ActiveItemId = itemId;
+            project.RememberedActiveItemId = itemId;
+            _pendingRememberedActiveProjects.Remove(project.Id);
             Raise(ProjectChangeKind.Items, project, item);
             Raise(ProjectChangeKind.Active, project, item, save: false);
             return;
         }
-        if (project.ActiveItemId == itemId)
+        project.RememberedClosedItemIds?.Remove(itemId);
+        _pendingRememberedActiveProjects.Remove(project.Id);
+        if (project.ActiveItemId == itemId && string.Equals(project.RememberedActiveItemId, itemId, StringComparison.Ordinal))
         {
             return;
         }
         project.ActiveItemId = itemId;
+        project.RememberedActiveItemId = itemId;
         Raise(ProjectChangeKind.Active, project, item);
     }
 
     public void SetDockLayout(Project project, string? layout)
     {
-        if (project.DockLayout == layout)
+        _pendingRememberedLayoutProjects.Remove(project.Id);
+        var remoteRemember = ProjectLocation.IsOnRemoteHost(project);
+        if (project.DockLayout == layout && (!remoteRemember || project.RememberedDockLayout == layout))
         {
             return;
         }
         project.DockLayout = layout;
+        if (remoteRemember)
+        {
+            project.RememberedDockLayout = layout;
+        }
         Raise(ProjectChangeKind.Layout, project);
+    }
+
+    public void SetRightPanelTab(Project project, string? tabKey)
+    {
+        var normalized = string.IsNullOrWhiteSpace(tabKey) ? null : tabKey.Trim();
+        if (string.Equals(project.RightPanelTab, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+        project.RightPanelTab = normalized;
+        Raise(ProjectChangeKind.Layout, project);
+    }
+
+    public bool HasPendingRememberedActive(Project project, string? incomingItemId = null)
+    {
+        if (!_pendingRememberedActiveProjects.Contains(project.Id))
+        {
+            return false;
+        }
+        return incomingItemId is null
+            || !string.Equals(project.RememberedActiveItemId, incomingItemId, StringComparison.Ordinal);
+    }
+
+    public void ReconcileRememberedRemoteState(Project project, IReadOnlySet<string> knownItemIds)
+    {
+        if (!ProjectLocation.IsOnRemoteHost(project))
+        {
+            return;
+        }
+
+        var metadataChanged = false;
+        if (project.RememberedClosedItemIds is { Count: > 0 })
+        {
+            var closedById = project.Items
+                .Where(i => i.TabClosed)
+                .Select(i => i.Id)
+                .ToHashSet(StringComparer.Ordinal);
+            if (project.RememberedClosedItemIds.RemoveAll(id => !knownItemIds.Contains(id) || !closedById.Contains(id)) > 0)
+            {
+                metadataChanged = true;
+            }
+        }
+
+        if (_pendingRememberedLayoutProjects.Remove(project.Id)
+            && !string.IsNullOrEmpty(project.RememberedDockLayout))
+        {
+            project.DockLayout = project.RememberedDockLayout;
+            Raise(ProjectChangeKind.LayoutRestored, project, save: false);
+        }
+
+        if (_pendingRememberedActiveProjects.Remove(project.Id))
+        {
+            if (project.RememberedActiveItemId is { Length: > 0 } targetId
+                && project.Items.FirstOrDefault(i => i.Id == targetId && !i.TabClosed) is { } targetItem)
+            {
+                if (!string.Equals(project.ActiveItemId, targetItem.Id, StringComparison.Ordinal))
+                {
+                    project.ActiveItemId = targetItem.Id;
+                    Raise(ProjectChangeKind.Active, project, targetItem);
+                }
+            }
+            else
+            {
+                if (project.RememberedActiveItemId is { } missingId
+                    && !knownItemIds.Contains(missingId)
+                    && project.Items.All(i => i.Id != missingId))
+                {
+                    project.RememberedActiveItemId = project.ActiveItemId;
+                    metadataChanged = true;
+                }
+                if (project.ActiveItemId is null
+                    && project.Items.FirstOrDefault(i => !i.TabClosed) is { } fallback)
+                {
+                    project.ActiveItemId = fallback.Id;
+                    project.RememberedActiveItemId = fallback.Id;
+                    Raise(ProjectChangeKind.Active, project, fallback);
+                }
+            }
+        }
+
+        if (metadataChanged)
+        {
+            ScheduleSave();
+        }
+    }
+
+    public void SetLifecycleEventsEnabled(string projectId, bool enabled)
+    {
+        var project = Find(projectId);
+        if (project is null || project.LifecycleEventsEnabled == enabled)
+        {
+            return;
+        }
+        project.LifecycleEventsEnabled = enabled;
+        Raise(ProjectChangeKind.Projects, project);
     }
 
     // ---- internals ----
@@ -2360,7 +2536,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         ProjectItemOrder.NormalizeMetadata(project);
         if (project.ActiveItemId is null || project.Items.All(i => i.Id != project.ActiveItemId))
         {
-            project.ActiveItemId = project.Items.FirstOrDefault()?.Id;
+            project.ActiveItemId = project.Items.FirstOrDefault(i => !i.TabClosed)?.Id
+                ?? project.Items.FirstOrDefault()?.Id;
         }
     }
 
@@ -2467,46 +2644,102 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     /// remote host) are omitted, while projects, groups, workspaces, tunnels, open files/plugin tabs and restorable
     /// agents are preserved.
     /// </summary>
-    private ProjectsDocument SnapshotForSave() => new()
+    private ProjectsDocument SnapshotForSave()
     {
-        Version = _document.Version,
-        ActiveProjectId = _document.ActiveProjectId,
-        ExpandedGroupId = _document.ExpandedGroupId,
-        ActiveDeviceKey = ActiveDeviceKey,
-        LastProjectByDevice = new Dictionary<string, string>(_document.LastProjectByDevice, StringComparer.Ordinal),
-        DeviceAppearances = _document.DeviceAppearances.ToDictionary(
-            kv => kv.Key,
-            kv => new DeviceAppearance { Color = kv.Value.Color, Icon = kv.Value.Icon, Image = kv.Value.Image },
-            StringComparer.Ordinal),
-        Groups =
-        [
-            .. _document.Groups.Select(g => new ProjectGroup
+        var snapshot = new ProjectsDocument
+        {
+            Version = _document.Version,
+            ActiveProjectId = _document.ActiveProjectId,
+            ExpandedGroupId = _document.ExpandedGroupId,
+            ActiveDeviceKey = ActiveDeviceKey,
+        };
+
+        if (_document.LastProjectByDevice.Count > 0)
+        {
+            snapshot.LastProjectByDevice = new Dictionary<string, string>(_document.LastProjectByDevice, StringComparer.Ordinal);
+        }
+
+        if (_document.DeviceAppearances.Count > 0)
+        {
+            var appearances = new Dictionary<string, DeviceAppearance>(_document.DeviceAppearances.Count, StringComparer.Ordinal);
+            foreach (var (key, value) in _document.DeviceAppearances)
             {
-                Id = g.Id,
-                Name = g.Name,
-                Color = g.Color,
-                MergeWorkspaces = g.MergeWorkspaces,
-                RemoteHost = g.RemoteHost,
-                RemoteId = g.RemoteId,
-            }),
-        ],
-        Projects = [.. _document.Projects.Select(SnapshotProject)],
-    };
+                appearances[key] = new DeviceAppearance
+                {
+                    Color = value.Color,
+                    Icon = value.Icon,
+                    Image = value.Image,
+                };
+            }
+            snapshot.DeviceAppearances = appearances;
+        }
+
+        if (_document.Groups.Count > 0)
+        {
+            var groups = new List<ProjectGroup>(_document.Groups.Count);
+            foreach (var g in _document.Groups)
+            {
+                groups.Add(new ProjectGroup
+                {
+                    Id = g.Id,
+                    Name = g.Name,
+                    Color = g.Color,
+                    MergeWorkspaces = g.MergeWorkspaces,
+                    RemoteHost = g.RemoteHost,
+                    RemoteId = g.RemoteId,
+                });
+            }
+            snapshot.Groups = groups;
+        }
+
+        if (_document.Projects.Count > 0)
+        {
+            var projects = new List<Project>(_document.Projects.Count);
+            foreach (var project in _document.Projects)
+            {
+                projects.Add(SnapshotProject(project));
+            }
+            snapshot.Projects = projects;
+        }
+
+        return snapshot;
+    }
 
     private Project SnapshotProject(Project project)
     {
-        var hasTransient = project.Items.Any(i => IsTransientItem(project, i));
-        var items = hasTransient ? project.Items.Where(i => !IsTransientItem(project, i)).ToList() : [.. project.Items];
-        var activeItemId = project.ActiveItemId is { } active && items.Any(i => i.Id == active)
-            ? active
-            : items.FirstOrDefault()?.Id;
-        var savedIds = items.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
-        return new Project
+        var sourceItems = project.Items;
+        var hasTransient = false;
+        List<ProjectItem>? items = null;
+        string? activeItemId = null;
+        var activeCandidate = project.ActiveItemId;
+
+        if (sourceItems.Count > 0)
+        {
+            foreach (var item in sourceItems)
+            {
+                if (IsTransientItem(project, item))
+                {
+                    hasTransient = true;
+                    continue;
+                }
+                items ??= new List<ProjectItem>(sourceItems.Count);
+                items.Add(item);
+                if (activeCandidate is not null && item.Id == activeCandidate)
+                {
+                    activeItemId = activeCandidate;
+                }
+            }
+            if (activeItemId is null && items is { Count: > 0 })
+            {
+                activeItemId = items[0].Id;
+            }
+        }
+
+        var snapshot = new Project
         {
             Id = project.Id,
             Name = project.Name,
             Path = project.Path,
-            PreviousPaths = [.. project.PreviousPaths],
             SshHost = project.SshHost,
             RemoteHost = project.RemoteHost,
             RemoteId = project.RemoteId,
@@ -2518,18 +2751,100 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             GroupId = project.GroupId,
             ActiveItemId = activeItemId,
             DockLayout = hasTransient ? null : project.DockLayout,
-            Items = items,
-            Workspaces = [.. project.Workspaces],
-            Tunnels = [.. project.Tunnels],
-            RunConfigurations = [.. project.RunConfigurations.Select(c => c.Clone())],
+            RightPanelTab = project.RightPanelTab,
+            RememberedActiveItemId = ProjectLocation.IsOnRemoteHost(project)
+                ? (project.RememberedActiveItemId ?? activeCandidate ?? activeItemId)
+                : activeItemId,
+            RememberedDockLayout = ProjectLocation.IsOnRemoteHost(project)
+                ? (project.RememberedDockLayout ?? project.DockLayout)
+                : null,
+            RememberedClosedItemIds = ProjectLocation.IsOnRemoteHost(project) && project.RememberedClosedItemIds is { Count: > 0 }
+                ? [.. project.RememberedClosedItemIds]
+                : [],
             ItemSortMode = project.ItemSortMode,
-            PinnedItemIds = project.PinnedItemIds.Where(savedIds.Contains).ToList(),
-            ManualItemOrder = project.ManualItemOrder.Where(savedIds.Contains).ToList(),
-            AgentAccounts = new Dictionary<string, string>(project.AgentAccounts, StringComparer.Ordinal),
-            AgentBackends = new Dictionary<string, string>(project.AgentBackends, StringComparer.Ordinal),
-            RemoteItemBackends = new Dictionary<string, string>(project.RemoteItemBackends, StringComparer.Ordinal),
+            LifecycleEventsEnabled = project.LifecycleEventsEnabled,
             Sandbox = project.Sandbox,
             CreatedAt = project.CreatedAt,
         };
+
+        if (project.PreviousPaths.Count > 0)
+        {
+            snapshot.PreviousPaths = [.. project.PreviousPaths];
+        }
+        if (items is { Count: > 0 })
+        {
+            snapshot.Items = items;
+        }
+        if (project.Workspaces.Count > 0)
+        {
+            snapshot.Workspaces = [.. project.Workspaces];
+        }
+        if (project.Tunnels.Count > 0)
+        {
+            snapshot.Tunnels = [.. project.Tunnels];
+        }
+        if (project.RunConfigurations.Count > 0)
+        {
+            var runConfigs = new List<ProjectRunConfiguration>(project.RunConfigurations.Count);
+            foreach (var config in project.RunConfigurations)
+            {
+                runConfigs.Add(config.Clone());
+            }
+            snapshot.RunConfigurations = runConfigs;
+        }
+
+        if (items is { Count: > 0 } && (project.PinnedItemIds.Count > 0 || project.ManualItemOrder.Count > 0))
+        {
+            var savedIds = new HashSet<string>(items.Count, StringComparer.Ordinal);
+            foreach (var item in items)
+            {
+                savedIds.Add(item.Id);
+            }
+            if (project.PinnedItemIds.Count > 0)
+            {
+                List<string>? pinned = null;
+                foreach (var id in project.PinnedItemIds)
+                {
+                    if (savedIds.Contains(id))
+                    {
+                        (pinned ??= new List<string>(project.PinnedItemIds.Count)).Add(id);
+                    }
+                }
+                if (pinned is not null)
+                {
+                    snapshot.PinnedItemIds = pinned;
+                }
+            }
+            if (project.ManualItemOrder.Count > 0)
+            {
+                List<string>? manual = null;
+                foreach (var id in project.ManualItemOrder)
+                {
+                    if (savedIds.Contains(id))
+                    {
+                        (manual ??= new List<string>(project.ManualItemOrder.Count)).Add(id);
+                    }
+                }
+                if (manual is not null)
+                {
+                    snapshot.ManualItemOrder = manual;
+                }
+            }
+        }
+
+        if (project.AgentAccounts.Count > 0)
+        {
+            snapshot.AgentAccounts = new Dictionary<string, string>(project.AgentAccounts, StringComparer.Ordinal);
+        }
+        if (project.AgentBackends.Count > 0)
+        {
+            snapshot.AgentBackends = new Dictionary<string, string>(project.AgentBackends, StringComparer.Ordinal);
+        }
+        if (project.RemoteItemBackends.Count > 0)
+        {
+            snapshot.RemoteItemBackends = new Dictionary<string, string>(project.RemoteItemBackends, StringComparer.Ordinal);
+        }
+
+        return snapshot;
     }
 }

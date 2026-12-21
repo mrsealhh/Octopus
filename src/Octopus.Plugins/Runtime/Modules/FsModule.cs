@@ -569,6 +569,22 @@ public sealed class FsModule : IPluginApiModule
     public string ResolveReadablePath(PluginHost plugin, string path, string operation = "read") =>
         CheckedPath(plugin, path, FileAccessKind.Read, operation, isDirectory: false);
 
+    /// <summary>Evaluates the host's file security policy against <paramref name="scopes"/> for a plugin action and logs it.</summary>
+    public AccessDecision CheckScopedPolicy(
+        PluginHost plugin,
+        IReadOnlyList<FileScope> scopes,
+        string path,
+        FileAccessKind access,
+        bool isDirectory,
+        string operation)
+    {
+        var grants = GrantsOf(plugin);
+        var set = PluginGrantSet.ForPlugin(_paths, plugin.Id, plugin.Package.Directory, scopes, grants.Source.Record?.IncludeSensitiveFiles ?? false);
+        var decision = _policy.Check(set, path, access, grants.Context, isDirectory);
+        AuditOf(plugin).RecordAccess(operation, access, decision, path);
+        return decision;
+    }
+
     private string CheckedPath(PluginHost plugin, string path, FileAccessKind access, string operation, bool? isDirectory)
     {
         var grants = GrantsOf(plugin);

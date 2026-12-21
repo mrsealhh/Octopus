@@ -7,6 +7,12 @@ using Octopus.Core.Projects;
 
 namespace Octopus.Runtime;
 
+/// <summary>Snapshot of a conversation's current context-window utilization and compaction support.</summary>
+public readonly record struct ConversationContextUsage(long Used, long Size, bool SupportsCompaction)
+{
+    public double? UsagePercent => Size > 0 ? Math.Clamp((double)Used / Size * 100.0, 0.0, 100.0) : null;
+}
+
 /// <summary>
 /// UI-free conversation session surface shared by desktop <c>AgentGuiTabViewModel</c> and headless
 /// <c>HeadlessAcpConversation</c>, enabling Bot Channels, Bot Scheduler, Bot Groups, Project Scheduler,
@@ -19,6 +25,8 @@ public interface IAgentConversationTarget : IChannelTurnTarget, ICollabSessionBr
     void SetPermissionMode(string permissionMode);
 
     Task PrepareFreshSessionRetryAsync();
+
+    ConversationContextUsage GetContextUsage() => default;
 
     List<BotGroupFileChange> ExtractLiveFileChanges(bool latestTurnOnly);
 

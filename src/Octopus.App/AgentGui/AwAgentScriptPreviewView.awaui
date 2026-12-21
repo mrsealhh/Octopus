@@ -1,0 +1,103 @@
+@using System.Collections.Specialized
+@using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
+@using ItemsRepeater = global::AwAUI.Controls.ItemsRepeater
+@using Octopus.App.Localization
+
+@if (State.IsOpen)
+{
+    <div class="aw-script-modal-scrim" data-slot="agent-script-preview-modal">
+        <div class="aw-script-modal">
+            <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background-color: var(--arc-surface-muted); border-bottom: 1px solid var(--arc-border-subtle);">
+                <div style="display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; flex: 1;">
+                    @if (State.HasLanguage)
+                    {
+                        <Badge Variant="BadgeVariant.Accent">@State.Language</Badge>
+                    }
+                    <text style="font-weight: 600; font-size: 12.5px;">@State.Title</text>
+                </div>
+                <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0;">
+                    <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">@State.LineCountText</text>
+                    <CopyButton Text="@State.FullScript" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClose">
+                        <Icon Document="@ArcIcons.X" Size="13px" />
+                    </ArcButton>
+                </div>
+            </div>
+
+            <div style="flex: 1; min-height: 220px; padding: 8px; overflow: hidden; display: flex; flex-direction: column;" data-slot="script-preview-lines">
+                <ItemsRepeater ItemsSource="@State.Lines"
+                               ItemKey="@ResolveLineKey"
+                               ItemTemplate="@RenderLine"
+                               ItemHeight="20"
+                               EstimatedItemHeight="20"
+                               Overscan="10"
+                               RowGap="1"
+                               Style="@("flex: 1; width: 100%; height: 100%;")" />
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    public AwScriptPreviewState State { get; set; } = new();
+
+    public Action? OnClosed { get; set; }
+
+    private static object ResolveLineKey(object? obj) => obj is AwScriptLine l ? l.LineNumber : (obj ?? 0);
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        State.PropertyChanged += HandleStateChanged;
+        State.Lines.CollectionChanged += HandleLinesChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        State.PropertyChanged -= HandleStateChanged;
+        State.Lines.CollectionChanged -= HandleLinesChanged;
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleLinesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleClose(global::AwAUI.UI.PointerEvent e)
+    {
+        State.Close();
+        OnClosed?.Invoke();
+        Invalidate();
+    }
+
+    private static global::AwAUI.UI.Node RenderLine(object? obj)
+    {
+        if (obj is not AwScriptLine line)
+        {
+            return new global::AwAUI.UI.Div();
+        }
+
+        return new global::AwAUI.UI.Div
+        {
+            Key = line.LineNumber,
+            Style = "display:flex;flex-direction:row;gap:10px;font-family:var(--arc-font-mono);font-size:11.5px;",
+            Children =
+            [
+                new global::AwAUI.UI.Text(line.LineNumber.ToString())
+                {
+                    Style = "width:34px;text-align:right;color:var(--arc-text-muted);opacity:0.55;flex-shrink:0;",
+                },
+                new global::AwAUI.UI.Text(line.Text)
+                {
+                    Style = "color:var(--arc-foreground);white-space:pre;",
+                },
+            ],
+        };
+    }
+}

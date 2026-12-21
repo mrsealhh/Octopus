@@ -1,68 +1,101 @@
-using Avalonia;
+using AwA.Arc;
+using AwA.Arc.Fonts;
+using AwAUI.Desktop;
+#if OCTOPUS_ENABLE_DEVTOOLS
+using AwAUI.DevTools;
+#endif
+using AwAUI.Media.Desktop;
+using AwAUI.UI;
+using AwAUI.WebView.Desktop;
+using Octopus.App.Composition;
+using Octopus.App.Services;
 
 namespace Octopus.App;
 
 internal static class Program
 {
-    // Avalonia is not ready until Main runs: do not use any Avalonia or Arc API before BuildAvaloniaApp().
+    private const long MiB = 1024L * 1024L;
+
     [STAThread]
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
-        Services.StartupTrace.Install(args);
-        Services.StartupTrace.Log("main:enter");
-        if (Services.UninstallHookCleanup.TryHandleCommandLine(args))
+        if (UninstallHookCleanup.TryHandleCommandLine(args))
         {
-            Services.StartupTrace.Log("main:uninstall-hooks-command");
-            return;
+            return 0;
         }
-        Services.CrashLog.Install();
-        Services.StartupTrace.Log("crashlog:installed");
-        if (!Services.SingleInstanceGuard.TryAcquireOrForward(args, out var instanceGuard))
+
+        _ = AwCrashLog.Install();
+
+        AwSingleInstanceGuard? instanceGuard = null;
+        if (!AwSingleInstanceGuard.ShouldBypass(args)
+            && !AwSingleInstanceGuard.TryAcquireOrForward(args, out instanceGuard))
         {
-            return;
+            return 0;
         }
-        using var _ = instanceGuard;
+
+        using var instanceGuardScope = instanceGuard;
+
+#if OCTOPUS_ENABLE_DEVTOOLS
+        var openDevTools = Array.IndexOf(args, "--devtools") >= 0;
+        var enableDevTools = openDevTools
+            || string.Equals(Environment.GetEnvironmentVariable("OCTOPUS_DEVTOOLS"), "1", StringComparison.Ordinal);
+#endif
+        var initialDark = Array.IndexOf(args, "--dark") >= 0;
+
+        var application = OctopusAwApplication.CreateLive(
+            initialDarkOverride: initialDark,
+            shutdownMode: ShutdownMode.OnLastWindowClose);
+
+        using var builder = AwAppBuilder.Create()
+            .UseRenderCacheOptions(static options =>
+            {
+                options.MaxGpuResourceBytes = 40 * MiB;
+                options.MaxGpuImageCacheBytes = 16 * MiB;
+                options.MaxGpuLayerCacheBytes = 12 * MiB;
+                options.MaxRasterImageCacheBytes = 16 * MiB;
+                options.MaxGlyphCacheBytes = 4 * MiB;
+            })
+            .ConfigureFonts(fonts => fonts.UseArcFonts())
+            .UseMedia()
+            .UseWebView()
+            .UseAppId("dev.octopus.desktop")
+            .ConfigureHost((host, ctx) =>
+            {
+                host.Root.UseArcFonts();
+                application.AttachPlatform(ctx.Platform, host.Root, ctx.Renderer);
+                if (application.ThemeService is not null)
+                {
+                    application.ThemeService.Attach(host.Root);
+                }
+                else
+                {
+                    ArcTheme.Attach(host.Root);
+                }
+
+#if OCTOPUS_ENABLE_DEVTOOLS
+                if (enableDevTools)
+                {
+                    var panel = DevToolsPanel.Attach(host, ctx.Platform, ctx.Renderer, ctx.TextEngine);
+                    if (openDevTools)
+                    {
+                        panel.Open();
+                    }
+                }
+#endif
+            });
+
         try
         {
-            Services.StartupTrace.Log("avalonia:build");
-            BuildAvaloniaApp()
-                .AfterSetup(_ =>
-                {
-                    Services.StartupTrace.Log("avalonia:after-setup");
-                    Services.LinuxRenderingOptions.StartRuntimeGraphicsProbe();
-                    Services.CrashLog.AttachDispatcher();
-                })
-                .StartWithClassicDesktopLifetime(args);
-            Services.StartupTrace.Log("lifetime:returned");
+            return builder.RunApplication(application, args);
         }
         catch (Exception ex)
         {
-            Services.StartupTrace.LogException("main:catch", ex);
-            Services.CrashLog.WriteCrash("Main", ex, isTerminating: true);
+            _ = AwCrashLog.WriteCrash("Main", ex, isTerminating: true);
             throw;
         }
         finally
         {
-            Services.StartupTrace.Log("main:end");
+            AwAppHost.Reset();
         }
-    }
-
-    // Also used by the XAML previewer of your IDE. UseArcApp() (AppSetup.cs) sets up the fonts, Arc and the theme.
-    public static AppBuilder BuildAvaloniaApp()
-    {
-        var builder = AppBuilder.Configure<App>()
-                                .UsePlatformDetect()
-                                .With(new SkiaOptions { MaxGpuResourceSizeBytes = 48 * 1024 * 1024 })
-                                .UseArcApp();
-        if (OperatingSystem.IsLinux())
-        {
-            var x11Options = Services.LinuxRenderingOptions.Create();
-            Services.LinuxRenderingOptions.LogConfiguredOptions(x11Options);
-            builder = builder.With(x11Options);
-        }
-#if DEBUG
-        builder = builder.LogToTrace();
-#endif
-        return builder;
     }
 }

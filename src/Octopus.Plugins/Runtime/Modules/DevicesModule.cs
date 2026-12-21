@@ -40,6 +40,7 @@ public sealed class DevicesModule : IPluginApiModule
             ["target"] = device.Target,
             ["status"] = device.Status,
             ["capabilities"] = caps,
+            ["supportsPluginTools"] = device.EffectiveSupportsPluginTools,
         };
     }
 

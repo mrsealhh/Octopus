@@ -7,6 +7,8 @@ public interface IAppPaths
     string DataDirectory { get; }
     /// <summary>Files that can be deleted at any time (agent-scan.json).</summary>
     string CacheDirectory { get; }
+    /// <summary>Device key, relay session, and paired-peer metadata. Defaults to <c>&lt;DataDirectory&gt;/remote</c>.</summary>
+    string RemoteDirectory => Path.Combine(DataDirectory, "remote");
 }
 
 /// <summary>The dialect a command line must be quoted for. Chosen by shell, not by operating system.</summary>
@@ -172,4 +174,34 @@ public interface IFileOpener
     /// is refused and false is returned.
     /// </summary>
     bool OpenUrl(string url);
+}
+
+/// <summary>Sends OS-level desktop notifications (for example macOS Notification Center) when agents finish or need input (#349).</summary>
+public interface ISystemNotificationService
+{
+    /// <summary>Raised when the user clicks a delivered OS notification. Payload is the optional <c>actionId</c> passed to <see cref="Send"/>.</summary>
+    event EventHandler<string?>? Activated;
+
+    /// <summary>Initializes any OS notification delegate needed to receive click activations.</summary>
+    void Initialize();
+
+    void Send(string title, string body, bool playSound = true, string? actionId = null);
+}
+
+/// <summary>No-op fallback for headless hosts and platforms without an OS notification backend wired yet.</summary>
+public sealed class NoSystemNotificationService : ISystemNotificationService
+{
+    public event EventHandler<string?>? Activated
+    {
+        add { }
+        remove { }
+    }
+
+    public void Initialize()
+    {
+    }
+
+    public void Send(string title, string body, bool playSound = true, string? actionId = null)
+    {
+    }
 }

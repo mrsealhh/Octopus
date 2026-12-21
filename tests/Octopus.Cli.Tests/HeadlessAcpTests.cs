@@ -10,8 +10,8 @@ using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
+using Octopus.App.Collab;
 using Octopus.Cli.Runtime;
-using Octopus.Runtime.Headless;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.FileSystem;
@@ -25,6 +25,7 @@ using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
 using Octopus.Remote.Transport;
+using Octopus.Runtime.Headless;
 using Octopus.Storage;
 using Octopus.Terminal;
 using Octopus.Terminal.MiniPty;
@@ -468,6 +469,96 @@ public sealed class HeadlessAcpTests
         }, signal);
 
         Assert.Equal("model-b", fixture.SessionFactory.LastSession?.SelectedModelId);
+    }
+
+    [Fact]
+    public void Mention_context_block_orders_entries_escapes_attributes_and_keeps_the_tool_hints()
+    {
+        var block = CollabMentionContext.Build(
+        [
+            new CollabMentionContextEntry(
+                CollabMentionKinds.Session, "s1", "@Claude \"Lead\"",
+                AgentId: "claude", Surface: "gui", Status: "working", Branch: "feat/login"),
+            new CollabMentionContextEntry(CollabMentionKinds.Agent, "codex", "@Codex"),
+            new CollabMentionContextEntry(
+                CollabMentionKinds.DeviceAgent, "mac/claude", "@Mac/Claude", DeviceName: "MacBook Pro"),
+        ]);
+
+        Assert.StartsWith(Environment.NewLine + "<octopus-mentions>", block, StringComparison.Ordinal);
+        Assert.Contains("<session order=\"1\" id=\"s1\" label=\"@Claude &quot;Lead&quot;\" agent=\"claude\" surface=\"gui\" status=\"working\" branch=\"feat/login\" />", block, StringComparison.Ordinal);
+        Assert.Contains("<agent order=\"2\" id=\"codex\" label=\"@Codex\" action=\"delegate_or_spawn\" />", block, StringComparison.Ordinal);
+        Assert.Contains("<device-agent order=\"3\" device_id=\"mac\" device=\"MacBook Pro\" agent=\"claude\" label=\"@Mac/Claude\" action=\"delegate\" />", block, StringComparison.Ordinal);
+        // Host-neutral: the hint names the tools but not their arguments, which differ between hosts.
+        Assert.Contains("send_message or read_session with a <session>'s id", block, StringComparison.Ordinal);
+        Assert.DoesNotContain("target_session_id", block, StringComparison.Ordinal);
+        Assert.Contains("delegate_task(target=<agent>, device=<device_id>", block, StringComparison.Ordinal);
+        Assert.EndsWith("</octopus-mentions>", block, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Headless_prompt_resolves_inline_session_mentions_into_the_context_block_without_changing_the_visible_turn()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+
+        var item = await fixture.Workspace.CreateItemAsync(new CreateItemMessage
+        {
+            ProjectId = fixture.Project.Id,
+            Kind = ItemKinds.Agent,
+            AgentId = "fake-acp",
+            Surface = ItemSurfaces.Gui,
+            Prompt = "initial hello",
+        });
+        var peer = await fixture.Workspace.CreateItemAsync(new CreateItemMessage
+        {
+            ProjectId = fixture.Project.Id,
+            Kind = ItemKinds.Agent,
+            AgentId = "fake-acp",
+            Surface = ItemSurfaces.Gui,
+            Title = "Reviewer",
+        });
+
+        var updates = new ConcurrentQueue<AcpUpdateMessage>();
+        var signal = new SemaphoreSlim(0);
+        using var attachment = await fixture.Workspace.AttachConversationAsync(item.Id, u =>
+        {
+            updates.Enqueue(u);
+            signal.Release();
+        });
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { CompletedPromptCount: >= 1 }, signal);
+
+        const string prompt = "请 @Fake ACP（Reviewer） 看一下";
+        await fixture.Workspace.PromptAsync(new AcpPromptMessage
+        {
+            ItemId = item.Id,
+            Text = prompt,
+            Mentions =
+            [
+                new AcpMentionMessage
+                {
+                    Kind = CollabMentionKinds.Session,
+                    TargetId = peer.Id,
+                    Text = "@Fake ACP（Reviewer）",
+                    AgentId = "fake-acp",
+                },
+            ],
+        });
+
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { CompletedPromptCount: >= 2 }, signal);
+        var sent = fixture.SessionFactory.LastSession!.Prompts[^1].Text;
+        Assert.StartsWith(prompt, sent, StringComparison.Ordinal);
+        Assert.Contains("<octopus-mentions>", sent, StringComparison.Ordinal);
+        Assert.Contains($"id=\"{peer.Id}\"", sent, StringComparison.Ordinal);
+        Assert.Contains("label=\"@Fake ACP（Reviewer）\"", sent, StringComparison.Ordinal);
+        Assert.Contains("status=\"idle\"", sent, StringComparison.Ordinal);
+
+        // The person's turn keeps exactly what they wrote; the block is model context only.
+        var history = await fixture.Workspace.ReadConversationHistoryAsync(new AcpHistoryRequestMessage
+        {
+            ItemId = item.Id,
+            Limit = 10,
+        });
+        var userTurn = Assert.Single(history.Entries, e => e.Kind == AcpEntryKinds.User && e.Text == prompt);
+        Assert.Equal(prompt, userTurn.Text);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition, SemaphoreSlim signal)

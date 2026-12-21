@@ -1,0 +1,466 @@
+@using System.Globalization
+@using global::Octopus.Platform.Updates
+@using global::Octopus.Updates
+@using Octopus.App.Composition
+@using Octopus.App.Platform
+
+<div class="octo-update-card" data-slot="update-card-view" data-state="@State" data-lang="@LangVersion">
+    <div class="octo-row-between" style="align-items: flex-start;">
+        <div class="octo-row-inline" style="align-items: flex-start; gap: 10px; flex: 1; min-width: 0;">
+            <div class="@IconBadgeClass">
+                <Icon Document="@StatusIcon" Size="15px" />
+            </div>
+            <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                <text style="font-size: 13px; font-weight: 600; color: var(--arc-foreground);">@TitleText</text>
+                <text class="octo-settings-row-desc">@DetailText</text>
+            </div>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(EffectiveReleaseNotes) || !string.IsNullOrWhiteSpace(EffectiveNotesUrl))
+    {
+        <div style="display: flex; justify-content: flex-start;">
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnOpenNotesClicked">
+                <span>@AppLangResources.Get(AppLangResourceKind.UpdateNotes)</span>
+                <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
+            </AwA.Arc.Button>
+        </div>
+    }
+
+    @if (State == "downloading")
+    {
+        <div class="octo-col" style="gap: 4px;" data-slot="update-download-progress">
+            @if (!string.IsNullOrWhiteSpace(ProgressSizeText))
+            {
+                <text class="octo-settings-row-desc" data-slot="update-download-size">@ProgressSizeText</text>
+            }
+            <AwA.Arc.Progress Value="@ProgressPercent" Max="100" ShowLabel="true" Label="@SpeedText" />
+        </div>
+    }
+
+    <div class="octo-update-footer" data-slot="update-card-actions">
+        @if (State == "available")
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSkipClicked">
+                @AppLangResources.Get(AppLangResourceKind.UpdateSkip)
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDefer3DaysClicked">
+                @AppLangResources.Get(AppLangResourceKind.UpdateDefer3Days)
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStartDownload">
+                @AppLangResources.Get(AppLangResourceKind.UpdateDownload)
+            </AwA.Arc.Button>
+        }
+        else if (State == "unsupported")
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDefer3DaysClicked">
+                @AppLangResources.Get(AppLangResourceKind.UpdateDefer3Days)
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnOpenNotesClicked">
+                @AppLangResources.Get(AppLangResourceKind.UpdateOpenPage)
+            </AwA.Arc.Button>
+        }
+        else if (State == "downloading")
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnCancelDownloadClick">
+                @AppLangResources.Get(AppLangResourceKind.Cancel)
+            </AwA.Arc.Button>
+        }
+        else if (State == "ready")
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+                @AppLangResources.Get(AppLangResourceKind.UpdateLater)
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnRestartClicked">
+                @AppLangResources.Get(AppLangResourceKind.UpdateRestart)
+            </AwA.Arc.Button>
+        }
+        else
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStartDownload">
+                @AppLangResources.Get(AppLangResourceKind.UpdateRetry)
+            </AwA.Arc.Button>
+        }
+    </div>
+</div>
+
+@code {
+    public string Version { get; set; } = string.Empty;
+    public string InitialState { get; set; } = "available";
+    public string ReleaseNotesMarkdown { get; set; } = string.Empty;
+    public IUpdateService? UpdateService { get; set; }
+    public Action? OnOpenNotes { get; set; }
+    public Action? OnSkip { get; set; }
+    public Action<int>? OnDeferDays { get; set; }
+    public Action? OnDownloadRequested { get; set; }
+    public Action? OnCancelDownload { get; set; }
+    public Action? OnRestartAndInstall { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _state = "available";
+
+    [State]
+    private double _progressPercent;
+
+    [State]
+    private string _progressSizeText = string.Empty;
+
+    [State]
+    private string _speedText = string.Empty;
+
+    [State]
+    private string _serviceVersion = string.Empty;
+
+    [State]
+    private string _serviceNotes = string.Empty;
+
+    [State]
+    private string _serviceNotesUrl = string.Empty;
+
+    [State]
+    private string _serviceDetail = string.Empty;
+
+    private IUpdateService? _subscribedService;
+    private bool _mounted;
+
+    private IUpdateService? EffectiveUpdateService => AwSettingsServices.Resolve(UpdateService);
+
+    public string CurrentState => State;
+    public double CurrentProgressPercent => ProgressPercent;
+    public string CurrentSpeedText => SpeedText;
+    public string CurrentProgressSizeText => ProgressSizeText;
+
+    private string EffectiveVersion =>
+        !string.IsNullOrWhiteSpace(ServiceVersion)
+            ? ServiceVersion
+            : (string.IsNullOrWhiteSpace(Version) ? string.Empty : Version.Trim());
+
+    private string EffectiveReleaseNotes =>
+        !string.IsNullOrWhiteSpace(ServiceNotes)
+            ? ServiceNotes
+            : ReleaseNotesMarkdown;
+
+    private string EffectiveNotesUrl => ServiceNotesUrl;
+
+    private string IconBadgeClass => State switch
+    {
+        "ready" => "octo-update-icon ready",
+        "failed" => "octo-update-icon failed",
+        _ => "octo-update-icon",
+    };
+
+    private global::AwAUI.Svg.SvgDocument StatusIcon => State switch
+    {
+        "ready" => ArcIcons.CircleCheck,
+        "failed" => ArcIcons.CircleAlert,
+        _ => ArcIcons.ArrowUp,
+    };
+
+    private string TitleText => State switch
+    {
+        "downloading" => AppLangResources.Format(AppLangResourceKind.UpdateDownloadingTitle, (object)EffectiveVersion),
+        "ready" => AppLangResources.Format(AppLangResourceKind.UpdateReadyTitle, (object)EffectiveVersion),
+        "failed" => AppLangResources.Get(AppLangResourceKind.UpdateFailedTitle),
+        _ => AppLangResources.Format(AppLangResourceKind.UpdateAvailableTitle, (object)EffectiveVersion),
+    };
+
+    private string DetailText => !string.IsNullOrWhiteSpace(ServiceDetail)
+        ? ServiceDetail
+        : State switch
+        {
+            "ready" => AppLangResources.Get(AppLangResourceKind.UpdateReadyDetail),
+            "failed" => AppLangResources.Get(AppLangResourceKind.UpdateErrorNetwork),
+            _ => string.IsNullOrWhiteSpace(EffectiveVersion) ? "Octopus" : $"Octopus v{EffectiveVersion}",
+        };
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwUpdateStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        if (!string.IsNullOrWhiteSpace(InitialState))
+        {
+            State = InitialState;
+        }
+
+        _subscribedService = EffectiveUpdateService;
+        if (_subscribedService is not null)
+        {
+            _subscribedService.Changed += OnUpdateServiceChanged;
+            SyncFromSnapshot(_subscribedService.Current, allowOverwriteInitialState: false);
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedService is not null)
+        {
+            _subscribedService.Changed -= OnUpdateServiceChanged;
+            _subscribedService = null;
+        }
+    }
+
+    public void StartDownload()
+    {
+        State = "downloading";
+        OnDownloadRequested?.Invoke();
+        if (OnDownloadRequested is null && EffectiveUpdateService is { } service)
+        {
+            _ = service.DownloadAsync();
+        }
+    }
+
+    public void CancelDownload()
+    {
+        State = "available";
+        ProgressPercent = 0;
+        ProgressSizeText = string.Empty;
+        SpeedText = string.Empty;
+        OnCancelDownload?.Invoke();
+        if (OnCancelDownload is null && EffectiveUpdateService is { } service)
+        {
+            service.CancelDownload();
+        }
+    }
+
+    public void SkipVersion()
+    {
+        OnSkip?.Invoke();
+        if (OnSkip is null && EffectiveUpdateService is { } service)
+        {
+            service.SkipOffered();
+            OnClose?.Invoke();
+        }
+    }
+
+    public void Defer(int days = 3)
+    {
+        var effectiveDays = days > 0 ? days : 3;
+        OnDeferDays?.Invoke(effectiveDays);
+        if (OnDeferDays is null && EffectiveUpdateService is { } service)
+        {
+            service.Defer(TimeSpan.FromDays(effectiveDays));
+            OnClose?.Invoke();
+        }
+    }
+
+    public void ApplyAndRestart()
+    {
+        if (EffectiveUpdateService is { } service)
+        {
+            service.RelaunchAfterInstall = true;
+        }
+
+        if (OnRestartAndInstall is not null)
+        {
+            OnRestartAndInstall.Invoke();
+            return;
+        }
+
+        if (EffectiveUpdateService is { } svc && svc.InstallOnExit())
+        {
+            OnClose?.Invoke();
+        }
+    }
+
+    public void SetDownloadProgress(double percent, string? speedText = null, string? sizeText = null)
+    {
+        ProgressPercent = Math.Clamp(percent, 0, 100);
+        if (speedText is not null)
+        {
+            SpeedText = speedText;
+        }
+
+        if (sizeText is not null)
+        {
+            ProgressSizeText = sizeText;
+        }
+    }
+
+    public void SetCardState(string state)
+    {
+        if (!string.IsNullOrWhiteSpace(state))
+        {
+            State = state;
+        }
+    }
+
+    private void OnUpdateServiceChanged(object? sender, EventArgs e)
+    {
+        if (!_mounted || _subscribedService is null)
+        {
+            return;
+        }
+
+        var snapshot = _subscribedService.Current;
+        RunOnUiThread(() =>
+        {
+            if (_mounted)
+            {
+                SyncFromSnapshot(snapshot, allowOverwriteInitialState: true);
+            }
+        });
+    }
+
+    private void SyncFromSnapshot(UpdateSnapshot snapshot, bool allowOverwriteInitialState)
+    {
+        var mappedState = snapshot.Status switch
+        {
+            UpdateStatus.Available when snapshot.Offer is not null => snapshot.CanInstall ? "available" : "unsupported",
+            UpdateStatus.Downloading => "downloading",
+            UpdateStatus.Ready => "ready",
+            UpdateStatus.Failed when !snapshot.IsQuietError => "failed",
+            _ => null,
+        };
+
+        if (mappedState is null)
+        {
+            return;
+        }
+
+        if (allowOverwriteInitialState || snapshot.Offer is not null)
+        {
+            State = mappedState;
+        }
+
+        if (snapshot.Offer is { } offer)
+        {
+            ServiceVersion = offer.Version.ToString();
+            ServiceNotes = offer.Notes ?? string.Empty;
+            ServiceNotesUrl = offer.NotesUrl ?? string.Empty;
+        }
+
+        ServiceDetail = mappedState switch
+        {
+            "ready" => AppLangResources.Get(AppLangResourceKind.UpdateReadyDetail),
+            "failed" => FormatError(snapshot),
+            "unsupported" when snapshot.Offer is not null =>
+                FormatRelease(snapshot.Offer) + " · " + FormatUnsupported(snapshot.InstallKind),
+            _ when snapshot.Offer is not null => FormatRelease(snapshot.Offer),
+            _ => string.Empty,
+        };
+
+        if (mappedState == "downloading" && snapshot.Progress is { } progress)
+        {
+            ProgressPercent = Math.Clamp(progress.Fraction * 100d, 0d, 100d);
+            ProgressSizeText = AppLangResources.Format(
+                AppLangResourceKind.UpdateProgressSize,
+                FormatMegabytes(progress.Received),
+                FormatMegabytes(progress.Total));
+            SpeedText = FormatSpeed(progress);
+        }
+        else if (mappedState != "downloading")
+        {
+            ProgressPercent = 0;
+            ProgressSizeText = string.Empty;
+            SpeedText = string.Empty;
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, string _)
+    {
+        if (_subscribedService is not null)
+        {
+            SyncFromSnapshot(_subscribedService.Current, allowOverwriteInitialState: false);
+        }
+
+        LangVersion++;
+    }
+
+    private void OnStartDownload(global::AwAUI.UI.PointerEvent _) => StartDownload();
+
+    private void OnCancelDownloadClick(global::AwAUI.UI.PointerEvent _) => CancelDownload();
+
+    private void OnSkipClicked(global::AwAUI.UI.PointerEvent _) => SkipVersion();
+
+    private void OnDefer3DaysClicked(global::AwAUI.UI.PointerEvent _) => Defer(3);
+
+    private void OnRestartClicked(global::AwAUI.UI.PointerEvent _) => ApplyAndRestart();
+
+    private void OnOpenNotesClicked(global::AwAUI.UI.PointerEvent e)
+    {
+        if (OnOpenNotes is not null)
+        {
+            OnOpenNotes.Invoke();
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(EffectiveNotesUrl)
+            && Uri.TryCreate(EffectiveNotesUrl, UriKind.Absolute, out var uri)
+            && AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private static string FormatError(UpdateSnapshot snapshot) => snapshot.Error switch
+    {
+        UpdateErrorKind.RateLimited => AppLangResources.Get(AppLangResourceKind.UpdateErrorRateLimited),
+        UpdateErrorKind.Integrity => AppLangResources.Get(AppLangResourceKind.UpdateErrorIntegrity),
+        UpdateErrorKind.Package => AppLangResources.Format(AppLangResourceKind.UpdateErrorPackage, (object)(snapshot.ErrorDetail ?? string.Empty)),
+        UpdateErrorKind.Disk => AppLangResources.Format(AppLangResourceKind.UpdateErrorDisk, (object)(snapshot.ErrorDetail ?? string.Empty)),
+        UpdateErrorKind.Install => AppLangResources.Format(
+            AppLangResourceKind.UpdateErrorInstall,
+            (object)(snapshot.Offer?.Version.ToString() ?? string.Empty),
+            (object)(snapshot.ErrorDetail ?? string.Empty)),
+        _ => AppLangResources.Get(AppLangResourceKind.UpdateErrorNetwork),
+    };
+
+    private static string FormatUnsupported(InstallKind kind) => kind == InstallKind.ReadOnly
+        ? AppLangResources.Get(AppLangResourceKind.UpdateReadOnlyDetail)
+        : AppLangResources.Get(AppLangResourceKind.UpdatePortableDetail);
+
+    private static string FormatRelease(UpdateOffer offer)
+    {
+        var kind = AppLangResources.Get(offer.Version.IsPreview
+            ? AppLangResourceKind.UpdateKindPreview
+            : AppLangResourceKind.UpdateKindRelease);
+        return offer.PublishedAt is { } date
+            ? $"{kind} · {AppLangResources.Format(AppLangResourceKind.UpdatePublished, (object)date.ToLocalTime().ToString("d", CultureInfo.CurrentCulture))}"
+            : kind;
+    }
+
+    private static string FormatSpeed(DownloadProgress progress)
+    {
+        var parts = new List<string>(2);
+        if (progress.BytesPerSecond > 0)
+        {
+            parts.Add($"{FormatMegabytes((long)progress.BytesPerSecond)} MB/s");
+        }
+
+        if (progress.Remaining is { } left)
+        {
+            parts.Add(left < TimeSpan.FromSeconds(90)
+                ? AppLangResources.Format(AppLangResourceKind.UpdateRemainingSeconds, Math.Max(1, (int)Math.Ceiling(left.TotalSeconds)))
+                : AppLangResources.Format(AppLangResourceKind.UpdateRemainingMinutes, (int)Math.Ceiling(left.TotalMinutes)));
+        }
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string FormatMegabytes(long bytes) =>
+        (bytes / 1024d / 1024d).ToString("0.0", CultureInfo.InvariantCulture);
+
+    private static void RunOnUiThread(Action action)
+    {
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+}

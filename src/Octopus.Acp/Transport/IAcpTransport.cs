@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 
@@ -45,9 +46,19 @@ public sealed class AcpStreamTransport : IAcpTransport
 
     public async Task SendAsync(string jsonLine, CancellationToken cancellationToken)
     {
-        var bytes = Utf8NoBom.GetBytes(jsonLine + "\n");
-        await _output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
-        await _output.FlushAsync(cancellationToken).ConfigureAwait(false);
+        var maxBytes = Utf8NoBom.GetMaxByteCount(jsonLine.Length) + 1;
+        var buffer = ArrayPool<byte>.Shared.Rent(maxBytes);
+        try
+        {
+            var written = Utf8NoBom.GetBytes(jsonLine.AsSpan(), buffer);
+            buffer[written++] = (byte)'\n';
+            await _output.WriteAsync(buffer.AsMemory(0, written), cancellationToken).ConfigureAwait(false);
+            await _output.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     public async Task RunReceiveLoopAsync(

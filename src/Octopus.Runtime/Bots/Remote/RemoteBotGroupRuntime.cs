@@ -24,7 +24,7 @@ public sealed class RemoteBotGroupRuntime : IBotGroupRemoteRuntime, IDisposable
 
     public RemoteBotGroupRuntime(RemoteClientRuntime runtime, IAppPaths paths)
         : this(async (host, ct) => new RemoteBotGroupPeer(await runtime.ConnectAsync(host).WaitAsync(ct).ConfigureAwait(false)),
-            Path.Combine(paths.DataDirectory, "remote", "group-sessions"), TimeSpan.FromMinutes(30), TimeSpan.FromSeconds(5))
+            Path.Combine(paths.RemoteDirectory, "group-sessions"), TimeSpan.FromMinutes(30), TimeSpan.FromSeconds(5))
     {
     }
 

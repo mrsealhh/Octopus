@@ -17,6 +17,7 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
 {
     /// <summary>How long the file waits after a change; the changes made within it are written once.</summary>
     private static readonly TimeSpan WriteDelay = TimeSpan.FromMilliseconds(400);
+    private const int MaxSecretStoreConcurrency = 8;
 
     private readonly string _path = Path.Combine(paths.DataDirectory, "settings.json");
     /// <summary>Guards <see cref="Current"/>, the pending flag and the timer.</summary>
@@ -252,39 +253,43 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         var diskServers = model.Agents.McpServers.Select(s => s.Clone()).ToList();
         var diskAcpServers = model.Agents.AcpMcpServers.Select(CloneAcpServer).ToList();
         HashSet<string> activeKeys = [with(StringComparer.Ordinal)];
+        List<(Dictionary<string, string> MemoryMap, string Key, string SecretName)> pendingGets = [];
+        List<(Dictionary<string, string> DiskMap, string Key, string SecretName, string Value)> pendingSets = [];
         var migratedAny = migratedLayout;
 
-        RunSecretStoreSync(async () =>
+        for (var i = 0; i < model.Agents.McpServers.Count; i++)
         {
-            for (var i = 0; i < model.Agents.McpServers.Count; i++)
-            {
-                var mem = model.Agents.McpServers[i];
-                var disk = diskServers[i];
-                if (await LoadOrMigrateMapAsync(mem.Env, disk.Env, k => McpSecretReference.SecretNameForServerEnv(mem.Id, k), activeKeys).ConfigureAwait(false))
-                {
-                    migratedAny = true;
-                }
-                if (await LoadOrMigrateMapAsync(mem.Headers, disk.Headers, k => McpSecretReference.SecretNameForServerHeader(mem.Id, k), activeKeys).ConfigureAwait(false))
-                {
-                    migratedAny = true;
-                }
-            }
+            var mem = model.Agents.McpServers[i];
+            var disk = diskServers[i];
+            CollectMapWork(mem.Env, disk.Env, k => McpSecretReference.SecretNameForServerEnv(mem.Id, k), activeKeys, pendingGets, pendingSets);
+            CollectMapWork(mem.Headers, disk.Headers, k => McpSecretReference.SecretNameForServerHeader(mem.Id, k), activeKeys, pendingGets, pendingSets);
+        }
 
-            for (var i = 0; i < model.Agents.AcpMcpServers.Count; i++)
+        for (var i = 0; i < model.Agents.AcpMcpServers.Count; i++)
+        {
+            var mem = model.Agents.AcpMcpServers[i];
+            var disk = diskAcpServers[i];
+            var serverKey = AcpServerKey(mem, i);
+            CollectMapWork(mem.Env, disk.Env, k => McpSecretReference.SecretNameForAcpEnv(serverKey, k), activeKeys, pendingGets, pendingSets);
+            CollectMapWork(mem.Headers, disk.Headers, k => McpSecretReference.SecretNameForAcpHeader(serverKey, k), activeKeys, pendingGets, pendingSets);
+        }
+
+        if (pendingGets.Count > 0 || pendingSets.Count > 0)
+        {
+            RunSecretStoreSync(async () =>
             {
-                var mem = model.Agents.AcpMcpServers[i];
-                var disk = diskAcpServers[i];
-                var serverKey = AcpServerKey(mem, i);
-                if (await LoadOrMigrateMapAsync(mem.Env, disk.Env, k => McpSecretReference.SecretNameForAcpEnv(serverKey, k), activeKeys).ConfigureAwait(false))
+                if (pendingGets.Count > 0)
+                {
+                    await HydrateSecretsAsync(pendingGets).ConfigureAwait(false);
+                }
+
+                if (pendingSets.Count > 0
+                    && await MigrateSecretsAsync(pendingSets, activeKeys).ConfigureAwait(false))
                 {
                     migratedAny = true;
                 }
-                if (await LoadOrMigrateMapAsync(mem.Headers, disk.Headers, k => McpSecretReference.SecretNameForAcpHeader(serverKey, k), activeKeys).ConfigureAwait(false))
-                {
-                    migratedAny = true;
-                }
-            }
-        });
+            });
+        }
 
         if (migratedAny)
         {
@@ -350,15 +355,15 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         nextPersisted = activeKeys;
     }
 
-    private async Task<bool> LoadOrMigrateMapAsync(
+    private void CollectMapWork(
         Dictionary<string, string> memoryMap,
         Dictionary<string, string> diskMap,
         Func<string, string> secretNameForKey,
-        HashSet<string> activeKeys)
+        HashSet<string> activeKeys,
+        List<(Dictionary<string, string> MemoryMap, string Key, string SecretName)> pendingGets,
+        List<(Dictionary<string, string> DiskMap, string Key, string SecretName, string Value)> pendingSets)
     {
-        if (diskMap.Count == 0) return false;
-        var migrated = false;
-        List<(string Key, string Value)>? diskUpdates = null;
+        if (diskMap.Count == 0) return;
         foreach (var (key, value) in diskMap)
         {
             if (McpSecretReference.TryParseSecretName(value, out var existingSecretName))
@@ -366,33 +371,158 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
                 activeKeys.Add(existingSecretName);
                 if (secrets is { IsAvailable: true })
                 {
-                    var resolved = await TryGetSecretAsync(existingSecretName).ConfigureAwait(false);
-                    if (resolved is not null)
-                    {
-                        memoryMap[key] = resolved;
-                        _syncedSecretValues[existingSecretName] = resolved;
-                    }
+                    pendingGets.Add((memoryMap, key, existingSecretName));
                 }
             }
             else if (!string.IsNullOrEmpty(value) && secrets is { IsAvailable: true })
             {
-                var secretName = secretNameForKey(key);
-                if (await TrySetSecretAsync(secretName, value).ConfigureAwait(false))
+                pendingSets.Add((diskMap, key, secretNameForKey(key), value));
+            }
+        }
+    }
+
+    private async Task HydrateSecretsAsync(List<(Dictionary<string, string> MemoryMap, string Key, string SecretName)> pendingGets)
+    {
+        if (pendingGets.Count == 1)
+        {
+            var item = pendingGets[0];
+            var resolved = await TryGetSecretAsync(item.SecretName).ConfigureAwait(false);
+            if (resolved is not null)
+            {
+                item.MemoryMap[item.Key] = resolved;
+                _syncedSecretValues[item.SecretName] = resolved;
+            }
+            return;
+        }
+
+        // Deduplicate secret names so shared references hit the OS keychain only once.
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
+        List<string> distinctNames = [with(capacity: pendingGets.Count)];
+        foreach (var item in pendingGets)
+        {
+            if (seen.Add(item.SecretName))
+            {
+                distinctNames.Add(item.SecretName);
+            }
+        }
+
+        var values = new string?[distinctNames.Count];
+        using var throttle = new SemaphoreSlim(MaxSecretStoreConcurrency, MaxSecretStoreConcurrency);
+        var tasks = new Task[distinctNames.Count];
+        for (var i = 0; i < distinctNames.Count; i++)
+        {
+            var index = i;
+            var secretName = distinctNames[i];
+            tasks[i] = FetchAsync(index, secretName);
+        }
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+
+        var resolvedByName = new Dictionary<string, string>(distinctNames.Count, StringComparer.Ordinal);
+        for (var i = 0; i < distinctNames.Count; i++)
+        {
+            if (values[i] is { } resolved)
+            {
+                resolvedByName[distinctNames[i]] = resolved;
+                _syncedSecretValues[distinctNames[i]] = resolved;
+            }
+        }
+
+        foreach (var item in pendingGets)
+        {
+            if (resolvedByName.TryGetValue(item.SecretName, out var resolved))
+            {
+                item.MemoryMap[item.Key] = resolved;
+            }
+        }
+
+        async Task FetchAsync(int index, string secretName)
+        {
+            await throttle.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                values[index] = await TryGetSecretAsync(secretName).ConfigureAwait(false);
+            }
+            finally
+            {
+                throttle.Release();
+            }
+        }
+    }
+
+    private async Task<bool> MigrateSecretsAsync(
+        List<(Dictionary<string, string> DiskMap, string Key, string SecretName, string Value)> pendingSets,
+        HashSet<string> activeKeys)
+    {
+        var migrated = false;
+        if (pendingSets.Count == 1)
+        {
+            var item = pendingSets[0];
+            if (await TrySetSecretAsync(item.SecretName, item.Value).ConfigureAwait(false))
+            {
+                _syncedSecretValues[item.SecretName] = item.Value;
+                item.DiskMap[item.Key] = McpSecretReference.Prefix + item.SecretName;
+                activeKeys.Add(item.SecretName);
+                migrated = true;
+            }
+            return migrated;
+        }
+
+        // Preserve exact overwrite order if two entries share the same secret key; otherwise write concurrently.
+        HashSet<string> uniqueNames = [with(StringComparer.Ordinal)];
+        var hasDuplicates = false;
+        foreach (var item in pendingSets)
+        {
+            if (!uniqueNames.Add(item.SecretName))
+            {
+                hasDuplicates = true;
+                break;
+            }
+        }
+
+        var succeeded = new bool[pendingSets.Count];
+        if (hasDuplicates)
+        {
+            for (var i = 0; i < pendingSets.Count; i++)
+            {
+                succeeded[i] = await TrySetSecretAsync(pendingSets[i].SecretName, pendingSets[i].Value).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            using var throttle = new SemaphoreSlim(MaxSecretStoreConcurrency, MaxSecretStoreConcurrency);
+            var tasks = new Task[pendingSets.Count];
+            for (var i = 0; i < pendingSets.Count; i++)
+            {
+                var index = i;
+                var item = pendingSets[i];
+                tasks[i] = StoreAsync(index, item.SecretName, item.Value);
+            }
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            async Task StoreAsync(int index, string secretName, string value)
+            {
+                await throttle.WaitAsync().ConfigureAwait(false);
+                try
                 {
-                    _syncedSecretValues[secretName] = value;
-                    (diskUpdates ??= []).Add((key, McpSecretReference.Prefix + secretName));
-                    activeKeys.Add(secretName);
-                    migrated = true;
+                    succeeded[index] = await TrySetSecretAsync(secretName, value).ConfigureAwait(false);
+                }
+                finally
+                {
+                    throttle.Release();
                 }
             }
         }
-        if (diskUpdates is not null)
+
+        for (var i = 0; i < pendingSets.Count; i++)
         {
-            foreach (var (key, value) in diskUpdates)
-            {
-                diskMap[key] = value;
-            }
+            if (!succeeded[i]) continue;
+            var item = pendingSets[i];
+            _syncedSecretValues[item.SecretName] = item.Value;
+            item.DiskMap[item.Key] = McpSecretReference.Prefix + item.SecretName;
+            activeKeys.Add(item.SecretName);
+            migrated = true;
         }
+
         return migrated;
     }
 

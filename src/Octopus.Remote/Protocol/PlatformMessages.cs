@@ -1,6 +1,86 @@
+using System.Text.RegularExpressions;
+
 namespace Octopus.Remote.Protocol;
 
 // ---- Global ACP Inbox Pending Approvals (acp/pendingApprovals) ----
+
+/// <summary>Shared NativeAOT-safe metadata helper used by desktop and headless hosts to populate optional approval risk and summary fields.</summary>
+public static partial class ApprovalProtocolMetadata
+{
+    public static string ClassifyRisk(string? title, string? detail, string? warning, string? kind = "permission")
+    {
+        if (!string.IsNullOrWhiteSpace(warning)) return "high";
+
+        var combined = $"{title}\n{detail}";
+        if (DestructiveRmRegex().IsMatch(combined)
+            || GitForcePushRegex().IsMatch(combined)
+            || DestructiveSqlRegex().IsMatch(combined)
+            || SudoRegex().IsMatch(combined)
+            || RecursiveChmodRegex().IsMatch(combined)
+            || RemotePipeShellRegex().IsMatch(combined)
+            || SecretPathRegex().IsMatch(combined))
+        {
+            return "high";
+        }
+
+        if (IsReadOnly(detail, title)) return "low";
+        if (string.Equals(kind, "plan", StringComparison.OrdinalIgnoreCase)) return "medium";
+        return "medium";
+    }
+
+    public static string? BuildSummary(string? title, string? detail, string? kind = "permission")
+    {
+        if (string.IsNullOrWhiteSpace(detail)) return null;
+        var normalizedTitle = (title ?? "").Trim();
+        foreach (var rawLine in detail.Split('\n'))
+        {
+            var line = rawLine.Trim().TrimStart('#', '-', '*', '>').Trim();
+            if (line.Length == 0 || line.StartsWith("```", StringComparison.Ordinal)) continue;
+            line = WhitespaceRegex().Replace(line, " ");
+            if (string.Equals(line, normalizedTitle, StringComparison.OrdinalIgnoreCase)) continue;
+            return line.Length <= 120 ? line : line[..119].TrimEnd() + "…";
+        }
+        return null;
+    }
+
+    private static bool IsReadOnly(string? detail, string? title)
+    {
+        var candidate = !string.IsNullOrWhiteSpace(detail) ? detail.Trim() : (title ?? "").Trim();
+        if (candidate.Length == 0) return false;
+        if (candidate.Contains('>', StringComparison.Ordinal) || candidate.Contains("&&", StringComparison.Ordinal) || candidate.Contains(';', StringComparison.Ordinal))
+        {
+            return false;
+        }
+        return ReadOnlyCommandRegex().IsMatch(candidate);
+    }
+
+    [GeneratedRegex(@"(?i)(?:^|[\s;&|])rm\s+(?:-[a-z]*[rf][a-z]*\b|--force\b|--recursive\b)", RegexOptions.CultureInvariant)]
+    private static partial Regex DestructiveRmRegex();
+
+    [GeneratedRegex(@"(?i)\bgit\s+(?:push\b[^\n]*(?:--force(?:-with-lease)?\b|\s-f\b)|reset\s+--hard\b|clean\s+-[a-z]*f)", RegexOptions.CultureInvariant)]
+    private static partial Regex GitForcePushRegex();
+
+    [GeneratedRegex(@"(?i)\b(?:DROP\s+(?:TABLE|DATABASE|SCHEMA)|TRUNCATE\s+TABLE|DELETE\s+FROM\s+\w+\s*(?:;|$)|ALTER\s+TABLE\s+\w+\s+DROP)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex DestructiveSqlRegex();
+
+    [GeneratedRegex(@"(?i)(?:^|[\s;&|])sudo\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex SudoRegex();
+
+    [GeneratedRegex(@"(?i)(?:^|[\s;&|])(?:chmod|chown)\s+(?:-[a-z]*R|777)", RegexOptions.CultureInvariant)]
+    private static partial Regex RecursiveChmodRegex();
+
+    [GeneratedRegex(@"(?i)\b(?:curl|wget)\b[^\n]*\|\s*(?:ba|z|da|k)?sh\b", RegexOptions.CultureInvariant)]
+    private static partial Regex RemotePipeShellRegex();
+
+    [GeneratedRegex(@"(?i)(?:^|[\s/\\""'=])(?:\.env(?:\.[\w-]+)?|id_rsa|id_ed25519|\.pem|\.p12|credentials\.json|secrets?\.(?:ya?ml|json))\b", RegexOptions.CultureInvariant)]
+    private static partial Regex SecretPathRegex();
+
+    [GeneratedRegex(@"(?i)^(?:read\s+file|list\s+directory|search|grep|rg|find|cat|head|tail|ls|pwd|git\s+(?:status|diff|log|show|branch\s+-l))\b", RegexOptions.CultureInvariant)]
+    private static partial Regex ReadOnlyCommandRegex();
+
+    [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex WhitespaceRegex();
+}
 
 /// <summary>All unresolved permission / plan-approval cards across live GUI conversations on this host.</summary>
 public sealed class PendingApprovalListMessage

@@ -1,0 +1,151 @@
+@using global::AwAUI.Platform
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+
+@if (IsOpen)
+{
+    <div class="octo-prompt-host"
+         data-slot="star-prompt-view"
+         data-lang="@LangVersion"
+         tabindex="0"
+         @onkeydown="HandleKeyDown">
+        @if (IsCloseMenuOpen && !ShowThanks)
+        {
+            <div class="octo-prompt-menu" data-slot="star-prompt-close-menu">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSnooze">
+                    @AppLangResources.Format(AppLangResourceKind.StarPromptSnoozeDays, StarPromptSettings.DefaultFirstSnoozeDays)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDismissForever">
+                    @AppLangResources.Get(AppLangResourceKind.StarPromptDismissForever)
+                </AwA.Arc.Button>
+            </div>
+        }
+
+        @if (!ShowThanks)
+        {
+            <div class="octo-prompt-pill" data-slot="star-prompt-pill">
+                <div class="octo-prompt-icon star">
+                    <Icon Document="@ArcIcons.Star" Size="14px" />
+                </div>
+                <div class="octo-col" style="gap: 1px; min-width: 0;">
+                    <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.StarPromptTitle)</text>
+                    <text class="octo-settings-mono">@RepositoryDisplay</text>
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStarClicked">
+                    <Icon Document="@ArcIcons.Star" Size="12px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.StarPromptStar)</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsCloseMenuOpen = !IsCloseMenuOpen)">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+        }
+        else
+        {
+            <div class="octo-prompt-pill notice" data-slot="star-prompt-thanks-notice">
+                <div class="octo-prompt-icon success">
+                    <Icon Document="@ArcIcons.Check" Size="14px" />
+                </div>
+                <div class="octo-col" style="gap: 1px; min-width: 0;">
+                    <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.StarPromptThanksTitle)</text>
+                    <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.StarPromptThanksDetail)</text>
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDismissThanks">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+    public string RepositoryDisplay { get; set; } = "AIDotNet/Octopus";
+    public Action? OnStarred { get; set; }
+    public Action? OnDismissed { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _isOpen = true;
+
+    [State]
+    private bool _isCloseMenuOpen;
+
+    [State]
+    private bool _showThanks;
+
+    public bool IsVisible => IsOpen;
+    public bool HasShownThanks => ShowThanks;
+
+    protected override void OnMount()
+    {
+        AwPromptStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    public void TriggerStar()
+    {
+        Settings?.Update(s => s.StarPrompt.Starred = true);
+        ShowThanks = true;
+        IsCloseMenuOpen = false;
+        OnStarred?.Invoke();
+    }
+
+    public void Snooze()
+    {
+        Settings?.Update(s =>
+        {
+            s.StarPrompt.PromptCount++;
+            s.StarPrompt.SnoozeUntilUtc = DateTimeOffset.UtcNow.AddDays(StarPromptSettings.DefaultFirstSnoozeDays);
+        });
+        IsCloseMenuOpen = false;
+        IsOpen = false;
+        OnDismissed?.Invoke();
+    }
+
+    public void DismissForever()
+    {
+        Settings?.Update(s => s.StarPrompt.DismissedForever = true);
+        IsCloseMenuOpen = false;
+        IsOpen = false;
+        OnDismissed?.Invoke();
+    }
+
+    public void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            if (IsCloseMenuOpen)
+            {
+                IsCloseMenuOpen = false;
+            }
+            else
+            {
+                IsOpen = false;
+                OnDismissed?.Invoke();
+            }
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnStarClicked(global::AwAUI.UI.PointerEvent _) => TriggerStar();
+
+    private void OnSnooze(global::AwAUI.UI.PointerEvent _) => Snooze();
+
+    private void OnDismissForever(global::AwAUI.UI.PointerEvent _) => DismissForever();
+
+    private void OnDismissThanks(global::AwAUI.UI.PointerEvent _)
+    {
+        IsOpen = false;
+        OnDismissed?.Invoke();
+    }
+}

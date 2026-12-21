@@ -60,9 +60,11 @@ Root: HKA; Subkey: "Software\Classes\octopus\shell\open\command"; ValueType: str
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Octopus"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
-Filename: "{app}\Octopus.exe"; Description: "{cm:LaunchProgram,Octopus}"; Flags: nowait postinstall skipifsilent
-; Automatic updates run setup silently; /RELAUNCH=1 ("restart and update") starts the new version afterwards.
-Filename: "{app}\Octopus.exe"; Flags: nowait runasoriginaluser; Check: WantsRelaunch
+; Launch via Explorer so Octopus.exe never inherits Inno Setup 6.3+'s RedirectionGuard
+; (ProcessRedirectionTrustPolicy), which blocks pnpm/Node from traversing user junctions (os error 448, #332).
+Filename: "{win}\explorer.exe"; Parameters: """{app}\Octopus.exe"""; Description: "{cm:LaunchProgram,Octopus}"; Flags: nowait postinstall skipifsilent
+; Legacy /RELAUNCH=1 fallback for older clients upgrading into this installer; newer clients relaunch from install.ps1.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\Octopus.exe"""; Flags: nowait; Check: WantsRelaunch
 
 [UninstallRun]
 ; Remove hooks/bridges written to external agent configs (e.g. ~/.gemini/config/hooks.json, Claude statusLine)

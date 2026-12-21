@@ -1,0 +1,123 @@
+@using System.Collections.Specialized
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Localization
+
+<div class="aw-task-list" data-slot="agent-task-list">
+    @foreach (var task in Tasks)
+    {
+        @if (task.HasDisplayTitle)
+        {
+            <div @key="@task.Id" class="aw-task-row" data-slot="agent-task-row">
+                <span class="@RailClass(task)"></span>
+
+                <div style="width: 14px; height: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                    @if (task.IsInProgress)
+                    {
+                        <ProgressRing Indeterminate="true" Size="12f" />
+                    }
+                    else if (task.IsCompleted)
+                    {
+                        <Icon Document="@ArcIcons.CircleCheck" Size="13px" />
+                    }
+                    else if (task.IsFailed)
+                    {
+                        <Icon Document="@ArcIcons.CircleAlert" Size="13px" />
+                    }
+                    else
+                    {
+                        <Icon Document="@ArcIcons.Circle" Size="11px" />
+                    }
+                </div>
+
+                @if (task.HasDisplayId)
+                {
+                    <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted); flex-shrink: 0;">
+                        @task.DisplayId
+                    </text>
+                }
+
+                <div style="display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0;">
+                    <text style="@TitleStyle(task)">@task.DisplayTitle</text>
+                    @if (task.HasActiveForm)
+                    {
+                        <text style="font-size: 10.5px; color: var(--arc-text-muted);">@task.ActiveForm</text>
+                    }
+                </div>
+
+                <div style="display: flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;">
+                    @if (task.IsInProgress)
+                    {
+                        <Badge Variant="BadgeVariant.Accent">
+                            @AppLangResources.Get(AppLangResourceKind.AgentGuiTaskInProgress)
+                        </Badge>
+                    }
+                    @if (task.HasOwner)
+                    {
+                        <ArcButton Variant="ButtonVariant.Ghost"
+                                   Size="ControlSize.Small"
+                                   OnClick="@(_ => OnFocusOwner?.Invoke(task.Owner!))">
+                            <text style="font-family: var(--arc-font-mono); font-size: 10px;">@task.Owner</text>
+                        </ArcButton>
+                    }
+                    @if (task.HasBlockedBy)
+                    {
+                        <Badge Variant="BadgeVariant.Warning">@task.BlockedByText</Badge>
+                    }
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    public IReadOnlyList<AwWorkflowTaskItem> Tasks { get; set; } = [];
+
+    public Action<string>? OnFocusOwner { get; set; }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        if (Tasks is INotifyCollectionChanged observable)
+        {
+            observable.CollectionChanged += HandleCollectionChanged;
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        if (Tasks is INotifyCollectionChanged observable)
+        {
+            observable.CollectionChanged -= HandleCollectionChanged;
+        }
+    }
+
+    private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private static string RailClass(AwWorkflowTaskItem task)
+    {
+        if (task.IsInProgress) return "aw-task-rail active";
+        if (task.IsCompleted) return "aw-task-rail done";
+        if (task.IsFailed) return "aw-task-rail failed";
+        return "aw-task-rail";
+    }
+
+    private static string TitleStyle(AwWorkflowTaskItem task)
+    {
+        if (task.IsFailed)
+        {
+            return "font-size: var(--arc-type-xs); font-weight: 500; color: var(--arc-danger);";
+        }
+
+        if (task.IsCompleted)
+        {
+            return "font-size: var(--arc-type-xs); color: var(--arc-text-muted);";
+        }
+
+        return task.IsInProgress
+            ? "font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-foreground);"
+            : "font-size: var(--arc-type-xs); color: var(--arc-text-secondary);";
+    }
+}

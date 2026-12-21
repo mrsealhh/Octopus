@@ -39,6 +39,26 @@ public sealed class BotHomeManager(
 
     public string GetManifestPath(BotDefinition bot) => Path.Combine(GetHomePath(bot), "bot.json");
 
+    /// <summary>
+    /// Removes the Octopus-owned <c>bot.json</c> mirror when a bot is deleted so orphan-recovery scans cannot
+    /// resurrect it. User files in the home folder stay on disk, matching the delete confirmation copy.
+    /// </summary>
+    public void DeleteManifest(BotDefinition bot)
+    {
+        try
+        {
+            var manifestPath = GetManifestPath(bot);
+            if (File.Exists(manifestPath))
+            {
+                File.Delete(manifestPath);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A leftover manifest must not block the deletion itself.
+        }
+    }
+
     public string GetMcpConfigPath(BotDefinition bot) => Path.Combine(GetHomePath(bot), ".mcp.json");
 
     public string GetClaudeSettingsPath(BotDefinition bot) => Path.Combine(GetHomePath(bot), ".claude", "settings.json");
@@ -498,7 +518,7 @@ public sealed class BotHomeManager(
         sb.AppendLine("To track tasks, ongoing work, or decisions needing the owner on this bot's Home panel and Calendar, use the `octopus-bot` MCP server's");
         sb.AppendLine("`work_item_create`, `work_item_list`, `work_item_update`, `work_item_set_status`, and `work_item_delete` tools.");
         sb.AppendLine("Statuses are `planned`, `working`, `needsYou`, `done`, and `canceled`. Use `needsYou` with `question` and `options` when you need the owner to choose.");
-        sb.AppendLine("When the owner asks you to continuously follow up on a task with a timeline or deadline, pass `start_at`, `due_at`, and `follow_up` to `work_item_create`");
+        sb.AppendLine("When the owner asks you to continuously follow up on a task with a timeline or deadline, pass `start_at`, `due_at`, `depends_on` (for phased tasks), and `follow_up` to `work_item_create`");
         sb.AppendLine("(or link via `schedule_create` with `work_item_id` and `ends_at`) so the task span and checkpoints appear on the Calendar automatically.");
         sb.AppendLine("Update `progress` / `due_at` / `schedule_update` as plans evolve, and call `work_item_set_status` (`done` or `canceled`) once finished so Octopus auto-stops linked follow-ups.");
         if (bot.Connectors.Any(c => c.Enabled))

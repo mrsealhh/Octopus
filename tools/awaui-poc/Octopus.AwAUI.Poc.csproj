@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>WinExe</OutputType>
+        <!-- Avoid '.AwAUI' in RootNamespace so generated 'using AwAUI.UI;' inside namespace never shadows global::AwAUI. -->
+        <RootNamespace>Octopus.Poc</RootNamespace>
+        <AssemblyName>Octopus.AwAUI.Poc</AssemblyName>
+        <!-- Prevent AwAUI.Controls default namespace collisions with AwAUI.Arc controls in .awaui files. -->
+        <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' And '$(Configuration)' == 'Release'">
+        <PublishAot>true</PublishAot>
+        <OptimizationPreference>Speed</OptimizationPreference>
+        <IlcDehydrate>false</IlcDehydrate>
+        <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
+        <StripSymbols>true</StripSymbols>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="AwAUI.Desktop" />
+        <PackageReference Include="AwAUI.DevTools" />
+        <PackageReference Include="AwAUI.Markup" />
+        <PackageReference Include="AwAUI.WebView" />
+        <PackageReference Include="AwAUI.WebView.Desktop" />
+        <PackageReference Include="AwAUI.Media" />
+        <PackageReference Include="AwAUI.Media.Desktop" />
+        <PackageReference Include="AwAUI.Icons.Lucide" />
+        <PackageReference Include="AwAUI.Svg" />
+        <PackageReference Include="AwAUI.Mvvm" />
+        <PackageReference Include="AwAUI.Arc" />
+        <PackageReference Include="AwAUI.Arc.Fonts" />
+        <PackageReference Include="AwAUI.Arc.Themes.Corners" />
+        <PackageReference Include="AwAUI.Arc.Markdown" />
+        <PackageReference Include="AwAUI.Arc.StreamMark" />
+        <PackageReference Include="AwAUI.Arc.StreamMark.Mermaid" />
+        <PackageReference Include="AwAUI.Arc.StreamMark.RaTeX" />
+        <PackageReference Include="AwAUI.Arc.Editor.Controls" />
+        <PackageReference Include="AwAUI.Arc.Editor.Controls.Lsp" />
+        <PackageReference Include="AwAUI.Arc.Dock" />
+        <PackageReference Include="AwAUI.Arc.Terminal" />
+        <PackageReference Include="AwAUI.Arc.Video" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../src/Octopus.Localization.Generator/Octopus.Localization.Generator.csproj"
+                          OutputItemType="Analyzer"
+                          ReferenceOutputAssembly="false"
+                          AdditionalProperties="PublishAot=false;SelfContained=false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <AdditionalFiles Include="Localization/*.xlf" />
+    </ItemGroup>
+</Project>

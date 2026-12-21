@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Octopus is an open-source Agentic Development Environment: a cross-platform desktop workbench (terminals, 62 built-in coding agents, files, Git worktrees, sandboxes, SSH, remote devices) plus a phone companion, a headless CLI/daemon and a cloud host. C# on .NET 11 and Avalonia 12, NativeAOT in release builds, UI built on `TKCode.Arc`.
+Octopus is an open-source Agentic Development Environment: a cross-platform desktop workbench (terminals, 62 built-in coding agents, files, Git worktrees, sandboxes, SSH, remote devices) plus a phone companion, a headless CLI/daemon and a cloud host. C# on .NET 11 and AwAUI (`.awaui` components + CSS), NativeAOT in release builds, UI built on `AwAUI.Arc`.
 
 This file is for coding agents working in this repo. User-facing docs are in `README.md` / `README.zh-CN.md`. The release history in `CHANGELOG.md` is the best record of what changed recently.
 
@@ -32,11 +32,11 @@ tools/run-app-tests.sh -c Release              # Octopus.App.Tests (see below)
 - `Octopus.Mobile.slnx` holds the phone app: the Android, iOS and Ohos heads need workloads the desktop build must not depend on. Build it only when touching `src/Octopus.Mobile*`.
 - CI (`ci.yml`) runs on Linux, macOS and Windows: restore, `lint`, `build -c Release`, every test project except `Octopus.App.Tests` one process each, then `Octopus.App.Tests` chunked. `mobile.yml`, `cloud-host.yml` and `sandbox-image.yml` are path-filtered.
 - **Run `Octopus.App.Tests` with `tools/run-app-tests.sh`, not a bare `dotnet test`.** One process leaks windows across cases and slows to a crawl; the script splits test classes round-robin over 8 processes. To run a single class, use the built test host: `tests/Octopus.App.Tests/bin/Release/net11.0/Octopus.App.Tests -class Octopus.App.Tests.<Class>`.
-- `Octopus.App.Tests` is headless Avalonia. `TestApp.Fresh()` (applied to every case by `[assembly: FreshApp]`) resets the DI container to in-memory stores and a temporary data folder. Test parallelization is disabled on purpose. Use `xunit.v3` 3.2.2 as pinned; 4.x breaks Avalonia.Headless.XUnit.
+- `Octopus.App.Tests` and `Octopus.Mobile.Tests` run headless AwAUI (software rendering, isolated temp folder, never `~/.octopus`). Use `xunit.v3` 3.2.x as pinned.
 
 ## Strict build: warnings are errors
 
-`Directory.Build.props` turns on `TreatWarningsAsErrors`, `EnforceCodeStyleInBuild` and `AnalysisLevel=latest-recommended`, and `.editorconfig` is the single source of style rules. A style violation fails the build, not just lint. Notable rules: file-scoped namespaces, `using` outside the namespace, `var` everywhere, no unused `using`, LF line endings, 4-space indent (2 for JSON, YAML, JS/TS, shell and Markdown; XML, `.csproj`, `.axaml` and `.xlf` use 4), UTF-8. Only `NU1901`–`NU1904` (vulnerability advisories) and `IL2026` are exempt. Do not add more suppressions without a reason in a comment.
+`Directory.Build.props` turns on `TreatWarningsAsErrors`, `EnforceCodeStyleInBuild` and `AnalysisLevel=latest-recommended`, and `.editorconfig` is the single source of style rules. A style violation fails the build, not just lint. Notable rules: file-scoped namespaces, `using` outside the namespace, `var` everywhere, no unused `using`, LF line endings, 4-space indent (2 for JSON, YAML, JS/TS, shell and Markdown; XML, `.csproj`, `.awaui` and `.xlf` use 4), UTF-8. Only `NU1901`–`NU1904` (vulnerability advisories) and `IL2026` are exempt. Do not add more suppressions without a reason in a comment.
 
 ## Coding requirements
 
@@ -68,8 +68,9 @@ tools/run-app-tests.sh -c Release              # Octopus.App.Tests (see below)
 - `ConfigureAwait(false)` is used widely in the repo and CA2007 is off. Use it on non-UI paths in library code, but not where the continuation touches UI state. UI work goes through `Dispatcher.UIThread`.
 
 **UI and view models (`Octopus.App`)**
-- View models use CommunityToolkit.Mvvm: `partial` classes deriving from `ObservableObject`, `[ObservableProperty]` and `[RelayCommand]`. Do not hand-write `INotifyPropertyChanged` boilerplate.
-- Keep logic out of `.axaml.cs`. Put it in the view model, or better in a lower project where it can be tested without Avalonia.
+- UI is AwAUI: `.awaui` components (Razor-like markup + `@code`) or C# `Component` classes with CSS registered through `AppStyleSheets`. State classes use CommunityToolkit.Mvvm (`ObservableObject`, `[ObservableProperty]`, `[RelayCommand]`) or `[State]` fields.
+- Keep logic out of components. Put it in a state class, or better in a lower project where it can be tested without UI.
+- Visual changes must match the frozen Avalonia reference 1:1 (see "UI reference" below). Use the `awaui-debug` skill (`awaui dev --agent`, `awaui debug snapshot/verify --screenshot`) to check them live.
 - All user-visible text goes through the localization resources (see Localization).
 
 **Comments**
@@ -88,7 +89,7 @@ Dependencies point down. `Octopus.Core` has no project references and sits at th
 | Layer | Projects |
 |---|---|
 | Domain | `Core` (models, `ISettingsStore`, endpoints), `Storage` (JSON/SQLite persistence, config backup), `Platform` (+ `.MacOS`/`.Linux`/`.Windows`: paths, shells, keychain, env) |
-| Features | `Agents` (catalog, scanner, accounts, sessions, signals, MCP, providers), `Acp` (ACP JSON-RPC runtime, dialects), `Terminal` (+ `.MiniPty` backend, `.Avalonia` control), `FileSystem`, `Git`, `Ssh`, `Sandbox`, `Plugins` (+ `.Jaunt` JS runtime), `Updates` |
+| Features | `Agents` (catalog, scanner, accounts, sessions, signals, MCP, providers), `Acp` (ACP JSON-RPC runtime, dialects), `Terminal` (+ `.MiniPty` backend, `.AwAUI` control), `FileSystem`, `Git`, `Ssh`, `Sandbox`, `Plugins` (+ `.Jaunt` JS runtime), `Updates` |
 | Remote | `Remote` (identity, E2E channel, protocol; no project refs), `Remote.Host`, `Remote.Client` |
 | Headless | `Runtime` (UI-free core shared by desktop, CLI and cloud host: projects, workspaces, tunnels, remote), `Host` (`octopus-host`, cloud container), `Cli` (`octopus`, includes the daemon commands) |
 | Apps | `App` (desktop, assembly `Octopus`), `Mobile` (shared phone UI) with heads `Mobile.Android`, `Mobile.iOS`, `Mobile.Ohos`, `Mobile.Desktop` (`octopus-mobile-preview`) |
@@ -96,26 +97,26 @@ Dependencies point down. `Octopus.Core` has no project references and sits at th
 
 Rules that hold the structure together:
 
-- **Only `Octopus.App`, `Octopus.Mobile*` and `Octopus.Terminal.Avalonia` may reference Avalonia/Arc UI.** `Runtime`, `Host`, `Cli` and everything below them must stay UI-free: that is what keeps the cloud image and the CLI small. Do not pull `Octopus.App` into them, and do not make `Octopus.Mobile` depend on SQLite (`Storage`).
+- **Only `Octopus.App`, `Octopus.Mobile*` and `Octopus.Terminal.AwAUI` may reference AwAUI / AwAUI.Arc.** `Runtime`, `Host`, `Cli` and everything below them must stay UI-free: that is what keeps the cloud image and the CLI small. Do not pull `Octopus.App` into them, and do not make `Octopus.Mobile` depend on SQLite (`Storage`).
 - **OS checks live in the platform projects.** The one place that picks an implementation is `src/Octopus.App/Composition/PlatformRegistration.cs`. Do not sprinkle `OperatingSystem.IsXxx()` through feature code; add or extend an `Octopus.Platform` interface instead.
 - Composition root and DI container: `src/Octopus.App/Composition/` (`AppHost`, `AppRegistration`). Tests swap it via `AppHost.Reset()`.
 - `Octopus.Mobile.csproj` compiles some `src/Octopus.App/Common/Mentions/*.cs` files by link. Editing them affects the phone app and triggers `mobile.yml`.
-- `src/Avalonia.OpenHarmony` is a vendored HarmonyOS backend referenced only by `Mobile.Ohos`; see `packaging/ohos/PORTING-NOTES.md`. It is in neither `.slnx`.
-- `Octopus.App` is organized by feature folder (`AgentGui`, `Bots`, `Collab`, `Explorer`, `Files`, `Launcher`, `Plugins`, `Remote`, `Settings`, `Sidebar`, `Terminals`, `Workspace`, …), each with its `.axaml`, `.axaml.cs` and ViewModel side by side. Large view models are split into partial files (`AgentGuiTabViewModel.*.cs`).
+- `Mobile.Ohos` runs on `AwAUI.HarmonyOS`; `packaging/awaui/pack-ohos.sh` builds the HAP (it reuses `packaging/ohos/Hap-template` and `packaging/ohos/ghostty`).
+- `Octopus.App` is organized by feature folder (`AgentGui`, `Bots`, `Collab`, `Explorer`, `Files`, `Launcher`, `Plugins`, `Remote`, `Settings`, `Sidebar`, `Terminals`, `Workspace`, …), each with its `.awaui` / component `.cs`, state classes and `*Styles.cs` stylesheet side by side.
 
 ## NativeAOT rules
 
 Release desktop, CLI, signal forwarder and mobile builds are NativeAOT (`PublishAot` turns on only with a `RuntimeIdentifier` and Release). A normal `dotnet build` will not show trimming or AOT errors, but CI release publishes will.
 
 - No reflection-based JSON. Add types to the source-generated contexts (`OctopusJsonContext` in `Storage`, `AgentJsonContext` in `Agents`, `SandboxJsonContext`, `CliJson`, and the small contexts next to their types).
-- Avoid reflection by name, `Type.GetType`, `Activator`, and collection expressions that target `JsonArray`/`JsonObject` (this caused `IL3050` in 1.0.3040; use explicit `Add` calls). `IL2026` in `Workspace/WorkspaceView.axaml.cs` is a known legacy exception; do not add new ones.
+- Avoid reflection by name, `Type.GetType`, `Activator`, and collection expressions that target `JsonArray`/`JsonObject` (this caused `IL3050` in 1.0.3040; use explicit `Add` calls). Do not add new `IL2026` suppressions.
 - macOS binaries are stamped `minos 13.0` and linked with custom shims (`Directory.Build.targets`, `packaging/macos/swift_compat_macos13.c`). Do not raise `AppleMinOSVersion` or reorder MiniPty linker args casually.
 - Linux binaries must stay on glibc 2.28 (`tools/check-linux-glibc.sh`). That is why `SQLitePCLRaw.bundle_e_sqlite3` is pinned to 2.1.14 and `Microsoft.Data.Sqlite` stays on 10.x; the comment in `Directory.Packages.props` explains.
 
 ## Dependencies
 
 - All versions are in `Directory.Packages.props` (central package management). Never put a `Version=` on a `PackageReference`.
-- All `Avalonia.*` packages share `AvaloniaVersion`; all `TKCode.Arc.*` share `ArcVersion`. Bump them together. Arc is built against one exact Avalonia version.
+- All `AwAUI.*` packages share `AwAUIVersion`; all `AwAUI.Arc.*` share `AwAUIArcVersion`. Bump each set together.
 - `Jaunt` (JS engine) is referenced only by `Octopus.Plugins.Jaunt`; `MiniPty` only by `Octopus.Terminal.MiniPty`.
 
 ## Localization
@@ -138,6 +139,13 @@ If the agent speaks ACP through a quirky dialect, see `src/Octopus.Acp/Dialects/
 
 Desktop plugins are directory packages run by `Octopus.Plugins` on the Jaunt JS engine with declarative manifests and explicit permission grants. Built-in plugins are in `src/Octopus.App/BuiltinPlugins/` (`agent-usage`, `session-telemetry`, and the `channel-*` Bot IM bridges). Official marketplace plugins live in `../Octopus-Plugins`. The plugin API typings are `src/Octopus.App/BuiltinSkills/octopus-plugin/references/octopus.d.ts`; keep them in step with `PluginApi.cs` and the host bridge.
 
+## UI reference (Avalonia, removed)
+
+The Avalonia desktop/mobile UI was removed in favour of AwAUI. Its look and motion are the spec the AwAUI UI must match 1:1:
+
+- Git tag `avalonia-ui-reference` holds the last Avalonia tree. Check it out outside the repo to read or run it: `git worktree add --detach ../Octopus-avalonia-ref avalonia-ui-reference`.
+- `design/ui-reference/` (local only) holds the captured screenshots, per-screen layout dumps, `SPEC.md` (tokens, layout, every animation with its parameters) and a copy of the original `.axaml`.
+
 ## Data and security notes
 
 - Desktop data is under `~/.octopus/` (logs in `~/.octopus/logs/`), cache in the OS cache dir. Tests must use the temp data folder from `TestApp`, never the real one.
@@ -159,5 +167,5 @@ Do not tag or publish on your own. Pushing a `vX.Y.Z` or `vX.Y.Z-preview.N` tag 
 
 - Commit messages: Conventional Commits with scopes, e.g. `feat(agents): …`, `fix(app,acp): …`, `chore(deps,runtime): …`, `docs(changelog): …`. PR numbers go in parentheses at the end.
 - Comments and identifiers are in English. Chinese appears in docs, the changelog and `Directory.Build.props` notes.
-- Keep new core logic testable without Avalonia: put it in the lower projects and add tests in the matching `tests/Octopus.<Project>.Tests`. Most `src` projects have a matching test project (not `Runtime`, `Host`, `Core` or the phone platform heads); mirror the namespace.
+- Keep new core logic testable without UI: put it in the lower projects and add tests in the matching `tests/Octopus.<Project>.Tests`. Most `src` projects have a matching test project (not `Runtime`, `Host`, `Core` or the phone platform heads); mirror the namespace.
 - The worktree is often dirty with other people's in-progress work. Stage only the files you changed.

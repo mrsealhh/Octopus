@@ -24,6 +24,7 @@ internal sealed partial class CloudHostUpdater : IDisposable
     private readonly Uri? _relayOrigin;
     private readonly Func<string, string?, string?, CancellationToken, Task> _reportStatus;
     private readonly Action _requestHotReload;
+    private readonly Func<string?>? _getOnlineDeviceId;
     private readonly HttpClient _http;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private volatile bool _bootHealthyMarked;
@@ -39,7 +40,8 @@ internal sealed partial class CloudHostUpdater : IDisposable
             relayUrl: options.RelayUrl,
             reportStatus: hostRuntime.ReportRelayHostUpdateStatusAsync,
             requestHotReload: requestHotReload,
-            httpClient: httpClient)
+            httpClient: httpClient,
+            getOnlineDeviceId: () => hostRuntime.RelayState == RelayLinkState.Online ? hostRuntime.Service?.Identity.Id : null)
     {
     }
 
@@ -52,12 +54,14 @@ internal sealed partial class CloudHostUpdater : IDisposable
         string? currentVersionOverride = null,
         bool? hotUpdateSupportedOverride = null,
         string? baseImageVersionOverride = null,
-        string? hostArchOverride = null)
+        string? hostArchOverride = null,
+        Func<string?>? getOnlineDeviceId = null)
     {
         _runtimeDir = Path.GetFullPath(runtimeDir);
         _relayOrigin = Uri.TryCreate(relayUrl, UriKind.Absolute, out var parsed) ? parsed : null;
         _reportStatus = reportStatus;
         _requestHotReload = requestHotReload;
+        _getOnlineDeviceId = getOnlineDeviceId;
         _http = httpClient ?? new HttpClient(RelayHttp.CreateHandler())
         {
             Timeout = TimeSpan.FromMinutes(3),
@@ -85,8 +89,7 @@ internal sealed partial class CloudHostUpdater : IDisposable
     private static partial Regex Sha256Pattern();
 
     /// <summary>
-    /// Called once the host connects to the relay: clears the supervisor's crash-loop rollback sentinel
-    /// and prunes superseded release directories beyond <c>current</c> and <c>previous</c>.
+    /// Prunes superseded release directories after the boot validator accepts the relay connection.
     /// </summary>
     public void MarkBootHealthy()
     {
@@ -94,13 +97,6 @@ internal sealed partial class CloudHostUpdater : IDisposable
         _bootHealthyMarked = true;
         try
         {
-            var pendingPath = Path.Combine(_runtimeDir, "pending-validation");
-            if (File.Exists(pendingPath))
-            {
-                File.Delete(pendingPath);
-                Console.WriteLine($"[octopus-host] hot-update runtime {CurrentVersion} confirmed healthy.");
-            }
-
             PruneOldReleases();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -161,6 +157,12 @@ internal sealed partial class CloudHostUpdater : IDisposable
                 return;
             }
 
+            if (File.Exists(Path.Combine(_runtimeDir, CloudHostBootValidation.PendingFile)))
+            {
+                await ReportFailedAsync(version, "previous_update_not_validated", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             var releasesRoot = Path.Combine(_runtimeDir, "releases");
             var stagingRoot = Path.Combine(_runtimeDir, "staging");
             Directory.CreateDirectory(releasesRoot);
@@ -209,6 +211,13 @@ internal sealed partial class CloudHostUpdater : IDisposable
                 await File.WriteAllTextAsync(versionFile, version + "\n", cancellationToken).ConfigureAwait(false);
             }
 
+            var onlineDeviceId = _getOnlineDeviceId?.Invoke();
+            if (_getOnlineDeviceId is not null && string.IsNullOrWhiteSpace(onlineDeviceId))
+            {
+                await ReportFailedAsync(version, "host_offline_before_activation", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
             var targetReleaseDir = Path.Combine(releasesRoot, version);
             if (Directory.Exists(targetReleaseDir))
             {
@@ -220,7 +229,7 @@ internal sealed partial class CloudHostUpdater : IDisposable
             Directory.Move(stagingDir, targetReleaseDir);
             stagingDir = null;
 
-            ActivateReleaseSymlink(targetReleaseDir, version);
+            ActivateReleaseSymlink(targetReleaseDir, version, onlineDeviceId);
 
             Console.WriteLine($"[octopus-host] staged runtime {version}; signaling supervisor for zero-container-restart reload...");
             await _reportStatus("restarting", version, null, cancellationToken).ConfigureAwait(false);
@@ -379,25 +388,33 @@ internal sealed partial class CloudHostUpdater : IDisposable
         }
     }
 
-    private void ActivateReleaseSymlink(string targetReleaseDir, string version)
+    private void ActivateReleaseSymlink(string targetReleaseDir, string version, string? onlineDeviceId)
     {
         var currentLink = Path.Combine(_runtimeDir, "current");
         var previousLink = Path.Combine(_runtimeDir, "previous");
 
-        if (File.Exists(currentLink) || Directory.Exists(currentLink))
+        var existingTarget = new DirectoryInfo(currentLink).LinkTarget;
+        if (File.Exists(Path.Combine(currentLink, "octopus-host")) && existingTarget is not null)
         {
-            var existingTarget = new DirectoryInfo(currentLink).LinkTarget;
-            if (!string.IsNullOrWhiteSpace(existingTarget) && !string.Equals(existingTarget, targetReleaseDir, StringComparison.Ordinal))
-            {
-                AtomicReplaceSymlink(previousLink, existingTarget);
-            }
+            AtomicReplaceSymlink(previousLink, existingTarget);
+        }
+        else if (new DirectoryInfo(previousLink).LinkTarget is not null)
+        {
+            Directory.Delete(previousLink); // The running host is baked; an old previous link is not its fallback.
         }
 
-        // Write pending-validation sentinel before flipping current so the supervisor rolls back on rapid boot crashes.
-        var pendingPath = Path.Combine(_runtimeDir, "pending-validation");
-        File.WriteAllText(pendingPath, version + "\n");
-
-        AtomicReplaceSymlink(currentLink, targetReleaseDir);
+        // The supervisor can roll back a startup crash; an alive host must still prove its relay identity.
+        var pendingPath = Path.Combine(_runtimeDir, CloudHostBootValidation.PendingFile);
+        File.WriteAllText(pendingPath, onlineDeviceId is null ? version + "\n" : $"{version}\n{onlineDeviceId}\n");
+        try
+        {
+            AtomicReplaceSymlink(currentLink, targetReleaseDir);
+        }
+        catch
+        {
+            File.Delete(pendingPath);
+            throw;
+        }
     }
 
     [DllImport("libc", EntryPoint = "rename", SetLastError = true)]
@@ -411,7 +428,7 @@ internal sealed partial class CloudHostUpdater : IDisposable
         return bytes;
     }
 
-    private static void AtomicReplaceSymlink(string linkPath, string targetPath)
+    internal static void AtomicReplaceSymlink(string linkPath, string targetPath)
     {
         var tempLink = $"{linkPath}.next.{Guid.NewGuid():N}";
         TryDeleteSymlinkOrFile(tempLink);

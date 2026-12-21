@@ -1,0 +1,678 @@
+@using System.Globalization
+@using System.Security.Cryptography
+@using Octopus.App.Composition
+@using Octopus.App.Platform
+@using Octopus.App.Remote
+@using global::Octopus.Remote.Host
+@using global::Octopus.Remote.Security
+
+<div class="octo-account-qr-panel" data-slot="account-qr-pairing-view" data-lang="@LangVersion">
+    <div class="octo-row-between">
+        <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+            <text style="font-size: var(--arc-type-lg); font-weight: 600; color: var(--arc-foreground);">
+                @AppLangResources.Get(AppLangResourceKind.SettingsRemotePairing)
+            </text>
+            <text class="octo-settings-row-desc">
+                @AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrHint)
+            </text>
+        </div>
+        <AwA.Arc.Badge Variant="@(QrStatus == QrCodeStatus.Active ? BadgeVariant.Success : BadgeVariant.Warning)">
+            @QrStatus.ToString()
+        </AwA.Arc.Badge>
+    </div>
+
+    <!-- Real AwA.Arc.QrCode.QrCode pairing matrix -->
+    <div class="octo-row-inline" style="gap: 18px; align-items: flex-start;">
+        <div class="octo-account-qr-frame" data-slot="pairing-qr-card">
+            <AwA.Arc.QrCode.QrCode Value="@PairingPayload"
+                                   Size="176"
+                                   ErrorCorrectionLevel="global::AwA.Arc.Qr.QrErrorCorrectionLevel.Medium"
+                                   Variant="QrCodeVariant.Bordered"
+                                   Status="@QrStatus"
+                                   OnRefresh="OnQrRefreshTriggered"
+                                   AccessibleLabel="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLink)" />
+            <div class="octo-account-qr-countdown" data-slot="pairing-countdown">
+                <Icon Document="@ArcIcons.Clock" Size="12px" />
+                <span>@CountdownText</span>
+            </div>
+        </div>
+
+        <div class="octo-col" style="flex: 1; min-width: 0; gap: 10px;">
+            <!-- 8-character access password -->
+            <div class="octo-settings-card-muted">
+                <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountDevicesPassword)</text>
+                <text class="octo-account-code-digits" data-slot="access-password-value">
+                    @(RevealPassword ? AccessPassword : "••••••••")
+                </text>
+                <div class="octo-row-inline" style="flex-wrap: wrap;">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealPassword = !RevealPassword)">
+                        <Icon Document="@ArcIcons.Eye" Size="13px" />
+                        <span>@AppLangResources.Get(RevealPassword ? AppLangResourceKind.AccountDevicesHide : AppLangResourceKind.AccountDevicesShow)</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnRegeneratePassword">
+                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                        <span>@AppLangResources.Get(AppLangResourceKind.AccountDevicesRegenerate)</span>
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+
+            <!-- Live pairing link + copy / refresh actions -->
+            <div class="octo-account-qr-link-box">
+                <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLink)</text>
+                <text class="octo-settings-mono" style="word-break: break-all;" data-slot="pairing-uri-text">@PairingPayload</text>
+                <div class="octo-row-inline" style="flex-wrap: wrap;">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                    Size="ControlSize.Small"
+                                    OnClick="OnCopyPairingLinkClick">
+                        <Icon Document="@(LinkCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                        <span>@AppLangResources.Get(LinkCopied ? AppLangResourceKind.AccountCodeCopied : AppLangResourceKind.SettingsRemoteCopy)</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                    Size="ControlSize.Small"
+                                    IsLoading="@IsRefreshing"
+                                    Disabled="@IsRefreshing"
+                                    OnClick="OnRefreshQrClick">
+                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                        <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrRefresh)</span>
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Incoming SAS Pairing Requests -->
+    @if (_pendingRequests.Count > 0)
+    {
+        <div data-slot="pairing-pending-requests">
+            <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingWaiting)">
+                @foreach (var req in _pendingRequests)
+                {
+                    var captured = req;
+                    <div @key="@captured.DeviceId" class="octo-settings-row" data-slot="pairing-request-row" data-device-id="@captured.DeviceId">
+                        <div class="octo-settings-row-info" style="gap: 4px;">
+                            <div class="octo-row-inline" style="gap: 6px;">
+                                <Icon Document="@(captured.Device.Kind == DeviceKind.Phone ? ArcIcons.Smartphone : ArcIcons.Laptop)" Size="14px" />
+                                <text style="font-weight: 600;">@captured.Device.Name</text>
+                                <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsCompare)</AwA.Arc.Badge>
+                            </div>
+                            <div class="octo-row-inline" style="gap: 8px;">
+                                <text class="octo-account-code-digits" style="font-size: 18px; letter-spacing: 2px;" data-slot="pairing-request-sas">@captured.Sas</text>
+                                <text class="octo-settings-mono">@captured.DeviceId</text>
+                            </div>
+                        </div>
+                        <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                            <AwA.Arc.Button Variant="ButtonVariant.Danger"
+                                            Size="ControlSize.Small"
+                                            Rest="@(new AttributeDictionary { ["data-slot"] = "pairing-request-refuse", ["data-device-id"] = captured.DeviceId })"
+                                            OnClick="@(_ => RefusePendingRequest(captured.DeviceId))">
+                                <Icon Document="@ArcIcons.X" Size="12px" />
+                                <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRefuse)</span>
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                            Size="ControlSize.Small"
+                                            Rest="@(new AttributeDictionary { ["data-slot"] = "pairing-request-allow", ["data-device-id"] = captured.DeviceId })"
+                                            OnClick="@(_ => AllowPendingRequest(captured.DeviceId))">
+                                <Icon Document="@ArcIcons.Check" Size="12px" />
+                                <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAllow)</span>
+                            </AwA.Arc.Button>
+                        </div>
+                    </div>
+                }
+            </AwSettingsGroup>
+        </div>
+    }
+
+    <!-- Paired Account Devices -->
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesList)">
+        @if (_devices.Count == 0)
+        {
+            <div class="octo-settings-row" data-slot="pairing-no-devices">
+                <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteNoDevices)</text>
+            </div>
+        }
+        else
+        {
+            @foreach (var d in _devices)
+            {
+                <div @key="@d.DeviceId" class="octo-settings-row">
+                    <div class="octo-settings-row-info">
+                        <div class="octo-row-inline">
+                            <Icon Document="@(d.IsMobile ? ArcIcons.Smartphone : ArcIcons.Laptop)" Size="14px" />
+                            <text style="font-weight: 600;">@d.Name</text>
+                            <AwA.Arc.Badge Variant="@(d.Online ? BadgeVariant.Success : BadgeVariant.Outline)">
+                                @AppLangResources.Get(d.Online ? AppLangResourceKind.AccountDevicesOnline : AppLangResourceKind.SettingsRemoteHostsStateOffline)
+                            </AwA.Arc.Badge>
+                        </div>
+                        <text class="octo-settings-mono">@d.DeviceId</text>
+                    </div>
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@d.LastSeen</AwA.Arc.Badge>
+                </div>
+            }
+        }
+    </AwSettingsGroup>
+</div>
+
+@code {
+    private sealed record PairedDeviceRow(string DeviceId, string Name, bool IsMobile, bool Online, string LastSeen);
+
+    public string HostName { get; set; } = Environment.MachineName;
+
+    public string InitialPairingUri { get; set; } = string.Empty;
+
+    /// <summary>Optional live pairing bridge providing real E2E <see cref="PairingLink"/> URIs and password rotation.</summary>
+    public AwDevicePairingBridge? Bridge { get; set; }
+
+    /// <summary>Optional live remote host bridge used to display real paired/connected devices.</summary>
+    public AwRemoteHostBridge? RemoteHost { get; set; }
+
+    /// <summary>Optional callback invoked when the user copies the pairing link.</summary>
+    public Action<string>? OnCopyLink { get; set; }
+
+    /// <summary>Optional callback invoked when QR refresh is triggered.</summary>
+    public Action? OnRefreshRequested { get; set; }
+
+    /// <summary>Pairing window lifetime used for the countdown timer when operating standalone.</summary>
+    public TimeSpan PairingDuration { get; set; } = AwDevicePairingBridge.DefaultPairingDuration;
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _accessPassword = string.Empty;
+
+    [State]
+    private bool _revealPassword = true;
+
+    [State]
+    private string _pairingPayload = string.Empty;
+
+    [State]
+    private QrCodeStatus _qrStatus = QrCodeStatus.Active;
+
+    [State]
+    private string _countdownText = "05:00";
+
+    [State]
+    private bool _linkCopied;
+
+    [State]
+    private bool _isRefreshing;
+
+    private readonly List<PairedDeviceRow> _devices = [];
+    private readonly List<PairingRequest> _pendingRequests = [];
+    private readonly string _fallbackDeviceId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
+    private AwDevicePairingBridge? _attachedBridge;
+    private AwRemoteHostBridge? _attachedRemoteHost;
+    private DateTimeOffset? _expiresAt;
+    private Timer? _countdownTimer;
+    private bool _mounted;
+
+    public string CurrentPairingPayload => PairingPayload;
+
+    public string CurrentAccessPassword => AccessPassword;
+
+    public QrCodeStatus CurrentQrStatus => QrStatus;
+
+    public string RemainingCountdownText => CountdownText;
+
+    public bool IsLinkCopied => LinkCopied;
+
+    public bool IsBridgeBound => Bridge is not null;
+
+    public IReadOnlyList<PairingRequest> CurrentPendingRequests => _pendingRequests;
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwAccountStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        ArcQrCodeControls.Register();
+
+        AttachBridges();
+        InitializeStateFromSource();
+
+        _countdownTimer = new Timer(OnCountdownTick, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        DetachBridges();
+        _countdownTimer?.Dispose();
+        _countdownTimer = null;
+    }
+
+    public void RefreshPairingCode()
+    {
+        if (Bridge is not null)
+        {
+            _ = RefreshFromBridgeAsync();
+            return;
+        }
+
+        AccessPassword = GenerateEightCharPassword();
+        PairingPayload = BuildPairingUri();
+        _expiresAt = DateTimeOffset.UtcNow + PairingDuration;
+        QrStatus = QrCodeStatus.Active;
+        LinkCopied = false;
+        UpdateCountdownDisplay();
+        OnRefreshRequested?.Invoke();
+    }
+
+    public async Task RefreshFromBridgeAsync(CancellationToken ct = default)
+    {
+        var bridge = Bridge;
+        if (bridge is null || IsRefreshing)
+        {
+            return;
+        }
+
+        IsRefreshing = true;
+        LinkCopied = false;
+        try
+        {
+            await bridge.RefreshPairingSessionAsync(cancellationToken: ct).ConfigureAwait(false);
+            RunOnUiThread(() =>
+            {
+                SyncFromBridge(bridge);
+                OnRefreshRequested?.Invoke();
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ObjectDisposedException)
+        {
+            RunOnUiThread(() => QrStatus = QrCodeStatus.Expired);
+        }
+        finally
+        {
+            RunOnUiThread(() => IsRefreshing = false);
+        }
+    }
+
+    public void CopyPairingLink()
+    {
+        var payload = PairingPayload;
+        if (string.IsNullOrWhiteSpace(payload))
+        {
+            return;
+        }
+
+        LinkCopied = true;
+        if (OnCopyLink is not null)
+        {
+            OnCopyLink.Invoke(payload);
+            return;
+        }
+
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(payload);
+        }
+    }
+
+    public bool AllowPendingRequest(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+        {
+            return false;
+        }
+
+        if (Bridge is { } bridge)
+        {
+            var handled = bridge.AllowRequest(deviceId);
+            SyncPendingRequests(bridge);
+            LangVersion++;
+            return handled;
+        }
+
+        var existing = _pendingRequests.FirstOrDefault(r => string.Equals(r.DeviceId, deviceId, StringComparison.Ordinal));
+        if (existing is null)
+        {
+            return false;
+        }
+
+        existing.Allow();
+        _pendingRequests.Remove(existing);
+        LangVersion++;
+        return true;
+    }
+
+    public bool RefusePendingRequest(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+        {
+            return false;
+        }
+
+        if (Bridge is { } bridge)
+        {
+            var handled = bridge.RefuseRequest(deviceId);
+            SyncPendingRequests(bridge);
+            LangVersion++;
+            return handled;
+        }
+
+        var existing = _pendingRequests.FirstOrDefault(r => string.Equals(r.DeviceId, deviceId, StringComparison.Ordinal));
+        if (existing is null)
+        {
+            return false;
+        }
+
+        existing.Refuse();
+        _pendingRequests.Remove(existing);
+        LangVersion++;
+        return true;
+    }
+
+    private void AttachBridges()
+    {
+        DetachBridges();
+        _attachedBridge = Bridge;
+        _attachedRemoteHost = RemoteHost ?? Bridge?.HostBridge;
+
+        if (_attachedBridge is not null)
+        {
+            _attachedBridge.Changed += OnBridgeChanged;
+        }
+
+        if (_attachedRemoteHost is not null)
+        {
+            _attachedRemoteHost.Changed += OnRemoteHostChanged;
+        }
+    }
+
+    private void DetachBridges()
+    {
+        if (_attachedBridge is not null)
+        {
+            _attachedBridge.Changed -= OnBridgeChanged;
+            _attachedBridge = null;
+        }
+
+        if (_attachedRemoteHost is not null)
+        {
+            _attachedRemoteHost.Changed -= OnRemoteHostChanged;
+            _attachedRemoteHost = null;
+        }
+    }
+
+    private void InitializeStateFromSource()
+    {
+        if (Bridge is { } bridge)
+        {
+            SyncFromBridge(bridge);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(AccessPassword))
+        {
+            AccessPassword = GenerateEightCharPassword();
+        }
+
+        PairingPayload = string.IsNullOrWhiteSpace(InitialPairingUri)
+            ? BuildPairingUri()
+            : InitialPairingUri;
+        _expiresAt = DateTimeOffset.UtcNow + PairingDuration;
+        QrStatus = QrCodeStatus.Active;
+        UpdateCountdownDisplay();
+        SyncDevicesFromRemoteHost(RemoteHost);
+    }
+
+    private void SyncFromBridge(AwDevicePairingBridge bridge)
+    {
+        if (!string.IsNullOrWhiteSpace(bridge.HostBridge.DeviceName))
+        {
+            HostName = bridge.HostBridge.DeviceName;
+        }
+
+        if (!string.IsNullOrWhiteSpace(bridge.FormattedAccessPassword))
+        {
+            AccessPassword = bridge.FormattedAccessPassword;
+        }
+        else if (string.IsNullOrWhiteSpace(AccessPassword))
+        {
+            AccessPassword = GenerateEightCharPassword();
+        }
+
+        if (!string.IsNullOrWhiteSpace(bridge.PairingUri))
+        {
+            PairingPayload = bridge.PairingUri;
+            QrStatus = bridge.QrStatus;
+            _expiresAt = bridge.ExpiresAt;
+        }
+        else if (!string.IsNullOrWhiteSpace(InitialPairingUri))
+        {
+            PairingPayload = InitialPairingUri;
+            QrStatus = QrCodeStatus.Active;
+            _expiresAt = DateTimeOffset.UtcNow + PairingDuration;
+        }
+        else
+        {
+            PairingPayload = BuildPairingUri();
+            QrStatus = bridge.QrStatus;
+            _expiresAt = bridge.ExpiresAt;
+        }
+
+        UpdateCountdownDisplay();
+        SyncPendingRequests(bridge);
+        SyncDevicesFromRemoteHost(RemoteHost ?? bridge.HostBridge);
+        LangVersion++;
+    }
+
+    private void SyncPendingRequests(AwDevicePairingBridge bridge)
+    {
+        _pendingRequests.Clear();
+        foreach (var req in bridge.PendingRequests)
+        {
+            _pendingRequests.Add(req);
+        }
+    }
+
+    private void SyncDevicesFromRemoteHost(AwRemoteHostBridge? hostBridge)
+    {
+        _devices.Clear();
+        if (hostBridge is not null)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var peer in hostBridge.ConnectedDevices)
+            {
+                if (seen.Add(peer.DeviceId))
+                {
+                    _devices.Add(new PairedDeviceRow(
+                        peer.DeviceId,
+                        peer.Device.Name,
+                        peer.Device.Kind == DeviceKind.Phone,
+                        Online: true,
+                        AppLangResources.Get(AppLangResourceKind.AccountDevicesOnline)));
+                }
+            }
+
+            foreach (var peer in hostBridge.PairedDevices)
+            {
+                if (seen.Add(peer.DeviceId))
+                {
+                    _devices.Add(new PairedDeviceRow(
+                        peer.DeviceId,
+                        peer.Name,
+                        peer.Kind == DeviceKind.Phone,
+                        Online: peer.IsOnline,
+                        peer.LastSeenAt?.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) ?? "-"));
+                }
+            }
+        }
+        else
+        {
+            _devices.Add(new PairedDeviceRow(
+                "local-host",
+                string.IsNullOrWhiteSpace(HostName) ? Environment.MachineName : HostName,
+                IsMobile: false,
+                Online: true,
+                AppLangResources.Get(AppLangResourceKind.AccountDevicesThisComputer)));
+        }
+    }
+
+    private void UpdateCountdownDisplay()
+    {
+        if (_expiresAt is not { } expiresAt)
+        {
+            if (!string.Equals(CountdownText, "00:00", StringComparison.Ordinal))
+            {
+                CountdownText = "00:00";
+            }
+
+            return;
+        }
+
+        var remaining = expiresAt - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero)
+        {
+            if (!string.Equals(CountdownText, "00:00", StringComparison.Ordinal))
+            {
+                CountdownText = "00:00";
+            }
+
+            if (QrStatus == QrCodeStatus.Active)
+            {
+                QrStatus = QrCodeStatus.Expired;
+            }
+
+            return;
+        }
+
+        var totalSeconds = (int)Math.Ceiling(remaining.TotalSeconds);
+        var minutes = totalSeconds / 60;
+        var seconds = totalSeconds % 60;
+        var formatted = string.Create(CultureInfo.InvariantCulture, $"{minutes:D2}:{seconds:D2}");
+        if (!string.Equals(CountdownText, formatted, StringComparison.Ordinal))
+        {
+            CountdownText = formatted;
+        }
+    }
+
+    private void OnCountdownTick(object? _)
+    {
+        if (!_mounted)
+        {
+            return;
+        }
+
+        try
+        {
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    UpdateCountdownDisplay();
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void OnBridgeChanged(object? sender, EventArgs e)
+    {
+        if (_mounted && Bridge is { } bridge)
+        {
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    SyncFromBridge(bridge);
+                }
+            });
+        }
+    }
+
+    private void OnRemoteHostChanged(object? sender, EventArgs e)
+    {
+        if (_mounted)
+        {
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    SyncDevicesFromRemoteHost(RemoteHost ?? Bridge?.HostBridge);
+                    LangVersion++;
+                }
+            });
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnQrRefreshTriggered() => RefreshPairingCode();
+
+    private void OnRefreshQrClick(global::AwAUI.UI.PointerEvent _) => RefreshPairingCode();
+
+    private void OnCopyPairingLinkClick(global::AwAUI.UI.PointerEvent _) => CopyPairingLink();
+
+    private void OnRegeneratePassword(global::AwAUI.UI.PointerEvent e)
+    {
+        if (Bridge is { } bridge)
+        {
+            _ = RegenerateBridgePasswordAsync(bridge);
+            return;
+        }
+
+        RefreshPairingCode();
+    }
+
+    private async Task RegenerateBridgePasswordAsync(AwDevicePairingBridge bridge)
+    {
+        try
+        {
+            var password = await bridge.RegenerateAccessPasswordAsync().ConfigureAwait(false);
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    AccessPassword = password;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private static void RunOnUiThread(Action action)
+    {
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+
+    private string BuildPairingUri()
+    {
+        var deviceId = !string.IsNullOrWhiteSpace(Bridge?.HostBridge.LocalDeviceId)
+            ? Bridge.HostBridge.LocalDeviceId
+            : _fallbackDeviceId;
+        var hostDisplay = string.IsNullOrWhiteSpace(HostName) ? Environment.MachineName : HostName.Trim();
+        var fingerprint = RandomNumberGenerator.GetBytes(32);
+        var token = RandomNumberGenerator.GetBytes(16);
+        var addresses = Bridge?.HostBridge.CollectReachableAddresses() ?? [];
+        return new PairingLink(deviceId, fingerprint, token, hostDisplay, addresses).ToString();
+    }
+
+    private static string GenerateEightCharPassword()
+    {
+        const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        var buf = new char[8];
+        for (var i = 0; i < buf.Length; i++)
+        {
+            buf[i] = chars[Random.Shared.Next(chars.Length)];
+        }
+
+        return $"{new string(buf, 0, 4)}-{new string(buf, 4, 4)}";
+    }
+}

@@ -197,7 +197,46 @@ internal sealed record ScheduleOutput(
     string? CreatedBy,
     DateTimeOffset CreatedAt);
 
+internal sealed record ImportDetectionOutput(
+    string Source,
+    string DisplayName,
+    bool Detected,
+    string? RootPath,
+    string[] Profiles);
+
+internal sealed record ImportScanOutput(
+    string Source,
+    string RootPath,
+    string? ProfileId,
+    int ProjectsTotal,
+    int ProjectsOnDisk,
+    int Groups,
+    int Workspaces,
+    int RunConfigurations,
+    int Sessions,
+    int Bots,
+    bool HasSettings,
+    string[] Warnings);
+
+internal sealed record ImportExecutionOutput(
+    string Source,
+    int ProjectsAdded,
+    int ProjectsMerged,
+    int ProjectsSkipped,
+    int GroupsAdded,
+    int WorkspacesAdded,
+    int WorkspacesSkipped,
+    int RunConfigurationsAdded,
+    int RunConfigurationsSkipped,
+    int SessionsAdded,
+    int SessionsSkipped,
+    int BotsAdded,
+    int BotsSkipped,
+    int SettingsApplied,
+    string[] Warnings);
+
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = true)]
@@ -225,10 +264,14 @@ internal sealed record ScheduleOutput(
 [JsonSerializable(typeof(ControlPasswordResult))]
 [JsonSerializable(typeof(ControlPairResult))]
 [JsonSerializable(typeof(ControlDeviceEntry[]))]
+[JsonSerializable(typeof(ImportDetectionOutput[]))]
+[JsonSerializable(typeof(ImportScanOutput))]
+[JsonSerializable(typeof(ImportExecutionOutput))]
 internal sealed partial class CliJsonContext : JsonSerializerContext;
 
 /// <summary>Compact single-line JSON context for the line-delimited local control channel.</summary>
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = false)]

@@ -61,7 +61,10 @@ internal sealed record RemoteSkillManifest(
     long BundleSize,
     string BundleUrl);
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(SkillMetaFile))]
 [JsonSerializable(typeof(RemoteSkillManifest))]
 internal sealed partial class SkillInstallerJson : JsonSerializerContext;

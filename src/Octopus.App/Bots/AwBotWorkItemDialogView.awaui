@@ -1,0 +1,370 @@
+@using global::System.Globalization
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Composition
+@using global::Octopus.Core.Bots
+
+@{
+    var isEdit = ExistingItem is not null;
+    var cardClass = Inline ? "octo-bot-dialog-card inline" : "octo-bot-dialog-card";
+}
+
+<div class="@cardClass"
+     data-slot="bot-work-item-dialog"
+     data-mode="@(isEdit ? "edit" : "create")"
+     data-lang="@LangVersion"
+     data-rev="@Revision">
+    <div class="octo-bot-form-header">
+        <div class="octo-bot-form-header-copy">
+            <text class="octo-bot-form-title">
+                @(isEdit
+                    ? AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogEditTitle)
+                    : AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogCreateTitle))
+            </text>
+            <text class="octo-settings-row-desc">
+                @(isEdit
+                    ? AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogEditDescription)
+                    : AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogCreateDescription))
+            </text>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <div class="octo-bot-form-body">
+        <div class="octo-bot-form-field" data-field="work-item-title">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogTitleLabel)</text>
+            <AwA.Arc.Input Value="@Title"
+                           ValueChanged="@(v => Title = v)"
+                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogTitlePlaceholder)"
+                           Size="ControlSize.Small" />
+        </div>
+
+        <div class="octo-bot-form-grid-2">
+            <div class="octo-bot-form-field">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStatusLabel)</text>
+                <AwA.Arc.Select Value="@StatusKey" ValueChanged="@(v => StatusKey = v)" Options="@StatusOptions" Size="ControlSize.Small" />
+            </div>
+            <div class="octo-bot-form-field">
+                <text class="octo-bot-form-label">@(AwBotUiHelpers.IsZh ? "优先级" : "Priority")</text>
+                <AwA.Arc.Select Value="@PriorityKey" ValueChanged="@(v => PriorityKey = v)" Options="@PriorityOptions" Size="ControlSize.Small" />
+            </div>
+        </div>
+
+        <div class="octo-bot-form-grid-2">
+            <div class="octo-bot-form-field" data-field="work-item-start">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStartLabel)</text>
+                <AwA.Arc.Input Value="@StartAtText"
+                               ValueChanged="@(v => StartAtText = v)"
+                               Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStartPlaceholder)"
+                               Size="ControlSize.Small" />
+            </div>
+            <div class="octo-bot-form-field" data-field="work-item-due">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogDueLabel)</text>
+                <AwA.Arc.Input Value="@DueAtText"
+                               ValueChanged="@(v => DueAtText = v)"
+                               Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogDuePlaceholder)"
+                               Size="ControlSize.Small" />
+            </div>
+        </div>
+
+        <div class="octo-bot-form-slider-row">
+            <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                <AwA.Arc.Checkbox Checked="@IsAllDay" CheckedChanged="@(v => IsAllDay = v)" />
+                <text class="octo-bot-form-label" style="color: var(--arc-foreground);">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogAllDayLabel)</text>
+            </div>
+            <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 8px;">
+                <text class="octo-bot-form-label" style="flex-shrink: 0;">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorProgressLabel)</text>
+                <div style="flex: 1; min-width: 0;">
+                    <AwA.Arc.Slider Value="@ProgressValue" ValueChanged="@(v => ProgressValue = v)" Min="0" Max="100" Step="5" ShowValue="true" />
+                </div>
+            </div>
+        </div>
+
+        <div class="octo-bot-form-field" data-field="work-item-question">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogQuestionLabel)</text>
+            <AwA.Arc.Input Value="@QuestionText"
+                           ValueChanged="@(v => QuestionText = v)"
+                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogQuestionPlaceholder)"
+                           Size="ControlSize.Small" />
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(ValidationError))
+        {
+            <div class="octo-channel-danger-banner">
+                <text>@ValidationError</text>
+            </div>
+        }
+    </div>
+
+    <div class="octo-bot-form-footer">
+        <div class="octo-row-inline" style="gap: 6px;">
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+                @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
+            </AwA.Arc.Button>
+            @if (isEdit)
+            {
+                <div data-action="work-item-delete">
+                    <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="OnDelete">
+                        <Icon Document="@ArcIcons.Trash2" Size="12px" />
+                        <span>@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDelete)</span>
+                    </AwA.Arc.Button>
+                </div>
+            }
+        </div>
+        <div data-action="work-item-save">
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSave">
+                @(isEdit
+                    ? AwBotUiHelpers.L(AppLangResourceKind.CommonConfirm)
+                    : AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogCreate))
+            </AwA.Arc.Button>
+        </div>
+    </div>
+</div>
+
+@code {
+    public AwBotRuntimeBridge? Bridge { get; set; }
+    public string? BotId { get; set; }
+    public BotWorkItem? ExistingItem { get; set; }
+    public bool Inline { get; set; }
+    public Action<BotWorkItem>? OnSaved { get; set; }
+    public Action<BotWorkItem>? OnDeleted { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _title = "";
+
+    [State]
+    private string _statusKey = nameof(BotWorkItemStatus.Planned);
+
+    [State]
+    private string _priorityKey = nameof(BotWorkItemPriority.Normal);
+
+    [State]
+    private string _startAtText = "";
+
+    [State]
+    private string _dueAtText = "";
+
+    [State]
+    private bool _isAllDay;
+
+    [State]
+    private double _progressValue;
+
+    [State]
+    private string _questionText = "";
+
+    [State]
+    private string _validationError = "";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    private AwBotRuntimeBridge? EffectiveBridge =>
+        Bridge ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwBotRuntimeBridge>() : null);
+
+    private string? EffectiveBotId =>
+        !string.IsNullOrWhiteSpace(BotId) ? BotId : EffectiveBridge?.SelectedBotId;
+
+    private IReadOnlyList<SelectOption> StatusOptions =>
+    [
+        new(nameof(BotWorkItemStatus.Planned), AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusPlanned)),
+        new(nameof(BotWorkItemStatus.Working), AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusWorking)),
+        new(nameof(BotWorkItemStatus.NeedsYou), AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusNeedsYou)),
+        new(nameof(BotWorkItemStatus.Done), AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusDone)),
+        new(nameof(BotWorkItemStatus.Canceled), AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusCanceled)),
+    ];
+
+    private IReadOnlyList<SelectOption> PriorityOptions =>
+    [
+        new(nameof(BotWorkItemPriority.Low), AwBotUiHelpers.FormatWorkItemPriority(BotWorkItemPriority.Low)),
+        new(nameof(BotWorkItemPriority.Normal), AwBotUiHelpers.FormatWorkItemPriority(BotWorkItemPriority.Normal)),
+        new(nameof(BotWorkItemPriority.High), AwBotUiHelpers.FormatWorkItemPriority(BotWorkItemPriority.High)),
+    ];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+
+        if (ExistingItem is { } existing)
+        {
+            Title = existing.Title;
+            StatusKey = existing.Status.ToString();
+            PriorityKey = existing.Priority.ToString();
+            StartAtText = FormatDateInput(existing.StartAt, existing.IsAllDay);
+            DueAtText = FormatDateInput(existing.DueAt, existing.IsAllDay);
+            IsAllDay = existing.IsAllDay;
+            ProgressValue = existing.Progress ?? 0;
+            QuestionText = existing.Question ?? "";
+        }
+        else
+        {
+            var now = DateTimeOffset.Now;
+            StartAtText = now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            DueAtText = now.AddDays(1).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        }
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private static string FormatDateInput(DateTimeOffset? value, bool allDay) => value is not { } dt
+        ? string.Empty
+        : dt.LocalDateTime.ToString(allDay ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    private static bool TryParseDateInput(string? raw, out DateTimeOffset? parsed)
+    {
+        parsed = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return true;
+        }
+
+        var trimmed = raw.Trim();
+        string[] formats = ["yyyy-MM-dd HH:mm", "yyyy-MM-dd H:mm", "yyyy-MM-dd", "yyyy/MM/dd HH:mm", "yyyy/MM/dd"];
+        if (DateTime.TryParseExact(trimmed, formats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var exact))
+        {
+            parsed = new DateTimeOffset(exact).ToUniversalTime();
+            return true;
+        }
+
+        if (DateTimeOffset.TryParse(trimmed, CultureInfo.CurrentCulture, DateTimeStyles.AssumeLocal, out var general))
+        {
+            parsed = general.ToUniversalTime();
+            return true;
+        }
+
+        return false;
+    }
+
+    private void OnSave(global::AwAUI.UI.PointerEvent _)
+    {
+        ValidationError = "";
+        if (string.IsNullOrWhiteSpace(Title))
+        {
+            ValidationError = AwBotUiHelpers.IsZh ? "请输入工作项标题。" : "Please enter a title.";
+            return;
+        }
+
+        if (!TryParseDateInput(StartAtText, out var startAt))
+        {
+            ValidationError = AwBotUiHelpers.IsZh ? "开始时间格式无效（例如 2026-12-20 09:00）。" : "Invalid start date/time (e.g. 2026-12-20 09:00).";
+            return;
+        }
+
+        if (!TryParseDateInput(DueAtText, out var dueAt))
+        {
+            ValidationError = AwBotUiHelpers.IsZh ? "截止时间格式无效（例如 2026-12-21 18:00）。" : "Invalid due date/time (e.g. 2026-12-21 18:00).";
+            return;
+        }
+
+        var status = Enum.TryParse<BotWorkItemStatus>(StatusKey, out var st) ? st : BotWorkItemStatus.Planned;
+        var priority = Enum.TryParse<BotWorkItemPriority>(PriorityKey, out var prio) ? prio : BotWorkItemPriority.Normal;
+        var progress = (int)Math.Round(ProgressValue);
+        var question = string.IsNullOrWhiteSpace(QuestionText) ? null : QuestionText.Trim();
+        var title = Title.Trim();
+
+        var bridge = EffectiveBridge;
+        var botId = EffectiveBotId;
+
+        if (ExistingItem is { } existing)
+        {
+            if (bridge is not null && !string.IsNullOrWhiteSpace(botId))
+            {
+                var updated = bridge.UpdateWorkItem(
+                    botId!,
+                    existing.Id,
+                    title: title,
+                    status: status,
+                    question: question,
+                    updateQuestion: true,
+                    startAt: startAt,
+                    updateStartAt: true,
+                    dueAt: dueAt,
+                    updateDueAt: true,
+                    isAllDay: IsAllDay,
+                    priority: priority,
+                    progress: progress,
+                    updateProgress: true);
+                OnSaved?.Invoke(updated ?? existing);
+                OnClose?.Invoke();
+                return;
+            }
+
+            existing.Title = title;
+            existing.Status = status;
+            existing.Priority = priority;
+            existing.StartAt = startAt;
+            existing.DueAt = dueAt;
+            existing.IsAllDay = IsAllDay;
+            existing.Progress = progress;
+            existing.Question = question;
+            existing.UpdatedAt = DateTimeOffset.UtcNow;
+            OnSaved?.Invoke(existing);
+            OnClose?.Invoke();
+            return;
+        }
+
+        if (bridge is not null && !string.IsNullOrWhiteSpace(botId))
+        {
+            var created = bridge.AddWorkItem(
+                botId!,
+                title,
+                status: status,
+                startAt: startAt,
+                dueAt: dueAt,
+                isAllDay: IsAllDay,
+                priority: priority,
+                progress: progress,
+                question: question);
+            if (Bridge is not null || OnClose is null)
+            {
+                if (created is not null)
+                {
+                    OnSaved?.Invoke(created);
+                }
+            }
+            else
+            {
+                OnClose.Invoke();
+            }
+
+            return;
+        }
+
+        OnSaved?.Invoke(new BotWorkItem
+        {
+            Title = title,
+            Status = status,
+            Priority = priority,
+            Progress = progress,
+            StartAt = startAt ?? DateTimeOffset.UtcNow,
+            DueAt = dueAt ?? DateTimeOffset.UtcNow.AddDays(1),
+            IsAllDay = IsAllDay,
+            Question = question,
+        });
+    }
+
+    private void OnDelete(global::AwAUI.UI.PointerEvent _)
+    {
+        if (ExistingItem is not { } existing)
+        {
+            return;
+        }
+
+        if (EffectiveBridge is { } bridge && !string.IsNullOrWhiteSpace(EffectiveBotId))
+        {
+            bridge.DeleteWorkItem(EffectiveBotId!, existing.Id);
+        }
+
+        OnDeleted?.Invoke(existing);
+        OnClose?.Invoke();
+    }
+}

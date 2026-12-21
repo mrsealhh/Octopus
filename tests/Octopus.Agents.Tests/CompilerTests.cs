@@ -138,6 +138,12 @@ public class CompilerTests
     {
         var cmd = Compile("codex", new AgentProfile { Model = "gpt-5.6-terra", Effort = "max", Permission = PermissionModes.DontAsk });
         Assert.Equal(["-m", "gpt-5.6-terra", "-c", "model_reasoning_effort=\"max\"", "-a", "never", "-s", "workspace-write"], cmd.Arguments);
+
+        var persistentCmd = Compile("codex", new AgentProfile { Model = "gpt-6.3-astra", Effort = "persistent" });
+        Assert.Equal(["-m", "gpt-6.3-astra", "-c", "model_reasoning_effort=\"persistent\""], persistentCmd.Arguments);
+
+        var ultraCmd = Compile("codex", new AgentProfile { Model = "gpt-6.2-astra", Effort = "ultra" });
+        Assert.Equal(["-m", "gpt-6.2-astra", "-c", "model_reasoning_effort=\"ultra\""], ultraCmd.Arguments);
     }
 
     [Fact]

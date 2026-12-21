@@ -37,9 +37,13 @@ public sealed class GitCallReply
     public List<GitBranch>? Branches { get; set; }
     public List<GitCommitFile>? Files { get; set; }
     public List<GitWorktree>? Worktrees { get; set; }
+    public GitObjectReadResult? ObjectRead { get; set; }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(GitCallArguments))]
 [JsonSerializable(typeof(GitCallReply))]
 internal sealed partial class RemoteGitJsonContext : JsonSerializerContext;
@@ -52,7 +56,9 @@ public sealed class RemoteGitService(RemoteClientRuntime runtime, string hostId)
 {
     private async Task<GitCallReply> CallAsync(string method, GitCallArguments arguments, CancellationToken cancellationToken)
     {
-        var client = await runtime.ConnectAsync(hostId).ConfigureAwait(false);
+        var client = await (runtime.Hosts.Find(hostId) is not null
+            ? runtime.ConnectAsync(hostId)
+            : runtime.ConnectCloudAsync(hostId)).ConfigureAwait(false);
         var json = await client.GitAsync(method, JsonSerializer.Serialize(arguments, RemoteGitJsonContext.Default.GitCallArguments), cancellationToken).ConfigureAwait(false);
         return JsonSerializer.Deserialize(json, RemoteGitJsonContext.Default.GitCallReply) ?? new GitCallReply();
     }
@@ -164,6 +170,21 @@ public sealed class RemoteGitService(RemoteClientRuntime runtime, string hostId)
     public Task<GitCommandResult> PruneWorktreesAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
         RunAsync(nameof(PruneWorktreesAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
 
+    public async Task<GitObjectReadResult> ReadObjectTextAsync(
+        string repositoryRoot,
+        string gitRef,
+        string relativePath,
+        int maxBytes = 2 * 1024 * 1024,
+        CancellationToken cancellationToken = default) =>
+        (await ReadAsync(
+            nameof(ReadObjectTextAsync),
+            new GitCallArguments { Root = repositoryRoot, Name = gitRef, Path = relativePath, Count = maxBytes },
+            cancellationToken).ConfigureAwait(false))?.ObjectRead
+        ?? new GitObjectReadResult(GitObjectReadStatus.NotFound);
+
+    public Task<GitCommandResult> StagePatchAsync(string repositoryRoot, string unifiedPatch, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(StagePatchAsync), new GitCallArguments { Root = repositoryRoot, Message = unifiedPatch }, cancellationToken);
+
     public Task<string?> GetHeadHashAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
         Task.FromResult<string?>(null);
 
@@ -219,6 +240,15 @@ internal static class RemoteGitDispatcher
             nameof(IGitService.AddWorktreeAsync) => new GitCallReply { Result = await git.AddWorktreeAsync(a.Root, Need(a.Path), Need(a.Name), a.BaseRef, a.Flag, a.Flag2) },
             nameof(IGitService.RemoveWorktreeAsync) => new GitCallReply { Result = await git.RemoveWorktreeAsync(a.Root, Need(a.Path), a.Flag) },
             nameof(IGitService.PruneWorktreesAsync) => new GitCallReply { Result = await git.PruneWorktreesAsync(a.Root) },
+            nameof(IGitService.ReadObjectTextAsync) => new GitCallReply
+            {
+                ObjectRead = await git.ReadObjectTextAsync(
+                    a.Root,
+                    Need(a.Name),
+                    Need(a.Path),
+                    a.Count is > 0 and <= 4 * 1024 * 1024 ? a.Count : 2 * 1024 * 1024),
+            },
+            nameof(IGitService.StagePatchAsync) => new GitCallReply { Result = await git.StagePatchAsync(a.Root, Need(a.Message)) },
             _ => throw new RemoteException(RemoteProtocol.MethodNotFound, $"Unknown git call '{method}'."),
         };
         return JsonSerializer.Serialize(reply, RemoteGitJsonContext.Default.GitCallReply);

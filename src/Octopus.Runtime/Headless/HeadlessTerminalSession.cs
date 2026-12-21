@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Octopus.Core.Terminals;
 using Octopus.Remote.Host;
 using Octopus.Terminal;
@@ -18,14 +19,17 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
     private readonly Lock _gate = new();
     private readonly byte[] _ring = new byte[RingCapacity];
     private readonly List<Viewer> _viewers = [];
+    private readonly HeadlessVtResponder _vtResponder;
     private ulong _position;
     private int _ringCount;
     private int _columns;
     private int _rows;
     private Viewer? _sizeOwner;
     private ITerminalConnection? _connection;
+    private Channel<byte[]>? _writeQueue;
     private CancellationTokenSource? _readCts;
     private Task? _readTask;
+    private Task? _writeTask;
     private bool _running;
     private int? _exitCode;
     private bool _disposed;
@@ -36,6 +40,7 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
         _factory = factory;
         _columns = Math.Clamp(columns, 10, 500);
         _rows = Math.Clamp(rows, 4, 200);
+        _vtResponder = new HeadlessVtResponder(_columns, _rows);
     }
 
     public bool IsRunning
@@ -62,8 +67,10 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
     public async Task RestartAsync()
     {
         ITerminalConnection? oldConnection;
+        Channel<byte[]>? oldWriteQueue;
         CancellationTokenSource? oldCts;
         Task? oldTask;
+        Task? oldWriteTask;
         Viewer[] snapshotViewers;
         ulong resetPos;
 
@@ -71,19 +78,25 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
         {
             if (_disposed) return;
             oldConnection = _connection;
+            oldWriteQueue = _writeQueue;
             oldCts = _readCts;
             oldTask = _readTask;
+            oldWriteTask = _writeTask;
             _connection = null;
+            _writeQueue = null;
             _readCts = null;
             _readTask = null;
+            _writeTask = null;
             _running = false;
             _exitCode = null;
             _ringCount = 0;
-            _position++;
             resetPos = _position;
+            _position++;
+            _vtResponder.Reset();
             snapshotViewers = [.. _viewers];
         }
 
+        oldWriteQueue?.Writer.TryComplete();
         if (oldCts is not null)
         {
             await oldCts.CancelAsync().ConfigureAwait(false);
@@ -98,6 +111,11 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
         if (oldTask is not null)
         {
             try { await oldTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+        }
+
+        if (oldWriteTask is not null)
+        {
+            try { await oldWriteTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
         }
 
         foreach (var viewer in snapshotViewers)
@@ -172,8 +190,10 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         ITerminalConnection? connection;
+        Channel<byte[]>? writeQueue;
         CancellationTokenSource? cts;
         Task? readTask;
+        Task? writeTask;
 
         lock (_gate)
         {
@@ -181,15 +201,20 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
             _disposed = true;
             _running = false;
             connection = _connection;
+            writeQueue = _writeQueue;
             cts = _readCts;
             readTask = _readTask;
+            writeTask = _writeTask;
             _connection = null;
+            _writeQueue = null;
             _readCts = null;
             _readTask = null;
+            _writeTask = null;
             _viewers.Clear();
             _sizeOwner = null;
         }
 
+        writeQueue?.Writer.TryComplete();
         if (cts is not null)
         {
             await cts.CancelAsync().ConfigureAwait(false);
@@ -205,21 +230,60 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
         {
             try { await readTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
         }
+
+        if (writeTask is not null)
+        {
+            try { await writeTask.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+        }
     }
 
     private void StartLocked()
     {
         var spec = _planLaunch();
         var connection = _factory.Start(spec, _columns, _rows);
+        var writeQueue = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            AllowSynchronousContinuations = false,
+        });
         var cts = new CancellationTokenSource();
         _connection = connection;
+        _writeQueue = writeQueue;
         _readCts = cts;
         _running = true;
         _exitCode = null;
-        _readTask = Task.Run(() => PumpOutputAsync(connection, cts.Token));
+        _vtResponder.Resize(_columns, _rows);
+        _vtResponder.Reset();
+        _writeTask = Task.Run(() => PumpInputAsync(connection, writeQueue, cts.Token));
+        _readTask = Task.Run(() => PumpOutputAsync(connection, writeQueue, cts.Token));
     }
 
-    private async Task PumpOutputAsync(ITerminalConnection connection, CancellationToken cancellationToken)
+    private static async Task PumpInputAsync(
+        ITerminalConnection connection,
+        Channel<byte[]> writeQueue,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await foreach (var payload in writeQueue.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (payload.Length == 0) continue;
+                await connection.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task PumpOutputAsync(
+        ITerminalConnection connection,
+        Channel<byte[]> writeQueue,
+        CancellationToken cancellationToken)
     {
         int? exitCode = null;
         try
@@ -228,14 +292,27 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
             {
                 if (chunk.IsEmpty) continue;
                 var span = chunk.Span;
+                List<byte[]>? replies = null;
                 lock (_gate)
                 {
                     if (!ReferenceEquals(_connection, connection)) return;
-                    WriteRingLocked(span);
                     var pos = _position;
+                    WriteRingLocked(span);
+                    _vtResponder.Process(span, reply =>
+                    {
+                        replies ??= [];
+                        replies.Add(reply);
+                    });
                     foreach (var viewer in _viewers)
                     {
                         try { viewer.Sink.Output(pos, span); } catch { }
+                    }
+                }
+                if (replies is not null)
+                {
+                    foreach (var reply in replies)
+                    {
+                        writeQueue.Writer.TryWrite(reply);
                     }
                 }
             }
@@ -321,6 +398,7 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
         if (clampedCols == _columns && clampedRows == _rows) return false;
         _columns = clampedCols;
         _rows = clampedRows;
+        _vtResponder.Resize(clampedCols, clampedRows);
         var conn = _connection;
         if (conn is not null)
         {
@@ -328,8 +406,8 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
         }
         if (notifyViewers)
         {
-            _position++;
             var pos = _position;
+            _position++;
             foreach (var v in _viewers)
             {
                 try { v.Sink.Resized(pos, clampedCols, clampedRows); } catch { }
@@ -340,11 +418,10 @@ public sealed class HeadlessTerminalSession : IAsyncDisposable
 
     private void SendInput(ReadOnlySpan<byte> bytes)
     {
-        ITerminalConnection? conn;
-        lock (_gate) conn = _connection;
-        if (conn is null || bytes.IsEmpty) return;
-        var copy = bytes.ToArray();
-        _ = conn.WriteAsync(copy).AsTask();
+        Channel<byte[]>? writeQueue;
+        lock (_gate) writeQueue = _writeQueue;
+        if (writeQueue is null || bytes.IsEmpty) return;
+        writeQueue.Writer.TryWrite(bytes.ToArray());
     }
 
     private (bool Applied, int Columns, int Rows) ResizeFromViewer(Viewer viewer, int columns, int rows, bool claim)

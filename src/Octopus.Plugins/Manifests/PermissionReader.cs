@@ -19,7 +19,7 @@ internal static class PermissionReader
     private static readonly string[] Known =
     [
         "fs", "git", "projects", "devices", "system", "workspace", "clipboard", "notifications", "shell", "net", "theme", "settings",
-        "secrets", "terminal", "agents", "process", "mcp", "bots", "projectAdmin", "channels",
+        "secrets", "terminal", "textEditor", "lsp", "webview", "agents", "process", "mcp", "bots", "projectAdmin", "channels",
     ];
 
     public static PluginPermissions Read(ManifestObject? block, bool unsafeEval)
@@ -42,7 +42,7 @@ internal static class PermissionReader
             Level(permissions, "git", ["read"], PermissionRisk.Medium, requests);
             Level(permissions, "projects", ["read"], PermissionRisk.Low, requests);
             Level(permissions, "projectAdmin", ["write"], PermissionRisk.Medium, requests);
-            Level(permissions, "bots", ["read", "write"], PermissionRisk.Low, requests);
+            Level(permissions, "bots", ["read", "write"], static level => string.Equals(level, "write", StringComparison.Ordinal) ? PermissionRisk.Medium : PermissionRisk.Low, requests);
             Level(permissions, "devices", ["read"], PermissionRisk.Low, requests);
             ReadSystem(permissions, requests);
             Level(permissions, "workspace", ["write"], PermissionRisk.Medium, requests);
@@ -51,8 +51,11 @@ internal static class PermissionReader
             Flag(permissions, "theme", PermissionRisk.Low, requests);
             Flag(permissions, "secrets", PermissionRisk.High, requests);
             Flag(permissions, "channels", PermissionRisk.High, requests);
+            Flag(permissions, "webview", PermissionRisk.Medium, requests);
             Each(permissions, "clipboard", new() { ["read"] = PermissionRisk.High, ["write"] = PermissionRisk.Low }, requests);
             Each(permissions, "terminal", new() { ["read"] = PermissionRisk.High, ["write"] = PermissionRisk.High, ["create"] = PermissionRisk.High }, requests);
+            Each(permissions, "textEditor", new() { ["decorate"] = PermissionRisk.Low, ["read"] = PermissionRisk.Medium, ["write"] = PermissionRisk.High }, requests);
+            FlagOrRead(permissions, "lsp", PermissionRisk.Medium, requests);
             ReadNet(permissions, requests);
             List(permissions, "shell", "open", PermissionRisk.Medium, requests, key: "shell.open");
             ReadProcess(permissions, requests);
@@ -69,7 +72,10 @@ internal static class PermissionReader
     // ---------------------------------------------------------------- shapes
 
     /// <summary><c>"git": "read"</c> or <c>{"access": "read", "optional": true}</c>.</summary>
-    private static void Level(ManifestObject permissions, string name, string[] levels, PermissionRisk risk, List<PermissionRequest> requests)
+    private static void Level(ManifestObject permissions, string name, string[] levels, PermissionRisk risk, List<PermissionRequest> requests) =>
+        Level(permissions, name, levels, _ => risk, requests);
+
+    private static void Level(ManifestObject permissions, string name, string[] levels, Func<string, PermissionRisk> riskOf, List<PermissionRequest> requests)
     {
         if (permissions.Raw(name) is not { } value) return;
         var optional = false;
@@ -94,7 +100,7 @@ internal static class PermissionReader
             permissions.Log.Error(permissions.At(name), $"must be {string.Join(" or ", levels.Select(l => $"\"{l}\""))}");
             return;
         }
-        requests.Add(new PermissionRequest(name, risk, optional, [level]));
+        requests.Add(new PermissionRequest(name, riskOf(level), optional, [level]));
     }
 
     /// <summary><c>"theme": true</c> or <c>{"optional": true}</c>.</summary>
@@ -110,6 +116,37 @@ internal static class PermissionReader
         else if (value.ValueKind != JsonValueKind.True)
         {
             permissions.Log.Error(permissions.At(name), "must be true or an object");
+            return;
+        }
+        requests.Add(new PermissionRequest(name, risk, optional, []));
+    }
+
+    /// <summary><c>"lsp": true</c>, <c>"lsp": "read"</c>, or <c>{"access": "read", "optional": true}</c>.</summary>
+    private static void FlagOrRead(ManifestObject permissions, string name, PermissionRisk risk, List<PermissionRequest> requests)
+    {
+        if (permissions.Raw(name) is not { } value || value.ValueKind == JsonValueKind.False) return;
+        var optional = false;
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            if (!string.Equals(value.GetString(), "read", StringComparison.Ordinal))
+            {
+                permissions.Log.Error(permissions.At(name), "must be true or \"read\"");
+                return;
+            }
+        }
+        else if (value.ValueKind == JsonValueKind.Object && permissions.Object(name) is { } obj)
+        {
+            obj.WarnUnknown("access", "optional");
+            if (obj.String("access") is { } access && !string.Equals(access, "read", StringComparison.Ordinal))
+            {
+                obj.Log.Error(obj.At("access"), "must be \"read\"");
+                return;
+            }
+            optional = obj.Bool("optional");
+        }
+        else if (value.ValueKind != JsonValueKind.True)
+        {
+            permissions.Log.Error(permissions.At(name), "must be true, \"read\", or an object");
             return;
         }
         requests.Add(new PermissionRequest(name, risk, optional, []));
@@ -340,11 +377,13 @@ internal static class PermissionReader
                 ["launchHooks"] = PermissionRisk.High,
                 ["context"] = PermissionRisk.Medium,
                 ["approval"] = PermissionRisk.High,
+                ["promptIntercept"] = PermissionRisk.High,
+                ["toolMiddleware"] = PermissionRisk.High,
             }, requests);
             return;
         }
         if (permissions.Object("agents") is not { } agents) return;
-        agents.WarnUnknown("launch", "launchHooks", "sessions", "context", "approval", "signals", "probes");
+        agents.WarnUnknown("launch", "launchHooks", "sessions", "context", "approval", "promptIntercept", "toolMiddleware", "signals", "probes");
         if (agents.Bool("launch"))
         {
             requests.Add(new PermissionRequest("agents.launch", PermissionRisk.High, false, []));
@@ -361,22 +400,32 @@ internal static class PermissionReader
         {
             requests.Add(new PermissionRequest("agents.approval", PermissionRisk.High, false, []));
         }
+        if (agents.Bool("promptIntercept"))
+        {
+            requests.Add(new PermissionRequest("agents.promptIntercept", PermissionRisk.High, false, []));
+        }
+        if (agents.Bool("toolMiddleware"))
+        {
+            requests.Add(new PermissionRequest("agents.toolMiddleware", PermissionRisk.High, false, []));
+        }
         if (agents.Raw("sessions") is { } sessionsRaw)
         {
             if (sessionsRaw.ValueKind is JsonValueKind.Array or JsonValueKind.String)
             {
                 foreach (var cap in agents.Strings("sessions").Distinct(StringComparer.Ordinal))
                 {
-                    if (cap == "read") requests.Add(new PermissionRequest("agents.sessions.read", PermissionRisk.Medium, false, []));
+                    if (cap == "lifecycle") requests.Add(new PermissionRequest("agents.sessions.lifecycle", PermissionRisk.Low, false, []));
+                    else if (cap == "read") requests.Add(new PermissionRequest("agents.sessions.read", PermissionRisk.Medium, false, []));
                     else if (cap == "draft") requests.Add(new PermissionRequest("agents.sessions.draft", PermissionRisk.Medium, false, []));
                     else if (cap == "control") requests.Add(new PermissionRequest("agents.sessions.control", PermissionRisk.High, false, []));
-                    else agents.Log.Error(agents.At("sessions"), $"\"{cap}\" must be \"read\", \"draft\", or \"control\"");
+                    else agents.Log.Error(agents.At("sessions"), $"\"{cap}\" must be \"lifecycle\", \"read\", \"draft\", or \"control\"");
                 }
             }
             else if (agents.Object("sessions") is { } sessObj)
             {
-                sessObj.WarnUnknown("read", "draft", "control", "optional");
+                sessObj.WarnUnknown("lifecycle", "read", "draft", "control", "optional");
                 var opt = sessObj.Bool("optional");
+                if (sessObj.Bool("lifecycle")) requests.Add(new PermissionRequest("agents.sessions.lifecycle", PermissionRisk.Low, opt, []));
                 if (sessObj.Bool("read")) requests.Add(new PermissionRequest("agents.sessions.read", PermissionRisk.Medium, opt, []));
                 if (sessObj.Bool("draft")) requests.Add(new PermissionRequest("agents.sessions.draft", PermissionRisk.Medium, opt, []));
                 if (sessObj.Bool("control")) requests.Add(new PermissionRequest("agents.sessions.control", PermissionRisk.High, opt, []));
@@ -452,7 +501,8 @@ public static class PermissionRiskCatalog
 
         if (token is "secrets" or "channels" or "unsafeeval" or "fs.external" or "fs.agentdata" or "terminal"
             or "process.run" or "process.run.devices" or "process.binaries" or "process.spawn" or "system.process.signal"
-            or "agents.launch" or "agents.launchhooks" or "agents.sessions.control" or "agents.approval" or "mcp.servers"
+            or "agents.launch" or "agents.launchhooks" or "agents.sessions.control" or "agents.approval"
+            or "agents.promptintercept" or "agents.toolmiddleware" or "texteditor.write" or "mcp.servers"
             or "clipboard.read" or "clipboard:read"
             || token.StartsWith("fs.external:", StringComparison.Ordinal)
             || token.StartsWith("fs.external.", StringComparison.Ordinal)
@@ -501,8 +551,10 @@ public static class PermissionRiskCatalog
             return PermissionRisk.Medium;
         }
 
-        if (token is "git" or "git:read" or "git.read" or "workspace" or "workspace:write" or "workspace.write" or "shell.open" or "system.metrics"
-            or "mcp.tools" or "agents.sessions.read" or "agents.sessions.draft" or "agents.context"
+        if (token is "git" or "git:read" or "git.read" or "workspace" or "workspace:write" or "workspace.write"
+            or "projectadmin" or "projectadmin:write" or "projectadmin.write" or "bots:write" or "bots.write"
+            or "shell.open" or "system.metrics"
+            or "mcp.tools" or "agents.sessions.read" or "agents.sessions.draft" or "agents.context" or "webview" or "texteditor.read"
             || token.StartsWith("shell.open:", StringComparison.Ordinal)
             || token.StartsWith("agents.signals", StringComparison.Ordinal)
             || token.StartsWith("agents.probes", StringComparison.Ordinal))

@@ -1,0 +1,1541 @@
+@using System.Globalization
+@using global::Octopus.App.Account
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Remote
+@using global::Octopus.Remote.Client
+@using global::Octopus.Remote.Protocol
+@using global::Octopus.Remote.Relay
+@using global::Octopus.Remote.Security
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-account-devices-page" data-lang="@LangVersion" data-rev="@Revision">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.AccountDevicesTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesSubtitle)" />
+    </div>
+
+    <!-- Account Section -->
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccount)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesAccountHint)">
+            @if (IsSignedIn)
+            {
+                <div class="octo-row-inline" style="gap: 10px;">
+                    <AwAccountAvatarView DisplayName="@AccountDisplayName" AvatarUrl="@AccountAvatarUrl" Size="ControlSize.Small" IsOnline="true" />
+                    <div class="octo-col" style="gap: 1px;">
+                        <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AccountDisplayName</text>
+                        @if (!string.IsNullOrWhiteSpace(AccountEmail))
+                        {
+                            <text class="octo-settings-row-desc">@AccountEmail</text>
+                        }
+                    </div>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnSignOut">
+                        @AppLangResources.Get(AppLangResourceKind.AccountSignOut)
+                    </AwA.Arc.Button>
+                </div>
+            }
+            else
+            {
+                <div class="octo-row-inline" style="gap: 10px;">
+                    <text style="font-weight: 500; font-size: var(--arc-type-sm); color: var(--arc-text-secondary);">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignedOut)</text>
+                    @if (OnSignInRequested is not null)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnSignInRequested?.Invoke())">
+                            @AppLangResources.Get(AppLangResourceKind.AccountSignIn)
+                        </AwA.Arc.Button>
+                    }
+                </div>
+            }
+        </AwSettingsRow>
+
+        @if (IsSignedIn)
+        {
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayHost)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesRelayHostHint)">
+                <AwA.Arc.Switch Checked="@RelayHostEnabled" CheckedChanged="OnRelayHostEnabledChanged" />
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.AccountCloudAutoStart)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.AccountCloudAutoStartHint)">
+                <AwA.Arc.Switch Checked="@AutoStartCloud" CheckedChanged="OnAutoStartCloudChanged" />
+            </AwSettingsRow>
+        }
+    </AwSettingsGroup>
+
+    @if (!IsSignedIn)
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Info" Title="@AppLangResources.Get(AppLangResourceKind.AccountDevicesSignInHint)" />
+    }
+    else if (!RelayHostEnabled)
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@AppLangResources.Get(AppLangResourceKind.AccountDevicesRelayOff)" />
+    }
+
+    <!-- Octopus Cloud Machine Lifecycle Card -->
+    @if (IsSignedIn && (CloudEnabled || _cloudMachine is not null || !string.IsNullOrWhiteSpace(CloudErrorText)))
+    {
+        <div class="octo-col" style="gap: 8px;" data-slot="account-cloud-section">
+            <div class="octo-row-between">
+                <div class="octo-row-inline" style="gap: 5px;">
+                    <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountCloudSectionTitle)</text>
+                    <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.AccountCloudSectionHint)" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@IsLoadingCloud" Disabled="@IsLoadingCloud" OnClick="@(ev => _ = LoadCloudAsync())">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(CloudErrorText))
+            {
+                <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@CloudErrorText" Dismissible="true" OnDismiss="@(() => CloudErrorText = "")" />
+            }
+
+            @if (_cloudMachine is { } cm)
+            {
+                <div class="octo-settings-card" style="gap: 10px;" data-slot="account-cloud-machine-card">
+                    <div class="octo-row-between" style="flex-wrap: wrap;">
+                        <div class="octo-row-inline" style="gap: 10px;">
+                            <Icon Document="@ArcIcons.Cloud" Size="18px" />
+                            <div class="octo-col" style="gap: 2px;">
+                                <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                    <text style="font-weight: 600;">@cm.Name</text>
+                                    <AwA.Arc.Badge Variant="@CloudStateBadgeVariant(cm.State)">@CloudStateLabel(cm.State)</AwA.Arc.Badge>
+                                    @if (cm.Throttled)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AppLangResources.Get(AppLangResourceKind.AccountCloudThrottled)</AwA.Arc.Badge>
+                                    }
+                                    @if (cm.UpdateAvailable)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">
+                                            @(string.Equals(cm.UpdateMode, "hot", StringComparison.OrdinalIgnoreCase)
+                                                ? AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateBadgeHot)
+                                                : AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateBadgeRebuild))
+                                        </AwA.Arc.Badge>
+                                    }
+                                </div>
+                                <text class="octo-settings-mono">
+                                    @($"{cm.Plan.CpuMilli / 1000.0:0.#} vCPU · {cm.Plan.MemoryMb / 1024.0:0.#} GB RAM · {cm.Plan.DiskGb} GB · {cm.Plan.TrafficGb} GB/mo")
+                                </text>
+                            </div>
+                        </div>
+
+                        <div class="octo-row-inline" style="flex-wrap: wrap;">
+                            @if (cm.State == "hibernated")
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsCloudBusy" Disabled="@IsCloudBusy" OnClick="OnStartCloud">
+                                    @AppLangResources.Get(AppLangResourceKind.AccountCloudStart)
+                                </AwA.Arc.Button>
+                            }
+                            else if (cm.State == "running")
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@IsCloudBusy" Disabled="@IsCloudBusy" OnClick="OnStopCloud">
+                                    @AppLangResources.Get(AppLangResourceKind.AccountCloudStop)
+                                </AwA.Arc.Button>
+                            }
+
+                            @if (cm.UpdateAvailable && !IsCloudTransitioning(cm))
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@IsCloudBusy" OnClick="@(_ => PendingCloudConfirm = string.Equals(cm.UpdateMode, "hot", StringComparison.OrdinalIgnoreCase) ? "update-hot" : "update-rebuild")">
+                                    @(string.Equals(cm.UpdateMode, "hot", StringComparison.OrdinalIgnoreCase)
+                                        ? AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateNowHot)
+                                        : AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateNowRebuild))
+                                </AwA.Arc.Button>
+                            }
+
+                            @if (!IsCloudTransitioning(cm))
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@IsCloudBusy" OnClick="@(_ => PendingCloudConfirm = "reset")">
+                                    @AppLangResources.Get(AppLangResourceKind.AccountCloudReset)
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@IsCloudBusy" OnClick="@(_ => PendingCloudConfirm = "delete")">
+                                    <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                                    <span>@AppLangResources.Get(AppLangResourceKind.AccountCloudDelete)</span>
+                                </AwA.Arc.Button>
+                            }
+                        </div>
+                    </div>
+
+                    <text class="octo-settings-row-desc">
+                        @AwSettingsText.Bi(
+                            $"流量：{AwSettingsText.FormatBytes(cm.Usage.TotalTrafficBytes)} / {AwSettingsText.FormatBytes(cm.Usage.TrafficLimitBytes)} · 磁盘：{AwSettingsText.FormatBytes(cm.Usage.DiskPeakBytes)} / {AwSettingsText.FormatBytes(cm.Usage.DiskLimitBytes)}",
+                            $"Traffic: {AwSettingsText.FormatBytes(cm.Usage.TotalTrafficBytes)} / {AwSettingsText.FormatBytes(cm.Usage.TrafficLimitBytes)} · Disk: {AwSettingsText.FormatBytes(cm.Usage.DiskPeakBytes)} / {AwSettingsText.FormatBytes(cm.Usage.DiskLimitBytes)}")
+                    </text>
+
+                    @if (IsCloudTransitioning(cm) && !string.IsNullOrWhiteSpace(cm.Stage))
+                    {
+                        <text class="octo-settings-mono">@($"Stage: {cm.Stage}…")</text>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(cm.LastError))
+                    {
+                        <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@($"{AppLangResources.Get(AppLangResourceKind.AccountCloudLastErrorPrefix)} {cm.LastError}")" />
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(PendingCloudConfirm))
+                    {
+                        <div class="octo-settings-card-muted" style="border-color: var(--arc-warning);" data-slot="account-cloud-confirm">
+                            <text style="font-size: var(--arc-type-sm); font-weight: 500;">@CloudConfirmPrompt</text>
+                            <div class="octo-row-inline">
+                                <AwA.Arc.Button Variant="@(PendingCloudConfirm == "delete" ? ButtonVariant.Danger : ButtonVariant.Primary)"
+                                                Size="ControlSize.Small"
+                                                IsLoading="@IsCloudBusy"
+                                                Disabled="@IsCloudBusy"
+                                                OnClick="OnConfirmCloudAction">
+                                    @AppLangResources.Get(AppLangResourceKind.AccountCloudConfirmAction)
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@IsCloudBusy" OnClick="@(_ => PendingCloudConfirm = "")">
+                                    @AppLangResources.Get(AppLangResourceKind.Cancel)
+                                </AwA.Arc.Button>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+            else if (CloudEnabled)
+            {
+                <div class="octo-settings-card-muted" data-slot="account-cloud-provision-card">
+                    <div class="octo-row-between" style="flex-wrap: wrap;">
+                        <div class="octo-col" style="gap: 3px; flex: 1; min-width: 200px;">
+                            <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.AccountCloudFreeTitle)</text>
+                            <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.AccountCloudFreeSpec)</text>
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsCloudBusy" Disabled="@IsCloudBusy" OnClick="OnProvisionCloud">
+                            <Icon Document="@ArcIcons.Cloud" Size="13px" />
+                            <span>@AppLangResources.Get(AppLangResourceKind.AccountCloudProvision)</span>
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+
+    <!-- This computer's access password -->
+    <div class="octo-col" style="gap: 8px;">
+        <div class="octo-row-inline" style="gap: 5px;">
+            <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordGroup)</text>
+            <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordGroupHint)" />
+        </div>
+
+        <AwSettingsGroup>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordAccess)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordAccessHint)">
+                <AwA.Arc.Switch Checked="@PasswordAccessEnabled" CheckedChanged="OnPasswordAccessChanged" />
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPassword)"
+                           Description="@AppLangResources.Format(AppLangResourceKind.AccountDevicesPasswordDevices, PasswordAuthorizedCount)">
+                <div class="octo-row-inline">
+                    <text class="octo-settings-mono" style="font-size: var(--arc-type-base); font-weight: 700; letter-spacing: 2px; min-width: 110px;">
+                        @(RevealPassword && !string.IsNullOrEmpty(AccessPassword) ? AccessPassword : "••••-••••")
+                    </text>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnToggleReveal">
+                        @(RevealPassword
+                            ? AppLangResources.Get(AppLangResourceKind.AccountDevicesHide)
+                            : AppLangResources.Get(AppLangResourceKind.AccountDevicesShow))
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnCopyPassword">
+                        @(PasswordCopied
+                            ? AppLangResources.Get(AppLangResourceKind.AccountDevicesCopied)
+                            : AppLangResources.Get(AppLangResourceKind.SettingsRemoteCopy))
+                    </AwA.Arc.Button>
+                </div>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesChange)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesChangeHint)">
+                <div class="octo-row-inline">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnRegeneratePassword">
+                        @AppLangResources.Get(AppLangResourceKind.AccountDevicesRegenerate)
+                    </AwA.Arc.Button>
+                    @if (!IsEditingPassword)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => BeginEditPassword())">
+                            @AppLangResources.Get(AppLangResourceKind.AccountDevicesEdit)
+                        </AwA.Arc.Button>
+                    }
+                </div>
+            </AwSettingsRow>
+        </AwSettingsGroup>
+
+        @if (IsEditingPassword)
+        {
+            <div class="octo-settings-card-muted" data-slot="account-edit-password-card">
+                <div class="octo-row-inline" style="gap: 8px;">
+                    <div style="flex: 1;">
+                        <AwA.Arc.Input Value="@CustomPasswordInput"
+                                       ValueChanged="@(v => { CustomPasswordInput = v; PasswordError = ""; })"
+                                       Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountDevicesNewPasswordPlaceholder)"
+                                       Size="ControlSize.Small" />
+                    </div>
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSaveCustomPassword">
+                        @AppLangResources.Get(AppLangResourceKind.AccountDevicesSave)
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsEditingPassword = false)">
+                        @AppLangResources.Get(AppLangResourceKind.Cancel)
+                    </AwA.Arc.Button>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(PasswordError))
+                {
+                    <text style="color: var(--arc-danger); font-size: var(--arc-type-xs);">@PasswordError</text>
+                }
+            </div>
+        }
+
+        <AwA.Arc.Checkbox Checked="@RevokeOnChange"
+                          CheckedChanged="@(v => RevokeOnChange = v)"
+                          Label="@AppLangResources.Get(AppLangResourceKind.AccountDevicesRevokeOnChange)" />
+
+        @if (IsPasswordSuspended)
+        {
+            <div class="octo-settings-card-muted" style="border-color: var(--arc-danger);" data-slot="account-password-suspended-alert">
+                <div class="octo-row-between" style="flex-wrap: wrap;">
+                    <text style="color: var(--arc-danger); font-weight: 500; font-size: var(--arc-type-sm);">
+                        @AppLangResources.Get(AppLangResourceKind.AccountDevicesSuspended)
+                    </text>
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnResumePasswordAccess">
+                        @AppLangResources.Get(AppLangResourceKind.AccountDevicesResume)
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        }
+    </div>
+
+    <!-- Account Devices List -->
+    <div class="octo-col" style="gap: 8px;">
+        <div class="octo-row-between">
+            <div class="octo-row-inline" style="gap: 5px;">
+                <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountDevicesList)</text>
+                @if (IsSignedIn)
+                {
+                    <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesListHint)" />
+                }
+            </div>
+            <div class="octo-row-inline">
+                @if (OnOpenQrPairingRequested is not null)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnOpenQrPairingRequested?.Invoke())">
+                        <Icon Document="@ArcIcons.Smartphone" Size="13px" />
+                        <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairing)</span>
+                    </AwA.Arc.Button>
+                }
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@IsLoadingDevices" Disabled="@IsLoadingDevices" OnClick="@(_ => RefreshAll())">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.AccountDevicesRefresh)</span>
+                </AwA.Arc.Button>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(DevicesErrorText))
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@DevicesErrorText" Dismissible="true" OnDismiss="@(() => DevicesErrorText = "")" />
+        }
+
+        <AwSettingsGroup>
+            @foreach (var dev in _devices)
+            {
+                var captured = dev;
+                var isEnteringPw = string.Equals(EnteringPasswordDeviceId, captured.Id, StringComparison.Ordinal);
+                <div @key="@captured.Id" class="octo-col" style="gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--arc-border-subtle);" data-slot="account-device-row">
+                    <div class="octo-row-between">
+                        <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0;">
+                            <Icon Document="@(captured.IsCloud ? ArcIcons.Cloud : captured.IsPhone ? ArcIcons.Smartphone : ArcIcons.Monitor)" Size="16px" />
+                            <div class="octo-settings-row-info">
+                                <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                    <text style="font-weight: 600;">@captured.Name</text>
+                                    @if (captured.IsSelf)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AppLangResources.Get(AppLangResourceKind.AccountDevicesThisComputer)</AwA.Arc.Badge>
+                                    }
+                                    else if (captured.IsCloud)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AppLangResources.Get(AppLangResourceKind.AccountCloudDeviceBadge)</AwA.Arc.Badge>
+                                    }
+                                    <AwA.Arc.Badge Variant="@(captured.Online ? BadgeVariant.Success : BadgeVariant.Outline)">
+                                        @(captured.Online ? AppLangResources.Get(AppLangResourceKind.AccountDevicesOnline) : AwSettingsText.Bi("离线", "Offline"))
+                                    </AwA.Arc.Badge>
+                                    @if (captured.IsAuthorized)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AppLangResources.Get(AppLangResourceKind.AccountDevicesAuthorized)</AwA.Arc.Badge>
+                                    }
+                                </div>
+                                <text class="octo-settings-mono">@captured.Platform</text>
+                            </div>
+                        </div>
+                        <div class="octo-settings-row-control">
+                            @if (captured.IsSelf)
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.RoleLabel</AwA.Arc.Badge>
+                            }
+                            else if (captured.CanWakeCloud)
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" Disabled="@IsCloudBusy" OnClick="@(_ => WakeCloudDevice(captured.CloudMachineId!))">
+                                    @AppLangResources.Get(AppLangResourceKind.AccountCloudWakeDevice)
+                                </AwA.Arc.Button>
+                            }
+                            else if (captured.CanConnectCloud)
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@(ConnectingDeviceId == captured.Id)" OnClick="@(_ => ConnectCloudDevice(captured.Id))">
+                                    @AppLangResources.Get(AppLangResourceKind.AccountCloudConnectDevice)
+                                </AwA.Arc.Button>
+                            }
+                            else if (captured.NeedsPassword && !isEnteringPw)
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => BeginDevicePassword(captured.Id))">
+                                    @AwSettingsText.Bi("输入访问密码", "Enter Password")
+                                </AwA.Arc.Button>
+                            }
+                            else if (captured.IsAuthorized)
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => RevokeDevice(captured.Id))">
+                                    @AppLangResources.Get(AppLangResourceKind.SettingsRemoteRevoke)
+                                </AwA.Arc.Button>
+                            }
+                        </div>
+                    </div>
+
+                    @if (isEnteringPw)
+                    {
+                        <div class="octo-settings-card-muted" style="gap: 6px;" data-slot="account-device-password-form">
+                            <div class="octo-row-inline">
+                                <div style="flex: 1;">
+                                    <AwA.Arc.Input Value="@DeviceConnectPassword"
+                                                   ValueChanged="@(v => { DeviceConnectPassword = v; DeviceConnectError = ""; })"
+                                                   Placeholder="@AwSettingsText.Bi("输入该设备的 8 位访问密码 (XXXX-XXXX)", "Enter 8-char access password (XXXX-XXXX)")"
+                                                   Size="ControlSize.Small" />
+                                </div>
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                Size="ControlSize.Small"
+                                                IsLoading="@(ConnectingDeviceId == captured.Id)"
+                                                Disabled="@(ConnectingDeviceId == captured.Id)"
+                                                OnClick="@(_ => SubmitDevicePassword(captured.Id))">
+                                    @AwSettingsText.Bi("连接", "Connect")
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelDevicePassword())">
+                                    @AppLangResources.Get(AppLangResourceKind.Cancel)
+                                </AwA.Arc.Button>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(DeviceConnectError))
+                            {
+                                <text style="color: var(--arc-danger); font-size: var(--arc-type-xs);">@DeviceConnectError</text>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </AwSettingsGroup>
+    </div>
+</div>
+
+@code {
+    private sealed record DeviceEntry(
+        string Id,
+        string Name,
+        string Platform,
+        string RoleLabel,
+        bool Online,
+        bool IsSelf,
+        bool IsPhone,
+        bool IsCloud,
+        bool IsAuthorized,
+        bool ViaPassword,
+        bool NeedsPassword,
+        bool CanWakeCloud,
+        bool CanConnectCloud,
+        string? CloudMachineId);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public AwRemoteHostBridge? RemoteHostBridge { get; set; }
+
+    public RemoteClientRuntime? RemoteClientRuntime { get; set; }
+
+    public RelayAccess? RelayAccess { get; set; }
+
+    public string AccountLabel { get; set; } = "octoterm.si";
+
+    public Action? OnSignInRequested { get; set; }
+
+    public Action? OnOpenQrPairingRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _relayHostEnabled;
+
+    [State]
+    private bool _autoStartCloud = true;
+
+    [State]
+    private bool _passwordAccessEnabled = true;
+
+    [State]
+    private bool _revealPassword;
+
+    [State]
+    private bool _passwordCopied;
+
+    [State]
+    private string _accessPassword = "";
+
+    [State]
+    private bool _isEditingPassword;
+
+    [State]
+    private string _customPasswordInput = "";
+
+    [State]
+    private string _passwordError = "";
+
+    [State]
+    private bool _revokeOnChange;
+
+    [State]
+    private bool _isLoadingDevices;
+
+    [State]
+    private string _devicesErrorText = "";
+
+    [State]
+    private string _enteringPasswordDeviceId = "";
+
+    [State]
+    private string _deviceConnectPassword = "";
+
+    [State]
+    private string _deviceConnectError = "";
+
+    [State]
+    private string _connectingDeviceId = "";
+
+    [State]
+    private bool _cloudEnabled;
+
+    [State]
+    private bool _isLoadingCloud;
+
+    [State]
+    private bool _isCloudBusy;
+
+    [State]
+    private string _cloudErrorText = "";
+
+    [State]
+    private string _pendingCloudConfirm = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<DeviceEntry> _devices = [];
+    private IReadOnlyList<RelayDevice> _relayDevices = [];
+    private CloudMachineInfo? _cloudMachine;
+    private CancellationTokenSource? _cloudPollCts;
+    private AwRemoteHostBridge? _subscribedBridge;
+    private RelayAccess? _subscribedRelay;
+    private bool _mounted;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private AwRemoteHostBridge? EffectiveBridge => AwSettingsServices.Resolve(RemoteHostBridge);
+
+    private RemoteClientRuntime? EffectiveClient => AwSettingsServices.Resolve(RemoteClientRuntime);
+
+    private RelayAccess? EffectiveRelay => AwSettingsServices.Resolve(RelayAccess);
+
+    private bool IsSignedIn => EffectiveRelay?.Account is not null;
+
+    private string AccountDisplayName =>
+        EffectiveRelay?.Account?.Name is { Length: > 0 } name ? name : AccountLabel;
+
+    private string AccountEmail => EffectiveRelay?.Account?.Email ?? "";
+
+    private string? AccountAvatarUrl => EffectiveRelay?.Account?.AvatarUrl;
+
+    private bool IsPasswordSuspended => EffectiveBridge?.PasswordAccessSuspended == true;
+
+    private int PasswordAuthorizedCount => _devices.Count(static d => d.ViaPassword);
+
+    private string CloudConfirmPrompt => PendingCloudConfirm switch
+    {
+        "update-hot" => AppLangResources.Get(AppLangResourceKind.AccountCloudConfirmUpdateHot),
+        "update-rebuild" => AppLangResources.Get(AppLangResourceKind.AccountCloudConfirmUpdateRebuild),
+        "reset" => AppLangResources.Get(AppLangResourceKind.AccountCloudConfirmReset),
+        "delete" => AppLangResources.Get(AppLangResourceKind.AccountCloudConfirmDelete),
+        _ => "",
+    };
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        if (EffectiveSettings is { } store)
+        {
+            RelayHostEnabled = store.Current.Remote.RelayHostEnabled;
+            AutoStartCloud = store.Current.Remote.AutoStartCloud;
+            PasswordAccessEnabled = store.Current.Remote.PasswordAccessEnabled;
+        }
+
+        _subscribedBridge = EffectiveBridge;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed += OnBridgeChanged;
+        }
+
+        _subscribedRelay = EffectiveRelay;
+        if (_subscribedRelay is not null)
+        {
+            _subscribedRelay.Changed += OnRelayChanged;
+        }
+
+        RebuildDeviceList();
+        if (IsSignedIn)
+        {
+            _ = LoadAccountDevicesAsync();
+            _ = LoadCloudAsync();
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        StopCloudPolling();
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed -= OnBridgeChanged;
+            _subscribedBridge = null;
+        }
+
+        if (_subscribedRelay is not null)
+        {
+            _subscribedRelay.Changed -= OnRelayChanged;
+            _subscribedRelay = null;
+        }
+    }
+
+    private void RefreshAll()
+    {
+        RebuildDeviceList();
+        if (IsSignedIn)
+        {
+            _ = LoadAccountDevicesAsync();
+            _ = LoadCloudAsync();
+        }
+    }
+
+    private void RebuildDeviceList()
+    {
+        _devices.Clear();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var localId = EffectiveBridge?.LocalDeviceId;
+        var localName = !string.IsNullOrWhiteSpace(EffectiveSettings?.Current.Remote.DeviceName)
+            ? EffectiveSettings!.Current.Remote.DeviceName!.Trim()
+            : Environment.MachineName;
+        var osLabel = OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsWindows() ? "Windows" : "Linux";
+
+        var pairedIds = new HashSet<string>(StringComparer.Ordinal);
+        var passwordViaIds = new HashSet<string>(StringComparer.Ordinal);
+        if (EffectiveClient is { } client)
+        {
+            foreach (var peer in client.Hosts.Peers)
+            {
+                pairedIds.Add(peer.Id);
+                if (string.Equals(peer.Via, PairedVia.Password, StringComparison.OrdinalIgnoreCase))
+                {
+                    passwordViaIds.Add(peer.Id);
+                }
+            }
+        }
+
+        if (EffectiveBridge is { } bridge)
+        {
+            foreach (var peer in bridge.PairedDevices)
+            {
+                pairedIds.Add(peer.DeviceId);
+                if (string.Equals(peer.Via, PairedVia.Password, StringComparison.OrdinalIgnoreCase))
+                {
+                    passwordViaIds.Add(peer.DeviceId);
+                }
+            }
+        }
+
+        if (_relayDevices.Count > 0)
+        {
+            foreach (var rd in _relayDevices)
+            {
+                if (!seen.Add(rd.Id))
+                {
+                    continue;
+                }
+
+                var isSelf = rd.Current || (!string.IsNullOrWhiteSpace(localId) && string.Equals(rd.Id, localId, StringComparison.Ordinal));
+                var isPhone = string.Equals(rd.Kind, "phone", StringComparison.OrdinalIgnoreCase);
+                var isCloud = string.Equals(rd.Kind, "cloud", StringComparison.OrdinalIgnoreCase);
+                var isAuthorized = !isSelf && pairedIds.Contains(rd.Id);
+                var needsPassword = !isSelf && !isPhone && !isCloud && !isAuthorized && rd.Online && rd.PasswordAccess;
+                var canWakeCloud = isCloud && !rd.Online && rd.Cloud is { State: "hibernated", MachineId.Length: > 0 };
+                var canConnectCloud = isCloud && rd.Online && !isAuthorized;
+                var details = string.Join(" · ", new[]
+                {
+                    rd.Platform,
+                    rd.Kind,
+                    rd.LastSeenAt != default ? rd.LastSeenAt.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) : null,
+                }.Where(static s => !string.IsNullOrWhiteSpace(s)));
+
+                _devices.Add(new DeviceEntry(
+                    rd.Id,
+                    rd.Name,
+                    string.IsNullOrWhiteSpace(details) ? rd.Kind : details,
+                    isSelf ? AppLangResources.Get(AppLangResourceKind.AccountDevicesThisComputer) : rd.Kind,
+                    rd.Online || isSelf,
+                    isSelf,
+                    isPhone,
+                    isCloud,
+                    isAuthorized,
+                    passwordViaIds.Contains(rd.Id),
+                    needsPassword,
+                    canWakeCloud,
+                    canConnectCloud,
+                    rd.Cloud?.MachineId));
+            }
+        }
+        else
+        {
+            _devices.Add(new DeviceEntry(
+                "local",
+                localName,
+                $"{osLabel} · Desktop",
+                AppLangResources.Get(AppLangResourceKind.AccountDevicesThisComputer),
+                Online: true,
+                IsSelf: true,
+                IsPhone: false,
+                IsCloud: false,
+                IsAuthorized: false,
+                ViaPassword: false,
+                NeedsPassword: false,
+                CanWakeCloud: false,
+                CanConnectCloud: false,
+                CloudMachineId: null));
+
+            if (EffectiveBridge is { } b)
+            {
+                foreach (var peer in b.PairedDevices)
+                {
+                    if (!seen.Add(peer.DeviceId))
+                    {
+                        continue;
+                    }
+
+                    var lastSeen = peer.LastSeenAt is { } seenAt
+                        ? $"{peer.Kind} · {seenAt.ToLocalTime():g}"
+                        : peer.Kind.ToString();
+                    _devices.Add(new DeviceEntry(
+                        peer.DeviceId,
+                        peer.Name,
+                        lastSeen,
+                        peer.Kind.ToString(),
+                        peer.IsOnline,
+                        IsSelf: false,
+                        IsPhone: peer.Kind == DeviceKind.Phone,
+                        IsCloud: peer.Kind == DeviceKind.Cloud,
+                        IsAuthorized: true,
+                        ViaPassword: string.Equals(peer.Via, PairedVia.Password, StringComparison.OrdinalIgnoreCase),
+                        NeedsPassword: false,
+                        CanWakeCloud: false,
+                        CanConnectCloud: false,
+                        CloudMachineId: null));
+                }
+            }
+        }
+
+        Revision++;
+    }
+
+    private async Task<T> CallRelayAsync<T>(Func<RelayEndpoint, Task<T>> call)
+    {
+        var relay = EffectiveRelay ?? throw new RelayException(RelayFailure.Unauthorized, "signed out");
+        var endpoint = await relay.GetAsync().ConfigureAwait(false)
+            ?? throw new RelayException(RelayFailure.Unauthorized, "signed out");
+        try
+        {
+            return await call(endpoint).ConfigureAwait(false);
+        }
+        catch (RelayException ex) when (ex.Failure == RelayFailure.Unauthorized)
+        {
+            endpoint = await relay.GetAsync(fresh: true).ConfigureAwait(false)
+                ?? throw new RelayException(RelayFailure.Unauthorized, ex.Message, ex);
+            return await call(endpoint).ConfigureAwait(false);
+        }
+    }
+
+    private async Task LoadAccountDevicesAsync()
+    {
+        if (!IsSignedIn)
+        {
+            _relayDevices = [];
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    RebuildDeviceList();
+                }
+            });
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                IsLoadingDevices = true;
+                DevicesErrorText = "";
+            }
+        });
+
+        try
+        {
+            var fetched = await CallRelayAsync(static ep => RelayAccountClient.ListDevicesAsync(ep)).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                _relayDevices = fetched;
+                RebuildDeviceList();
+            });
+        }
+        catch (RelayException ex)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    DevicesErrorText = AppLangResources.Format(AppLangResourceKind.AccountDevicesListFailed, ex.Message);
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsLoadingDevices = false;
+                }
+            });
+        }
+    }
+
+    private async Task LoadCloudAsync()
+    {
+        if (!IsSignedIn)
+        {
+            StopCloudPolling();
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    CloudEnabled = false;
+                    _cloudMachine = null;
+                    CloudErrorText = "";
+                    Revision++;
+                }
+            });
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                IsLoadingCloud = true;
+            }
+        });
+
+        try
+        {
+            var result = await CallRelayAsync(static ep => RelayCloudClient.ListMachinesAsync(ep)).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                CloudEnabled = result?.Enabled ?? false;
+                _cloudMachine = result?.Machines.FirstOrDefault();
+                CloudErrorText = "";
+                EnsureCloudPolling();
+                Revision++;
+            });
+        }
+        catch (RelayException ex)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    CloudErrorText = FormatCloudError(ex);
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsLoadingCloud = false;
+                }
+            });
+        }
+    }
+
+    private void OnProvisionCloud(global::AwAUI.UI.PointerEvent e) =>
+        _ = RunCloudActionAsync(static ep => RelayCloudClient.CreateMachineAsync(ep));
+
+    private void OnStartCloud(global::AwAUI.UI.PointerEvent e)
+    {
+        if (_cloudMachine is { } m)
+        {
+            _ = RunCloudActionAsync(ep => RelayCloudClient.StartMachineAsync(ep, m.Id));
+        }
+    }
+
+    private void OnStopCloud(global::AwAUI.UI.PointerEvent e)
+    {
+        if (_cloudMachine is { } m)
+        {
+            _ = RunCloudActionAsync(ep => RelayCloudClient.StopMachineAsync(ep, m.Id));
+        }
+    }
+
+    private void WakeCloudDevice(string machineId) =>
+        _ = RunCloudActionAsync(ep => RelayCloudClient.StartMachineAsync(ep, machineId));
+
+    private void OnConfirmCloudAction(global::AwAUI.UI.PointerEvent e) => _ = ConfirmCloudActionAsync();
+
+    private async Task ConfirmCloudActionAsync()
+    {
+        var action = PendingCloudConfirm;
+        PendingCloudConfirm = "";
+        if (_cloudMachine is not { } m)
+        {
+            return;
+        }
+
+        if (action == "update-hot")
+        {
+            await RunCloudActionAsync(ep => RelayCloudClient.UpdateMachineAsync(ep, m.Id, "hot")).ConfigureAwait(false);
+        }
+        else if (action == "update-rebuild")
+        {
+            await RunCloudActionAsync(ep => RelayCloudClient.UpdateMachineAsync(ep, m.Id, "rebuild")).ConfigureAwait(false);
+        }
+        else if (action == "reset")
+        {
+            await RunCloudActionAsync(ep => RelayCloudClient.ResetMachineAsync(ep, m.Id)).ConfigureAwait(false);
+        }
+        else if (action == "delete")
+        {
+            await RunCloudDeleteAsync(m.Id).ConfigureAwait(false);
+        }
+    }
+
+    private async Task RunCloudActionAsync(Func<RelayEndpoint, Task<CloudMachineInfo>> action)
+    {
+        if (IsCloudBusy)
+        {
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                IsCloudBusy = true;
+                CloudErrorText = "";
+            }
+        });
+
+        try
+        {
+            var updated = await CallRelayAsync(action).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                _cloudMachine = updated;
+                EnsureCloudPolling();
+                Revision++;
+                _ = LoadAccountDevicesAsync();
+            });
+        }
+        catch (RelayException ex)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    CloudErrorText = FormatCloudError(ex);
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsCloudBusy = false;
+                }
+            });
+        }
+    }
+
+    private async Task RunCloudDeleteAsync(string machineId)
+    {
+        if (IsCloudBusy)
+        {
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                IsCloudBusy = true;
+                CloudErrorText = "";
+            }
+        });
+
+        try
+        {
+            await CallRelayAsync(async ep =>
+            {
+                await RelayCloudClient.DeleteMachineAsync(ep, machineId).ConfigureAwait(false);
+                return true;
+            }).ConfigureAwait(false);
+
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                StopCloudPolling();
+                _cloudMachine = null;
+                Revision++;
+                _ = LoadAccountDevicesAsync();
+            });
+        }
+        catch (RelayException ex)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    CloudErrorText = FormatCloudError(ex);
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsCloudBusy = false;
+                }
+            });
+        }
+    }
+
+    private void EnsureCloudPolling()
+    {
+        if (_cloudMachine is not { } m || !IsCloudTransitioning(m))
+        {
+            StopCloudPolling();
+            return;
+        }
+
+        if (_cloudPollCts is not null)
+        {
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _cloudPollCts = cts;
+        _ = PollCloudUntilSettledAsync(m.Id, cts.Token);
+    }
+
+    private void StopCloudPolling()
+    {
+        var cts = Interlocked.Exchange(ref _cloudPollCts, null);
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            cts.Dispose();
+        }
+    }
+
+    private async Task PollCloudUntilSettledAsync(string machineId, CancellationToken ct)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(1500));
+            for (var i = 0; i < 60 && await timer.WaitForNextTickAsync(ct).ConfigureAwait(false); i++)
+            {
+                var updated = await CallRelayAsync(ep => RelayCloudClient.GetMachineAsync(ep, machineId, ct)).ConfigureAwait(false);
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    _cloudMachine = updated;
+                    Revision++;
+                    if (!IsCloudTransitioning(updated))
+                    {
+                        StopCloudPolling();
+                        _ = LoadAccountDevicesAsync();
+                    }
+                });
+
+                if (!IsCloudTransitioning(updated))
+                {
+                    break;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or RelayException)
+        {
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(StopCloudPolling);
+        }
+    }
+
+    private static bool IsCloudTransitioning(CloudMachineInfo m) =>
+        m.State is "provisioning" or "starting" or "stopping"
+        || m.UpdateState is "updating" or "downloading" or "restarting";
+
+    private static string CloudStateLabel(string state) => state switch
+    {
+        "running" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateRunning),
+        "hibernated" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateHibernated),
+        "starting" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateStarting),
+        "provisioning" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateProvisioning),
+        "stopping" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateStopping),
+        "suspended" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateSuspended),
+        "failed" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateFailed),
+        _ => state,
+    };
+
+    private static BadgeVariant CloudStateBadgeVariant(string state) => state switch
+    {
+        "running" => BadgeVariant.Success,
+        "provisioning" or "starting" or "stopping" => BadgeVariant.Warning,
+        "failed" or "suspended" => BadgeVariant.Danger,
+        _ => BadgeVariant.Outline,
+    };
+
+    private static string FormatCloudError(RelayException ex) =>
+        ex.Message.Contains("cowork_required", StringComparison.OrdinalIgnoreCase)
+            ? AwSettingsText.Bi("使用 Octopus Cloud 需要先绑定 CoWork 账号。", "Octopus Cloud requires a linked CoWork account.")
+            : AppLangResources.Format(AppLangResourceKind.AccountCloudActionFailed, ex.Message);
+
+    private void BeginDevicePassword(string deviceId)
+    {
+        EnteringPasswordDeviceId = deviceId;
+        DeviceConnectPassword = "";
+        DeviceConnectError = "";
+    }
+
+    private void CancelDevicePassword()
+    {
+        EnteringPasswordDeviceId = "";
+        DeviceConnectPassword = "";
+        DeviceConnectError = "";
+    }
+
+    private void SubmitDevicePassword(string deviceId) => _ = AccessDeviceWithPasswordAsync(deviceId, DeviceConnectPassword);
+
+    private async Task AccessDeviceWithPasswordAsync(string deviceId, string password)
+    {
+        if (global::Octopus.Remote.Security.AccessPassword.Normalize(password) is null)
+        {
+            DeviceConnectError = AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordInvalid);
+            return;
+        }
+
+        if (EffectiveClient is not { } client)
+        {
+            DeviceConnectError = AwSettingsText.Bi("远端客户端运行时未初始化。", "Remote client runtime is unavailable.");
+            return;
+        }
+
+        ConnectingDeviceId = deviceId;
+        DeviceConnectError = "";
+        try
+        {
+            await client.AccessWithPasswordAsync(deviceId, password).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                CancelDevicePassword();
+                _ = LoadAccountDevicesAsync();
+            });
+        }
+        catch (HandshakeException ex)
+        {
+            var err = AppLangResources.Get(ex.Status switch
+            {
+                HandshakeStatus.WrongPassword => AppLangResourceKind.AccountDevicesWrongPassword,
+                HandshakeStatus.PasswordLocked => AppLangResourceKind.AccountDevicesLocked,
+                HandshakeStatus.PairingClosed => AppLangResourceKind.AccountDevicesPasswordOff,
+                _ when ex.Failure == HandshakeFailure.WrongPeer => AppLangResourceKind.AccountDevicesNotVerified,
+                _ => AppLangResourceKind.AccountDevicesRefused,
+            });
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    DeviceConnectError = err;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or RemoteException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    DeviceConnectError = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ConnectingDeviceId = "";
+                }
+            });
+        }
+    }
+
+    private void ConnectCloudDevice(string deviceId) => _ = ConnectCloudDeviceAsync(deviceId);
+
+    private async Task ConnectCloudDeviceAsync(string deviceId)
+    {
+        if (EffectiveClient is not { } client)
+        {
+            return;
+        }
+
+        ConnectingDeviceId = deviceId;
+        DevicesErrorText = "";
+        try
+        {
+            await client.ConnectCloudAsync(deviceId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    _ = LoadAccountDevicesAsync();
+                }
+            });
+        }
+        catch (Exception ex) when (ex is HandshakeException or IOException or RemoteException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    DevicesErrorText = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ConnectingDeviceId = "";
+                }
+            });
+        }
+    }
+
+    private void OnResumePasswordAccess(global::AwAUI.UI.PointerEvent _)
+    {
+        if (EffectiveBridge?.HostRuntime is { } rt)
+        {
+            rt.ResumePasswordAccess();
+        }
+        else
+        {
+            EffectiveBridge?.HostService?.ResumePasswordAccess();
+        }
+
+        Revision++;
+    }
+
+    private void OnBridgeChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                RebuildDeviceList();
+            }
+        });
+
+    private void OnRelayChanged() =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                RefreshAll();
+            }
+        });
+
+    private void OnLanguageChanged(object? sender, string _)
+    {
+        LangVersion++;
+        RebuildDeviceList();
+    }
+
+    private void OnRelayHostEnabledChanged(bool v)
+    {
+        RelayHostEnabled = v;
+        EffectiveSettings?.Update(s => s.Remote.RelayHostEnabled = v);
+        if (EffectiveBridge?.HostRuntime is { } runtime)
+        {
+            _ = runtime.ApplyAsync();
+        }
+    }
+
+    private void OnAutoStartCloudChanged(bool v)
+    {
+        AutoStartCloud = v;
+        EffectiveSettings?.Update(s => s.Remote.AutoStartCloud = v);
+    }
+
+    private void OnPasswordAccessChanged(bool v)
+    {
+        PasswordAccessEnabled = v;
+        EffectiveSettings?.Update(s => s.Remote.PasswordAccessEnabled = v);
+        if (!v && EffectiveBridge is { } bridge)
+        {
+            _ = bridge.DisableAccessPasswordAsync();
+        }
+    }
+
+    private void OnToggleReveal(global::AwAUI.UI.PointerEvent e)
+    {
+        if (!RevealPassword && string.IsNullOrEmpty(AccessPassword))
+        {
+            if (EffectiveBridge is { } bridge)
+            {
+                _ = LoadPasswordAsync(bridge, reveal: true, copy: false);
+                return;
+            }
+
+            AccessPassword = GenerateLocalPassword();
+        }
+
+        RevealPassword = !RevealPassword;
+    }
+
+    private void OnCopyPassword(global::AwAUI.UI.PointerEvent e)
+    {
+        if (string.IsNullOrEmpty(AccessPassword))
+        {
+            if (EffectiveBridge is { } bridge)
+            {
+                _ = LoadPasswordAsync(bridge, reveal: RevealPassword, copy: true);
+                return;
+            }
+
+            AccessPassword = GenerateLocalPassword();
+        }
+
+        CopyToClipboard(AccessPassword);
+    }
+
+    private async Task LoadPasswordAsync(AwRemoteHostBridge bridge, bool reveal, bool copy)
+    {
+        try
+        {
+            var formatted = await bridge.GetFormattedAccessPasswordAsync().ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    AccessPassword = formatted;
+                    RevealPassword = reveal;
+                    if (copy)
+                    {
+                        CopyToClipboard(formatted);
+                    }
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private void CopyToClipboard(string text)
+    {
+        PasswordCopied = true;
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(text);
+        }
+    }
+
+    private void OnRegeneratePassword(global::AwAUI.UI.PointerEvent e)
+    {
+        PasswordCopied = false;
+        if (EffectiveBridge is { } bridge)
+        {
+            _ = RegenerateViaBridgeAsync(bridge, RevokeOnChange);
+            return;
+        }
+
+        AccessPassword = GenerateLocalPassword();
+        RevealPassword = true;
+    }
+
+    private void BeginEditPassword()
+    {
+        CustomPasswordInput = "";
+        PasswordError = "";
+        IsEditingPassword = true;
+    }
+
+    private void OnSaveCustomPassword(global::AwAUI.UI.PointerEvent e)
+    {
+        var normalized = global::Octopus.Remote.Security.AccessPassword.Normalize(CustomPasswordInput);
+        if (normalized is null)
+        {
+            PasswordError = AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordInvalid);
+            return;
+        }
+
+        PasswordError = "";
+        PasswordCopied = false;
+        if (EffectiveBridge is { } bridge)
+        {
+            _ = SetCustomPasswordAsync(bridge, normalized, RevokeOnChange);
+            return;
+        }
+
+        AccessPassword = global::Octopus.Remote.Security.AccessPassword.Format(normalized);
+        RevealPassword = true;
+        IsEditingPassword = false;
+    }
+
+    private async Task SetCustomPasswordAsync(AwRemoteHostBridge bridge, string normalized, bool revokeOld)
+    {
+        try
+        {
+            var formatted = await bridge.SetAccessPasswordAsync(normalized, revokeOld).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    AccessPassword = formatted;
+                    RevealPassword = true;
+                    IsEditingPassword = false;
+                    RebuildDeviceList();
+                }
+            });
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException or ObjectDisposedException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    PasswordError = ex.Message;
+                }
+            });
+        }
+    }
+
+    private async Task RegenerateViaBridgeAsync(AwRemoteHostBridge bridge, bool revokeOld)
+    {
+        try
+        {
+            var formatted = await bridge.RegenerateAccessPasswordAsync(revokeOld).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    AccessPassword = formatted;
+                    RevealPassword = true;
+                    RebuildDeviceList();
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private void RevokeDevice(string deviceId)
+    {
+        if (EffectiveBridge is { } bridge)
+        {
+            _ = bridge.RevokePeerAsync(deviceId);
+        }
+    }
+
+    private void OnSignOut(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveRelay is { } relay)
+        {
+            _ = relay.SignOutAsync();
+        }
+    }
+
+    private static string GenerateLocalPassword()
+    {
+        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        var chars = new char[8];
+        for (var i = 0; i < chars.Length; i++)
+        {
+            chars[i] = alphabet[System.Security.Cryptography.RandomNumberGenerator.GetInt32(alphabet.Length)];
+        }
+
+        return $"{new string(chars, 0, 4)}-{new string(chars, 4, 4)}";
+    }
+}

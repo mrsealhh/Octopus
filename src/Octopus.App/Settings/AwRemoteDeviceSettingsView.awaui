@@ -1,0 +1,1379 @@
+@using global::System.Globalization
+@using global::Octopus.App.Remote
+@using global::Octopus.Core.Agents
+@using global::Octopus.Core.Mcp
+@using global::Octopus.Core.Settings
+@using global::Octopus.Core.Updates
+@using global::Octopus.Core.Usage
+@using global::Octopus.Remote.Client
+@using global::Octopus.Remote.Protocol
+@using global::Octopus.Remote.Relay
+
+<div class="octo-settings-page" data-slot="settings-remote-device-view" data-lang="@LangVersion" data-rev="@Revision">
+    <!-- Remote Host Header Card -->
+    <div class="octo-settings-card" data-slot="remote-device-header">
+        <div class="octo-row-between" style="flex-wrap: wrap;">
+            <div class="octo-row-inline" style="flex-wrap: wrap;">
+                <Icon Document="@(IsCloud ? ArcIcons.Cloud : ArcIcons.Monitor)" Size="18px" />
+                <text style="font-weight: 600; font-size: var(--arc-type-lg);">@EffectiveDeviceTitle</text>
+                <AwA.Arc.Badge Variant="@StatusBadgeVariant">@StatusBadgeText</AwA.Arc.Badge>
+                @if (_snapshot is not null)
+                {
+                    @if (!string.IsNullOrWhiteSpace(_snapshot.AppVersion))
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@($"v{_snapshot.AppVersion}")</AwA.Arc.Badge>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_snapshot.Platform))
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Outline">@_snapshot.Platform</AwA.Arc.Badge>
+                    }
+                    @if (_snapshot.IsHeadless)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">Headless</AwA.Arc.Badge>
+                    }
+                }
+            </div>
+            <div class="octo-row-inline">
+                @if (EffectiveOnline)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@IsLoading" Disabled="@IsLoading" OnClick="OnRefreshClicked">
+                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                        <span>@AwSettingsText.Bi("刷新", "Refresh")</span>
+                    </AwA.Arc.Button>
+                }
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnPushFromLocal?.Invoke())">
+                    @AwSettingsText.Bi("从本机同步配置", "Push from Local")
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnSwitchToLocal?.Invoke())">
+                    @AwSettingsText.Bi("切回本机", "Back to Local")
+                </AwA.Arc.Button>
+            </div>
+        </div>
+        <text class="octo-settings-row-desc">
+            @AwSettingsText.Bi($"当前正在配置远端主机「{EffectiveDeviceTitle}」的「{SectionKey}」模块。", $"Configuring '{SectionKey}' on remote host '{EffectiveDeviceTitle}'.")
+        </text>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorMessage" Dismissible="true" OnDismiss="@(() => ErrorMessage = "")" />
+    }
+
+    @if (!string.IsNullOrWhiteSpace(StatusBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
+    }
+
+    @if (!EffectiveOnline)
+    {
+        <!-- Offline / Hibernated Cloud Gate -->
+        <div class="octo-settings-card-muted" style="gap: 12px;" data-slot="remote-device-offline-gate">
+            <div class="octo-col" style="gap: 4px;">
+                <text style="font-weight: 600; font-size: var(--arc-type-base);">
+                    @(IsCloud
+                        ? AwSettingsText.Bi("云主机当前处于休眠或离线状态", "Octopus Cloud Host Is Hibernated or Offline")
+                        : AwSettingsText.Bi("远端主机当前离线", "Remote Host Is Offline"))
+                </text>
+                <text class="octo-settings-row-desc">
+                    @(IsCloud
+                        ? AwSettingsText.Bi("云主机空闲后会自动休眠。点击下方按钮一键唤醒并实时加载其智能体、模型提供商与 MCP 配置。", "Your Octopus Cloud host hibernates when idle. Wake it below to inspect and edit its agents, providers, and MCP servers live.")
+                        : AwSettingsText.Bi("请确认目标主机在线并已开启局域网或中继托管，然后尝试重新连接。", "Ensure the remote host is running with LAN or Relay hosting enabled, then try reconnecting."))
+                </text>
+            </div>
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                Size="ControlSize.Small"
+                                IsLoading="@IsWakingOrConnecting"
+                                Disabled="@IsWakingOrConnecting"
+                                OnClick="OnWakeOrConnectClicked">
+                    <Icon Document="@(IsCloud ? ArcIcons.Zap : ArcIcons.RefreshCw)" Size="13px" />
+                    <span>
+                        @(IsWakingOrConnecting
+                            ? (IsCloud ? AwSettingsText.Bi("正在唤醒云主机…", "Waking Cloud…") : AwSettingsText.Bi("正在连接…", "Connecting…"))
+                            : (IsCloud ? AwSettingsText.Bi("一键唤醒并加载设置", "Wake Cloud & Load Settings") : AwSettingsText.Bi("重新连接主机", "Reconnect Host")))
+                    </span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnSwitchToLocal?.Invoke())">
+                    @AwSettingsText.Bi("切回本机", "Back to Local")
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+    else if (IsLoading && _snapshot is null)
+    {
+        <div class="octo-settings-card" data-slot="remote-device-loading">
+            <text class="octo-settings-row-desc">@AwSettingsText.Bi("正在通过 E2E 加密 RPC 加载远端主机设置…", "Loading remote host settings over E2E encrypted RPC…")</text>
+        </div>
+    }
+    else if (IsHostUnsupported)
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Warning"
+                       Title="@AwSettingsText.Bi("远端主机暂不支持远程设置同步", "Remote host does not support live settings RPC")"
+                       Description="@AwSettingsText.Bi("请将远端主机升级到最新版 Octopus 后重试。", "Upgrade Octopus on the remote host and retry.")" />
+    }
+    else if (_snapshot is { } snap)
+    {
+        @if (SectionKey == "agents")
+        {
+            <AwSettingsGroup Header="@AwSettingsText.Bi("远端智能体默认策略", "Remote Agent Defaults")">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceSectionTitle)">
+                    <AwA.Arc.SegmentedControl Value="@RemoteDefaultSurface" ValueChanged="OnRemoteSurfaceChanged" Options="@SurfaceOptions" Size="ControlSize.Small" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultPermission)">
+                    <div style="width: 210px;">
+                        <AwA.Arc.Select Value="@RemoteDefaultPermission" ValueChanged="OnRemotePermissionChanged" Options="@PermissionOptions" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultModel)">
+                    <div class="octo-row-inline">
+                        <div style="width: 220px;">
+                            <AwA.Arc.Input Value="@RemoteDefaultModel" ValueChanged="@(v => RemoteDefaultModel = v)" Placeholder="@AwSettingsText.Bi("跟随默认", "Default")" Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@IsSaving" OnClick="OnSaveRemoteDefaultModel">
+                            @AppLangResources.Get(AppLangResourceKind.Save)
+                        </AwA.Arc.Button>
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicy)">
+                    <div style="width: 230px;">
+                        <AwA.Arc.Select Value="@RemoteAcpPolicy" ValueChanged="OnRemoteAcpPolicyChanged" Options="@AcpPolicyOptions" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCollabEnabled)">
+                    <AwA.Arc.Switch Checked="@RemoteCollabEnabled" CheckedChanged="OnRemoteCollabEnabledChanged" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUseSystemProxy)">
+                    <AwA.Arc.Switch Checked="@RemoteUseSystemProxy" CheckedChanged="OnRemoteUseSystemProxyChanged" />
+                </AwSettingsRow>
+            </AwSettingsGroup>
+
+            <AwSettingsGroup Header="@AwSettingsText.Bi($"远端智能体列表（{snap.Agents.Count}）", $"Remote Agents ({snap.Agents.Count})")" Card="true">
+                @if (snap.Agents.Count == 0)
+                {
+                    <div class="octo-settings-empty">
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("远端主机未报告智能体列表。", "No agents reported by this remote host.")</text>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var agent in snap.Agents)
+                    {
+                        var captured = agent;
+                        <div @key="@captured.Id" class="octo-settings-row">
+                            <div class="octo-settings-row-info">
+                                <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                    <text style="font-weight: 600;">@captured.Name</text>
+                                    <AwA.Arc.Badge Variant="@(captured.Installed ? BadgeVariant.Success : BadgeVariant.Outline)">
+                                        @(captured.Installed
+                                            ? (string.IsNullOrWhiteSpace(captured.Version) ? AwSettingsText.Bi("已安装", "Installed") : $"v{captured.Version}")
+                                            : AwSettingsText.Bi("未安装", "Not installed"))
+                                    </AwA.Arc.Badge>
+                                    @if (captured.SupportsAcp)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">ACP</AwA.Arc.Badge>
+                                    }
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(captured.DefaultModel))
+                                {
+                                    <text class="octo-settings-mono">@($"model: {captured.DefaultModel}")</text>
+                                }
+                            </div>
+                            <div class="octo-settings-row-control">
+                                <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleRemoteAgent(captured.Id, v))" />
+                            </div>
+                        </div>
+                    }
+                }
+            </AwSettingsGroup>
+        }
+        else if (SectionKey == "providers")
+        {
+            <div class="octo-row-between">
+                <text class="octo-settings-section-label">@AwSettingsText.Bi($"远端模型提供商（{snap.Providers.Count}）", $"Remote Model Providers ({snap.Providers.Count})")</text>
+                <div class="octo-row-inline">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@IsSaving" OnClick="OnSyncRemoteCoWork">
+                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                        <span>@AwSettingsText.Bi("同步 CoWork", "Sync CoWork")</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => IsAddingProvider = !IsAddingProvider)">
+                        <Icon Document="@ArcIcons.Plus" Size="13px" />
+                        <span>@AwSettingsText.Bi("新增提供商", "Add Provider")</span>
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+
+            @if (IsAddingProvider)
+            {
+                <div class="octo-settings-card-muted">
+                    <div class="octo-row-inline">
+                        <div style="flex: 1;">
+                            <AwA.Arc.Input Value="@NewProviderName" ValueChanged="@(v => NewProviderName = v)" Placeholder="@AwSettingsText.Bi("提供商名称", "Provider name")" Size="ControlSize.Small" />
+                        </div>
+                        <div style="width: 180px;">
+                            <AwA.Arc.Select Value="@NewProviderProtocol" ValueChanged="@(v => NewProviderProtocol = v)" Options="@ProviderProtocolOptions" Size="ControlSize.Small" />
+                        </div>
+                    </div>
+                    <AwA.Arc.Input Value="@NewProviderBaseUrl" ValueChanged="@(v => NewProviderBaseUrl = v)" Placeholder="https://api.anthropic.com" Size="ControlSize.Small" />
+                    <AwA.Arc.PasswordField Value="@NewProviderApiKey" ValueChanged="@(v => NewProviderApiKey = v)" Placeholder="API Key (E2E encrypted)" Size="ControlSize.Small" />
+                    <AwA.Arc.Input Value="@NewProviderModels" ValueChanged="@(v => NewProviderModels = v)" Placeholder="claude-sonnet-4-5, gpt-5" Size="ControlSize.Small" />
+                    <div class="octo-row-between">
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsAddingProvider = false)">@AppLangResources.Get(AppLangResourceKind.Cancel)</AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsSaving" OnClick="OnSaveNewRemoteProvider">@AppLangResources.Get(AppLangResourceKind.Save)</AwA.Arc.Button>
+                    </div>
+                </div>
+            }
+
+            <AwSettingsGroup Card="true">
+                @if (snap.Providers.Count == 0)
+                {
+                    <div class="octo-settings-empty">
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("远端主机暂无模型提供商，可点击上方新增或「从本机同步配置」。", "No providers on this remote host yet. Add one above or use 'Push from Local'.")</text>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var prov in snap.Providers)
+                    {
+                        var captured = prov;
+                        <div @key="@captured.Id" class="octo-settings-row">
+                            <div class="octo-settings-row-info">
+                                <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                    <text style="font-weight: 600;">@captured.Name</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.Protocol</AwA.Arc.Badge>
+                                    <AwA.Arc.Badge Variant="@(captured.HasSecret ? BadgeVariant.Success : BadgeVariant.Warning)">
+                                        @(captured.HasSecret ? AwSettingsText.Bi("密钥就绪", "Key Ready") : AwSettingsText.Bi("未设密钥", "No Key"))
+                                    </AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-settings-mono">@($"{captured.BaseUrl} · {captured.ModelCount} model(s)")</text>
+                            </div>
+                            <div class="octo-settings-row-control">
+                                <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleRemoteProvider(captured.Id, v))" />
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveRemoteProvider(captured.Id, captured.Name))">
+                                    <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                                </AwA.Arc.Button>
+                            </div>
+                        </div>
+                    }
+                }
+            </AwSettingsGroup>
+        }
+        else if (SectionKey == "mcp")
+        {
+            <div class="octo-row-between">
+                <text class="octo-settings-section-label">@AwSettingsText.Bi($"远端 MCP 服务（{snap.McpServers.Count}）", $"Remote MCP Servers ({snap.McpServers.Count})")</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => IsAddingMcp = !IsAddingMcp)">
+                    <Icon Document="@ArcIcons.Plus" Size="13px" />
+                    <span>@AwSettingsText.Bi("新增 MCP", "Add MCP")</span>
+                </AwA.Arc.Button>
+            </div>
+
+            @if (IsAddingMcp)
+            {
+                <div class="octo-settings-card-muted">
+                    <div class="octo-row-inline">
+                        <div style="flex: 1;">
+                            <AwA.Arc.Input Value="@NewMcpName" ValueChanged="@(v => NewMcpName = v)" Placeholder="e.g. filesystem" Size="ControlSize.Small" />
+                        </div>
+                        <div style="width: 150px;">
+                            <AwA.Arc.Select Value="@NewMcpTransport" ValueChanged="@(v => NewMcpTransport = v)" Options="@McpTransportOptions" Size="ControlSize.Small" />
+                        </div>
+                    </div>
+                    @if (NewMcpTransport == McpTransportKinds.Stdio)
+                    {
+                        <AwA.Arc.Input Value="@NewMcpCommand" ValueChanged="@(v => NewMcpCommand = v)" Placeholder="npx -y @@modelcontextprotocol/server-filesystem ." Size="ControlSize.Small" />
+                    }
+                    else
+                    {
+                        <AwA.Arc.Input Value="@NewMcpUrl" ValueChanged="@(v => NewMcpUrl = v)" Placeholder="https://mcp.example.com/mcp" Size="ControlSize.Small" />
+                    }
+                    <div class="octo-row-between">
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsAddingMcp = false)">@AppLangResources.Get(AppLangResourceKind.Cancel)</AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsSaving" OnClick="OnSaveNewRemoteMcp">@AppLangResources.Get(AppLangResourceKind.Save)</AwA.Arc.Button>
+                    </div>
+                </div>
+            }
+
+            <AwSettingsGroup Card="true">
+                @if (snap.McpServers.Count == 0)
+                {
+                    <div class="octo-settings-empty">
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("远端主机尚未注册 MCP 服务。", "No MCP servers configured on this remote host.")</text>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var mcp in snap.McpServers)
+                    {
+                        var captured = mcp;
+                        var endpoint = string.Equals(captured.Transport, McpTransportKinds.Stdio, StringComparison.OrdinalIgnoreCase)
+                            ? $"{captured.Command} {string.Join(' ', captured.Args)}".Trim()
+                            : (captured.Url ?? "");
+                        <div @key="@captured.Id" class="octo-settings-row">
+                            <div class="octo-settings-row-info">
+                                <div class="octo-row-inline">
+                                    <text style="font-weight: 600;">@captured.Name</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.Transport</AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-settings-mono">@endpoint</text>
+                            </div>
+                            <div class="octo-settings-row-control">
+                                <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleRemoteMcp(captured.Id, v))" />
+                            </div>
+                        </div>
+                    }
+                }
+            </AwSettingsGroup>
+        }
+        else if (SectionKey == "terminal")
+        {
+            <AwSettingsGroup Header="@AwSettingsText.Bi("远端终端设置", "Remote Terminal Settings")">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsShell)">
+                    <div style="width: 240px;">
+                        <AwA.Arc.Input Value="@RemoteShell" ValueChanged="@(v => RemoteShell = v)" Placeholder="/bin/zsh" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsScrollback)">
+                    <div style="width: 150px;">
+                        <AwA.Arc.NumberField Value="@RemoteScrollbackLines" ValueChanged="@(v => RemoteScrollbackLines = v)" Min="100" Max="100000" Step="500" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsPasteConfirm)">
+                    <AwA.Arc.Switch Checked="@RemoteConfirmPaste" CheckedChanged="OnRemoteConfirmPasteChanged" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("Shell 集成", "Shell Integration")">
+                    <AwA.Arc.Switch Checked="@RemoteShellIntegration" CheckedChanged="OnRemoteShellIntegrationChanged" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("应用 Shell 与回看设置", "Apply Shell & Scrollback")">
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsSaving" OnClick="OnSaveRemoteTerminal">
+                        @AppLangResources.Get(AppLangResourceKind.Save)
+                    </AwA.Arc.Button>
+                </AwSettingsRow>
+            </AwSettingsGroup>
+        }
+        else if (SectionKey == "workspace-cleanup")
+        {
+            <AwSettingsGroup Header="@AwSettingsText.Bi("远端工作区清理", "Remote Workspace Cleanup")">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.WorkspaceDirectoryTitle)">
+                    <div class="octo-row-inline">
+                        <div style="width: 220px;">
+                            <AwA.Arc.Input Value="@RemoteWorkspaceRoot" ValueChanged="@(v => RemoteWorkspaceRoot = v)" Placeholder="~/.octopus/workspaces" Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@IsSaving" OnClick="OnSaveRemoteWorkspaceRoot">
+                            @AppLangResources.Get(AppLangResourceKind.Save)
+                        </AwA.Arc.Button>
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRuleMergedTitle)">
+                    <AwA.Arc.Switch Checked="@RemoteCleanupMerged" CheckedChanged="OnRemoteCleanupMergedChanged" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRuleUnchangedTitle)">
+                    <AwA.Arc.Switch Checked="@RemoteCleanupUnchanged" CheckedChanged="OnRemoteCleanupUnchangedChanged" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRuleInactiveTitle)">
+                    <AwA.Arc.Switch Checked="@RemoteCleanupInactive" CheckedChanged="OnRemoteCleanupInactiveChanged" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("立即执行远端清理", "Run Cleanup Now")"
+                               Description="@(snap.CleanupLastSummary ?? AwSettingsText.Bi($"候选工作区：{snap.CleanupCandidateCount}", $"Candidates: {snap.CleanupCandidateCount}"))">
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsRunningCleanup" OnClick="OnRunRemoteCleanup">
+                        @AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRunNow)
+                    </AwA.Arc.Button>
+                </AwSettingsRow>
+            </AwSettingsGroup>
+        }
+        else if (SectionKey == "budget")
+        {
+            <AwSettingsGroup Header="@AwSettingsText.Bi("远端用量预算", "Remote Usage Budget")">
+                <AwSettingsRow Header="@AwSettingsText.Bi("启用预算熔断", "Enable Budget Guard")">
+                    <AwA.Arc.Switch Checked="@RemoteBudgetEnabled" CheckedChanged="@(v => RemoteBudgetEnabled = v)" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("每日上限 (USD)", "Daily Cap (USD)")">
+                    <div style="width: 140px;">
+                        <AwA.Arc.Input Value="@RemoteBudgetDaily" ValueChanged="@(v => RemoteBudgetDaily = v)" Placeholder="e.g. 20" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("每周上限 (USD)", "Weekly Cap (USD)")">
+                    <div style="width: 140px;">
+                        <AwA.Arc.Input Value="@RemoteBudgetWeekly" ValueChanged="@(v => RemoteBudgetWeekly = v)" Placeholder="e.g. 100" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("每月上限 (USD)", "Monthly Cap (USD)")">
+                    <div style="width: 140px;">
+                        <AwA.Arc.Input Value="@RemoteBudgetMonthly" ValueChanged="@(v => RemoteBudgetMonthly = v)" Placeholder="e.g. 300" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("保存预算策略", "Save Budget Policy")">
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsSaving" OnClick="OnSaveRemoteBudget">
+                        @AppLangResources.Get(AppLangResourceKind.Save)
+                    </AwA.Arc.Button>
+                </AwSettingsRow>
+            </AwSettingsGroup>
+        }
+        else if (SectionKey == "ssh")
+        {
+            <AwSettingsGroup Header="@AwSettingsText.Bi($"远端 SSH 主机（{snap.SshHosts.Count}）", $"Remote SSH Hosts ({snap.SshHosts.Count})")" Card="true">
+                @if (snap.SshHosts.Count == 0)
+                {
+                    <div class="octo-settings-empty">
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("远端主机未配置 SSH 主机。", "No SSH hosts configured on this remote host.")</text>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var ssh in snap.SshHosts)
+                    {
+                        var captured = ssh;
+                        _sshTestResults.TryGetValue(captured.Alias, out var testRes);
+                        <div @key="@captured.Alias" class="octo-settings-row">
+                            <div class="octo-settings-row-info">
+                                <text style="font-weight: 600;">@captured.Alias</text>
+                                <text class="octo-settings-mono">@($"{captured.User ?? ""}@{captured.HostName ?? captured.Alias}:{captured.Port ?? 22}")</text>
+                                @if (!string.IsNullOrWhiteSpace(testRes))
+                                {
+                                    <text class="octo-settings-row-desc">@testRes</text>
+                                }
+                            </div>
+                            <div class="octo-settings-row-control">
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => TestRemoteSshHost(captured.Alias))">
+                                    @AwSettingsText.Bi("测试", "Test")
+                                </AwA.Arc.Button>
+                            </div>
+                        </div>
+                    }
+                }
+            </AwSettingsGroup>
+        }
+        else if (SectionKey == "plugins")
+        {
+            <AwSettingsGroup Header="@AwSettingsText.Bi($"远端插件（{snap.Plugins.Count}）", $"Remote Plugins ({snap.Plugins.Count})")" Card="true">
+                @if (snap.Plugins.Count == 0)
+                {
+                    <div class="octo-settings-empty">
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("远端主机暂无已安装插件。", "No plugins installed on this remote host.")</text>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var plugin in snap.Plugins)
+                    {
+                        var captured = plugin;
+                        <div @key="@captured.Id" class="octo-settings-row">
+                            <div class="octo-settings-row-info">
+                                <div class="octo-row-inline">
+                                    <text style="font-weight: 600;">@captured.Name</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@($"v{captured.Version}")</AwA.Arc.Badge>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Outline">@captured.State</AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-settings-mono">@captured.Id</text>
+                            </div>
+                            <div class="octo-settings-row-control">
+                                <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleRemotePlugin(captured.Id, v))" />
+                            </div>
+                        </div>
+                    }
+                }
+            </AwSettingsGroup>
+        }
+        else
+        {
+            <!-- General / Remote / About / Overview -->
+            <AwSettingsGroup Header="@AwSettingsText.Bi("远端主机通用配置与状态", "Remote Host General & Status")">
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceName)">
+                    <div class="octo-row-inline">
+                        <div style="width: 220px;">
+                            <AwA.Arc.Input Value="@RemoteDeviceNameInput" ValueChanged="@(v => RemoteDeviceNameInput = v)" Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@IsSaving" OnClick="OnSaveRemoteDeviceName">
+                            @AppLangResources.Get(AppLangResourceKind.Save)
+                        </AwA.Arc.Button>
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("局域网 / 中继状态", "LAN / Relay Status")">
+                    <div class="octo-row-inline">
+                        <AwA.Arc.Badge Variant="@(snap.LanEnabled ? BadgeVariant.Success : BadgeVariant.Outline)">
+                            @(snap.LanEnabled ? $"LAN :{snap.LanPort}" : AwSettingsText.Bi("LAN 关闭", "LAN Off"))
+                        </AwA.Arc.Badge>
+                        <AwA.Arc.Badge Variant="@(snap.RelayHostEnabled ? BadgeVariant.Success : BadgeVariant.Outline)">
+                            @(snap.RelayHostEnabled ? AwSettingsText.Bi("中继开启", "Relay On") : AwSettingsText.Bi("中继关闭", "Relay Off"))
+                        </AwA.Arc.Badge>
+                    </div>
+                </AwSettingsRow>
+                @if (!string.IsNullOrWhiteSpace(snap.DataDirectory))
+                {
+                    <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAboutDataDir)">
+                        <text class="octo-settings-mono">@snap.DataDirectory</text>
+                    </AwSettingsRow>
+                }
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateMode)">
+                    <div style="width: 200px;">
+                        <AwA.Arc.Select Value="@RemoteUpdateMode" ValueChanged="OnRemoteUpdateModeChanged" Options="@UpdateModeOptions" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannel)">
+                    <div style="width: 200px;">
+                        <AwA.Arc.Select Value="@RemoteUpdateChannel" ValueChanged="OnRemoteUpdateChannelChanged" Options="@UpdateChannelOptions" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("资产概览", "Remote Asset Summary")">
+                    <text class="octo-settings-mono">
+                        @AwSettingsText.Bi(
+                            $"{snap.Agents.Count} 智能体 · {snap.Providers.Count} 提供商 · {snap.McpServers.Count} MCP · {snap.Plugins.Count} 插件",
+                            $"{snap.Agents.Count} agents · {snap.Providers.Count} providers · {snap.McpServers.Count} MCP · {snap.Plugins.Count} plugins")
+                    </text>
+                </AwSettingsRow>
+            </AwSettingsGroup>
+        }
+
+        @if (_usageSummary is { Agents.Count: > 0 } usage)
+        {
+            <AwSettingsGroup Header="@AwSettingsText.Bi("远端用量快照", "Remote Usage Snapshot")" Card="true">
+                @foreach (var card in usage.Agents)
+                {
+                    var capturedCard = card;
+                    <div @key="@capturedCard.AgentId" class="octo-settings-row">
+                        <div class="octo-settings-row-info">
+                            <div class="octo-row-inline">
+                                <text style="font-weight: 600;">@(string.IsNullOrWhiteSpace(capturedCard.AgentName) ? capturedCard.AgentId : capturedCard.AgentName)</text>
+                                @if (!string.IsNullOrWhiteSpace(capturedCard.Plan))
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@capturedCard.Plan</AwA.Arc.Badge>
+                                }
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(capturedCard.SessionModel))
+                            {
+                                <text class="octo-settings-mono">@capturedCard.SessionModel</text>
+                            }
+                        </div>
+                        <div class="octo-settings-row-control">
+                            @if (capturedCard.SessionCostUsd is { } cost)
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@($"${cost:0.00}")</AwA.Arc.Badge>
+                            }
+                            else if (!string.IsNullOrWhiteSpace(capturedCard.CreditsBalance))
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@capturedCard.CreditsBalance</AwA.Arc.Badge>
+                            }
+                        </div>
+                    </div>
+                }
+            </AwSettingsGroup>
+        }
+    }
+    else
+    {
+        <AwSettingsGroup Header="@AwSettingsText.Bi("远端主机运行状态", "Remote Host Status")">
+            <AwSettingsRow Header="@AwSettingsText.Bi("模型提供商与密钥", "Providers & Secrets")">
+                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwSettingsText.Bi("端到端加密同步", "E2E Synced")</AwA.Arc.Badge>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AwSettingsText.Bi("远端 MCP 服务", "Remote MCP Servers")">
+                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi("等待实时连接", "Waiting for RPC")</AwA.Arc.Badge>
+            </AwSettingsRow>
+        </AwSettingsGroup>
+    }
+</div>
+
+@code {
+    public string DeviceName { get; set; } = "Remote Host";
+    public string SectionKey { get; set; } = "agents";
+    public bool IsOnline { get; set; } = true;
+    public string? HostId { get; set; }
+    public bool IsCloud { get; set; }
+    public bool IsHibernated { get; set; }
+    public string? CloudMachineId { get; set; }
+    public RemoteClientRuntime? RemoteClientRuntime { get; set; }
+    public RelayAccess? RelayAccess { get; set; }
+    public Action? OnPushFromLocal { get; set; }
+    public Action? OnSwitchToLocal { get; set; }
+    public Action? OnWoken { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    [State]
+    private bool _isLoading;
+
+    [State]
+    private bool _isSaving;
+
+    [State]
+    private bool _isWakingOrConnecting;
+
+    [State]
+    private bool _isRunningCleanup;
+
+    [State]
+    private bool _isHostUnsupported;
+
+    [State]
+    private bool _connectedOverride;
+
+    [State]
+    private string _errorMessage = "";
+
+    [State]
+    private string _statusBanner = "";
+
+    [State]
+    private string _remoteDeviceNameInput = "";
+
+    [State]
+    private string _remoteDefaultSurface = "gui";
+
+    [State]
+    private string _remoteDefaultPermission = PermissionModes.Default;
+
+    [State]
+    private string _remoteDefaultModel = "";
+
+    [State]
+    private string _remoteAcpPolicy = "use_local_runners";
+
+    [State]
+    private bool _remoteCollabEnabled = true;
+
+    [State]
+    private bool _remoteUseSystemProxy;
+
+    [State]
+    private bool _isAddingProvider;
+
+    [State]
+    private string _newProviderName = "";
+
+    [State]
+    private string _newProviderProtocol = ProviderProtocolNames.Anthropic;
+
+    [State]
+    private string _newProviderBaseUrl = "";
+
+    [State]
+    private string _newProviderApiKey = "";
+
+    [State]
+    private string _newProviderModels = "";
+
+    [State]
+    private bool _isAddingMcp;
+
+    [State]
+    private string _newMcpName = "";
+
+    [State]
+    private string _newMcpTransport = McpTransportKinds.Stdio;
+
+    [State]
+    private string _newMcpCommand = "";
+
+    [State]
+    private string _newMcpUrl = "";
+
+    [State]
+    private string _remoteShell = "";
+
+    [State]
+    private double _remoteScrollbackLines = 10_000;
+
+    [State]
+    private bool _remoteConfirmPaste = true;
+
+    [State]
+    private bool _remoteShellIntegration = true;
+
+    [State]
+    private string _remoteWorkspaceRoot = "";
+
+    [State]
+    private bool _remoteCleanupMerged;
+
+    [State]
+    private bool _remoteCleanupUnchanged;
+
+    [State]
+    private bool _remoteCleanupInactive;
+
+    [State]
+    private bool _remoteBudgetEnabled;
+
+    [State]
+    private string _remoteBudgetDaily = "";
+
+    [State]
+    private string _remoteBudgetWeekly = "";
+
+    [State]
+    private string _remoteBudgetMonthly = "";
+
+    [State]
+    private string _remoteUpdateMode = UpdateSettingValues.Notify;
+
+    [State]
+    private string _remoteUpdateChannel = UpdateSettingValues.Stable;
+
+    private HostSettingsSnapshotMessage? _snapshot;
+    private HostUsageSummaryMessage? _usageSummary;
+    private readonly Dictionary<string, string> _sshTestResults = new(StringComparer.Ordinal);
+    private bool _mounted;
+
+    private RemoteClientRuntime? EffectiveClientRuntime => AwSettingsServices.Resolve(RemoteClientRuntime);
+
+    private RelayAccess? EffectiveRelay => AwSettingsServices.Resolve(RelayAccess);
+
+    private string EffectiveDeviceTitle => !string.IsNullOrWhiteSpace(_snapshot?.DeviceName) ? _snapshot!.DeviceName! : DeviceName;
+
+    private bool EffectiveOnline
+    {
+        get
+        {
+            if (ConnectedOverride)
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(HostId) && EffectiveClientRuntime is { } rt)
+            {
+                return rt.StateOf(HostId) == RemoteHostState.Connected;
+            }
+
+            return IsOnline;
+        }
+    }
+
+    private BadgeVariant StatusBadgeVariant => EffectiveOnline
+        ? BadgeVariant.Success
+        : IsHibernated ? BadgeVariant.Warning : BadgeVariant.Outline;
+
+    private string StatusBadgeText => EffectiveOnline
+        ? AwSettingsText.Bi("实时远程同步", "Live RPC")
+        : IsHibernated
+            ? AwSettingsText.Bi("已休眠", "Hibernated")
+            : AwSettingsText.Bi("离线", "Offline");
+
+    private static readonly IReadOnlyList<SegmentedOption> SurfaceOptions =
+    [
+        new("gui", "GUI (ACP)"),
+        new("terminal", "Terminal"),
+    ];
+
+    private IReadOnlyList<SelectOption> PermissionOptions =>
+    [
+        new(PermissionModes.Default, AppLangResources.Get(AppLangResourceKind.SettingsPermDefault)),
+        new(PermissionModes.AcceptEdits, AppLangResources.Get(AppLangResourceKind.SettingsPermAcceptEdits)),
+        new(PermissionModes.Auto, AppLangResources.Get(AppLangResourceKind.SettingsPermAuto)),
+        new(PermissionModes.Full, AppLangResources.Get(AppLangResourceKind.SettingsPermFull)),
+    ];
+
+    private IReadOnlyList<SelectOption> AcpPolicyOptions =>
+    [
+        new("use_local_runners", AwSettingsText.Bi("本地优先，回退 npx/uvx", "Local runners")),
+        new("native_only", AwSettingsText.Bi("仅原生二进制", "Native only")),
+        new("managed_registry", AwSettingsText.Bi("允许 ACP 注册表", "Managed registry")),
+    ];
+
+    private static readonly IReadOnlyList<SelectOption> ProviderProtocolOptions =
+    [
+        new(ProviderProtocolNames.Anthropic, "Anthropic Messages"),
+        new(ProviderProtocolNames.OpenAIResponses, "OpenAI Responses"),
+        new(ProviderProtocolNames.OpenAIChat, "OpenAI Chat"),
+        new(ProviderProtocolNames.Gemini, "Gemini"),
+        new(ProviderProtocolNames.GeminiOfficialKey, "Gemini Official Key"),
+    ];
+
+    private static readonly IReadOnlyList<SelectOption> McpTransportOptions =
+    [
+        new(McpTransportKinds.Stdio, "stdio"),
+        new(McpTransportKinds.Http, "HTTP"),
+        new(McpTransportKinds.Sse, "SSE"),
+    ];
+
+    private IReadOnlyList<SelectOption> UpdateModeOptions =>
+    [
+        new(UpdateSettingValues.Auto, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeAuto)),
+        new(UpdateSettingValues.Notify, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeNotify)),
+        new(UpdateSettingValues.Off, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeOff)),
+    ];
+
+    private IReadOnlyList<SelectOption> UpdateChannelOptions =>
+    [
+        new(UpdateSettingValues.Stable, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelStable)),
+        new(UpdateSettingValues.Preview, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelPreview)),
+    ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        if (EffectiveOnline && !string.IsNullOrWhiteSpace(HostId))
+        {
+            _ = LoadRemoteStateAsync();
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private RemoteHostClient? ResolveClient() =>
+        !string.IsNullOrWhiteSpace(HostId) ? EffectiveClientRuntime?.ClientOf(HostId) : null;
+
+    private void OnRefreshClicked(global::AwAUI.UI.PointerEvent e) => _ = LoadRemoteStateAsync();
+
+    private void OnWakeOrConnectClicked(global::AwAUI.UI.PointerEvent e) => _ = WakeOrConnectAsync();
+
+    private async Task WakeOrConnectAsync()
+    {
+        if (IsWakingOrConnecting)
+        {
+            return;
+        }
+
+        IsWakingOrConnecting = true;
+        ErrorMessage = "";
+        try
+        {
+            if (IsCloud && !string.IsNullOrWhiteSpace(CloudMachineId) && EffectiveRelay is { } relay)
+            {
+                var endpoint = await relay.GetAsync().ConfigureAwait(false);
+                if (endpoint is not null)
+                {
+                    await RelayCloudClient.StartMachineAsync(endpoint, CloudMachineId).ConfigureAwait(false);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(HostId) && EffectiveClientRuntime is { } rt)
+            {
+                if (IsCloud)
+                {
+                    await rt.ConnectCloudAsync(HostId).ConfigureAwait(false);
+                }
+                else
+                {
+                    await rt.ConnectAsync(HostId).ConfigureAwait(false);
+                }
+            }
+
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                ConnectedOverride = ResolveClient() is not null;
+                OnWoken?.Invoke();
+                if (ConnectedOverride)
+                {
+                    _ = LoadRemoteStateAsync();
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or RemoteException or RelayException or OperationCanceledException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorMessage = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsWakingOrConnecting = false;
+                }
+            });
+        }
+    }
+
+    private async Task LoadRemoteStateAsync()
+    {
+        var client = ResolveClient();
+        if (client is null)
+        {
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                IsLoading = true;
+                ErrorMessage = "";
+            }
+        });
+
+        try
+        {
+            var snap = await client.GetHostSettingsAsync().ConfigureAwait(false);
+            HostUsageSummaryMessage? usage = null;
+            try
+            {
+                usage = await client.GetUsageSummaryAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or RemoteException or OperationCanceledException)
+            {
+            }
+
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                _usageSummary = usage;
+                IsHostUnsupported = false;
+                ApplySnapshot(snap);
+            });
+        }
+        catch (RemoteException rx) when (rx.Code == RemoteProtocol.MethodNotFound)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsHostUnsupported = true;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorMessage = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsLoading = false;
+                }
+            });
+        }
+    }
+
+    private void ApplySnapshot(HostSettingsSnapshotMessage snap)
+    {
+        _snapshot = snap;
+        RemoteDeviceNameInput = snap.DeviceName ?? DeviceName;
+        RemoteDefaultSurface = string.Equals(snap.DefaultSurface, "terminal", StringComparison.OrdinalIgnoreCase) ? "terminal" : "gui";
+        RemoteDefaultPermission = string.IsNullOrWhiteSpace(snap.DefaultPermission) ? PermissionModes.Default : snap.DefaultPermission;
+        RemoteDefaultModel = snap.DefaultModel ?? "";
+        RemoteAcpPolicy = string.IsNullOrWhiteSpace(snap.AcpAdapterPolicy) ? "use_local_runners" : snap.AcpAdapterPolicy;
+        RemoteCollabEnabled = snap.CollabEnabled;
+        RemoteUseSystemProxy = snap.UseSystemProxy;
+        RemoteShell = snap.Shell ?? "";
+        RemoteScrollbackLines = Math.Clamp(snap.ScrollbackLines, 100, 100_000);
+        RemoteConfirmPaste = snap.ConfirmMultilinePaste;
+        RemoteShellIntegration = snap.EnableShellIntegration;
+        RemoteWorkspaceRoot = snap.WorkspaceRootDirectory ?? "";
+        RemoteCleanupMerged = snap.CleanupDeleteMerged;
+        RemoteCleanupUnchanged = snap.CleanupDeleteUnchanged;
+        RemoteCleanupInactive = snap.CleanupDeleteInactive;
+        RemoteUpdateMode = string.IsNullOrWhiteSpace(snap.UpdateMode) ? UpdateSettingValues.Notify : snap.UpdateMode;
+        RemoteUpdateChannel = string.IsNullOrWhiteSpace(snap.UpdateChannel) ? UpdateSettingValues.Stable : snap.UpdateChannel;
+        if (snap.Budget is { } b)
+        {
+            RemoteBudgetEnabled = b.Enabled;
+            RemoteBudgetDaily = b.DailyLimitUsd?.ToString("0.##", CultureInfo.InvariantCulture) ?? "";
+            RemoteBudgetWeekly = b.WeeklyLimitUsd?.ToString("0.##", CultureInfo.InvariantCulture) ?? "";
+            RemoteBudgetMonthly = b.MonthlyLimitUsd?.ToString("0.##", CultureInfo.InvariantCulture) ?? "";
+        }
+
+        Revision++;
+    }
+
+    private async Task<bool> ApplyUpdateAsync(UpdateHostSettingsMessage update, string? successText = null)
+    {
+        var client = ResolveClient();
+        if (client is null)
+        {
+            ErrorMessage = AwSettingsText.Bi("远端主机未连接。", "Remote host is not connected.");
+            return false;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                IsSaving = true;
+                ErrorMessage = "";
+            }
+        });
+
+        try
+        {
+            var updated = await client.UpdateHostSettingsAsync(update).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                ApplySnapshot(updated);
+                if (!string.IsNullOrWhiteSpace(successText))
+                {
+                    StatusBanner = successText;
+                }
+            });
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorMessage = ex.Message;
+                }
+            });
+            return false;
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsSaving = false;
+                }
+            });
+        }
+    }
+
+    private void OnRemoteSurfaceChanged(string v)
+    {
+        RemoteDefaultSurface = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { DefaultSurface = v });
+    }
+
+    private void OnRemotePermissionChanged(string v)
+    {
+        RemoteDefaultPermission = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { DefaultPermission = v });
+    }
+
+    private void OnSaveRemoteDefaultModel(global::AwAUI.UI.PointerEvent e) =>
+        _ = ApplyUpdateAsync(
+            new UpdateHostSettingsMessage
+            {
+                DefaultModel = string.IsNullOrWhiteSpace(RemoteDefaultModel) ? null : RemoteDefaultModel.Trim(),
+                ClearDefaultModel = string.IsNullOrWhiteSpace(RemoteDefaultModel),
+            },
+            AwSettingsText.Bi("已更新远端默认模型。", "Updated remote default model."));
+
+    private void OnRemoteAcpPolicyChanged(string v)
+    {
+        RemoteAcpPolicy = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { AcpAdapterPolicy = v });
+    }
+
+    private void OnRemoteCollabEnabledChanged(bool v)
+    {
+        RemoteCollabEnabled = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { CollabEnabled = v });
+    }
+
+    private void OnRemoteUseSystemProxyChanged(bool v)
+    {
+        RemoteUseSystemProxy = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { UseSystemProxy = v });
+    }
+
+    private void ToggleRemoteAgent(string id, bool enabled) =>
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { ToggleAgentId = id, ToggleAgentEnabled = enabled });
+
+    private void OnSyncRemoteCoWork(global::AwAUI.UI.PointerEvent e) =>
+        _ = ApplyUpdateAsync(
+            new UpdateHostSettingsMessage { SyncCoWorkProviders = true },
+            AwSettingsText.Bi($"已触发 {EffectiveDeviceTitle} 的 CoWork 模型同步。", $"Synced CoWork models on {EffectiveDeviceTitle}."));
+
+    private void OnSaveNewRemoteProvider(global::AwAUI.UI.PointerEvent e) => _ = SaveNewRemoteProviderAsync();
+
+    private async Task SaveNewRemoteProviderAsync()
+    {
+        if (string.IsNullOrWhiteSpace(NewProviderName))
+        {
+            ErrorMessage = AwSettingsText.Bi("请输入提供商名称。", "Provider name is required.");
+            return;
+        }
+
+        var models = NewProviderModels
+            .Split([',', '\n', '\r', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var ok = await ApplyUpdateAsync(
+            new UpdateHostSettingsMessage
+            {
+                UpsertProviders =
+                [
+                    new HostProviderUpsertMessage
+                    {
+                        Name = NewProviderName.Trim(),
+                        Protocol = NewProviderProtocol,
+                        BaseUrl = NewProviderBaseUrl.Trim(),
+                        ApiKey = string.IsNullOrWhiteSpace(NewProviderApiKey) ? null : NewProviderApiKey.Trim(),
+                        Enabled = true,
+                        IsolateConfigDir = true,
+                        ReplaceModels = true,
+                        ModelIds = models,
+                    },
+                ],
+            },
+            AwSettingsText.Bi($"已在 {EffectiveDeviceTitle} 添加提供商。", $"Added provider on {EffectiveDeviceTitle}."));
+
+        if (ok && _mounted)
+        {
+            NewProviderName = "";
+            NewProviderBaseUrl = "";
+            NewProviderApiKey = "";
+            NewProviderModels = "";
+            IsAddingProvider = false;
+        }
+    }
+
+    private void ToggleRemoteProvider(string id, bool enabled) =>
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { ToggleProviderId = id, ToggleProviderEnabled = enabled });
+
+    private void RemoveRemoteProvider(string id, string name) =>
+        _ = ApplyUpdateAsync(
+            new UpdateHostSettingsMessage { RemoveProviderId = id },
+            AwSettingsText.Bi($"已从远端删除「{name}」。", $"Removed '{name}' from remote host."));
+
+    private void OnSaveNewRemoteMcp(global::AwAUI.UI.PointerEvent e) => _ = SaveNewRemoteMcpAsync();
+
+    private async Task SaveNewRemoteMcpAsync()
+    {
+        if (string.IsNullOrWhiteSpace(NewMcpName))
+        {
+            ErrorMessage = AwSettingsText.Bi("请输入 MCP 名称。", "MCP server name is required.");
+            return;
+        }
+
+        var isStdio = string.Equals(NewMcpTransport, McpTransportKinds.Stdio, StringComparison.OrdinalIgnoreCase);
+        var parts = isStdio
+            ? NewMcpCommand.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : [];
+        var ok = await ApplyUpdateAsync(
+            new UpdateHostSettingsMessage
+            {
+                UpsertMcpServers =
+                [
+                    new HostMcpServerMessage
+                    {
+                        Name = NewMcpName.Trim(),
+                        Transport = NewMcpTransport,
+                        Command = parts.Length > 0 ? parts[0] : null,
+                        Args = parts.Length > 1 ? [.. parts.Skip(1)] : [],
+                        Url = isStdio ? null : NewMcpUrl.Trim(),
+                        Enabled = true,
+                        AssignMode = McpAssignModes.All,
+                    },
+                ],
+            },
+            AwSettingsText.Bi("已在远端添加 MCP 服务。", "Added MCP server on remote host."));
+
+        if (ok && _mounted)
+        {
+            NewMcpName = "";
+            NewMcpCommand = "";
+            NewMcpUrl = "";
+            IsAddingMcp = false;
+        }
+    }
+
+    private void ToggleRemoteMcp(string id, bool enabled) =>
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { ToggleMcpServerId = id, ToggleMcpServerEnabled = enabled });
+
+    private void OnRemoteConfirmPasteChanged(bool v)
+    {
+        RemoteConfirmPaste = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { ConfirmMultilinePaste = v });
+    }
+
+    private void OnRemoteShellIntegrationChanged(bool v)
+    {
+        RemoteShellIntegration = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { EnableShellIntegration = v });
+    }
+
+    private void OnSaveRemoteTerminal(global::AwAUI.UI.PointerEvent e) =>
+        _ = ApplyUpdateAsync(
+            new UpdateHostSettingsMessage
+            {
+                Shell = string.IsNullOrWhiteSpace(RemoteShell) ? null : RemoteShell.Trim(),
+                ClearShell = string.IsNullOrWhiteSpace(RemoteShell),
+                ScrollbackLines = Math.Clamp((int)Math.Round(RemoteScrollbackLines), 100, 100_000),
+            },
+            AwSettingsText.Bi("已更新远端终端设置。", "Updated remote terminal settings."));
+
+    private void OnSaveRemoteWorkspaceRoot(global::AwAUI.UI.PointerEvent e) =>
+        _ = ApplyUpdateAsync(
+            new UpdateHostSettingsMessage
+            {
+                WorkspaceRootDirectory = string.IsNullOrWhiteSpace(RemoteWorkspaceRoot) ? null : RemoteWorkspaceRoot.Trim(),
+                ClearWorkspaceRootDirectory = string.IsNullOrWhiteSpace(RemoteWorkspaceRoot),
+            },
+            AwSettingsText.Bi("已更新远端工作区目录。", "Updated remote workspace directory."));
+
+    private void OnRemoteCleanupMergedChanged(bool v)
+    {
+        RemoteCleanupMerged = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { CleanupDeleteMerged = v });
+    }
+
+    private void OnRemoteCleanupUnchangedChanged(bool v)
+    {
+        RemoteCleanupUnchanged = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { CleanupDeleteUnchanged = v });
+    }
+
+    private void OnRemoteCleanupInactiveChanged(bool v)
+    {
+        RemoteCleanupInactive = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { CleanupDeleteInactive = v });
+    }
+
+    private void OnRunRemoteCleanup(global::AwAUI.UI.PointerEvent e) => _ = RunRemoteCleanupAsync();
+
+    private async Task RunRemoteCleanupAsync()
+    {
+        var client = ResolveClient();
+        if (client is null || IsRunningCleanup)
+        {
+            return;
+        }
+
+        IsRunningCleanup = true;
+        try
+        {
+            var res = await client.RunWorkspaceCleanupAsync().ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    StatusBanner = res.Summary;
+                }
+            });
+            await LoadRemoteStateAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or RemoteException or OperationCanceledException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorMessage = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsRunningCleanup = false;
+                }
+            });
+        }
+    }
+
+    private void OnSaveRemoteBudget(global::AwAUI.UI.PointerEvent e) =>
+        _ = ApplyUpdateAsync(
+            new UpdateHostSettingsMessage
+            {
+                Budget = new HostBudgetSettingsMessage
+                {
+                    Enabled = RemoteBudgetEnabled,
+                    DailyLimitUsd = ParsePositiveDouble(RemoteBudgetDaily),
+                    WeeklyLimitUsd = ParsePositiveDouble(RemoteBudgetWeekly),
+                    MonthlyLimitUsd = ParsePositiveDouble(RemoteBudgetMonthly),
+                    Action = _snapshot?.Budget?.Action ?? UsageBudgetActions.PauseAllAgents,
+                    FallbackModelId = _snapshot?.Budget?.FallbackModelId,
+                },
+            },
+            AwSettingsText.Bi("已更新远端预算配置。", "Updated remote budget policy."));
+
+    private void TestRemoteSshHost(string alias) => _ = TestRemoteSshHostAsync(alias);
+
+    private async Task TestRemoteSshHostAsync(string alias)
+    {
+        var client = ResolveClient();
+        if (client is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var res = await client.TestSshHostAsync(alias).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    _sshTestResults[alias] = $"{res.Outcome}: {res.Detail}";
+                    Revision++;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or RemoteException or OperationCanceledException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    _sshTestResults[alias] = ex.Message;
+                    Revision++;
+                }
+            });
+        }
+    }
+
+    private void ToggleRemotePlugin(string id, bool enabled) =>
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { TogglePluginId = id, TogglePluginEnabled = enabled });
+
+    private void OnSaveRemoteDeviceName(global::AwAUI.UI.PointerEvent e)
+    {
+        if (string.IsNullOrWhiteSpace(RemoteDeviceNameInput))
+        {
+            return;
+        }
+
+        _ = ApplyUpdateAsync(
+            new UpdateHostSettingsMessage { DeviceName = RemoteDeviceNameInput.Trim() },
+            AwSettingsText.Bi("已更新远端设备名称。", "Updated remote device name."));
+    }
+
+    private void OnRemoteUpdateModeChanged(string v)
+    {
+        RemoteUpdateMode = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { UpdateMode = v });
+    }
+
+    private void OnRemoteUpdateChannelChanged(string v)
+    {
+        RemoteUpdateChannel = v;
+        _ = ApplyUpdateAsync(new UpdateHostSettingsMessage { UpdateChannel = v });
+    }
+
+    private static double? ParsePositiveDouble(string raw) =>
+        double.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var val) && val > 0 ? val : null;
+}

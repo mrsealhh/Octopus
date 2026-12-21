@@ -1,0 +1,373 @@
+<div class="octo-mp-sidebar"
+     data-slot="plugin-marketplace-sidebar"
+     data-rev="@Revision"
+     data-filter="@EffectiveState.FilterTab">
+    <!-- Top header: Blocks icon + title + refresh / install local / close -->
+    <div class="octo-mp-sidebar-header">
+        <div class="octo-mp-sidebar-title-group">
+            <div style="display: inline-flex; color: var(--arc-accent-strong); flex-shrink: 0;">
+                <Icon Document="@AwPluginMarketplaceIcons.Blocks" Size="14px" />
+            </div>
+            <text class="octo-mp-sidebar-title">@AppLangResources.Get(AppLangResourceKind.PluginMarketplace)</text>
+        </div>
+        <div class="octo-mp-sidebar-actions">
+            <AwA.Arc.Tooltip Content="@AwPluginMarketplaceState.Bi("刷新市场", "Refresh marketplace")">
+                <div class="octo-mp-icon-btn"
+                     data-action="marketplace-refresh"
+                     aria-label="@AwPluginMarketplaceState.Bi("刷新市场", "Refresh marketplace")"
+                     @onclick="HandleRefreshClick">
+                    @if (EffectiveState.IsLoading)
+                    {
+                        <AwA.Arc.ProgressRing Indeterminate="true" Size="14" />
+                    }
+                    else
+                    {
+                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                    }
+                </div>
+            </AwA.Arc.Tooltip>
+            <AwA.Arc.Tooltip Content="@AwPluginMarketplaceState.Bi("安装本地包", "Install from file")">
+                <div class="octo-mp-icon-btn"
+                     data-action="marketplace-install-local"
+                     aria-label="@AwPluginMarketplaceState.Bi("安装本地包", "Install from file")"
+                     @onclick="HandleInstallLocalClick">
+                    <Icon Document="@AwPluginMarketplaceIcons.PackagePlus" Size="13px" />
+                </div>
+            </AwA.Arc.Tooltip>
+            <AwA.Arc.Tooltip Content="@AwPluginMarketplaceState.Bi("关闭插件市场", "Close Plugin Marketplace")">
+                <div class="octo-mp-icon-btn"
+                     data-action="marketplace-close"
+                     aria-label="@AwPluginMarketplaceState.Bi("关闭插件市场", "Close Plugin Marketplace")"
+                     @onclick="HandleCloseClick">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </div>
+            </AwA.Arc.Tooltip>
+        </div>
+    </div>
+
+    <!-- Search field -->
+    <div class="octo-mp-sidebar-search">
+        <AwA.Arc.SearchField Value="@EffectiveState.SearchQuery"
+                             ValueChanged="@(v => EffectiveState.SearchQuery = v)"
+                             Size="ControlSize.Small"
+                             Placeholder="@AwPluginMarketplaceState.Bi("搜索插件、能力或作者…", "Search plugins, capabilities, authors…")" />
+    </div>
+
+    <!-- Compact filter pills: 全部 | 已安装 | 市场 -->
+    <div class="octo-mp-sidebar-filters" data-slot="marketplace-filter-pills">
+        <div class="@(EffectiveState.FilterTab == "all" ? "octo-mp-filter-pill active" : "octo-mp-filter-pill")"
+             data-action="marketplace-filter-all"
+             @onclick="@(() => EffectiveState.FilterTab = "all")">
+            <text>@AwPluginMarketplaceState.Bi("全部", "All")</text>
+        </div>
+        <div class="@(EffectiveState.FilterTab == "installed" ? "octo-mp-filter-pill active" : "octo-mp-filter-pill")"
+             data-action="marketplace-filter-installed"
+             @onclick="@(() => EffectiveState.FilterTab = "installed")">
+            <text>@AwPluginMarketplaceState.Bi("已安装", "Installed")</text>
+        </div>
+        <div class="@(EffectiveState.FilterTab == "marketplace" ? "octo-mp-filter-pill active" : "octo-mp-filter-pill")"
+             data-action="marketplace-filter-marketplace"
+             @onclick="@(() => EffectiveState.FilterTab = "marketplace")">
+            <text>@AwPluginMarketplaceState.Bi("市场", "Market")</text>
+        </div>
+    </div>
+
+    <!-- Scrollable Installed + Marketplace list -->
+    <div class="octo-mp-sidebar-scroll" data-slot="marketplace-sidebar-list">
+        @if (EffectiveState.ShowInstalledSection)
+        {
+            <div class="octo-mp-section" data-slot="marketplace-installed-section">
+                <div class="octo-mp-section-header">
+                    <text class="octo-mp-section-heading">
+                        @AwPluginMarketplaceState.Bi($"已安装 ({EffectiveState.FilteredInstalledPlugins.Count})", $"INSTALLED ({EffectiveState.FilteredInstalledPlugins.Count})")
+                    </text>
+                </div>
+                @foreach (var plugin in EffectiveState.FilteredInstalledPlugins)
+                {
+                    var captured = plugin;
+                    var isSelected = string.Equals(EffectiveState.SelectedPluginId, captured.Id, StringComparison.OrdinalIgnoreCase);
+                    var dotClass = captured.CanUpgrade
+                        ? "octo-mp-status-dot update"
+                        : captured.IsEnabled
+                            ? "octo-mp-status-dot enabled"
+                            : "octo-mp-status-dot disabled";
+
+                    <div @key="@($"inst:{captured.Id}")"
+                         class="@(isSelected ? "octo-mp-sidebar-row selected" : "octo-mp-sidebar-row")"
+                         data-slot="marketplace-installed-row"
+                         data-plugin-id="@captured.Id"
+                         @onclick="@(() => EffectiveState.SelectPlugin(captured.Id))">
+                        <div class="octo-mp-icon-tile octo-mp-icon-tile-sm">
+                            <Icon Document="@AwPluginMarketplaceIcons.ResolvePluginIcon(captured.IconName, captured.Category)" Size="15px" />
+                            <div class="@dotClass"></div>
+                        </div>
+                        <div class="octo-mp-row-body">
+                            <div class="octo-mp-row-top">
+                                <text class="octo-mp-row-name">@captured.Name</text>
+                                @if (!string.IsNullOrWhiteSpace(captured.DisplayVersion))
+                                {
+                                    <text class="octo-mp-row-version">@captured.DisplayVersion</text>
+                                }
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(captured.Description))
+                            {
+                                <text class="octo-mp-row-desc">@captured.Description</text>
+                            }
+                            <div class="octo-mp-row-meta">
+                                <text class="octo-mp-row-author">@(!string.IsNullOrWhiteSpace(captured.AuthorLabel) ? captured.AuthorLabel : captured.Id)</text>
+                                @if (captured.CanUpgrade)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwPluginMarketplaceState.Bi("可更新", "Update")</AwA.Arc.Badge>
+                                }
+                                else if (captured.IsBuiltin)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwPluginMarketplaceState.Bi("内置", "Built-in")</AwA.Arc.Badge>
+                                }
+                                else if (captured.ShowStateBadge)
+                                {
+                                    <AwA.Arc.Badge Variant="@captured.StateVariant">@captured.StateLabel</AwA.Arc.Badge>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
+        @if (EffectiveState.ShowInstalledEmpty)
+        {
+            <text class="octo-mp-sidebar-empty">@AwPluginMarketplaceState.Bi("暂无已安装插件", "No installed plugins")</text>
+        }
+
+        @if (EffectiveState.ShowMarketplaceSection)
+        {
+            <div class="octo-mp-section" data-slot="marketplace-remote-section">
+                <div class="octo-mp-section-header">
+                    <text class="octo-mp-section-heading">
+                        @AwPluginMarketplaceState.Bi($"探索市场 ({EffectiveState.FilteredMarketplacePlugins.Count})", $"MARKETPLACE ({EffectiveState.FilteredMarketplacePlugins.Count})")
+                    </text>
+                    @if (EffectiveState.IsLoading)
+                    {
+                        <AwA.Arc.ProgressRing Indeterminate="true" Size="12" />
+                    }
+                </div>
+
+                @if (EffectiveState.HasMarketError)
+                {
+                    <div style="padding: 2px 4px;">
+                        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@EffectiveState.MarketError" />
+                    </div>
+                }
+
+                @foreach (var plugin in EffectiveState.FilteredMarketplacePlugins)
+                {
+                    var captured = plugin;
+                    var isSelected = string.Equals(EffectiveState.SelectedPluginId, captured.Id, StringComparison.OrdinalIgnoreCase);
+
+                    <div @key="@($"mkt:{captured.Id}")"
+                         class="@(isSelected ? "octo-mp-sidebar-row selected" : "octo-mp-sidebar-row")"
+                         data-slot="marketplace-remote-row"
+                         data-plugin-id="@captured.Id"
+                         @onclick="@(() => EffectiveState.SelectPlugin(captured.Id))">
+                        <div class="octo-mp-icon-tile octo-mp-icon-tile-sm">
+                            <Icon Document="@AwPluginMarketplaceIcons.ResolvePluginIcon(captured.IconName, captured.Category)" Size="15px" />
+                            @if (captured.CanUpgrade)
+                            {
+                                <div class="octo-mp-status-dot update"></div>
+                            }
+                            else if (captured.IsInstalled)
+                            {
+                                <div class="@(captured.IsEnabled ? "octo-mp-status-dot enabled" : "octo-mp-status-dot disabled")"></div>
+                            }
+                        </div>
+                        <div class="octo-mp-row-body">
+                            <div class="octo-mp-row-top">
+                                <text class="octo-mp-row-name">@captured.Name</text>
+                                @if (!string.IsNullOrWhiteSpace(captured.DisplayVersion))
+                                {
+                                    <text class="octo-mp-row-version">@captured.DisplayVersion</text>
+                                }
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(captured.Description))
+                            {
+                                <text class="octo-mp-row-desc">@captured.Description</text>
+                            }
+                            <div class="octo-mp-row-meta">
+                                <text class="octo-mp-row-author">@captured.AuthorLabel</text>
+                                <div @onclick="@(e => e.StopPropagation())" @onpointerdown="@(e => e.StopPropagation())">
+                                    @if (captured.CanUpgrade)
+                                    {
+                                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                        Size="ControlSize.Small"
+                                                        IsLoading="@captured.IsBusy"
+                                                        Disabled="@(!captured.CanInstall)"
+                                                        OnClick="@(_ => HandleInstallOrUpdate(captured))">
+                                            @AwPluginMarketplaceState.Bi("可更新", "Update")
+                                        </AwA.Arc.Button>
+                                    }
+                                    else if (!captured.IsInstalled)
+                                    {
+                                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                        Size="ControlSize.Small"
+                                                        IsLoading="@captured.IsBusy"
+                                                        Disabled="@(!captured.CanInstall)"
+                                                        OnClick="@(_ => HandleInstallOrUpdate(captured))">
+                                            @AwPluginMarketplaceState.Bi("安装", "Install")
+                                        </AwA.Arc.Button>
+                                    }
+                                    else
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwPluginMarketplaceState.Bi("已安装", "Installed")</AwA.Arc.Badge>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                @if (EffectiveState.HasMoreMarketItems)
+                {
+                    <div style="display: flex; justify-content: center; padding: 6px 0 2px 0;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                        Size="ControlSize.Small"
+                                        IsLoading="@EffectiveState.IsLoadingMore"
+                                        Disabled="@(EffectiveState.IsLoading || EffectiveState.IsLoadingMore)"
+                                        OnClick="@(e => _ = EffectiveState.LoadMoreAsync())">
+                            @AwPluginMarketplaceState.Bi("加载更多", "Load more")
+                        </AwA.Arc.Button>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+
+    <!-- Bottom pinned footer bar: 开发 Skill | 打开插件目录 -->
+    <div class="octo-mp-sidebar-footer" data-slot="marketplace-sidebar-footer">
+        <div class="octo-mp-footer-btn secondary"
+             data-action="marketplace-open-skill"
+             @onclick="HandleOpenSkillClick">
+            <div style="display: inline-flex; color: var(--arc-accent-strong); flex-shrink: 0;">
+                <Icon Document="@ArcIcons.Sparkles" Size="12px" />
+            </div>
+            <text>@AwPluginMarketplaceState.Bi("开发 Skill", "Authoring Skill")</text>
+        </div>
+        <div class="octo-mp-footer-btn ghost"
+             data-action="marketplace-open-folder"
+             @onclick="HandleOpenFolderClick">
+            <Icon Document="@ArcIcons.FolderOpen" Size="12px" />
+            <text>@AwPluginMarketplaceState.Bi("打开插件目录", "Open folder")</text>
+        </div>
+    </div>
+</div>
+
+@code {
+    private AwPluginMarketplaceState? _state;
+    private AwPluginMarketplaceState? _ownedState;
+    private AwPluginMarketplaceState? _subscribedState;
+    private bool _mounted;
+
+    public AwPluginMarketplaceState? State
+    {
+        get => _state;
+        set
+        {
+            if (ReferenceEquals(_state, value))
+            {
+                return;
+            }
+
+            _state = value;
+            if (_mounted)
+            {
+                EnsureSubscription();
+            }
+        }
+    }
+
+    public Action? OnClose { get; set; }
+
+    public Func<Task<string?>>? OnOpenFilePicker { get; set; }
+
+    public Action? OnOpenSkillModal { get; set; }
+
+    [State]
+    private int _revision;
+
+    private AwPluginMarketplaceState EffectiveState => _state ?? (_ownedState ??= new AwPluginMarketplaceState());
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwPluginMarketplaceStyles.EnsureRegistered();
+        EnsureSubscription();
+        EffectiveState.EnsureLoaded();
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        if (_subscribedState is not null)
+        {
+            _subscribedState.Changed -= OnStateChanged;
+            _subscribedState = null;
+        }
+
+        _ownedState?.Dispose();
+        _ownedState = null;
+    }
+
+    private void EnsureSubscription()
+    {
+        var current = EffectiveState;
+        if (ReferenceEquals(_subscribedState, current))
+        {
+            return;
+        }
+
+        if (_subscribedState is not null)
+        {
+            _subscribedState.Changed -= OnStateChanged;
+        }
+
+        _subscribedState = current;
+        _subscribedState.Changed += OnStateChanged;
+        Revision = current.Revision;
+    }
+
+    private void OnStateChanged(object? sender, EventArgs e)
+    {
+        Revision = EffectiveState.Revision;
+    }
+
+    private void HandleRefreshClick() => _ = EffectiveState.LoadCatalogAsync();
+
+    private void HandleInstallLocalClick() => _ = EffectiveState.PickAndInstallFromFileAsync(OnOpenFilePicker);
+
+    private void HandleCloseClick() => OnClose?.Invoke();
+
+    private void HandleOpenSkillClick()
+    {
+        if (OnOpenSkillModal is not null)
+        {
+            OnOpenSkillModal();
+        }
+        else
+        {
+            EffectiveState.OpenSkillModal();
+        }
+    }
+
+    private void HandleOpenFolderClick() => EffectiveState.OpenPluginsFolder();
+
+    private void HandleInstallOrUpdate(AwMarketplacePluginItem plugin)
+    {
+        if (plugin.CanUpgrade)
+        {
+            _ = EffectiveState.UpdatePluginAsync(plugin.Id);
+        }
+        else
+        {
+            _ = EffectiveState.InstallPluginAsync(plugin.Id);
+        }
+    }
+}

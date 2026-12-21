@@ -28,6 +28,16 @@ public static class RelayHttp
     /// </summary>
     public static RemoteCertificateValidationCallback? WebSocketCertificateValidationCallback { get; set; }
 
+    /// <summary>
+    /// Optional factory returning a fresh <see cref="X509ChainPolicy"/> per outbound <c>wss://</c> WebSocket or
+    /// <c>quic://</c> connection. When set, <see cref="ConnectWebSocketAsync"/> passes it via a one-shot
+    /// <see cref="SocketsHttpHandler"/> with <c>RemoteCertificateValidationCallback</c> left <see langword="null"/>,
+    /// avoiding .NET 11's early <c>SSLStreamGetCipherSuite</c> query during Android handshake validation (which crashes
+    /// with SIGSEGV on API 27 and throws <see cref="ArgumentException"/> for <c>SSL_NULL_WITH_NULL_NULL</c> on API 28 /
+    /// Android 9).
+    /// </summary>
+    public static Func<X509ChainPolicy>? WebSocketCertificateChainPolicyFactory { get; set; }
+
     /// <summary>Creates an <see cref="HttpMessageHandler"/> appropriate for the current platform.</summary>
     public static HttpMessageHandler CreateHandler(bool automaticDecompression = false) => CreateHandler(automaticDecompression, bypassLoopbackProxy: false);
 
@@ -120,6 +130,25 @@ public static class RelayHttp
     }
 
     /// <summary>
+    /// Builds a fresh <see cref="X509ChainPolicy"/> using <see cref="X509ChainTrustMode.CustomRootTrust"/> for
+    /// <paramref name="trustedRoots"/> with online revocation checks disabled (matching <see cref="SslStream"/>'s
+    /// default). A new policy instance must be created per connection because <see cref="SslStream"/> appends peer
+    /// certificates to <see cref="X509ChainPolicy.ExtraStore"/> during validation.
+    /// </summary>
+    public static X509ChainPolicy CreateCustomRootsChainPolicy(X509Certificate2Collection trustedRoots)
+    {
+        ArgumentNullException.ThrowIfNull(trustedRoots);
+        var policy = new X509ChainPolicy
+        {
+            TrustMode = X509ChainTrustMode.CustomRootTrust,
+            RevocationMode = X509RevocationMode.NoCheck,
+            RevocationFlag = X509RevocationFlag.ExcludeRoot,
+        };
+        policy.CustomTrustStore.AddRange(trustedRoots);
+        return policy;
+    }
+
+    /// <summary>
     /// Applies <see cref="WebSocketCertificateValidationCallback"/> to <paramref name="options"/> for <c>wss://</c>
     /// connections. Loopback relays bypass the proxy; non-loopback requests retain the original proxy policy.
     /// </summary>
@@ -138,6 +167,73 @@ public static class RelayHttp
         }
     }
 
+    /// <summary>
+    /// Connects <paramref name="socket"/> to <paramref name="address"/> using the configured relay TLS trust policy.
+    /// When <see cref="WebSocketCertificateChainPolicyFactory"/> is set for <c>wss://</c>, connects through a one-shot
+    /// <see cref="HttpMessageInvoker"/> with <see cref="SslClientAuthenticationOptions.CertificateChainPolicy"/> and no
+    /// <c>RemoteCertificateValidationCallback</c>.
+    /// </summary>
+    public static async Task ConnectWebSocketAsync(ClientWebSocket socket, Uri address, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(socket);
+        ArgumentNullException.ThrowIfNull(address);
+
+        if (address.Scheme.Equals("wss", StringComparison.OrdinalIgnoreCase)
+            && WebSocketCertificateChainPolicyFactory is { } chainPolicyFactory)
+        {
+            var handler = CreateWebSocketChainPolicyHandler(socket.Options, address, chainPolicyFactory());
+            using var invoker = new HttpMessageInvoker(handler, disposeHandler: true);
+            await socket.ConnectAsync(address, invoker, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        ConfigureWebSocket(socket.Options, address);
+        await socket.ConnectAsync(address, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static SocketsHttpHandler CreateWebSocketChainPolicyHandler(
+        ClientWebSocketOptions options,
+        Uri address,
+        X509ChainPolicy chainPolicy)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            PooledConnectionLifetime = TimeSpan.Zero,
+            UseCookies = false,
+            ConnectTimeout = DefaultConnectTimeout,
+            SslOptions = new SslClientAuthenticationOptions
+            {
+                CertificateChainPolicy = chainPolicy,
+            },
+        };
+
+        var proxy = options.Proxy;
+        if (proxy is null)
+        {
+            handler.UseProxy = false;
+        }
+        else if (ReferenceEquals(proxy, DefaultWebSocketProxy))
+        {
+            if (address.IsLoopback)
+            {
+                handler.Proxy = new LoopbackBypassProxy(HttpClient.DefaultProxy);
+            }
+            else
+            {
+                handler.UseProxy = true;
+            }
+        }
+        else
+        {
+            handler.Proxy = address.IsLoopback ? new LoopbackBypassProxy(proxy) : proxy;
+            // ClientWebSocket.ConnectAsync(uri, invoker) rejects a custom Proxy on ClientWebSocketOptions;
+            // clearing it moves proxy handling cleanly onto the one-shot SocketsHttpHandler.
+            options.Proxy = null;
+        }
+
+        return handler;
+    }
+
     private static IWebProxy? GetDefaultWebSocketProxy()
     {
         using var socket = new ClientWebSocket();
@@ -145,12 +241,20 @@ public static class RelayHttp
     }
 
     /// <summary>
-    /// Applies <see cref="WebSocketCertificateValidationCallback"/> to <paramref name="options"/> for outbound
-    /// <c>quic://</c> relay tunnels, leaving standard OS TLS validation active when no custom callback is configured.
+    /// Applies <see cref="WebSocketCertificateChainPolicyFactory"/> or <see cref="WebSocketCertificateValidationCallback"/>
+    /// to <paramref name="options"/> for outbound <c>quic://</c> relay tunnels, leaving standard OS TLS validation active
+    /// when neither is configured.
     /// </summary>
     internal static void ConfigureQuic(SslClientAuthenticationOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        if (WebSocketCertificateChainPolicyFactory is { } chainPolicyFactory)
+        {
+            options.CertificateChainPolicy = chainPolicyFactory();
+            options.RemoteCertificateValidationCallback = null;
+            return;
+        }
+
         options.RemoteCertificateValidationCallback = WebSocketCertificateValidationCallback;
     }
 

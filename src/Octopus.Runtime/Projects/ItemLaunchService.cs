@@ -4,6 +4,8 @@ using Octopus.Agents.Providers;
 using Octopus.Agents.Signals;
 using Octopus.App.Common;
 using Octopus.Core.Agents;
+using Octopus.Core.Bots;
+using Octopus.Core.Mcp;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
 using Octopus.Core.Terminals;
@@ -389,11 +391,14 @@ public sealed class ItemLaunchService(
         var effectiveMcpServers = teamConfig is not null
             ? teamConfig.ResolveEffectiveMcpServers(project, cwd)
             : current.Agents.McpServers;
-        var userMcp = effectiveMcpServers.Count > 0 && appPaths is not null
-            ? (mcpInjector ?? new Octopus.Agents.Mcp.McpConfigInjector()).PlanCliAttachment(
+        var injector = mcpInjector ?? new Octopus.Agents.Mcp.McpConfigInjector();
+        var resolvedUserMcpConfigs = effectiveMcpServers.Count > 0 && appPaths is not null
+            ? injector.ResolveForAgent(effectiveMcpServers, definition.Id, cwd, item.Launch?.McpServers)
+            : [];
+        var userMcp = resolvedUserMcpConfigs.Count > 0 && appPaths is not null
+            ? injector.PlanCliAttachmentForConfigs(
                 definition.Id,
-                effectiveMcpServers,
-                cwd,
+                resolvedUserMcpConfigs,
                 appPaths.CacheDirectory)
             : null;
         var memoryAttachment = projectMemory is not null && appPaths is not null
@@ -402,6 +407,12 @@ public sealed class ItemLaunchService(
         var pluginMcpAttachment = pluginMcp is not null && appPaths is not null
             ? pluginMcp.PlanCliAttachment(definition.Id, item.Id, cwd, appPaths.CacheDirectory, mcpInjector, useLease ? leaseId : null)
             : null;
+        var attachedMcpEntries = BuildTerminalMcpSummary(
+            effectiveMcpServers,
+            resolvedUserMcpConfigs,
+            userMcp is not null,
+            collab is not null,
+            pluginMcpAttachment is not null);
         try
         {
             var baseArgs = new List<string>();
@@ -488,7 +499,7 @@ public sealed class ItemLaunchService(
                     AccountId = resolvedAccountId,
                     BackendRef = resolvedBackendRef,
                 };
-                return new TerminalLaunch(conditionalSpec, CombineLeases(useLease ? collab.Lease : null, pluginMcpAttachment?.Lease));
+                return new TerminalLaunch(conditionalSpec, CombineLeases(useLease ? collab.Lease : null, pluginMcpAttachment?.Lease), attachedMcpEntries);
             }
 
             if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null || pluginMcpAttachment is not null)
@@ -518,7 +529,7 @@ public sealed class ItemLaunchService(
                 BackendRef = resolvedBackendRef,
             };
             var combinedLease = CombineLeases(useLease ? collab?.Lease : null, pluginMcpAttachment?.Lease);
-            return new TerminalLaunch(spec, combinedLease);
+            return new TerminalLaunch(spec, combinedLease, attachedMcpEntries);
         }
         catch
         {
@@ -874,6 +885,67 @@ public sealed class ItemLaunchService(
             args.Add("-c");
             args.Add($"notify=[\"/bin/sh\",\"-c\",\"[ -x {bin} ] && {bin} --agent codex --channel notify || true\"]");
         }
+    }
+
+    private static IReadOnlyList<SessionMcpEntry>? BuildTerminalMcpSummary(
+        IReadOnlyList<McpServerRecord> effectiveRecords,
+        IReadOnlyList<AcpMcpServerConfig> resolvedUserConfigs,
+        bool userMcpAttached,
+        bool collabAttached,
+        bool pluginMcpAttached)
+    {
+        List<SessionMcpEntry> entries = [];
+        if (userMcpAttached && resolvedUserConfigs.Count > 0)
+        {
+            Dictionary<string, McpServerRecord> byName = [with(StringComparer.OrdinalIgnoreCase)];
+            foreach (var rec in effectiveRecords)
+            {
+                if (rec is null || string.IsNullOrWhiteSpace(rec.Name)) continue;
+                var key = BotCatalog.NormalizeMcpServerName(rec.Name);
+                byName.TryAdd(key, rec);
+            }
+
+            foreach (var cfg in resolvedUserConfigs)
+            {
+                byName.TryGetValue(cfg.Name, out var rec);
+                var source = rec switch
+                {
+                    { IsTeamSourced: true } => SessionMcpSourceKind.Team,
+                    { IsTeamCloudSourced: true } => SessionMcpSourceKind.TeamCloud,
+                    _ => SessionMcpSourceKind.User,
+                };
+                var transport = McpTransportKinds.Normalize(cfg.Transport);
+                var endpoint = transport == McpTransportKinds.Stdio
+                    ? $"{cfg.Command} {string.Join(' ', cfg.Args ?? [])}".Trim()
+                    : (cfg.Url ?? "");
+                entries.Add(new SessionMcpEntry(
+                    Name: cfg.Name,
+                    Transport: transport,
+                    EndpointSummary: endpoint,
+                    Source: source,
+                    State: SessionMcpLoadState.Loaded,
+                    ProbeRecord: rec?.Clone()));
+            }
+        }
+        if (collabAttached)
+        {
+            entries.Add(new SessionMcpEntry(
+                Name: "octopus-collab",
+                Transport: McpTransportKinds.Stdio,
+                EndpointSummary: "Octopus Collab Bus",
+                Source: SessionMcpSourceKind.BuiltIn,
+                State: SessionMcpLoadState.Loaded));
+        }
+        if (pluginMcpAttached)
+        {
+            entries.Add(new SessionMcpEntry(
+                Name: "octopus-plugins",
+                Transport: McpTransportKinds.Stdio,
+                EndpointSummary: "Octopus Plugin MCP Gateway",
+                Source: SessionMcpSourceKind.Plugin,
+                State: SessionMcpLoadState.Loaded));
+        }
+        return entries.Count > 0 ? entries : null;
     }
 
     private static string? ForwarderPath()

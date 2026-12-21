@@ -1,0 +1,709 @@
+name: Release (AwAUI)
+
+# Standalone AwAUI release pipeline covering all 5 Desktop targets (Octopus.App),
+# Android AwAUI APK (Octopus.Mobile.Android), HarmonyOS AwAUI HAP (Octopus.Mobile.Ohos +
+# official AwAUI.HarmonyOS -> libAwAUIApp.so, zero Avalonia.OpenHarmony), CLI targets, and signed
+# update.json / update.json.sig publication via ./.github/actions/publish-release.
+#
+# Dry-run mode: triggered ONLY via workflow_dispatch until M7 cutover so it does not compete with
+# .github/workflows/release.yml on v* tags. At M7 cutover, replace release.yml with this workflow
+# and restore:
+#   push:
+#     tags: ['v*']
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version for the AwAUI release dry run (no leading v)
+        default: 0.0.0-awaui-dev
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
+
+jobs:
+  version:
+    name: Version & Update Keys
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check the tag
+        if: github.ref_type == 'tag'
+        run: |
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not a release tag (expected vX.Y.Z or vX.Y.Z-preview.N)"
+            exit 1
+          fi
+
+      - name: Verify pinned ECDSA P-256 update manifest public keys
+        run: python3 tools/verify-install-keys.py
+
+  # Formal tag publication is fail-closed: stable and preview tags both publish to users, so every signing credential
+  # must exist before any platform job can build or publish. This step prints missing secret names only, never values.
+  # Manual dry runs are not tag publications and remain allowed to produce unsigned local/test packages.
+  signing-policy:
+    name: Signing policy
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      RELEASE_REF_TYPE: ${{ github.ref_type }}
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+      ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      OHOS_KEYSTORE: ${{ secrets.OHOS_KEYSTORE }}
+      OHOS_KEYSTORE_PASSWORD: ${{ secrets.OHOS_KEYSTORE_PASSWORD }}
+      OHOS_CERTIFICATE: ${{ secrets.OHOS_CERTIFICATE }}
+      OHOS_PROFILE: ${{ secrets.OHOS_PROFILE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check fail-closed signing credentials
+        run: python3 tools/check-release-signing-policy.py credentials --tag "$RELEASE_TAG" --ref-type "$RELEASE_REF_TYPE"
+
+      - name: Verify static signing policy wiring
+        run: python3 tools/check-release-signing-policy.py workflow
+
+  notes:
+    name: Release notes
+    if: github.ref_type == 'tag'
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! python3 tools/make-release-notes.py --tag "$GITHUB_REF_NAME" --repo "$GH_REPO" --out "$RUNNER_TEMP/release-notes.md"; then
+            echo "::warning::tools/make-release-notes.py failed; falling back to GitHub's generated notes."
+            gh api "repos/$GH_REPO/releases/generate-notes" \
+              -f tag_name="$GITHUB_REF_NAME" \
+              --jq '.body' > "$RUNNER_TEMP/release-notes.md" || true
+          fi
+          touch "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: warn
+
+  macos:
+    name: macOS AwAUI (${{ matrix.rid }})
+    needs: [version, signing-policy]
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [osx-arm64, osx-x64]
+    env:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Import Developer ID certificate
+        if: env.APPLE_CERTIFICATE != ''
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Developer ID Application/ {print $2; exit}')"
+          [ -n "$IDENTITY" ] || { echo "no Developer ID Application identity in the certificate" >&2; exit 1; }
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "NOTARIZE=1" >> "$GITHUB_ENV"
+
+      - name: Require signed macOS packages for tags
+        if: env.APPLE_CERTIFICATE == ''
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::APPLE_CERTIFICATE is required for tag publication; unsigned macOS packages are allowed only for dry runs and local builds."
+            exit 1
+          fi
+          echo "::warning::APPLE_CERTIFICATE is not set, so this dry-run dmg is only ad-hoc signed and NOT notarized."
+
+      - name: Package AwAUI desktop (minos 13.0 verified)
+        run: bash packaging/awaui/pack-desktop.sh "${{ matrix.rid }}" "${VERSION#v}" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-awaui-${{ matrix.rid }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+
+      - name: Publish (${{ matrix.rid }})
+        if: github.ref_type == 'tag'
+        uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+          update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
+          octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
+
+  windows:
+    name: Windows AwAUI (win-x64)
+    needs: [version, signing-policy]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Ensure Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Prepare Authenticode certificate
+        if: github.ref_type == 'tag' && env.WINDOWS_CERTIFICATE != '' && env.WINDOWS_CERTIFICATE_PASSWORD != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'octopus-authenticode.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          "AUTHENTICODE_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Publish, sign (tools/sign-windows.ps1), and pack AwAUI desktop
+        shell: bash
+        run: bash packaging/awaui/pack-desktop.sh win-x64 "${VERSION#v}" dist
+
+      - name: Clean up Authenticode certificate
+        if: always() && env.AUTHENTICODE_PFX != ''
+        shell: pwsh
+        run: Remove-Item -LiteralPath $env:AUTHENTICODE_PFX -Force -ErrorAction SilentlyContinue
+
+      - name: Smoke-test the installer (custom directory, then uninstall)
+        shell: pwsh
+        run: |
+          $v = $env:VERSION.TrimStart('v')
+          $dir = Join-Path $env:RUNNER_TEMP 'octopus awaui install dir'
+          $dirArg = '/DIR="' + $dir + '"'
+          $p = Start-Process "dist/Octopus-$v-win-x64-setup.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',$dirArg -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup exited with $($p.ExitCode)" }
+          if (-not (Test-Path "$dir\Octopus.exe")) { throw "Octopus.exe was not installed into $dir" }
+          $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstaller exited with $($p.ExitCode)" }
+          Start-Sleep -Seconds 2
+          if (Test-Path "$dir\Octopus.exe") { throw "Octopus.exe is still there after uninstall" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-awaui-win-x64
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+          if-no-files-found: error
+
+      - name: Publish (win-x64)
+        if: github.ref_type == 'tag'
+        uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+          update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
+          octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
+
+  linux:
+    name: Linux AwAUI (${{ matrix.rid }})
+    needs: [version, signing-policy]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            runner: ubuntu-latest
+          - rid: linux-arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Publish (glibc 2.28 / AlmaLinux 8) and pack AwAUI desktop
+        run: bash packaging/awaui/pack-desktop.sh "${{ matrix.rid }}" "${VERSION#v}" dist
+
+      - name: Smoke-test the installer (custom directory, then uninstall)
+        run: |
+          V="${VERSION#v}"
+          RID="${{ matrix.rid }}"
+          export HOME="$RUNNER_TEMP/home"; mkdir -p "$HOME"
+          DIR="$RUNNER_TEMP/octopus awaui install dir"
+          "dist/Octopus-$V-$RID.run" --prefix "$DIR"
+          test -x "$DIR/Octopus"
+          test -L "$HOME/.local/bin/octopus"
+          "$DIR/uninstall.sh"
+          test ! -e "$DIR"
+          test ! -e "$HOME/.local/bin/octopus"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-awaui-${{ matrix.rid }}
+          path: |
+            dist/*.tar.gz
+            dist/*.run
+          if-no-files-found: error
+
+      - name: Publish (${{ matrix.rid }})
+        if: github.ref_type == 'tag'
+        uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+          update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
+          octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
+
+  android:
+    name: Android AwAUI (apk)
+    needs: [version, signing-policy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: src/Octopus.Mobile.Android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: src/Octopus.Mobile.Android/global.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: '21'
+
+      - name: Install the android workload
+        run: dotnet workload install android
+
+      - name: Android SDK packages
+        run: >
+          dotnet build -t:InstallAndroidDependencies -p:Version="${VERSION#v}"
+          -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -p:AcceptAndroidSDKLicenses=True
+
+      - name: Require signed Android packages for tags
+        shell: bash
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ] && { [ -z "$ANDROID_KEYSTORE" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; }; then
+            echo "::error::Android release keystore credentials are required for tag publication."
+            exit 1
+          fi
+
+      - name: Publish Android AwAUI APK
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          V="${VERSION#v}"
+          IFS=. read -r MAJOR MINOR PATCH <<< "${V%%-*}"
+          CODE=$(( MAJOR * 10000000 + MINOR * 100000 + PATCH ))
+          SIGNING=()
+          NAME="Octopus-$V-android-debug.apk"
+          if [ -n "$ANDROID_KEYSTORE" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            STORE="$RUNNER_TEMP/octopus-release.keystore"
+            ( umask 077; printf '%s' "$ANDROID_KEYSTORE" | base64 -d > "$STORE" )
+            SIGNING=(-p:AndroidKeyStore=true -p:AndroidSigningKeyStore="$STORE" -p:AndroidSigningKeyAlias="$ANDROID_KEY_ALIAS"
+                     -p:AndroidSigningStorePass=env:ANDROID_KEYSTORE_PASSWORD -p:AndroidSigningKeyPass=env:ANDROID_KEYSTORE_PASSWORD)
+            NAME="Octopus-$V-android.apk"
+          else
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              echo "::error::ANDROID_KEYSTORE, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS are required for tag publication."
+              exit 1
+            fi
+            echo "::warning::ANDROID_KEYSTORE is not set: this dry-run APK is debug-signed ($NAME) and omitted from update.json."
+          fi
+          dotnet publish -c Release -p:Version="$V" \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" \
+            -p:ApplicationDisplayVersion="$V" -p:ApplicationVersion="$CODE" "${SIGNING[@]}" -o "$GITHUB_WORKSPACE/build/android"
+          rm -f "$RUNNER_TEMP/octopus-release.keystore"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$GITHUB_WORKSPACE/build/android"/*-Signed.apk "$GITHUB_WORKSPACE/dist/$NAME"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-awaui-android
+          path: dist/*.apk
+          if-no-files-found: error
+
+      - name: Publish (android)
+        if: github.ref_type == 'tag'
+        uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+          update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
+          octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
+
+  ohos:
+    name: HarmonyOS AwAUI (hap)
+    needs: [version, signing-policy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      OHOS_KEYSTORE: ${{ secrets.OHOS_KEYSTORE }}
+      OHOS_KEYSTORE_PASSWORD: ${{ secrets.OHOS_KEYSTORE_PASSWORD }}
+      OHOS_CERTIFICATE: ${{ secrets.OHOS_CERTIFICATE }}
+      OHOS_PROFILE: ${{ secrets.OHOS_PROFILE }}
+      OHOS_CLT_VERSION: "26.0.0.821"
+      OHOS_CLT_SHA256: "0cbdf7ac5c1be1e42694d448ffaee0c0be0ba9a948197e2bc5b61ca5bdc481f2"
+      OHOS_ASSETS_SHA256: "10576520b5fc213fb80558bbb83faf356144a649c68db2d8219ee16dd309ef79"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: '21'
+
+      - name: Cache the HarmonyOS command line tools
+        id: cache-clt
+        uses: actions/cache@v4
+        with:
+          path: ~/command-line-tools
+          key: ohos-clt-${{ env.OHOS_CLT_VERSION }}-linux-x64
+
+      - name: Download the HarmonyOS command line tools
+        if: steps.cache-clt.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          BASE="https://github.com/ErBWs/ohos-sdk/releases/download/${OHOS_CLT_VERSION}/ohos-sdk-linux-amd64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o clt.aa "${BASE}.aa"
+          curl -fsSL --retry 3 -o clt.ab "${BASE}.ab"
+          cat clt.aa clt.ab > clt.tar.gz
+          echo "${OHOS_CLT_SHA256}  clt.tar.gz" | sha256sum -c -
+          tar -xzf clt.tar.gz -C "$HOME"
+          rm -f clt.aa clt.ab clt.tar.gz
+          rm -rf "$HOME/command-line-tools/emulator" "$HOME/command-line-tools/arktsdoc" "$HOME/command-line-tools/codelinter"
+          test -x "$HOME/command-line-tools/bin/hvigorw"
+          test -d "$HOME/command-line-tools/sdk/default/openharmony/native"
+
+      # Only OpenSSL runtime-native libs and libghostty-vt.so are needed (zero Skia/FreeType/Avalonia.OpenHarmony).
+      - name: Download OHOS runtime companion libs (OpenSSL + ghostty)
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ohos-assets.tar.gz" \
+            "https://github.com/${{ github.repository }}/releases/download/ohos-native-assets-v1/ohos-native-assets-v1.tar.gz"
+          echo "${OHOS_ASSETS_SHA256}  $RUNNER_TEMP/ohos-assets.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/ohos-assets.tar.gz" -C packaging/ohos
+          test -f packaging/ohos/runtime-native/libcrypto.so.3
+          test -f packaging/ohos/runtime-native/libssl.so.3
+
+      - name: Require signed HarmonyOS packages for tags
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ] && { [ -z "$OHOS_KEYSTORE" ] || [ -z "$OHOS_KEYSTORE_PASSWORD" ] || [ -z "$OHOS_CERTIFICATE" ] || [ -z "$OHOS_PROFILE" ]; }; then
+            echo "::error::HarmonyOS release signing credentials are required for tag publication."
+            exit 1
+          fi
+
+      - name: Publish pure AwAUI HarmonyOS HAP (libAwAUIApp.so)
+        run: |
+          V="${VERSION#v}"
+          SIGN_HOME="$RUNNER_TEMP/ohos-sign"
+          if [ -n "$OHOS_KEYSTORE" ] && [ -n "$OHOS_CERTIFICATE" ] && [ -n "$OHOS_PROFILE" ]; then
+            mkdir -p "$SIGN_HOME"
+            ( umask 077
+              printf '%s' "$OHOS_KEYSTORE" | base64 -d > "$SIGN_HOME/octopus-ohos-release.p12"
+              printf '%s' "$OHOS_CERTIFICATE" | base64 -d > "$SIGN_HOME/octopus-release.cer"
+              printf '%s' "$OHOS_PROFILE" | base64 -d > "$SIGN_HOME/octopus-release.p7b"
+              printf '%s' "$OHOS_KEYSTORE_PASSWORD" > "$SIGN_HOME/.storepass-release" )
+          else
+            echo "::warning::OHOS_KEYSTORE is not set: this dry-run HAP stays unsigned and cannot be installed."
+          fi
+          export OHOS_CLT_ROOT="$HOME/command-line-tools"
+          export OHOS_SIGN_DIR="$SIGN_HOME"
+          export OCTOPUS_VERSION="$V"
+          bash packaging/awaui/pack-ohos.sh --release --no-install --out-dir dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-awaui-ohos-arm64
+          path: dist/*.hap
+          if-no-files-found: error
+
+      - name: Publish (ohos-arm64)
+        if: github.ref_type == 'tag'
+        uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+          update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
+          octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
+          allow-empty-manifest: "true"
+
+  cli-macos:
+    name: CLI macOS (${{ matrix.rid }})
+    needs: [version, signing-policy]
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [osx-arm64, osx-x64]
+    env:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Import Developer ID certificate
+        if: env.APPLE_CERTIFICATE != ''
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Developer ID Application/ {print $2; exit}')"
+          [ -n "$IDENTITY" ] || { echo "no Developer ID Application identity in the certificate" >&2; exit 1; }
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "NOTARIZE=1" >> "$GITHUB_ENV"
+
+      - name: Package CLI
+        run: |
+          bash tools/package-cli-macos.sh "${{ matrix.rid }}" "${VERSION#v}" dist
+          python3 tools/check-cli-size.py --dist dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-cli-${{ matrix.rid }}
+          path: dist/Octopus-Cli-*.tar.gz
+          if-no-files-found: error
+
+      - name: Publish CLI (${{ matrix.rid }})
+        if: github.ref_type == 'tag'
+        uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+          update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
+          octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
+
+  cli-linux:
+    name: CLI Linux (${{ matrix.rid }})
+    needs: [version, signing-policy]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            runner: ubuntu-latest
+          - rid: linux-arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Publish CLI (glibc 2.28 / AlmaLinux 8) and pack
+        run: |
+          OCTOPUS_LINUX_RID="${{ matrix.rid }}" bash tools/publish-cli-linux.sh "${VERSION#v}" dist
+          python3 tools/check-cli-size.py --dist dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-cli-${{ matrix.rid }}
+          path: dist/Octopus-Cli-*.tar.gz
+          if-no-files-found: error
+
+      - name: Publish CLI (${{ matrix.rid }})
+        if: github.ref_type == 'tag'
+        uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+          update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
+          octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
+
+  cli-windows:
+    name: CLI Windows (${{ matrix.rid }})
+    needs: [version, signing-policy]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            runner: windows-latest
+          - rid: win-arm64
+            runner: windows-11-arm
+    env:
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Publish CLI
+        shell: pwsh
+        run: |
+          $v = $env:VERSION.TrimStart('v')
+          $rid = '${{ matrix.rid }}'
+          dotnet publish src/Octopus.Cli/Octopus.Cli.csproj -c Release -r $rid `
+            -p:Version=$v -p:DebugType=None -p:DebugSymbols=false -o "build/cli-$rid"
+          New-Item -ItemType Directory -Force "build/stage-cli-$rid" | Out-Null
+          Copy-Item "build/cli-$rid/octopus.exe" "build/stage-cli-$rid/octopus.exe"
+
+      - name: Prepare Authenticode certificate
+        if: github.ref_type == 'tag' && env.WINDOWS_CERTIFICATE != '' && env.WINDOWS_CERTIFICATE_PASSWORD != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'octopus-authenticode.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          "AUTHENTICODE_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Sign Windows CLI binary
+        if: github.ref_type == 'tag' && env.WINDOWS_CERTIFICATE != '' && env.WINDOWS_CERTIFICATE_PASSWORD != ''
+        shell: pwsh
+        run: |
+          $rid = '${{ matrix.rid }}'
+          & ./tools/sign-windows.ps1 -SourceDir "build/stage-cli-$rid" -CertificatePath $env:AUTHENTICODE_PFX
+          Remove-Item -LiteralPath $env:AUTHENTICODE_PFX -Force -ErrorAction SilentlyContinue
+
+      - name: Pack CLI zip and check size budget
+        shell: pwsh
+        run: |
+          $v = $env:VERSION.TrimStart('v')
+          $rid = '${{ matrix.rid }}'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $zipPath = "$PWD/dist/Octopus-Cli-$v-$rid.zip"
+          if (Get-Command 7z -ErrorAction SilentlyContinue) {
+            Push-Location "build/stage-cli-$rid"
+            7z a -tzip -mx=9 "$zipPath" "octopus.exe"
+            if ($LASTEXITCODE -ne 0) { throw "7z failed with $LASTEXITCODE" }
+            Pop-Location
+          } else {
+            Compress-Archive -Path "build/stage-cli-$rid/octopus.exe" -DestinationPath $zipPath -CompressionLevel Optimal
+          }
+          python tools/check-cli-size.py --dist dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-cli-${{ matrix.rid }}
+          path: dist/Octopus-Cli-*.zip
+          if-no-files-found: error
+
+      - name: Publish CLI (${{ matrix.rid }})
+        if: github.ref_type == 'tag'
+        uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+          update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
+          octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}

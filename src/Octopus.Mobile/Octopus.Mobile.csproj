@@ -1,76 +1,78 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- The phone app's shared part: pages, view models and the seam to a remote host (design/12-远程操作.md §9).
-         Plain net11.0, so it builds without the iOS / Android workloads; the platform heads only start it. -->
+    <!-- Shared mobile UI layer on AwAUI + AwAUI.Arc.Mobile: plain net11.0, NativeAOT-compatible, no SQLite,
+         no Android/iOS workload dependency so desktop preview and CI headless tests build directly. -->
     <PropertyGroup>
+        <AssemblyName>Octopus.Mobile</AssemblyName>
+        <!-- RootNamespace omits '.AwAUI' so AwAUI.Markup.Generator's emitted `using AwAUI.UI;` resolves cleanly. -->
+        <RootNamespace>Octopus.Mobile</RootNamespace>
         <IsAotCompatible>true</IsAotCompatible>
-        <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-        <!-- AVLN3001: the pages take their view model in the constructor and are never loaded by URI. -->
-        <NoWarn>$(NoWarn);AVLN3001</NoWarn>
+        <!-- Disable AwAUI.Controls built-in tag namespace so Arc & Arc.Mobile controls resolve unambiguously. -->
+        <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
     </PropertyGroup>
 
     <ItemGroup>
         <InternalsVisibleTo Include="Octopus.Mobile.Tests" />
-        <!-- Bound Lucide icons used dynamically in Bot Workspace templates & Space/System Files views. -->
-        <LucideIcon Include="Sparkles;Code;Clock;FileText;Brain;CircleDot;Folder;AudioLines;Image;Film" />
     </ItemGroup>
 
     <ItemGroup>
-        <!-- The logo of the welcome page: the desktop app's transparent in-app logo, not a second copy of it. -->
-        <AvaloniaResource Include="../Octopus.App/Assets/Icon/logo.png" Link="Assets/logo.png" />
-        <!-- Built-in pixel icons shared with desktop so project squares render identically on mobile. -->
-        <AvaloniaResource Include="../Octopus.App/Assets/PixelIcons/pixel-icons.json" Link="Assets/PixelIcons/pixel-icons.json" />
-        <Compile Include="../Octopus.App/Common/PixelIcons.cs" Link="Common/PixelIcons.cs" />
-        <Compile Include="../Octopus.App/Common/PixelIconView.cs" Link="Common/PixelIconView.cs" />
-        <!-- Built-in AI model/provider brand icons shared with desktop so model pills & sheets match desktop. -->
-        <AvaloniaResource Include="../Octopus.App/Assets/ModelIcons/model-icons.json" Link="Assets/ModelIcons/model-icons.json" />
-        <Compile Include="../Octopus.App/Common/ModelIcons.cs" Link="Common/ModelIcons.cs" />
-        <Compile Include="../Octopus.App/Common/ModelIconStore.cs" Link="Common/ModelIconStore.cs" />
-        <Compile Include="../Octopus.App/Common/ModelIconView.cs" Link="Common/ModelIconView.cs" />
-        <!-- Built-in Bot connector product logos shared with desktop so connector rows & catalog match desktop. -->
-        <AvaloniaResource Include="../Octopus.App/Assets/ConnectorIcons/connector-icons.json" Link="Assets/ConnectorIcons/connector-icons.json" />
-        <Compile Include="../Octopus.App/Common/ConnectorIconStore.cs" Link="Common/ConnectorIconStore.cs" />
-        <Compile Include="../Octopus.App/Common/ConnectorIconView.cs" Link="Common/ConnectorIconView.cs" />
-        <!-- Built-in AI agent/CLI brand logos shared with desktop so Claude/Codex/Antigravity/etc. show real logos. -->
-        <AvaloniaResource Include="../Octopus.App/Assets/AgentLogos/*.json" Link="Assets/AgentLogos/%(Filename)%(Extension)" />
-        <Compile Include="../Octopus.App/Common/AgentLogo.cs" Link="Common/AgentLogo.cs" />
-        <Compile Include="../Octopus.App/Common/AgentLogoShape.cs" Link="Common/AgentLogoShape.cs" />
-        <Compile Include="../Octopus.App/Common/AgentLogoStore.cs" Link="Common/AgentLogoStore.cs" />
-        <Compile Include="../Octopus.App/Common/AgentIcon.cs" Link="Common/AgentIcon.cs" />
-        <!-- Shared clipped spring-animated 3-line work ticker so desktop and mobile motion stay identical. -->
-        <Compile Include="../Octopus.App/AgentGui/WorkTickerViewport.cs" Link="Conversations/WorkTickerViewport.cs" />
-        <!-- Shared stepped pill effort slider (with Max afterburner) so desktop and mobile stay identical. -->
-        <Compile Include="../Octopus.App/Common/SteppedPillSlider.cs" Link="Common/SteppedPillSlider.cs" />
-        <!-- Inline @session / @agent tokens: the same plain-text rules and TextBox behaviour as the desktop composer. -->
-        <Compile Include="../Octopus.App/Common/Mentions/MentionText.cs" Link="Common/Mentions/MentionText.cs" />
-        <Compile Include="../Octopus.App/Common/Mentions/SlashCommandText.cs" Link="Common/Mentions/SlashCommandText.cs" />
-        <Compile Include="../Octopus.App/Common/Mentions/MentionEditing.cs" Link="Common/Mentions/MentionEditing.cs" />
-        <Compile Include="../Octopus.App/Common/Mentions/QuoteText.cs" Link="Common/Mentions/QuoteText.cs" />
-        <!-- Header-only image dimension probe so FileViewer and UploadImages decode scaled directly without full-res spikes. -->
-        <Compile Include="../Octopus.App/Files/Images/ImageProbe.cs" Link="Files/ImageProbe.cs" />
-    </ItemGroup>
+        <!-- AwAUI core, markup, MVVM, platform, vector/icon, and media stack (never AwAUI.Shadcn). -->
+        <PackageReference Include="AwAUI.UI" />
+        <PackageReference Include="AwAUI.Markup" />
+        <PackageReference Include="AwAUI.Mvvm" />
+        <PackageReference Include="AwAUI.Platform" />
+        <PackageReference Include="AwAUI.Svg" />
+        <PackageReference Include="AwAUI.Icons.Lucide" />
+        <PackageReference Include="AwAUI.Media" />
 
-    <ItemGroup>
-        <PackageReference Include="Avalonia" />
-        <PackageReference Include="Avalonia.Fonts.Inter" />
-        <!-- Selective Arc controls (Alert, Badge, EmptyState, CopyButton, Skeleton, UsageMeter), Special controls (GlassPane, GlassTabBar, LiquidTabBar, GlassCard, GlassSegmented) and Markdown registered individually in MobileSetup to stay NativeAOT-trim-friendly. -->
-        <PackageReference Include="TKCode.Arc" />
-        <PackageReference Include="TKCode.Arc.Markdown" />
-        <PackageReference Include="TKCode.Arc.StreamMark.Mermaid" />
-        <PackageReference Include="TKCode.Arc.Special" />
-        <PackageReference Include="TKCode.Arc.Mobile" />
-        <PackageReference Include="TKCode.Arc.Fonts" />
-        <PackageReference Include="TKCode.Arc.Icons.Lucide" />
-        <PackageReference Include="TKCode.Arc.Themes.Corners" />
+        <!-- AwAUI.Arc visual & mobile touch control stack. -->
+        <PackageReference Include="AwAUI.Arc" />
+        <PackageReference Include="AwAUI.Arc.Core" />
+        <PackageReference Include="AwAUI.Arc.Mobile" />
+        <PackageReference Include="AwAUI.Arc.Markdown" />
+        <PackageReference Include="AwAUI.Arc.StreamMark" />
+        <PackageReference Include="AwAUI.Arc.StreamMark.Mermaid" />
+        <PackageReference Include="AwAUI.Arc.Special" />
+        <PackageReference Include="AwAUI.Arc.Fonts" />
+        <PackageReference Include="AwAUI.Arc.Themes.Corners" />
+        <PackageReference Include="AwAUI.Arc.Video" />
+        <PackageReference Include="AwAUI.Arc.QrCode" />
+
         <PackageReference Include="CommunityToolkit.Mvvm" />
     </ItemGroup>
 
     <ItemGroup>
+        <!-- UI-free Octopus core/remote/terminal/updates projects (zero Avalonia or SQLite dependencies). -->
         <ProjectReference Include="../Octopus.Core/Octopus.Core.csproj" />
         <ProjectReference Include="../Octopus.Remote/Octopus.Remote.csproj" />
         <ProjectReference Include="../Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
         <ProjectReference Include="../Octopus.Terminal/Octopus.Terminal.csproj" />
-        <ProjectReference Include="../Octopus.Terminal.Avalonia/Octopus.Terminal.Avalonia.csproj" />
-        <!-- The signed manifest, its check and the verified download (design/10-自动更新.md §15). -->
+        <ProjectReference Include="../Octopus.Terminal.AwAUI/Octopus.Terminal.AwAUI.csproj" />
         <ProjectReference Include="../Octopus.Updates/Octopus.Updates.csproj" />
+        <ProjectReference Include="../Octopus.Localization.Generator/Octopus.Localization.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Compile-time UI-agnostic .xlf localization: all 1,579 MobileLangResourceKind entries. -->
+        <AdditionalFiles Include="Localization/en-US.xlf" />
+        <AdditionalFiles Include="Localization/zh-CN.xlf" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Shared assets linked from Octopus.App without duplicating files. -->
+        <EmbeddedResource Include="../Octopus.App/Assets/Icon/logo.png"
+                          Link="Assets/logo.png"
+                          LogicalName="Octopus.Mobile.Assets.logo.png" />
+        <EmbeddedResource Include="../Octopus.App/Assets/PixelIcons/pixel-icons.json"
+                          Link="Assets/PixelIcons/pixel-icons.json"
+                          LogicalName="Octopus.Mobile.Assets.PixelIcons.pixel-icons.json" />
+        <EmbeddedResource Include="../Octopus.App/Assets/ModelIcons/model-icons.json"
+                          Link="Assets/ModelIcons/model-icons.json"
+                          LogicalName="Octopus.Mobile.Assets.ModelIcons.model-icons.json" />
+        <EmbeddedResource Include="../Octopus.App/Assets/ConnectorIcons/connector-icons.json"
+                          Link="Assets/ConnectorIcons/connector-icons.json"
+                          LogicalName="Octopus.Mobile.Assets.ConnectorIcons.connector-icons.json" />
+        <EmbeddedResource Include="../Octopus.App/Assets/AgentLogos/*.json"
+                          Link="Assets/AgentLogos/%(Filename)%(Extension)"
+                          LogicalName="Octopus.Mobile.Assets.AgentLogos.%(Filename)%(Extension)" />
     </ItemGroup>
 </Project>

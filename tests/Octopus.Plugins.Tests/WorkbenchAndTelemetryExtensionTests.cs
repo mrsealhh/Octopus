@@ -136,6 +136,6 @@ public sealed class WorkbenchAndTelemetryExtensionTests : IDisposable
         Assert.DoesNotContain("ui.badge({", mainJs, StringComparison.Ordinal);
         Assert.Equal(StatusBarAlignment.Left, statusItem.Alignment);
         Assert.Equal(10, statusItem.Order);
-        Assert.Equal(3, result.Manifest.Contributes.Configuration.Count);
+        Assert.Equal(4, result.Manifest.Contributes.Configuration.Count);
     }
 }

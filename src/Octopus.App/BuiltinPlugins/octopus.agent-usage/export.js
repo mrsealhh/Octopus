@@ -36,11 +36,13 @@ export async function openBillExport(getSnapshot, { listSnapshots, saveSnapshot 
     snapshots = [];
   }
   // `rev` goes up when the script sets a value itself (a preset, All, None, snapshot switch): the host keeps what a field holds until then.
-  const form = { snapshotId: '__current__', from: from0, to: to0, format: 'html', picked: undefined, saving: false, rev: 0 };
+  const form = { snapshotId: '__current__', from: from0, to: to0, format: 'html', picked: undefined, query: '', expandedAgents: new Map(), saving: false, rev: 0 };
 
   await ui.showDialog({
     title: t('导出账单', 'Export bill'),
     size: 'md',
+    width: 580,
+    maxHeight: 720,
     render: ({ close, invalidate }) => {
       const currentRaw = getSnapshot();
       const currentRows = Array.isArray(currentRaw) ? currentRaw : (currentRaw?.rows ?? []);
@@ -192,6 +194,61 @@ export async function openBillExport(getSnapshot, { listSnapshots, saveSnapshot 
           ui.text(t(`区间：${savedSnap.from === savedSnap.to ? savedSnap.from : `${savedSnap.from} – ${savedSnap.to}`} · 模型：${savedSnap.allModels ? '全部' : `${savedSnap.models.length} 个`}`, `Period: ${savedSnap.from === savedSnap.to ? savedSnap.from : `${savedSnap.from} – ${savedSnap.to}`} · Models: ${savedSnap.allModels ? 'All' : savedSnap.models.length}`), { variant: 'caption', color: 'muted' }),
         ]));
       } else {
+        const needle = (form.query ?? '').trim().toLowerCase();
+        const filtered = needle
+          ? options.filter(o => o.model.toLowerCase().includes(needle) || o.agent.toLowerCase().includes(needle))
+          : options;
+        const byAgent = new Map();
+        for (const o of filtered) {
+          let list = byAgent.get(o.agent);
+          if (!list) {
+            list = [];
+            byAgent.set(o.agent, list);
+          }
+          list.push(o);
+        }
+        const agentGroups = [...byAgent.entries()];
+        const selectVisible = () => {
+          if (!needle) {
+            setPicked(new Set(options.map(o => o.key)));
+            return;
+          }
+          const next = new Set(picked);
+          for (const o of filtered) next.add(o.key);
+          setPicked(next);
+        };
+        const clearVisible = () => {
+          if (!needle) {
+            setPicked(new Set());
+            return;
+          }
+          const next = new Set(picked);
+          for (const o of filtered) next.delete(o.key);
+          setPicked(next);
+        };
+
+        const modelContent = options.length === 0
+          ? ui.text(t('还没有扫描到用量记录。', 'No usage records have been scanned yet.'), { variant: 'caption', color: 'muted' })
+          : filtered.length === 0
+            ? ui.text(t('没有匹配的模型。', 'No matching models.'), { variant: 'caption', color: 'muted' })
+            : ui.column({ gap: 1 }, agentGroups.map(([agent, list], idx) => {
+              const selectedInGroup = list.filter(o => picked.has(o.key)).length;
+              const expanded = needle ? true : (form.expandedAgents.get(agent) ?? idx < 2);
+              return ui.section({
+                key: `agent:${agent}`,
+                title: agent,
+                badge: `${selectedInGroup}/${list.length}`,
+                expanded,
+                onToggle: open => { form.expandedAgents.set(agent, !!open); },
+              }, list.map(o => ui.checkbox({
+                key: o.key,
+                label: o.model,
+                value: picked.has(o.key),
+                rev: form.rev,
+                onChange: on => toggle(o.key, on),
+              })));
+            }));
+
         children.push(
           ui.column({ gap: 1 }, [
             ui.text(t('时间段', 'Period'), { variant: 'heading' }),
@@ -210,19 +267,23 @@ export async function openBillExport(getSnapshot, { listSnapshots, saveSnapshot 
               ]),
             ]),
           ]),
-          ui.column({ gap: 1 }, [
+          ui.column({ gap: 1.5 }, [
             ui.row({ justify: 'between', align: 'center' }, [
               ui.text(t(`模型（已选 ${chosen.length}/${options.length}）`, `Models (${chosen.length}/${options.length} selected)`), { variant: 'heading' }),
               ui.row({ gap: 1 }, [
-                ui.button({ label: t('全选', 'All'), size: 'sm', variant: 'ghost', onClick: () => setPicked(new Set(options.map(o => o.key))) }),
-                ui.button({ label: t('清空', 'None'), size: 'sm', variant: 'ghost', onClick: () => setPicked(new Set()) }),
+                ui.button({ label: needle ? t('全选匹配', 'All shown') : t('全选', 'All'), size: 'sm', variant: 'ghost', onClick: selectVisible }),
+                ui.button({ label: needle ? t('清空匹配', 'Clear shown') : t('清空', 'None'), size: 'sm', variant: 'ghost', onClick: clearVisible }),
               ]),
             ]),
-            options.length === 0
-              ? ui.text(t('还没有扫描到用量记录。', 'No usage records have been scanned yet.'), { variant: 'caption', color: 'muted' })
-              : ui.column({ gap: 0 }, options.map(o => ui.checkbox({
-                key: o.key, label: `${o.model}  ·  ${o.agent}`, value: picked.has(o.key), rev: form.rev, onChange: on => toggle(o.key, on),
-              }))),
+            options.length > 0
+              ? ui.search({
+                key: 'model-search',
+                value: form.query,
+                placeholder: t('搜索模型或智能体…', 'Filter models or agents…'),
+                onChange: v => { form.query = v ?? ''; invalidate(); },
+              })
+              : null,
+            modelContent,
           ]),
         );
       }

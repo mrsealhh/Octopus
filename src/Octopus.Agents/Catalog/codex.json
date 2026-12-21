@@ -21,6 +21,7 @@
       "args": ["-m", "{value}"],
       "allowCustom": true,
       "options": [
+        { "id": "gpt-6.3-astra", "label": "GPT-6.3 Astra" },
         { "id": "gpt-6.2-astra", "label": "GPT-6.2 Astra" },
         { "id": "gpt-6.2-sol", "label": "GPT-6.2 Sol" },
         { "id": "gpt-6.1-sol", "label": "GPT-6.1 Sol" },
@@ -40,7 +41,9 @@
         { "id": "medium", "label": "Medium" },
         { "id": "high", "label": "High" },
         { "id": "xhigh", "label": "Extra high" },
-        { "id": "max", "label": "Max" }
+        { "id": "max", "label": "Max" },
+        { "id": "ultra", "label": "Ultra" },
+        { "id": "persistent", "label": "Persistent" }
       ]
     },
     "permission": {

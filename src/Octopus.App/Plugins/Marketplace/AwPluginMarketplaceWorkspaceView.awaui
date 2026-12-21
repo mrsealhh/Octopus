@@ -1,0 +1,1138 @@
+<div class="octo-mp-workspace"
+     data-slot="plugin-marketplace-workspace"
+     data-rev="@Revision"
+     data-view="@(SelectedPlugin is null ? "browse" : "detail")">
+    <!-- Top 34px/40px drag header aligned with window top row -->
+    <AwWindowDragStrip Chrome="@Chrome" Class="octo-mp-topbar" DataSlot="marketplace-topbar">
+        <div class="octo-mp-topbar-left">
+            @if (LeftChromeInset > 0)
+            {
+                <div style="@($"width: {LeftChromeInset}px; flex-shrink: 0;")" data-window-region="client"></div>
+            }
+            @if (TopLeadingContent is { } leading)
+            {
+                <div style="display: inline-flex; align-items: center;" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
+                    @leading
+                </div>
+            }
+            @if (SelectedPlugin is { } headerPlugin)
+            {
+                <div class="octo-mp-back-btn"
+                     data-action="marketplace-back"
+                     data-window-region="client"
+                     @onpointerdown="@(e => e.StopPropagation())"
+                     @onclick="@(() => EffectiveState.ClearSelection())">
+                    <Icon Document="@ArcIcons.ArrowLeft" Size="13px" />
+                    <text>@AwPluginMarketplaceState.Bi("返回市场", "Back to marketplace")</text>
+                </div>
+                <text class="octo-mp-topbar-title">@headerPlugin.Name</text>
+            }
+            else
+            {
+                <div style="display: inline-flex; color: var(--arc-accent-strong); flex-shrink: 0;">
+                    <Icon Document="@AwPluginMarketplaceIcons.Blocks" Size="15px" />
+                </div>
+                <text class="octo-mp-topbar-title">@AppLangResources.Get(AppLangResourceKind.PluginMarketplace)</text>
+            }
+        </div>
+
+        <div class="octo-mp-topbar-right" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
+            @if (ShowCollapsedSidebarTools)
+            {
+                <div style="width: 200px;">
+                    <AwA.Arc.SearchField Value="@EffectiveState.SearchQuery"
+                                         ValueChanged="@(v => EffectiveState.SearchQuery = v)"
+                                         Size="ControlSize.Small"
+                                         Placeholder="@AwPluginMarketplaceState.Bi("搜索插件、能力或作者…", "Search plugins, capabilities, authors…")" />
+                </div>
+                <div class="octo-mp-icon-btn"
+                     data-action="marketplace-header-refresh"
+                     @onclick="@(() => _ = EffectiveState.LoadCatalogAsync())">
+                    @if (EffectiveState.IsLoading)
+                    {
+                        <AwA.Arc.ProgressRing Indeterminate="true" Size="14" />
+                    }
+                    else
+                    {
+                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                    }
+                </div>
+                <div class="octo-mp-icon-btn"
+                     data-action="marketplace-header-install-local"
+                     @onclick="@(() => _ = EffectiveState.PickAndInstallFromFileAsync(OnOpenFilePicker))">
+                    <Icon Document="@AwPluginMarketplaceIcons.PackagePlus" Size="13px" />
+                </div>
+                <div class="octo-mp-icon-btn"
+                     data-action="marketplace-header-close"
+                     @onclick="@(() => OnClose?.Invoke())">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </div>
+            }
+            @if (TopTrailingContent is { } trailing)
+            {
+                @trailing
+            }
+            @if (RightChromeInset > 0)
+            {
+                <div style="@($"width: {RightChromeInset}px; flex-shrink: 0;")"></div>
+            }
+        </div>
+    </AwWindowDragStrip>
+
+    <!-- Main scrollable workspace body -->
+    <div class="octo-mp-content-scroll" data-slot="marketplace-workspace-scroll">
+        <div class="octo-mp-content-inner">
+            @if (EffectiveState.HasNotice)
+            {
+                <AwA.Arc.Alert Tone="@EffectiveState.NoticeTone"
+                               Title="@EffectiveState.NoticeMessage"
+                               Dismissible="true"
+                               OnDismiss="@(() => EffectiveState.DismissNotice())" />
+            }
+
+            @if (SelectedPlugin is { } plugin)
+            {
+                <!-- ═══ DETAIL VIEW ═══ -->
+                <div class="octo-mp-detail-hero" data-slot="marketplace-detail-hero" data-plugin-id="@plugin.Id">
+                    <div class="octo-mp-detail-hero-left">
+                        <div class="octo-mp-icon-tile octo-mp-icon-tile-hero">
+                            <Icon Document="@AwPluginMarketplaceIcons.ResolvePluginIcon(plugin.IconName, plugin.Category)" Size="26px" />
+                        </div>
+                        <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1;">
+                            <div class="octo-mp-detail-title-row">
+                                <text class="octo-mp-detail-title">@plugin.Name</text>
+                                @if (!string.IsNullOrWhiteSpace(plugin.DisplayVersion))
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@plugin.DisplayVersion</AwA.Arc.Badge>
+                                }
+                                @if (plugin.IsBuiltin)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwPluginMarketplaceState.Bi("内置", "Built-in")</AwA.Arc.Badge>
+                                }
+                                else if (plugin.IsInstalled)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwPluginMarketplaceState.Bi("已安装", "Installed")</AwA.Arc.Badge>
+                                }
+                                @if (plugin.CanUpgrade)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwPluginMarketplaceState.Bi($"可更新至 v{plugin.LatestVersion}", $"Update to v{plugin.LatestVersion}")</AwA.Arc.Badge>
+                                }
+                            </div>
+                            <text class="octo-mp-hint">@plugin.IdentitySummary</text>
+                        </div>
+                    </div>
+
+                    <div class="octo-mp-detail-actions">
+                        @if (plugin.CanUpgrade)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                            Size="ControlSize.Small"
+                                            IsLoading="@plugin.IsBusy"
+                                            Disabled="@(!plugin.CanInstall)"
+                                            OnClick="@(e => _ = EffectiveState.UpdatePluginAsync(plugin.Id))">
+                                @AwPluginMarketplaceState.Bi($"升级 v{plugin.LatestVersion}", $"Update v{plugin.LatestVersion}")
+                            </AwA.Arc.Button>
+                        }
+                        else if (!plugin.IsInstalled && plugin.IsFromMarketplace)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                            Size="ControlSize.Small"
+                                            IsLoading="@plugin.IsBusy"
+                                            Disabled="@(!plugin.CanInstall)"
+                                            OnClick="@(e => _ = EffectiveState.InstallPluginAsync(plugin.Id))">
+                                @AwPluginMarketplaceState.Bi("安装", "Install")
+                            </AwA.Arc.Button>
+                        }
+
+                        @if (plugin.IsInstalled && plugin.CanToggle)
+                        {
+                            <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 6px;">
+                                <text class="octo-mp-hint">@(plugin.IsEnabled ? AwPluginMarketplaceState.Bi("已启用", "Enabled") : AwPluginMarketplaceState.Bi("已停用", "Disabled"))</text>
+                                <AwA.Arc.Switch Checked="@plugin.IsEnabled"
+                                                Disabled="@plugin.IsBusy"
+                                                CheckedChanged="@(v => _ = EffectiveState.TogglePluginEnabledAsync(plugin.Id, v))" />
+                            </div>
+                        }
+
+                        @if (plugin.IsInstalled)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            IsLoading="@plugin.IsBusy"
+                                            OnClick="@(e => _ = EffectiveState.ReloadPluginAsync(plugin.Id))">
+                                @AwPluginMarketplaceState.Bi("重新加载", "Reload")
+                            </AwA.Arc.Button>
+                        }
+
+                        @if (plugin.CanUninstall)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Danger"
+                                            Size="ControlSize.Small"
+                                            Disabled="@plugin.IsBusy"
+                                            OnClick="@(e => _ = EffectiveState.UninstallPluginAsync(plugin.Id))">
+                                @AwPluginMarketplaceState.Bi("卸载", "Uninstall")
+                            </AwA.Arc.Button>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(plugin.Homepage))
+                        {
+                            <div class="octo-mp-action-btn" @onclick="@(() => _ = EffectiveState.OpenExternalUrlAsync(plugin.Homepage))">
+                                <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
+                                <text>@AwPluginMarketplaceState.Bi("打开主页", "Homepage")</text>
+                            </div>
+                        }
+                    </div>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(plugin.LastError))
+                {
+                    <AwA.Arc.Alert Tone="AlertTone.Danger"
+                                   Title="@AwPluginMarketplaceState.Bi("最近的错误", "Last error")"
+                                   Description="@plugin.LastError" />
+                }
+
+                @if (!string.IsNullOrWhiteSpace(plugin.Issues))
+                {
+                    <AwA.Arc.Alert Tone="AlertTone.Warning"
+                                   Title="@AwPluginMarketplaceState.Bi("清单有问题", "Manifest issues")"
+                                   Description="@plugin.Issues" />
+                }
+
+                @if (!string.IsNullOrWhiteSpace(plugin.Description))
+                {
+                    <div class="octo-mp-detail-card">
+                        <text style="font-size: 13px; line-height: 1.5; color: var(--arc-foreground);">@plugin.Description</text>
+                        @if (plugin.IsInstalled && !string.IsNullOrWhiteSpace(plugin.InstallLocation))
+                        {
+                            <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px;">
+                                <text class="octo-mp-mono">@plugin.InstallLocation</text>
+                                <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0;">
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ToggleLogFor(plugin.Id))">
+                                        @(string.Equals(ShowLogPluginId, plugin.Id, StringComparison.OrdinalIgnoreCase) ? AwPluginMarketplaceState.Bi("隐藏日志", "Hide log") : AwPluginMarketplaceState.Bi("查看日志", "View log"))
+                                    </AwA.Arc.Button>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => EffectiveState.OpenPluginDataFolder(plugin.Id))">
+                                        @AwPluginMarketplaceState.Bi("数据目录", "Data folder")
+                                    </AwA.Arc.Button>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (string.Equals(ShowLogPluginId, plugin.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    <div class="octo-mp-detail-section">
+                        <text class="octo-mp-group-title">@AwPluginMarketplaceState.Bi("插件日志（最近 300 行）", "Plugin log (last 300 lines)")</text>
+                        <div class="octo-mp-log-box">
+                            <text>@EffectiveState.GetPluginLogText(plugin.Id)</text>
+                        </div>
+                    </div>
+                }
+
+                <!-- 3-column summary metrics -->
+                <div class="octo-mp-metrics-grid">
+                    <div class="octo-mp-metric-card">
+                        <text class="octo-mp-hint">@AwPluginMarketplaceState.Bi("风险等级", "Risk level")</text>
+                        <div>
+                            <AwA.Arc.Badge Variant="@plugin.RiskVariant">@plugin.RiskShortLabel</AwA.Arc.Badge>
+                        </div>
+                    </div>
+                    <div class="octo-mp-metric-card">
+                        <text class="octo-mp-hint">@AwPluginMarketplaceState.Bi("下载量 / 体积", "Downloads / Size")</text>
+                        <text class="octo-mp-metric-value">@plugin.StatsSummary</text>
+                    </div>
+                    <div class="octo-mp-metric-card">
+                        <text class="octo-mp-hint">@AwPluginMarketplaceState.Bi("更新 / 协议", "Updated / License")</text>
+                        <text class="octo-mp-metric-value">@plugin.MetaSummary</text>
+                    </div>
+                </div>
+
+                <!-- Inline Color Themes switcher when inspecting an installed theme plugin -->
+                @if (plugin.IsInstalled && plugin.ProvidesThemes)
+                {
+                    <div class="octo-mp-themes-block" data-slot="marketplace-detail-themes">
+                        <div class="octo-mp-themes-header">
+                            <div class="octo-mp-themes-title-row">
+                                <div style="display: inline-flex; color: var(--arc-accent-strong);">
+                                    <Icon Document="@ArcIcons.Palette" Size="14px" />
+                                </div>
+                                <text class="octo-mp-group-title">@AwPluginMarketplaceState.Bi("颜色主题", "Color themes")</text>
+                            </div>
+                            <text class="octo-mp-hint">@AwPluginMarketplaceState.Bi("插件提供的配色，浅色和深色外观各选一套。", "Color schemes from plugins, one for each appearance.")</text>
+                        </div>
+                        <div class="@(EffectiveState.HasThemes ? "octo-mp-grouped-card" : "octo-mp-grouped-card disabled")">
+                            <div class="octo-mp-grouped-row">
+                                <text class="octo-mp-row-title">@AwPluginMarketplaceState.Bi("浅色外观", "Light appearance")</text>
+                                <div class="octo-mp-theme-select-wrap">
+                                    <AwA.Arc.Select Value="@EffectiveState.LightUiTheme"
+                                                    ValueChanged="@(v => EffectiveState.LightUiTheme = v)"
+                                                    Options="@EffectiveState.LightUiThemeOptions"
+                                                    Disabled="@(!EffectiveState.HasThemes)"
+                                                    Size="ControlSize.Small" />
+                                </div>
+                            </div>
+                            <div class="octo-mp-grouped-row">
+                                <text class="octo-mp-row-title">@AwPluginMarketplaceState.Bi("深色外观", "Dark appearance")</text>
+                                <div class="octo-mp-theme-select-wrap">
+                                    <AwA.Arc.Select Value="@EffectiveState.DarkUiTheme"
+                                                    ValueChanged="@(v => EffectiveState.DarkUiTheme = v)"
+                                                    Options="@EffectiveState.DarkUiThemeOptions"
+                                                    Disabled="@(!EffectiveState.HasThemes)"
+                                                    Size="ControlSize.Small" />
+                                </div>
+                            </div>
+                            <div class="octo-mp-grouped-row">
+                                <text class="octo-mp-row-title">@AwPluginMarketplaceState.Bi("浅色终端配色", "Light terminal theme")</text>
+                                <div class="octo-mp-theme-select-wrap">
+                                    <AwA.Arc.Select Value="@EffectiveState.LightTerminalTheme"
+                                                    ValueChanged="@(v => EffectiveState.LightTerminalTheme = v)"
+                                                    Options="@EffectiveState.LightTerminalThemeOptions"
+                                                    Disabled="@(!EffectiveState.HasThemes)"
+                                                    Size="ControlSize.Small" />
+                                </div>
+                            </div>
+                            <div class="octo-mp-grouped-row">
+                                <text class="octo-mp-row-title">@AwPluginMarketplaceState.Bi("深色终端配色", "Dark terminal theme")</text>
+                                <div class="octo-mp-theme-select-wrap">
+                                    <AwA.Arc.Select Value="@EffectiveState.DarkTerminalTheme"
+                                                    ValueChanged="@(v => EffectiveState.DarkTerminalTheme = v)"
+                                                    Options="@EffectiveState.DarkTerminalThemeOptions"
+                                                    Disabled="@(!EffectiveState.HasThemes)"
+                                                    Size="ControlSize.Small" />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                @if (plugin.Tags.Count > 0)
+                {
+                    <div class="octo-mp-detail-section">
+                        <text class="octo-mp-group-title">@AwPluginMarketplaceState.Bi("标签", "Tags")</text>
+                        <div class="octo-mp-tags-wrap">
+                            @foreach (var tag in plugin.Tags)
+                            {
+                                <div @key="@tag" class="octo-mp-tag-pill">
+                                    <text>@tag</text>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+
+                @if (plugin.Contributions.Count > 0)
+                {
+                    <div class="octo-mp-detail-section">
+                        <text class="octo-mp-group-title">@AwPluginMarketplaceState.Bi("提供能力", "Provides")</text>
+                        <div class="octo-mp-grouped-card">
+                            @foreach (var contrib in plugin.Contributions)
+                            {
+                                <div @key="@contrib.Kind" class="octo-mp-grouped-row" style="min-height: 36px; padding: 7px 12px;">
+                                    <text class="octo-mp-row-title">@contrib.Kind</text>
+                                    <text class="octo-mp-hint" style="font-size: 12px; color: var(--arc-text-secondary);">@contrib.Names</text>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+
+                <!-- Permissions section with risk badges & toggles -->
+                <div class="octo-mp-detail-section" data-slot="marketplace-detail-permissions">
+                    <div class="octo-mp-themes-header">
+                        <text class="octo-mp-group-title">
+                            @AwPluginMarketplaceState.Bi($"所需权限（{plugin.Permissions.Count}）", $"Permissions ({plugin.Permissions.Count})")
+                        </text>
+                        <text class="octo-mp-hint">
+                            @(plugin.IsInstalled
+                                ? AwPluginMarketplaceState.Bi("关掉的权限立即生效；插件下次用到时会收到拒绝。", "Switching a permission off applies immediately.")
+                                : AwPluginMarketplaceState.Bi("安装后可在详情页随时开关", "Can be toggled individually after install"))
+                        </text>
+                    </div>
+
+                    @if (plugin.Permissions.Count == 0)
+                    {
+                        <div class="octo-mp-detail-card" style="background-color: var(--arc-surface-muted);">
+                            <text class="octo-mp-hint" style="color: var(--arc-success);">
+                                @AwPluginMarketplaceState.Bi("该插件不需要任何敏感权限，运行于纯沙盒模式。", "This plugin requires no sensitive permissions and runs purely sandboxed.")
+                            </text>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="octo-mp-grouped-card">
+                            @foreach (var perm in plugin.Permissions)
+                            {
+                                var capturedPerm = perm;
+                                <div @key="@($"{plugin.Id}:{capturedPerm.Key}:{capturedPerm.Title}")" class="octo-mp-perm-row">
+                                    <div class="octo-mp-perm-left">
+                                        <div style="margin-top: 2px; color: var(--arc-text-secondary); flex-shrink: 0;">
+                                            <Icon Document="@AwPluginMarketplaceIcons.KeyRound" Size="13px" />
+                                        </div>
+                                        <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1;">
+                                            <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                                <text class="octo-mp-mono" style="color: var(--arc-foreground);">@capturedPerm.Title</text>
+                                                <AwA.Arc.Badge Variant="@capturedPerm.RiskVariant">@capturedPerm.RiskLabel</AwA.Arc.Badge>
+                                                @if (capturedPerm.IsOptional)
+                                                {
+                                                    <AwA.Arc.Badge Variant="BadgeVariant.Outline">@AwPluginMarketplaceState.Bi("可选", "Optional")</AwA.Arc.Badge>
+                                                }
+                                            </div>
+                                            @if (!string.IsNullOrWhiteSpace(capturedPerm.Reason))
+                                            {
+                                                <text class="octo-mp-hint">@capturedPerm.Reason</text>
+                                            }
+                                        </div>
+                                    </div>
+                                    @if (plugin.IsInstalled && capturedPerm.Request is { } permReq)
+                                    {
+                                        <AwA.Arc.Switch Checked="@capturedPerm.IsGranted"
+                                                        Disabled="@(!capturedPerm.CanToggle)"
+                                                        CheckedChanged="@(v => EffectiveState.SetPermissionGranted(plugin.Id, permReq, v))" />
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+
+                <!-- Plugin Configuration Editor (when contributes.configuration is declared) -->
+                @if (plugin.IsInstalled && plugin.ConfigFields.Count > 0)
+                {
+                    <div class="octo-mp-detail-section" data-slot="marketplace-detail-config">
+                        <text class="octo-mp-group-title">@AwPluginMarketplaceState.Bi("插件设置", "Settings")</text>
+                        <div class="octo-mp-grouped-card">
+                            @foreach (var field in plugin.ConfigFields)
+                            {
+                                var capturedField = field;
+                                <div @key="@($"{plugin.Id}:cfg:{capturedField.Key}")" class="octo-mp-grouped-row">
+                                    <div class="octo-mp-grouped-row-label">
+                                        <text class="octo-mp-row-title">@capturedField.Label</text>
+                                        @if (!string.IsNullOrWhiteSpace(capturedField.Description))
+                                        {
+                                            <text class="octo-mp-hint">@capturedField.Description</text>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(capturedField.Error))
+                                        {
+                                            <text class="octo-mp-hint" style="color: var(--arc-danger);">@capturedField.Error</text>
+                                        }
+                                    </div>
+                                    <div style="width: 260px; flex-shrink: 0; display: flex; justify-content: flex-end;">
+                                        @if (capturedField.Type == ConfigurationType.Bool)
+                                        {
+                                            <AwA.Arc.Switch Checked="@capturedField.BoolValue"
+                                                            CheckedChanged="@(v => EffectiveState.SetConfigBool(plugin.Id, capturedField.Key, v))" />
+                                        }
+                                        else if (capturedField.Type == ConfigurationType.Number)
+                                        {
+                                            <AwA.Arc.NumberField Value="@capturedField.NumberValue"
+                                                                 ValueChanged="@(v => EffectiveState.SetConfigNumber(plugin.Id, capturedField.Key, v))"
+                                                                 Size="ControlSize.Small" />
+                                        }
+                                        else if (capturedField.Type == ConfigurationType.Enum)
+                                        {
+                                            <AwA.Arc.Select Value="@capturedField.StringValue"
+                                                            ValueChanged="@(v => EffectiveState.SetConfigString(plugin.Id, capturedField.Key, v))"
+                                                            Options="@capturedField.Options"
+                                                            Size="ControlSize.Small" />
+                                        }
+                                        else if (capturedField.Type == ConfigurationType.List)
+                                        {
+                                            <AwA.Arc.Input Value="@string.Join(", ", capturedField.ListValue)"
+                                                           ValueChanged="@(v => HandleListConfigChanged(plugin.Id, capturedField.Key, v))"
+                                                           Placeholder="@AwPluginMarketplaceState.Bi("逗号分隔多项值", "Comma-separated values")"
+                                                           Size="ControlSize.Small" />
+                                        }
+                                        else
+                                        {
+                                            <AwA.Arc.Input Value="@capturedField.StringValue"
+                                                           ValueChanged="@(v => EffectiveState.SetConfigString(plugin.Id, capturedField.Key, v))"
+                                                           Size="ControlSize.Small" />
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+
+                <!-- Changelog -->
+                @if (!string.IsNullOrWhiteSpace(plugin.Changelog))
+                {
+                    <div class="octo-mp-detail-section" data-slot="marketplace-detail-changelog">
+                        <text class="octo-mp-group-title">@AwPluginMarketplaceState.Bi("更新说明", "Changelog")</text>
+                        <div class="octo-mp-detail-card" style="background-color: var(--arc-surface-muted);">
+                            <text class="octo-mp-readme-body">@plugin.Changelog</text>
+                        </div>
+                    </div>
+                }
+
+                <!-- README / Documentation -->
+                @if (!string.IsNullOrWhiteSpace(plugin.ReadmeMd))
+                {
+                    <div class="octo-mp-detail-section" data-slot="marketplace-detail-readme">
+                        <text class="octo-mp-group-title">@AwPluginMarketplaceState.Bi("说明文档", "README")</text>
+                        <div class="octo-mp-detail-card">
+                            <text class="octo-mp-readme-body">@plugin.ReadmeMd</text>
+                        </div>
+                    </div>
+                }
+                else if (EffectiveState.IsDetailLoading)
+                {
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 6px 2px;">
+                        <AwA.Arc.ProgressRing Indeterminate="true" Size="14" />
+                        <text class="octo-mp-hint">@AwPluginMarketplaceState.Bi("正在加载插件详情…", "Loading plugin details…")</text>
+                    </div>
+                }
+
+                <!-- SHA-256 verification badge -->
+                @if (plugin.IsFromMarketplace)
+                {
+                    @if (plugin.HasValidSha256)
+                    {
+                        <div class="octo-mp-sha-row" style="color: var(--arc-text-muted);">
+                            <Icon Document="@AwPluginMarketplaceIcons.ShieldCheck" Size="13px" />
+                            <text>@AwPluginMarketplaceState.Bi("下载时自动执行 SHA-256 完整性校验", "SHA-256 checksum verified automatically on download")</text>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="octo-mp-sha-row" style="color: var(--arc-danger);">
+                            <Icon Document="@AwPluginMarketplaceIcons.ShieldAlert" Size="13px" />
+                            <text>@AwPluginMarketplaceState.Bi("缺少有效的 SHA-256 校验元数据，已禁用安装", "Install disabled: marketplace metadata is missing a valid SHA-256 checksum")</text>
+                        </div>
+                    }
+                }
+            }
+            else
+            {
+                <!-- ═══ BROWSE VIEW (1:1 parity with 10-plugin-marketplace.dark.png) ═══ -->
+
+                <!-- Hero Card -->
+                <div class="octo-mp-hero" data-slot="marketplace-hero">
+                    <div class="octo-mp-hero-copy">
+                        <text class="octo-mp-hero-title">@AwPluginMarketplaceState.Bi("探索 Octopus 插件市场", "Explore Octopus Extensions")</text>
+                        <text class="octo-mp-hero-subtitle">
+                            @AwPluginMarketplaceState.Bi(
+                                "从左侧列表搜索并点击任意插件查看权限、更新日志与配置，或直接从下方精选推荐一键安装。",
+                                "Search and select any plugin on the left to inspect permissions, changelog and settings, or install a featured extension below.")
+                        </text>
+                    </div>
+                    <div class="octo-mp-hero-actions">
+                        <div class="octo-mp-action-btn"
+                             data-action="marketplace-hero-skill"
+                             @onclick="@(() => EffectiveState.OpenSkillModal())">
+                            <div style="display: inline-flex; color: var(--arc-accent-strong); flex-shrink: 0;">
+                                <Icon Document="@ArcIcons.Sparkles" Size="13px" />
+                            </div>
+                            <text>@AwPluginMarketplaceState.Bi("开发 Skill", "Authoring Skill")</text>
+                        </div>
+                        <div class="octo-mp-action-btn"
+                             data-action="marketplace-hero-web"
+                             @onclick="@(() => EffectiveState.OpenWebMarketplace())">
+                            <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
+                            <text>@AwPluginMarketplaceState.Bi("在网页打开市场 / 上传插件", "Open web marketplace / upload")</text>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Color Themes Section (颜色主题) -->
+                <div class="octo-mp-themes-block" data-slot="marketplace-color-themes">
+                    <div class="octo-mp-themes-header">
+                        <div class="octo-mp-themes-title-row">
+                            <div style="display: inline-flex; color: var(--arc-accent-strong); flex-shrink: 0;">
+                                <Icon Document="@ArcIcons.Palette" Size="14px" />
+                            </div>
+                            <text class="octo-mp-group-title">@AwPluginMarketplaceState.Bi("颜色主题", "Color themes")</text>
+                        </div>
+                        <text class="octo-mp-hint">@AwPluginMarketplaceState.Bi("插件提供的配色，浅色和深色外观各选一套。", "Color schemes from plugins, one for each appearance.")</text>
+                    </div>
+
+                    <div class="@(EffectiveState.HasThemes ? "octo-mp-grouped-card" : "octo-mp-grouped-card disabled")">
+                        <div class="octo-mp-grouped-row" data-slot="theme-row-light-ui">
+                            <text class="octo-mp-row-title">@AwPluginMarketplaceState.Bi("浅色外观", "Light appearance")</text>
+                            <div class="octo-mp-theme-select-wrap">
+                                <AwA.Arc.Select Value="@EffectiveState.LightUiTheme"
+                                                ValueChanged="@(v => EffectiveState.LightUiTheme = v)"
+                                                Options="@EffectiveState.LightUiThemeOptions"
+                                                Disabled="@(!EffectiveState.HasThemes)"
+                                                Size="ControlSize.Small" />
+                            </div>
+                        </div>
+                        <div class="octo-mp-grouped-row" data-slot="theme-row-dark-ui">
+                            <text class="octo-mp-row-title">@AwPluginMarketplaceState.Bi("深色外观", "Dark appearance")</text>
+                            <div class="octo-mp-theme-select-wrap">
+                                <AwA.Arc.Select Value="@EffectiveState.DarkUiTheme"
+                                                ValueChanged="@(v => EffectiveState.DarkUiTheme = v)"
+                                                Options="@EffectiveState.DarkUiThemeOptions"
+                                                Disabled="@(!EffectiveState.HasThemes)"
+                                                Size="ControlSize.Small" />
+                            </div>
+                        </div>
+                        <div class="octo-mp-grouped-row" data-slot="theme-row-light-terminal">
+                            <text class="octo-mp-row-title">@AwPluginMarketplaceState.Bi("浅色终端配色", "Light terminal theme")</text>
+                            <div class="octo-mp-theme-select-wrap">
+                                <AwA.Arc.Select Value="@EffectiveState.LightTerminalTheme"
+                                                ValueChanged="@(v => EffectiveState.LightTerminalTheme = v)"
+                                                Options="@EffectiveState.LightTerminalThemeOptions"
+                                                Disabled="@(!EffectiveState.HasThemes)"
+                                                Size="ControlSize.Small" />
+                            </div>
+                        </div>
+                        <div class="octo-mp-grouped-row" data-slot="theme-row-dark-terminal">
+                            <text class="octo-mp-row-title">@AwPluginMarketplaceState.Bi("深色终端配色", "Dark terminal theme")</text>
+                            <div class="octo-mp-theme-select-wrap">
+                                <AwA.Arc.Select Value="@EffectiveState.DarkTerminalTheme"
+                                                ValueChanged="@(v => EffectiveState.DarkTerminalTheme = v)"
+                                                Options="@EffectiveState.DarkTerminalThemeOptions"
+                                                Disabled="@(!EffectiveState.HasThemes)"
+                                                Size="ControlSize.Small" />
+                            </div>
+                        </div>
+                    </div>
+
+                    @if (!EffectiveState.HasThemes)
+                    {
+                        <text class="octo-mp-hint" style="margin-left: 2px;">
+                            @AwPluginMarketplaceState.Bi("已启用的插件没有提供主题。", "No enabled plugin provides a theme.")
+                        </text>
+                    }
+
+                    @if (EffectiveState.HasThemeProblem)
+                    {
+                        <AwA.Arc.Alert Tone="AlertTone.Warning"
+                                       Title="@AwPluginMarketplaceState.Bi("主题没有应用", "The theme was not applied")"
+                                       Description="@EffectiveState.ThemeProblem" />
+                    }
+                </div>
+
+                <!-- Category Pill Bar + Sort Dropdown -->
+                <div class="octo-mp-toolbar" data-slot="marketplace-category-toolbar">
+                    <div class="octo-mp-category-bar">
+                        @foreach (var chip in EffectiveState.CategoryChips)
+                        {
+                            var captured = chip;
+                            <div @key="@captured.Key"
+                                 class="@(captured.IsSelected ? "octo-mp-cat-pill active" : "octo-mp-cat-pill")"
+                                 data-category="@captured.Key"
+                                 @onclick="@(() => EffectiveState.SelectedCategory = captured.Key)">
+                                <text>@captured.Label</text>
+                                @if (captured.Count > 0)
+                                {
+                                    <text class="octo-mp-cat-count">@captured.Count</text>
+                                }
+                            </div>
+                        }
+                    </div>
+                    <div class="octo-mp-sort-group">
+                        @if (EffectiveState.FilteredMarketplacePlugins.Count > 0)
+                        {
+                            <text class="octo-mp-hint">@EffectiveState.MarketCountLabel</text>
+                        }
+                        <div class="octo-mp-sort-select-wrap">
+                            <AwA.Arc.Select Value="@EffectiveState.SortOrder"
+                                            ValueChanged="@(v => EffectiveState.SortOrder = v)"
+                                            Options="@EffectiveState.SortOptions"
+                                            Size="ControlSize.Small" />
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Plugin Cards Grid OR Empty State -->
+                @if (EffectiveState.FilteredMarketplacePlugins.Count == 0)
+                {
+                    <div class="octo-mp-empty-card" data-slot="marketplace-empty-state">
+                        <div style="color: var(--arc-text-muted); opacity: 0.7;">
+                            <Icon Document="@ArcIcons.Search" Size="24px" />
+                        </div>
+                        <text class="octo-mp-empty-title">@AwPluginMarketplaceState.Bi("没有找到匹配的插件。", "No matching plugins found.")</text>
+                        <text class="octo-mp-hint">@AwPluginMarketplaceState.Bi("试试更换关键词、清空筛选条件，或刷新插件市场。", "Try another keyword, reset filters, or refresh the marketplace.")</text>
+                        @if (EffectiveState.HasActiveFilters)
+                        {
+                            <div style="margin-top: 4px;">
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                Size="ControlSize.Small"
+                                                OnClick="@(_ => EffectiveState.ResetFilters())">
+                                    @AwPluginMarketplaceState.Bi("重置筛选", "Reset filters")
+                                </AwA.Arc.Button>
+                            </div>
+                        }
+                    </div>
+                }
+                else
+                {
+                    @if (EffectiveState.ShowFeaturedSection)
+                    {
+                        <div class="octo-mp-cards-section" data-slot="marketplace-featured-section">
+                            <text class="octo-mp-group-title">@AwPluginMarketplaceState.Bi("精选推荐", "Featured")</text>
+                            <div class="octo-mp-cards-grid">
+                                @foreach (var item in EffectiveState.FeaturedPlugins)
+                                {
+                                    var captured = item;
+                                    <div @key="@($"feat:{captured.Id}")"
+                                         class="octo-mp-card"
+                                         data-slot="marketplace-featured-card"
+                                         data-plugin-id="@captured.Id"
+                                         @onclick="@(() => EffectiveState.SelectPlugin(captured.Id))">
+                                        <div class="octo-mp-icon-tile octo-mp-icon-tile-lg">
+                                            <Icon Document="@AwPluginMarketplaceIcons.ResolvePluginIcon(captured.IconName, captured.Category)" Size="20px" />
+                                        </div>
+                                        <div class="octo-mp-card-body">
+                                            <div class="octo-mp-card-header">
+                                                <text class="octo-mp-card-name">@captured.Name</text>
+                                                <text class="octo-mp-row-version">@captured.DisplayVersion</text>
+                                            </div>
+                                            <text class="octo-mp-card-summary">@captured.Description</text>
+                                            <div class="octo-mp-card-footer">
+                                                <text class="octo-mp-hint">@captured.AuthorLabel</text>
+                                                <div class="octo-mp-stat-inline">
+                                                    <Icon Document="@ArcIcons.Download" Size="11px" />
+                                                    <text>@captured.DownloadsLabel</text>
+                                                </div>
+                                                <div class="octo-mp-tag-pill">
+                                                    <text>@captured.CategoryLabel</text>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="octo-mp-card-action" @onclick="@(e => e.StopPropagation())" @onpointerdown="@(e => e.StopPropagation())">
+                                            @if (captured.CanUpgrade)
+                                            {
+                                                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                                Size="ControlSize.Small"
+                                                                IsLoading="@captured.IsBusy"
+                                                                Disabled="@(!captured.CanInstall)"
+                                                                OnClick="@(e => _ = EffectiveState.UpdatePluginAsync(captured.Id))">
+                                                    @AwPluginMarketplaceState.Bi("升级", "Update")
+                                                </AwA.Arc.Button>
+                                            }
+                                            else if (!captured.IsInstalled)
+                                            {
+                                                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                                Size="ControlSize.Small"
+                                                                IsLoading="@captured.IsBusy"
+                                                                Disabled="@(!captured.CanInstall)"
+                                                                OnClick="@(e => _ = EffectiveState.InstallPluginAsync(captured.Id))">
+                                                    @AwPluginMarketplaceState.Bi("安装", "Install")
+                                                </AwA.Arc.Button>
+                                            }
+                                            else
+                                            {
+                                                <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwPluginMarketplaceState.Bi("已安装", "Installed")</AwA.Arc.Badge>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+
+                    <div class="octo-mp-cards-section" data-slot="marketplace-all-section">
+                        <text class="octo-mp-group-title">@AwPluginMarketplaceState.Bi("全部市场插件", "All Marketplace Plugins")</text>
+                        <div class="octo-mp-cards-grid">
+                            @foreach (var item in EffectiveState.FilteredMarketplacePlugins)
+                            {
+                                var captured = item;
+                                <div @key="@($"card:{captured.Id}")"
+                                     class="octo-mp-card"
+                                     data-slot="marketplace-plugin-card"
+                                     data-plugin-id="@captured.Id"
+                                     @onclick="@(() => EffectiveState.SelectPlugin(captured.Id))">
+                                    <div class="octo-mp-icon-tile octo-mp-icon-tile-md">
+                                        <Icon Document="@AwPluginMarketplaceIcons.ResolvePluginIcon(captured.IconName, captured.Category)" Size="17px" />
+                                    </div>
+                                    <div class="octo-mp-card-body">
+                                        <div class="octo-mp-card-header">
+                                            <text class="octo-mp-card-name">@captured.Name</text>
+                                            <text class="octo-mp-row-version">@captured.DisplayVersion</text>
+                                        </div>
+                                        <text class="octo-mp-card-summary">@captured.Description</text>
+                                        <div class="octo-mp-card-footer">
+                                            <text class="octo-mp-hint">@captured.AuthorLabel</text>
+                                            <div class="octo-mp-stat-inline">
+                                                <Icon Document="@ArcIcons.Download" Size="10px" />
+                                                <text>@captured.DownloadsLabel</text>
+                                            </div>
+                                            <div class="octo-mp-tag-pill">
+                                                <text>@captured.CategoryLabel</text>
+                                            </div>
+                                            <AwA.Arc.Badge Variant="@captured.RiskVariant">@captured.RiskShortLabel</AwA.Arc.Badge>
+                                        </div>
+                                    </div>
+                                    <div class="octo-mp-card-action" @onclick="@(e => e.StopPropagation())" @onpointerdown="@(e => e.StopPropagation())">
+                                        @if (captured.CanUpgrade)
+                                        {
+                                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                            Size="ControlSize.Small"
+                                                            IsLoading="@captured.IsBusy"
+                                                            Disabled="@(!captured.CanInstall)"
+                                                            OnClick="@(e => _ = EffectiveState.UpdatePluginAsync(captured.Id))">
+                                                @AwPluginMarketplaceState.Bi("升级", "Update")
+                                            </AwA.Arc.Button>
+                                        }
+                                        else if (!captured.IsInstalled)
+                                        {
+                                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                            Size="ControlSize.Small"
+                                                            IsLoading="@captured.IsBusy"
+                                                            Disabled="@(!captured.CanInstall)"
+                                                            OnClick="@(e => _ = EffectiveState.InstallPluginAsync(captured.Id))">
+                                                @AwPluginMarketplaceState.Bi("安装", "Install")
+                                            </AwA.Arc.Button>
+                                        }
+                                        else
+                                        {
+                                            <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwPluginMarketplaceState.Bi("已安装", "Installed")</AwA.Arc.Badge>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+
+                        @if (EffectiveState.HasMoreMarketItems)
+                        {
+                            <div style="display: flex; justify-content: center; padding-top: 6px;">
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                Size="ControlSize.Small"
+                                                IsLoading="@EffectiveState.IsLoadingMore"
+                                                Disabled="@(EffectiveState.IsLoading || EffectiveState.IsLoadingMore)"
+                                                OnClick="@(e => _ = EffectiveState.LoadMoreAsync())">
+                                    @AwPluginMarketplaceState.Bi("加载更多", "Load more")
+                                </AwA.Arc.Button>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    </div>
+
+    <!-- Plugin Authoring Skill Modal -->
+    @if (EffectiveState.IsSkillModalOpen)
+    {
+        <div class="octo-mp-modal-backdrop"
+             data-slot="marketplace-skill-modal-backdrop"
+             @onclick="@(() => EffectiveState.CloseSkillModal())">
+            <div class="octo-mp-modal"
+                 data-slot="marketplace-skill-modal"
+                 @onclick="@(e => e.StopPropagation())">
+                <div class="octo-mp-modal-header">
+                    <div style="display: flex; flex-direction: column; gap: 4px; flex: 1;">
+                        <text style="font-size: 16px; font-weight: 700; color: var(--arc-foreground);">
+                            @AwPluginMarketplaceState.Bi("安装插件开发 Skill", "Install plugin authoring Skill")
+                        </text>
+                        <text class="octo-mp-hint" style="font-size: 12px; color: var(--arc-text-secondary);">
+                            @AwPluginMarketplaceState.Bi(
+                                "将官方插件开发规范、API 参考与脚手架模板写入所选 AI 智能体目录；每次安装都会强制覆盖旧版目录。",
+                                "Writes the official plugin authoring guide, API reference, and templates into the selected AI coding agent directories.")
+                        </text>
+                    </div>
+                    <div class="octo-mp-icon-btn" @onclick="@(() => EffectiveState.CloseSkillModal())">
+                        <Icon Document="@ArcIcons.X" Size="14px" />
+                    </div>
+                </div>
+
+                <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px;">
+                    <AwA.Arc.SegmentedControl Value="@EffectiveState.SkillScopeKey"
+                                              ValueChanged="@(v => EffectiveState.SkillScopeKey = v)"
+                                              Options="@SkillScopeOptions"
+                                              Size="ControlSize.Small" />
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    OnClick="@(_ => EffectiveState.ResetSkillDefaults())">
+                        @AwPluginMarketplaceState.Bi("恢复默认勾选", "Reset defaults")
+                    </AwA.Arc.Button>
+                </div>
+
+                <div class="octo-mp-grouped-card">
+                    @foreach (var target in EffectiveState.SkillTargets)
+                    {
+                        var capturedTarget = target;
+                        <div @key="@capturedTarget.TargetId"
+                             class="octo-mp-skill-target-row"
+                             @onclick="@(() => EffectiveState.ToggleSkillTarget(capturedTarget.TargetId))">
+                            <div style="display: flex; flex-direction: row; align-items: flex-start; gap: 10px; min-width: 0; flex: 1;">
+                                <div @onclick="@(e => e.StopPropagation())">
+                                    <AwA.Arc.Checkbox Checked="@capturedTarget.IsSelected"
+                                                      CheckedChanged="@(_ => EffectiveState.ToggleSkillTarget(capturedTarget.TargetId))" />
+                                </div>
+                                <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1;">
+                                    <text class="octo-mp-row-title">@capturedTarget.DisplayName</text>
+                                    <text class="octo-mp-hint">@capturedTarget.ClientsNote</text>
+                                    <text class="octo-mp-mono" style="font-size: 10.5px;">@capturedTarget.ResolvedPath</text>
+                                </div>
+                            </div>
+                            <AwA.Arc.Badge Variant="@capturedTarget.StatusVariant">@capturedTarget.StatusLabel</AwA.Arc.Badge>
+                        </div>
+                    }
+                </div>
+
+                <div style="display: flex; flex-direction: row; align-items: center; gap: 8px;">
+                    <div style="flex: 1; min-width: 0;">
+                        <AwA.Arc.Input Value="@EffectiveState.CustomSkillPath"
+                                       ValueChanged="@(v => EffectiveState.CustomSkillPath = v)"
+                                       Placeholder="@AwPluginMarketplaceState.Bi("添加自定义 Skills 目录（例如 ~/.my-agent/skills）", "Add custom skills folder (e.g. ~/.my-agent/skills)")"
+                                       Size="ControlSize.Small" />
+                    </div>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                    Size="ControlSize.Small"
+                                    OnClick="@(_ => EffectiveState.AddCustomSkillTarget(EffectiveState.CustomSkillPath))">
+                        @AwPluginMarketplaceState.Bi("添加目录", "Add folder")
+                    </AwA.Arc.Button>
+                </div>
+
+                @if (EffectiveState.HasSkillSummary)
+                {
+                    <div class="octo-mp-log-box" style="max-height: 140px;">
+                        <text>@EffectiveState.SkillInstallSummary</text>
+                    </div>
+                }
+
+                <div class="octo-mp-modal-footer">
+                    <text class="octo-mp-hint">
+                        @AwPluginMarketplaceState.Bi("优先拉取服务器最新校验包，离线自动回退内置版本", "Fetches latest verified bundle from server; falls back to built-in offline")
+                    </text>
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 8px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        Disabled="@EffectiveState.IsSkillInstalling"
+                                        OnClick="@(_ => EffectiveState.CloseSkillModal())">
+                            @AwPluginMarketplaceState.Bi("关闭", "Close")
+                        </AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                        Size="ControlSize.Small"
+                                        IsLoading="@EffectiveState.IsSkillInstalling"
+                                        Disabled="@(EffectiveState.SelectedSkillTargetCount == 0 || EffectiveState.IsSkillInstalling)"
+                                        OnClick="@(e => _ = EffectiveState.InstallPluginAuthoringSkillAsync())">
+                            @AwPluginMarketplaceState.Bi($"覆盖安装到所选 ({EffectiveState.SelectedSkillTargetCount})", $"Overwrite & install ({EffectiveState.SelectedSkillTargetCount})")
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Install / Upgrade Permission Consent Modal (Security P0) -->
+    @if (EffectiveState.PendingInstallConsent is { } consent)
+    {
+        <div class="octo-mp-modal-backdrop"
+             data-slot="marketplace-install-consent-backdrop"
+             @onclick="@(() => EffectiveState.CancelPendingInstallConsent())">
+            <div class="octo-mp-modal octo-mp-consent-modal"
+                 data-slot="marketplace-install-consent-modal"
+                 data-plugin-id="@consent.PluginId"
+                 @onclick="@(e => e.StopPropagation())">
+                <div class="octo-mp-modal-header">
+                    <div style="display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0;">
+                        <div class="octo-mp-consent-title-row">
+                            <Icon Document="@AwPluginMarketplaceIcons.ShieldAlert" Size="16px" />
+                            <text style="font-size: 16px; font-weight: 700; color: var(--arc-foreground);">
+                                @(consent.IsUpgrade
+                                    ? AwPluginMarketplaceState.Bi($"升级权限审核 · {consent.PluginName}", $"Review upgrade permissions · {consent.PluginName}")
+                                    : AwPluginMarketplaceState.Bi($"安装权限审核 · {consent.PluginName}", $"Review permissions · {consent.PluginName}"))
+                            </text>
+                        </div>
+                        <text class="octo-mp-hint" style="font-size: 12px; color: var(--arc-text-secondary);">
+                            @(consent.IsUpgrade && !string.IsNullOrWhiteSpace(consent.PreviousVersion)
+                                ? AwPluginMarketplaceState.Bi(
+                                    $"{consent.PluginId} 从 v{consent.PreviousVersion} 升级至 v{consent.Version}，请求新增或扩展以下权限：",
+                                    $"{consent.PluginId} is upgrading from v{consent.PreviousVersion} to v{consent.Version} and requests new or broader permissions:")
+                                : AwPluginMarketplaceState.Bi(
+                                    $"{consent.PluginId} v{consent.Version} 请求以下权限，确认信任后再批准安装：",
+                                    $"{consent.PluginId} v{consent.Version} requests the following permissions. Approve only if you trust this plugin:"))
+                        </text>
+                    </div>
+                    <div class="octo-mp-icon-btn"
+                         data-action="consent-close"
+                         @onclick="@(() => EffectiveState.CancelPendingInstallConsent())">
+                        <Icon Document="@ArcIcons.X" Size="14px" />
+                    </div>
+                </div>
+
+                @if (consent.HighestRisk == global::Octopus.Core.Plugins.PermissionRisk.High || consent.IsPermissionEscalation)
+                {
+                    <AwA.Arc.Alert Tone="@(consent.HighestRisk == global::Octopus.Core.Plugins.PermissionRisk.High ? AlertTone.Danger : AlertTone.Warning)"
+                                   Title="@(consent.IsPermissionEscalation
+                                       ? AwPluginMarketplaceState.Bi("检测到权限升级", "Permission escalation detected")
+                                       : AwPluginMarketplaceState.Bi("包含高风险权限", "High-risk permissions requested"))"
+                                   Description="@AwPluginMarketplaceState.Bi(
+                                       "批准后将立即授予所需权限；您随时可以在插件详情页或设置中单独撤销。",
+                                       "Approving grants the required permissions immediately. You can revoke individual permissions at any time in plugin details or Settings.")" />
+                }
+
+                <div class="octo-mp-grouped-card" data-slot="marketplace-consent-permissions">
+                    @foreach (var perm in consent.RequestedPermissions)
+                    {
+                        var capturedPerm = perm;
+                        var isNewlyAdded = consent.IsUpgrade && consent.NewlyAddedPermissions.Any(p => string.Equals(p.Title, capturedPerm.Title, StringComparison.Ordinal));
+                        <div @key="@($"consent:{consent.PluginId}:{capturedPerm.Key}:{capturedPerm.Title}")" class="octo-mp-perm-row">
+                            <div class="octo-mp-perm-left">
+                                <div style="margin-top: 2px; color: var(--arc-text-secondary); flex-shrink: 0;">
+                                    <Icon Document="@AwPluginMarketplaceIcons.KeyRound" Size="13px" />
+                                </div>
+                                <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1;">
+                                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                        <text class="octo-mp-mono" style="color: var(--arc-foreground);">@capturedPerm.Title</text>
+                                        <AwA.Arc.Badge Variant="@capturedPerm.RiskVariant">@capturedPerm.RiskLabel</AwA.Arc.Badge>
+                                        @if (isNewlyAdded)
+                                        {
+                                            <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwPluginMarketplaceState.Bi("新增", "New")</AwA.Arc.Badge>
+                                        }
+                                        @if (capturedPerm.IsOptional)
+                                        {
+                                            <AwA.Arc.Badge Variant="BadgeVariant.Outline">@AwPluginMarketplaceState.Bi("可选", "Optional")</AwA.Arc.Badge>
+                                        }
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(capturedPerm.Reason))
+                                    {
+                                        <text class="octo-mp-hint">@capturedPerm.Reason</text>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="octo-mp-modal-footer">
+                    <text class="octo-mp-hint">
+                        @AwPluginMarketplaceState.Bi($"共 {consent.RequestedPermissions.Count} 项声明权限", $"{consent.RequestedPermissions.Count} declared permission(s)")
+                    </text>
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 8px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        Rest="@(new global::AwAUI.UI.AttributeDictionary { ["data-action"] = "consent-cancel" })"
+                                        OnClick="@(_ => EffectiveState.CancelPendingInstallConsent())">
+                            @AwPluginMarketplaceState.Bi("取消", "Cancel")
+                        </AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="@(consent.HighestRisk == global::Octopus.Core.Plugins.PermissionRisk.High ? ButtonVariant.Danger : ButtonVariant.Primary)"
+                                        Size="ControlSize.Small"
+                                        Rest="@(new global::AwAUI.UI.AttributeDictionary { ["data-action"] = "consent-approve" })"
+                                        OnClick="@(_ => EffectiveState.ApprovePendingInstallConsent())">
+                            @(consent.IsUpgrade
+                                ? AwPluginMarketplaceState.Bi("批准并升级", "Approve & Upgrade")
+                                : AwPluginMarketplaceState.Bi("批准并安装", "Approve & Install"))
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private AwPluginMarketplaceState? _state;
+    private AwPluginMarketplaceState? _ownedState;
+    private AwPluginMarketplaceState? _subscribedState;
+    private bool _mounted;
+
+    public AwPluginMarketplaceState? State
+    {
+        get => _state;
+        set
+        {
+            if (ReferenceEquals(_state, value))
+            {
+                return;
+            }
+
+            _state = value;
+            if (_mounted)
+            {
+                EnsureSubscription();
+            }
+        }
+    }
+
+    public AwWindowChromeController? Chrome { get; set; }
+
+    public Action? OnClose { get; set; }
+
+    public Func<Task<string?>>? OnOpenFilePicker { get; set; }
+
+    public bool ShowCollapsedSidebarTools { get; set; }
+
+    public int LeftChromeInset { get; set; }
+
+    public int RightChromeInset { get; set; }
+
+    public global::AwAUI.UI.Node? TopLeadingContent { get; set; }
+
+    public global::AwAUI.UI.Node? TopTrailingContent { get; set; }
+
+    [State]
+    private int _revision;
+
+    [State]
+    private string _showLogPluginId = "";
+
+    private AwPluginMarketplaceState EffectiveState => _state ?? (_ownedState ??= new AwPluginMarketplaceState());
+
+    private AwMarketplacePluginItem? SelectedPlugin => EffectiveState.SelectedPlugin;
+
+    private IReadOnlyList<SegmentedOption> SkillScopeOptions => EffectiveState.HasCurrentProject
+        ?
+        [
+            new("global", AwPluginMarketplaceState.Bi("用户全局 (~)", "User global (~)")),
+            new("project", AwPluginMarketplaceState.Bi("当前项目 (./)", "Current project (./)")),
+        ]
+        :
+        [
+            new("global", AwPluginMarketplaceState.Bi("用户全局 (~)", "User global (~)")),
+        ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwPluginMarketplaceStyles.EnsureRegistered();
+        EnsureSubscription();
+        EffectiveState.EnsureLoaded();
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        if (_subscribedState is not null)
+        {
+            _subscribedState.Changed -= OnStateChanged;
+            _subscribedState = null;
+        }
+
+        _ownedState?.Dispose();
+        _ownedState = null;
+    }
+
+    private void EnsureSubscription()
+    {
+        var current = EffectiveState;
+        if (ReferenceEquals(_subscribedState, current))
+        {
+            return;
+        }
+
+        if (_subscribedState is not null)
+        {
+            _subscribedState.Changed -= OnStateChanged;
+        }
+
+        _subscribedState = current;
+        _subscribedState.Changed += OnStateChanged;
+        Revision = current.Revision;
+    }
+
+    private void OnStateChanged(object? sender, EventArgs e)
+    {
+        Revision = EffectiveState.Revision;
+    }
+
+    private void ToggleLogFor(string pluginId)
+    {
+        ShowLogPluginId = string.Equals(ShowLogPluginId, pluginId, StringComparison.OrdinalIgnoreCase)
+            ? ""
+            : pluginId;
+    }
+
+    private void HandleListConfigChanged(string pluginId, string key, string raw)
+    {
+        var parts = (raw ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        EffectiveState.SetConfigList(pluginId, key, parts);
+    }
+}

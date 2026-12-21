@@ -652,6 +652,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         {
             throw new ArgumentException("progress must be an integer between 0 and 100.");
         }
+        var dependsOn = ResolveWorkItemRefs(bot.Id, ParseStringArray(args, "depends_on"));
 
         JsonObject? followUpObj = null;
         if (args?["follow_up"] is JsonNode followNode)
@@ -672,7 +673,8 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
             dueAt: dueAt,
             isAllDay: isAllDay,
             priority: priority,
-            progress: progress);
+            progress: progress,
+            dependsOn: dependsOn);
         if (item is null) return Error("Could not create work item.");
 
         string? followNote = null;
@@ -768,6 +770,10 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
             {
                 sb.Append($" | progress: {prog}%");
             }
+            if (item.DependsOn.Count > 0)
+            {
+                sb.Append(" | depends_on: [").Append(string.Join(", ", item.DependsOn)).Append(']');
+            }
             var linkedIds = bot?.Schedules
                 .Where(s => !s.IsBuiltIn && string.Equals(s.WorkItemId, item.Id, StringComparison.Ordinal))
                 .Select(s => s.Id)
@@ -808,10 +814,11 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         var hasAllDay = HasArg(args, "all_day");
         var hasPriority = HasArg(args, "priority");
         var hasProgress = HasArg(args, "progress");
+        var hasDependsOn = HasArg(args, "depends_on");
         if (!hasTitle && !hasStatus && !hasQuestion && !hasOptions && !hasMeta
-            && !hasStartAt && !hasDueAt && !hasAllDay && !hasPriority && !hasProgress)
+            && !hasStartAt && !hasDueAt && !hasAllDay && !hasPriority && !hasProgress && !hasDependsOn)
         {
-            return Error("Provide at least one field to update: title, status, question, options, meta, start_at, due_at, all_day, priority, or progress.");
+            return Error("Provide at least one field to update: title, status, question, options, meta, start_at, due_at, all_day, priority, progress, or depends_on.");
         }
 
         string? title = null;
@@ -853,6 +860,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         var startAt = hasStartAt ? ParseOptionalTimeArg(args, "start_at") : null;
         var dueAt = hasDueAt ? ParseOptionalTimeArg(args, "due_at", isEndBoundary: true) : null;
         bool? allDay = hasAllDay ? Bool(args, "all_day", defaultValue: false) : null;
+        var dependsOn = hasDependsOn ? ResolveWorkItemRefs(botId, ParseStringArray(args, "depends_on")) : null;
 
         var updated = _bots.UpdateWorkItem(
             botId,
@@ -872,7 +880,9 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
             isAllDay: allDay,
             priority: priority,
             progress: progress,
-            updateProgress: hasProgress);
+            updateProgress: hasProgress,
+            dependsOn: dependsOn,
+            updateDependsOn: hasDependsOn);
         if (updated is null) return Error($"Could not update work item {existing.Id}.");
 
         var rangeNote = FormatWorkItemRange(updated);
@@ -948,6 +958,38 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
             }
         }
         return match;
+    }
+
+    private List<string>? ResolveWorkItemRefs(string botId, IReadOnlyList<string>? refs)
+    {
+        if (refs is null) return null;
+        var items = _bots.Bots.FirstOrDefault(b => b.Id == botId)?.Items;
+        if (items is null || items.Count == 0 || refs.Count == 0) return [];
+        var resolved = new List<string>(refs.Count);
+        foreach (var raw in refs)
+        {
+            var token = raw?.Trim();
+            if (string.IsNullOrWhiteSpace(token)) continue;
+            BotWorkItem? match = null;
+            if (token.StartsWith('#') && int.TryParse(token.AsSpan(1), CultureInfo.InvariantCulture, out var num))
+            {
+                match = items.FirstOrDefault(i => i.Number == num);
+            }
+            else if (int.TryParse(token, CultureInfo.InvariantCulture, out var bareNum))
+            {
+                match = items.FirstOrDefault(i => i.Number == bareNum)
+                    ?? items.FirstOrDefault(i => string.Equals(i.Id, token, StringComparison.Ordinal));
+            }
+            else
+            {
+                match = items.FirstOrDefault(i => string.Equals(i.Id, token, StringComparison.Ordinal));
+            }
+            if (match is not null)
+            {
+                resolved.Add(match.Id);
+            }
+        }
+        return resolved;
     }
 
     private static BotWorkItemPriority ParseWorkItemPriority(string value) => value.Trim().ToLowerInvariant() switch
@@ -1205,6 +1247,12 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                     ["all_day"] = new JsonObject { ["type"] = "boolean", ["description"] = "True when start_at/due_at are whole calendar days (default: false)." },
                     ["priority"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("low", "normal", "high"), ["description"] = "Task priority (default: normal)." },
                     ["progress"] = new JsonObject { ["type"] = "integer", ["description"] = "Optional progress percentage 0..100." },
+                    ["depends_on"] = new JsonObject
+                    {
+                        ["type"] = "array",
+                        ["items"] = new JsonObject { ["type"] = "string" },
+                        ["description"] = "Optional prerequisite work item ids or #numbers (e.g. [\"#1\", \"#2\"]) drawn as dependency links on the Gantt timeline.",
+                    },
                     ["follow_up"] = new JsonObject
                     {
                         ["type"] = "object",
@@ -1276,6 +1324,12 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                     ["all_day"] = new JsonObject { ["type"] = "boolean", ["description"] = "Toggle all-day mode." },
                     ["priority"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("low", "normal", "high"), ["description"] = "New priority." },
                     ["progress"] = new JsonObject { ["type"] = "integer", ["description"] = "New progress 0..100." },
+                    ["depends_on"] = new JsonObject
+                    {
+                        ["type"] = "array",
+                        ["items"] = new JsonObject { ["type"] = "string" },
+                        ["description"] = "Replace prerequisite work item ids or #numbers (pass [] to clear).",
+                    },
                 },
             }),
         Tool(

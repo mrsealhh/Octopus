@@ -34,6 +34,7 @@ public sealed class ModelProviderService : IModelProviderService
     private readonly HttpClient? _httpClient;
     private readonly Func<ICoWorkProviderBridge?>? _coworkAccessor;
     private readonly Func<ITeamProviderBridge?>? _teamBridgeAccessor;
+    private int _migrating;
 
     public ModelProviderService(
         IProviderStore store,
@@ -49,7 +50,46 @@ public sealed class ModelProviderService : IModelProviderService
         _httpClient = httpClient;
         _coworkAccessor = coworkFactory ?? (cowork is null ? null : () => cowork);
         _teamBridgeAccessor = teamBridgeFactory ?? (teamBridge is null ? null : () => teamBridge);
-        _store.Changed += (_, _) => Changed?.Invoke(this, EventArgs.Empty);
+        _store.Changed += OnStoreChanged;
+        EnsureLegacyModelEffortsMigrated();
+    }
+
+    private void OnStoreChanged(object? sender, EventArgs e)
+    {
+        if (Volatile.Read(ref _migrating) == 0)
+        {
+            EnsureLegacyModelEffortsMigrated();
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void EnsureLegacyModelEffortsMigrated()
+    {
+        var current = _store.Current;
+        if (current.Version >= ProvidersDocument.CurrentVersion || current.Providers.Count == 0)
+        {
+            return;
+        }
+        if (Interlocked.CompareExchange(ref _migrating, 1, 0) != 0)
+        {
+            return;
+        }
+        try
+        {
+            _store.Update(doc =>
+            {
+                if (doc.Version >= ProvidersDocument.CurrentVersion)
+                {
+                    return;
+                }
+                ModelEffortInference.MigrateLegacyModelEfforts(doc);
+                doc.Version = ProvidersDocument.CurrentVersion;
+            });
+        }
+        finally
+        {
+            Volatile.Write(ref _migrating, 0);
+        }
     }
 
     private ICoWorkProviderBridge? Cowork => _coworkAccessor?.Invoke();
@@ -123,6 +163,11 @@ public sealed class ModelProviderService : IModelProviderService
 
         _store.Update(doc =>
         {
+            if (doc.Version < ProvidersDocument.CurrentVersion)
+            {
+                ModelEffortInference.MigrateLegacyModelEfforts(doc);
+                doc.Version = ProvidersDocument.CurrentVersion;
+            }
             var idx = doc.Providers.FindIndex(p => string.Equals(p.Id, copy.Id, StringComparison.Ordinal));
             if (idx >= 0)
             {

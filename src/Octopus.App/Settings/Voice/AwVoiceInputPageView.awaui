@@ -1,0 +1,240 @@
+@using global::Octopus.Platform
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-voice-page" data-lang="@LangVersion">
+    <div class="octo-settings-page-header">
+        <div class="octo-settings-title-row">
+            <text class="octo-settings-title">@AwSettingsText.Bi("语音输入", "Voice Input")</text>
+            <AwSettingHelpTip Tip="@AwSettingsText.Bi("配置按键说话快捷键、语音转文字引擎与麦克风设备。", "Configure push-to-talk shortcut, speech-to-text engine, and microphone device.")" />
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetDefaults">
+            <Icon Document="@ArcIcons.RotateCcw" Size="13px" />
+            <span>@AppLangResources.Get(AppLangResourceKind.SettingsReset)</span>
+        </AwA.Arc.Button>
+    </div>
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("听写与语音转文字", "Dictation & Speech-to-Text")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("启用语音输入", "Enable Voice Input")"
+                       Description="@AwSettingsText.Bi("允许在智能体输入框中按住快捷键进行语音听写。", "Allows dictating prompts directly into the agent composer via push-to-talk.")">
+            <AwA.Arc.Switch Checked="@VoiceEnabled" CheckedChanged="OnVoiceEnabledChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("识别引擎", "STT Provider")"
+                       Tip="@AwSettingsText.Bi("本地 Whisper 离线运行以保护隐私；云端接口需要配置对应模型提供商密钥。", "Local Whisper runs offline for privacy; cloud providers use your configured provider API key.")">
+            <div style="width: 240px;">
+                <AwA.Arc.Select Value="@Engine"
+                                ValueChanged="OnEngineChanged"
+                                Options="@EngineOptions"
+                                Disabled="@(!VoiceEnabled)"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("识别语言", "Spoken Language")">
+            <div style="width: 240px;">
+                <AwA.Arc.Select Value="@SpokenLanguage"
+                                ValueChanged="OnSpokenLanguageChanged"
+                                Options="@SpokenLanguageOptions"
+                                Disabled="@(!VoiceEnabled)"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("触发快捷键", "Push-to-Talk Shortcut")"
+                       Description="@AwSettingsText.Bi("按住开始录音，松开后自动转写为文字。", "Hold to record and release to transcribe.")">
+            <AwA.Arc.ShortcutRecorder Shortcut="@Shortcut"
+                                      ResetShortcut="@DefaultShortcut"
+                                      ShortcutChanged="OnShortcutChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("识别完成后自动发送", "Auto-send after transcription")">
+            <AwA.Arc.Switch Checked="@AutoSend"
+                            Disabled="@(!VoiceEnabled)"
+                            CheckedChanged="OnAutoSendChanged" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <!-- Microphone Device & Quick Test -->
+    <AwSettingsGroup Header="@AwSettingsText.Bi("麦克风设备与检测", "Microphone & Test")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("输入设备", "Input Device")">
+            <div style="width: 240px;">
+                <AwA.Arc.Select Value="@InputDevice"
+                                ValueChanged="OnInputDeviceChanged"
+                                Options="@DeviceOptions"
+                                Disabled="@(!VoiceEnabled)"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("测试麦克风", "Test Microphone")"
+                       Description="@MicStatusText">
+            <AwA.Arc.Button Variant="@(IsTestingMic ? ButtonVariant.Primary : ButtonVariant.Secondary)"
+                            Size="ControlSize.Small"
+                            Disabled="@(!VoiceEnabled)"
+                            OnClick="OnToggleMicTest">
+                <Icon Document="@ArcIcons.Mic" Size="13px" />
+                <span>@(IsTestingMic ? AwSettingsText.Bi("停止测试", "Stop Test") : AwSettingsText.Bi("测试麦克风", "Test Mic"))</span>
+            </AwA.Arc.Button>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+</div>
+
+@code {
+    private const string ShortcutCommandId = "VoiceInputPushToTalk";
+    private const string DefaultShortcut = "Alt+Space";
+
+    public ISettingsStore? Settings { get; set; }
+
+    public IAppPaths? AppPaths { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _voiceEnabled = true;
+
+    [State]
+    private string _engine = "whisper-local";
+
+    [State]
+    private string _spokenLanguage = "auto";
+
+    [State]
+    private string _inputDevice = "default";
+
+    [State]
+    private string _shortcut = DefaultShortcut;
+
+    [State]
+    private bool _autoSend;
+
+    [State]
+    private bool _isTestingMic;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IAppPaths? EffectiveAppPaths => AwSettingsServices.Resolve(AppPaths);
+
+    private string MicStatusText => IsTestingMic
+        ? AwSettingsText.Bi("正在监听默认麦克风输入… 点击「停止测试」结束。", "Listening to default microphone input… Click 'Stop Test' to end.")
+        : AwSettingsText.Bi("检查系统麦克风权限与音频输入状态。", "Verify OS microphone permissions and audio input availability.");
+
+    private IReadOnlyList<SelectOption> EngineOptions =>
+    [
+        new("whisper-local", AwSettingsText.Bi("本地 Whisper（隐私优先）", "Local Whisper (Privacy-first)")),
+        new("openai-stt", "OpenAI Whisper API"),
+        new("system-dictation", AwSettingsText.Bi("系统原生听写", "OS Native Dictation")),
+    ];
+
+    private IReadOnlyList<SelectOption> SpokenLanguageOptions =>
+    [
+        new("auto", AwSettingsText.Bi("自动检测（中/英混合）", "Auto Detect (ZH / EN)")),
+        new("zh-CN", "中文"),
+        new("en-US", "English"),
+        new("ja-JP", "日本語"),
+    ];
+
+    private IReadOnlyList<SelectOption> DeviceOptions =>
+    [
+        new("default", AwSettingsText.Bi("系统默认麦克风", "System Default Microphone")),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        var saved = VoiceSettingsPersistence.Load(EffectiveAppPaths?.DataDirectory);
+        VoiceEnabled = saved.Enabled;
+        Engine = string.IsNullOrWhiteSpace(saved.Engine) ? "whisper-local" : saved.Engine;
+        SpokenLanguage = string.IsNullOrWhiteSpace(saved.SpokenLanguage) ? "auto" : saved.SpokenLanguage;
+        InputDevice = string.IsNullOrWhiteSpace(saved.InputDevice) ? "default" : saved.InputDevice;
+        AutoSend = saved.AutoSend;
+
+        if (EffectiveSettings is { Current.ShortcutOverrides: { } overrides }
+            && overrides.TryGetValue(ShortcutCommandId, out var savedShortcut)
+            && !string.IsNullOrWhiteSpace(savedShortcut))
+        {
+            Shortcut = savedShortcut;
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        IsTestingMic = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void PersistPreferences() =>
+        VoiceSettingsPersistence.Save(EffectiveAppPaths?.DataDirectory, new VoiceInputPreferences
+        {
+            Enabled = VoiceEnabled,
+            Engine = Engine,
+            SpokenLanguage = SpokenLanguage,
+            InputDevice = InputDevice,
+            AutoSend = AutoSend,
+        });
+
+    private void OnVoiceEnabledChanged(bool v)
+    {
+        VoiceEnabled = v;
+        if (!v)
+        {
+            IsTestingMic = false;
+        }
+
+        PersistPreferences();
+    }
+
+    private void OnEngineChanged(string v)
+    {
+        Engine = v;
+        PersistPreferences();
+    }
+
+    private void OnSpokenLanguageChanged(string v)
+    {
+        SpokenLanguage = v;
+        PersistPreferences();
+    }
+
+    private void OnInputDeviceChanged(string v)
+    {
+        InputDevice = v;
+        PersistPreferences();
+    }
+
+    private void OnAutoSendChanged(bool v)
+    {
+        AutoSend = v;
+        PersistPreferences();
+    }
+
+    private void OnShortcutChanged(string v)
+    {
+        Shortcut = v;
+        EffectiveSettings?.Update(s =>
+        {
+            if (string.IsNullOrWhiteSpace(v) || string.Equals(v, DefaultShortcut, StringComparison.OrdinalIgnoreCase))
+            {
+                s.ShortcutOverrides.Remove(ShortcutCommandId);
+            }
+            else
+            {
+                s.ShortcutOverrides[ShortcutCommandId] = v.Trim();
+            }
+        });
+    }
+
+    private void OnToggleMicTest(global::AwAUI.UI.PointerEvent _) => IsTestingMic = !IsTestingMic;
+
+    private void OnResetDefaults(global::AwAUI.UI.PointerEvent _)
+    {
+        VoiceEnabled = true;
+        Engine = "whisper-local";
+        SpokenLanguage = "auto";
+        InputDevice = "default";
+        AutoSend = false;
+        IsTestingMic = false;
+        Shortcut = DefaultShortcut;
+        EffectiveSettings?.Update(static s => s.ShortcutOverrides.Remove(ShortcutCommandId));
+        PersistPreferences();
+    }
+}

@@ -214,7 +214,7 @@ public sealed class CliTests
             lock (_received)
             {
                 _received.Write(bytes);
-                LastPosition = position;
+                LastPosition = position + (ulong)bytes.Length;
             }
             _signal.Release();
         }

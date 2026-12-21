@@ -1,0 +1,667 @@
+@using System.Globalization
+@using AwA.Arc.Motion
+@using AwAUI.Platform
+@using Octopus.App.Localization
+
+<div style="display: flex; flex-direction: column; gap: 10px;"
+     data-slot="permission-segmented-panel"
+     data-selected="@SelectedId">
+    <text style="font-size: 12px; font-weight: 500; color: var(--arc-text-secondary); margin-left: 2px;">
+        @AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionLabel)
+    </text>
+
+    <div class="aw-perm-track-outer"
+         tabindex="0"
+         data-slot="permission-track"
+         data-fraction="@DisplayFractionText"
+         @onpointerdown="HandleTrackPointerDown"
+         @onpointermove="HandleTrackPointerMove"
+         @onpointerup="HandleTrackPointerUp"
+         @onpointercancel="HandleTrackPointerCancel"
+         @onpointerenter="HandleTrackPointerEnter"
+         @onpointerleave="HandleTrackPointerLeave"
+         @onkeydown="HandleKeyDown">
+        <div class="aw-perm-track-host">
+            @if (Stops.Count > 0)
+            {
+                <div class="aw-perm-track-fill" style="@TrackFillStyle"></div>
+            }
+
+            @for (var i = 0; i < Stops.Count; i++)
+            {
+                var stopIndex = i;
+                var stop = Stops[stopIndex];
+                var isSelected = string.Equals(stop.Id, SelectedId, StringComparison.Ordinal);
+                var isHovered = !_isDragging && stopIndex == _hoveredIndex && stopIndex != VisualStopIndex;
+                <div @key="@stop.Id"
+                     class="@(isHovered ? "aw-perm-stop-slot hovered" : "aw-perm-stop-slot")"
+                     style="@StopSlotStyle(stopIndex)"
+                     data-slot="permission-stop"
+                     data-stop-id="@stop.Id"
+                     data-selected="@(isSelected ? "true" : "false")"
+                     @onclick="@(e => HandleStopClick(e, stopIndex))">
+                    <Icon Document="@StopIcon(stop)" Size="15px" />
+                </div>
+            }
+
+            @if (VisualStop is { } activeVisual)
+            {
+                <div class="aw-perm-thumb"
+                     data-slot="permission-thumb"
+                     style="@ThumbStyle">
+                    <Icon Document="@StopIcon(activeVisual)" Size="15px" />
+                </div>
+            }
+        </div>
+    </div>
+
+    @if (DisplayedStop is { } displayed)
+    {
+        <div style="display: flex; flex-direction: column; gap: 3px; padding: 2px 2px 0 2px;">
+            <text style="font-size: 14.5px; font-weight: 600; color: var(--arc-foreground);" data-slot="permission-selected-label">
+                @displayed.Label
+            </text>
+            <text style="font-size: 12px; color: var(--arc-text-secondary);" data-slot="permission-selected-description">
+                @displayed.Description
+            </text>
+        </div>
+    }
+</div>
+
+@code {
+    private const double TrackHeight = 36.0;
+    private const double ThumbSize = 34.0;
+    private const double ThumbRadius = ThumbSize * 0.5;
+    private const double EdgePad = TrackHeight * 0.5;
+    private const double DragThreshold = 4.0;
+
+    public IReadOnlyList<AwPermissionStop> Stops { get; set; } = [];
+
+    public string SelectedId { get; set; } = string.Empty;
+
+    public Action<string>? SelectedIdChanged { get; set; }
+
+    private MotionValue? _visualFraction;
+    private int _animGeneration;
+    private double _displayFraction;
+    private double _lastTrackWidth = 264.0;
+    private bool _isPointerDown;
+    private bool _isDragging;
+    private bool _isPointerHovering;
+    private double _pressX;
+    private double _dragOffsetX;
+    private int _hoveredIndex = -1;
+    private int _previewIndex = -1;
+
+    public double DisplayFraction => _displayFraction;
+
+    private int SelectedIndex
+    {
+        get
+        {
+            if (Stops.Count == 0)
+            {
+                return 0;
+            }
+
+            for (var i = 0; i < Stops.Count; i++)
+            {
+                if (string.Equals(Stops[i].Id, SelectedId, StringComparison.Ordinal))
+                {
+                    return i;
+                }
+            }
+
+            return 0;
+        }
+    }
+
+    private int VisualStopIndex => IndexForFraction(_displayFraction, Stops.Count);
+
+    private AwPermissionStop? VisualStop =>
+        Stops.Count > 0 ? Stops[Math.Clamp(VisualStopIndex, 0, Stops.Count - 1)] : null;
+
+    private AwPermissionStop? DisplayedStop
+    {
+        get
+        {
+            if (Stops.Count == 0)
+            {
+                return null;
+            }
+
+            if (_isDragging && _previewIndex >= 0 && _previewIndex < Stops.Count)
+            {
+                return Stops[_previewIndex];
+            }
+
+            if (_hoveredIndex >= 0 && _hoveredIndex < Stops.Count)
+            {
+                return Stops[_hoveredIndex];
+            }
+
+            return Stops[SelectedIndex];
+        }
+    }
+
+    private string DisplayFractionText => _displayFraction.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private string TrackFillStyle
+    {
+        get
+        {
+            var (r, g, b) = InterpolateAccentRgb(_displayFraction);
+            var isDark = ArcThemeManager.Appearance == ArcAppearance.Dark;
+            var a0 = isDark ? "0.09" : "0.08";
+            var a1 = isDark ? "0.18" : "0.15";
+            var a2 = isDark ? "0.30" : "0.26";
+            var frac = Math.Clamp(_displayFraction, 0.0, 1.0);
+            var usable = Math.Max(0.0, _lastTrackWidth - EdgePad * 2.0);
+            var thumbCenter = EdgePad + frac * usable;
+            var fillPx = Math.Clamp(thumbCenter + EdgePad, TrackHeight, Math.Max(TrackHeight, _lastTrackWidth));
+            var pct = _lastTrackWidth > 1.0 ? Math.Clamp(fillPx * 100.0 / _lastTrackWidth, 14.0, 100.0) : 100.0;
+            return $"width:{pct.ToString("0.##", CultureInfo.InvariantCulture)}%;background:linear-gradient(90deg, rgba({r},{g},{b},{a0}) 0%, rgba({r},{g},{b},{a1}) 55%, rgba({r},{g},{b},{a2}) 100%);";
+        }
+    }
+
+    private string ThumbStyle
+    {
+        get
+        {
+            var (r, g, b) = InterpolateAccentRgb(_displayFraction);
+            var hex = $"#{r:X2}{g:X2}{b:X2}";
+            var frac = Math.Clamp(_displayFraction, 0.0, 1.0);
+            var reduceMotion = ArcThemeManager.MotionLevel != ArcMotionLevel.Full;
+            var scale = reduceMotion
+                ? 1.0
+                : _isDragging ? 1.08 : _isPointerHovering ? 1.04 : 1.0;
+
+            var leftCalc = Stops.Count <= 1
+                ? "calc(50% - 17px)"
+                : $"calc(1px + {frac.ToString("0.####", CultureInfo.InvariantCulture)} * (100% - 36px))";
+
+            return $"left:{leftCalc};border-color:{hex};color:{hex};transform:scale({scale.ToString("0.##", CultureInfo.InvariantCulture)});";
+        }
+    }
+
+    private string StopSlotStyle(int index)
+    {
+        var stopFrac = FractionForIndex(index, Stops.Count);
+        var thumbCenter = XForFraction(_displayFraction, _lastTrackWidth, Stops.Count);
+        var stopCenter = XForFraction(stopFrac, _lastTrackWidth, Stops.Count);
+        var dist = Math.Abs(thumbCenter - stopCenter);
+        var opacity = Math.Clamp((dist - 8.0) / 10.0, 0.0, 1.0);
+        var leftCalc = Stops.Count <= 1
+            ? "calc(50% - 17px)"
+            : $"calc(1px + {stopFrac.ToString("0.####", CultureInfo.InvariantCulture)} * (100% - 36px))";
+
+        return $"left:{leftCalc};opacity:{opacity.ToString("0.###", CultureInfo.InvariantCulture)};";
+    }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        _displayFraction = FractionForIndex(SelectedIndex, Stops.Count);
+        EnsureMotionValue(_displayFraction);
+    }
+
+    protected override void OnUnmount()
+    {
+        DisposeMotionValue();
+        ResetPointerState();
+    }
+
+    protected override bool PropsEqual(Component other) => false;
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AwPermissionSegmentedPanel)other;
+        var prevId = SelectedId;
+        var prevCount = Stops.Count;
+
+        Stops = o.Stops;
+        SelectedId = o.SelectedId;
+        SelectedIdChanged = o.SelectedIdChanged;
+
+        if (!IsMounted || _isDragging)
+        {
+            return;
+        }
+
+        if (!string.Equals(prevId, SelectedId, StringComparison.Ordinal) || prevCount != Stops.Count)
+        {
+            var target = FractionForIndex(SelectedIndex, Stops.Count);
+            if (prevCount == Stops.Count)
+            {
+                AnimateFractionTo(target);
+            }
+            else
+            {
+                JumpFractionTo(target);
+            }
+        }
+    }
+
+    public void SelectStop(string id)
+    {
+        if (string.Equals(SelectedId, id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        SelectedId = id;
+        SelectedIdChanged?.Invoke(id);
+        AnimateFractionTo(FractionForIndex(SelectedIndex, Stops.Count));
+        Invalidate();
+    }
+
+    private void CommitIndex(int index)
+    {
+        if (Stops.Count == 0)
+        {
+            return;
+        }
+
+        index = Math.Clamp(index, 0, Stops.Count - 1);
+        var stop = Stops[index];
+        var target = FractionForIndex(index, Stops.Count);
+
+        _hoveredIndex = -1;
+        _previewIndex = -1;
+
+        if (!string.Equals(SelectedId, stop.Id, StringComparison.Ordinal))
+        {
+            SelectedId = stop.Id;
+            SelectedIdChanged?.Invoke(stop.Id);
+        }
+
+        AnimateFractionTo(target);
+        Invalidate();
+    }
+
+    private void EnsureMotionValue(double initial)
+    {
+        if (_visualFraction is not null)
+        {
+            return;
+        }
+
+        _visualFraction = new MotionValue(initial)
+        {
+            OnUpdate = OnVisualFractionUpdated,
+        };
+    }
+
+    private void DisposeMotionValue()
+    {
+        _animGeneration++;
+        if (_visualFraction is null)
+        {
+            return;
+        }
+
+        _visualFraction.OnUpdate = null;
+        _visualFraction.Dispose();
+        _visualFraction = null;
+    }
+
+    private void OnVisualFractionUpdated(double value)
+    {
+        _displayFraction = Math.Clamp(value, 0.0, 1.0);
+        Invalidate();
+    }
+
+    private void JumpFractionTo(double target)
+    {
+        _animGeneration++;
+        _displayFraction = Math.Clamp(target, 0.0, 1.0);
+        _visualFraction?.Jump(_displayFraction);
+        Invalidate();
+    }
+
+    private void AnimateFractionTo(double target)
+    {
+        target = Math.Clamp(target, 0.0, 1.0);
+        var clock = Root?.Clock;
+        if (!IsMounted || ArcThemeManager.MotionLevel != ArcMotionLevel.Full || clock is null)
+        {
+            JumpFractionTo(target);
+            return;
+        }
+
+        EnsureMotionValue(_displayFraction);
+        var generation = ++_animGeneration;
+        _visualFraction!.AnimateTo(
+            clock,
+            target,
+            ArcSpring.Snappy,
+            initialVelocity: null,
+            onSettled: () =>
+            {
+                if (!IsMounted || generation != _animGeneration)
+                {
+                    return;
+                }
+
+                _displayFraction = target;
+                Invalidate();
+            });
+    }
+
+    private void ResetPointerState()
+    {
+        _isPointerDown = false;
+        _isDragging = false;
+        _isPointerHovering = false;
+        _dragOffsetX = 0.0;
+        _hoveredIndex = -1;
+        _previewIndex = -1;
+    }
+
+    private void HandleStopClick(global::AwAUI.UI.PointerEvent e, int index)
+    {
+        e.StopPropagation();
+        CommitIndex(index);
+    }
+
+    private void HandleTrackPointerEnter(global::AwAUI.UI.PointerEvent e)
+    {
+        _isPointerHovering = true;
+        if (!_isPointerDown)
+        {
+            UpdateHoverFromPointer(e);
+        }
+
+        Invalidate();
+    }
+
+    private void HandleTrackPointerLeave(global::AwAUI.UI.PointerEvent e)
+    {
+        _isPointerHovering = false;
+        if (!_isPointerDown)
+        {
+            _hoveredIndex = -1;
+            Invalidate();
+        }
+    }
+
+    private void HandleTrackPointerDown(global::AwAUI.UI.PointerEvent e)
+    {
+        var count = Stops.Count;
+        if (count <= 1)
+        {
+            return;
+        }
+
+        if (e.PointerType == PointerType.Mouse && !e.Buttons.HasFlag(PointerButtons.Left) && e.Button != PointerButtons.Left)
+        {
+            return;
+        }
+
+        var (localX, width) = ResolvePointerLocalX(e);
+        _lastTrackWidth = width;
+        var thumbCenterX = XForFraction(_displayFraction, width, count);
+
+        e.CurrentTarget?.Focus();
+        e.CurrentTarget?.SetPointerCapture(e.PointerId);
+
+        _isPointerDown = true;
+        _pressX = localX;
+
+        if (Math.Abs(localX - thumbCenterX) <= ThumbRadius + 6.0)
+        {
+            _isDragging = true;
+            _dragOffsetX = localX - thumbCenterX;
+            _previewIndex = IndexForFraction(_displayFraction, count);
+        }
+        else
+        {
+            _isDragging = false;
+            _dragOffsetX = 0.0;
+            _hoveredIndex = IndexForFraction(FractionFromX(localX, width, count), count);
+        }
+
+        Invalidate();
+        e.StopPropagation();
+    }
+
+    private void HandleTrackPointerMove(global::AwAUI.UI.PointerEvent e)
+    {
+        var count = Stops.Count;
+        if (count <= 0)
+        {
+            return;
+        }
+
+        var (localX, width) = ResolvePointerLocalX(e);
+        _lastTrackWidth = width;
+
+        if (_isPointerDown && count > 1)
+        {
+            if (!_isDragging && Math.Abs(localX - _pressX) >= DragThreshold)
+            {
+                _isDragging = true;
+                _dragOffsetX = 0.0;
+            }
+
+            if (_isDragging)
+            {
+                var fraction = FractionFromX(localX - _dragOffsetX, width, count);
+                JumpFractionTo(fraction);
+                var preview = IndexForFraction(fraction, count);
+                if (preview != _previewIndex)
+                {
+                    _previewIndex = preview;
+                    Invalidate();
+                }
+            }
+            else
+            {
+                UpdateHoverFromLocalX(localX, width);
+            }
+
+            e.StopPropagation();
+            return;
+        }
+
+        UpdateHoverFromLocalX(localX, width);
+    }
+
+    private void HandleTrackPointerUp(global::AwAUI.UI.PointerEvent e)
+    {
+        if (!_isPointerDown)
+        {
+            return;
+        }
+
+        var wasDragging = _isDragging;
+        var dragOffset = _dragOffsetX;
+
+        _isPointerDown = false;
+        _isDragging = false;
+        _dragOffsetX = 0.0;
+        _previewIndex = -1;
+
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+
+        var count = Stops.Count;
+        if (count > 0)
+        {
+            var (localX, width) = ResolvePointerLocalX(e);
+            _lastTrackWidth = width;
+            var effectiveX = wasDragging ? localX - dragOffset : localX;
+            var targetIdx = IndexForFraction(FractionFromX(effectiveX, width, count), count);
+            CommitIndex(targetIdx);
+        }
+        else
+        {
+            Invalidate();
+        }
+
+        e.StopPropagation();
+    }
+
+    private void HandleTrackPointerCancel(global::AwAUI.UI.PointerEvent e)
+    {
+        if (!_isPointerDown && !_isDragging)
+        {
+            return;
+        }
+
+        _isPointerDown = false;
+        _isDragging = false;
+        _dragOffsetX = 0.0;
+        _previewIndex = -1;
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        AnimateFractionTo(FractionForIndex(SelectedIndex, Stops.Count));
+        Invalidate();
+    }
+
+    private void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        var count = Stops.Count;
+        if (count <= 1)
+        {
+            return;
+        }
+
+        if (e.PhysicalKey is PhysicalKey.ArrowLeft or PhysicalKey.ArrowDown
+            || string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal)
+            || string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            CommitIndex(Math.Max(0, SelectedIndex - 1));
+        }
+        else if (e.PhysicalKey is PhysicalKey.ArrowRight or PhysicalKey.ArrowUp
+            || string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal)
+            || string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            CommitIndex(Math.Min(count - 1, SelectedIndex + 1));
+        }
+        else if (e.PhysicalKey == PhysicalKey.Home || string.Equals(e.Key, "Home", StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            CommitIndex(0);
+        }
+        else if (e.PhysicalKey == PhysicalKey.End || string.Equals(e.Key, "End", StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            CommitIndex(count - 1);
+        }
+    }
+
+    private void UpdateHoverFromPointer(global::AwAUI.UI.PointerEvent e)
+    {
+        var (localX, width) = ResolvePointerLocalX(e);
+        _lastTrackWidth = width;
+        UpdateHoverFromLocalX(localX, width);
+    }
+
+    private void UpdateHoverFromLocalX(double localX, double width)
+    {
+        var count = Stops.Count;
+        if (count <= 0 || width < ThumbSize)
+        {
+            return;
+        }
+
+        var idx = IndexForFraction(FractionFromX(localX, width, count), count);
+        if (idx != _hoveredIndex)
+        {
+            _hoveredIndex = idx;
+            Invalidate();
+        }
+    }
+
+    private (double LocalX, double Width) ResolvePointerLocalX(global::AwAUI.UI.PointerEvent e)
+    {
+        var rect = e.CurrentTarget?.GetBoundingClientRect() ?? default;
+        var innerWidth = rect.Width > 8f ? rect.Width - 6.0 : _lastTrackWidth;
+        var localX = rect.Width > 8f ? (e.Position.X - rect.Left - 3.0) : e.Position.X;
+        return (localX, Math.Max(ThumbSize, innerWidth));
+    }
+
+    private (byte R, byte G, byte B) InterpolateAccentRgb(double fraction)
+    {
+        if (Stops.Count == 0)
+        {
+            return (0x10, 0xB9, 0x81);
+        }
+
+        if (Stops.Count == 1)
+        {
+            return StopAccentRgb(Stops[0]);
+        }
+
+        var scaled = Math.Clamp(fraction, 0.0, 1.0) * (Stops.Count - 1);
+        var lo = Math.Clamp((int)Math.Floor(scaled), 0, Stops.Count - 1);
+        var hi = Math.Clamp(lo + 1, 0, Stops.Count - 1);
+        var t = scaled - lo;
+        var a = StopAccentRgb(Stops[lo]);
+        var b = StopAccentRgb(Stops[hi]);
+        return (
+            (byte)Math.Round(a.R + (b.R - a.R) * t),
+            (byte)Math.Round(a.G + (b.G - a.G) * t),
+            (byte)Math.Round(a.B + (b.B - a.B) * t));
+    }
+
+    private static (byte R, byte G, byte B) StopAccentRgb(AwPermissionStop stop)
+    {
+        if (stop.IsDanger)
+        {
+            return (0xEF, 0x44, 0x44);
+        }
+
+        return stop.Id.ToLowerInvariant() switch
+        {
+            "acceptedits" or "plan" => (0x3B, 0x82, 0xF6),
+            "auto" => (0xF5, 0x9E, 0x0B),
+            _ => (0x10, 0xB9, 0x81),
+        };
+    }
+
+    private static SvgDocument StopIcon(AwPermissionStop stop)
+    {
+        if (stop.IsDanger)
+        {
+            return ArcIcons.TriangleAlert;
+        }
+
+        return stop.Id.ToLowerInvariant() switch
+        {
+            "plan" => ArcIcons.ListChecks,
+            "acceptedits" => ArcIcons.Pencil,
+            "auto" => ArcIcons.Zap,
+            _ => ArcIcons.Lock,
+        };
+    }
+
+    private static double FractionForIndex(int index, int count) =>
+        count <= 1 ? 0.0 : Math.Clamp(index / (double)(count - 1), 0.0, 1.0);
+
+    private static int IndexForFraction(double fraction, int count) =>
+        count <= 1 ? 0 : Math.Clamp((int)Math.Round(Math.Clamp(fraction, 0.0, 1.0) * (count - 1)), 0, count - 1);
+
+    private static double XForFraction(double fraction, double width, int count)
+    {
+        if (count <= 1)
+        {
+            return width * 0.5;
+        }
+
+        var usable = Math.Max(0.0, width - EdgePad * 2.0);
+        return EdgePad + Math.Clamp(fraction, 0.0, 1.0) * usable;
+    }
+
+    private static double FractionFromX(double x, double width, int count)
+    {
+        if (count <= 1)
+        {
+            return 0.0;
+        }
+
+        var usable = Math.Max(1.0, width - EdgePad * 2.0);
+        return Math.Clamp((x - EdgePad) / usable, 0.0, 1.0);
+    }
+}

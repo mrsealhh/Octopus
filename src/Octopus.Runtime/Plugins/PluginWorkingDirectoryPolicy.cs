@@ -118,6 +118,30 @@ public static class PluginWorkingDirectoryPolicy
     }
 
     /// <summary>
+    /// Compares two directory paths that may live on another machine, so they cannot be resolved locally:
+    /// surrounding whitespace and trailing separators (both <c>/</c> and <c>\</c>) are ignored.
+    /// </summary>
+    private static bool SameDirectory(string left, string right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
+        {
+            return false;
+        }
+
+        return string.Equals(
+            NormalizeRemoteDirectory(left),
+            NormalizeRemoteDirectory(right),
+            PathComparison);
+    }
+
+    private static string NormalizeRemoteDirectory(string path)
+    {
+        var trimmed = path.Trim();
+        var withoutTrailing = trimmed.TrimEnd('/', '\\');
+        return withoutTrailing.Length == 0 && trimmed.Length > 0 ? trimmed[..1] : withoutTrailing;
+    }
+
+    /// <summary>
     /// Returns <see langword="true"/> when <paramref name="project"/> is a local project on this computer and
     /// <paramref name="candidatePath"/> resolves (across all ancestor symlinks) inside the project root.
     /// </summary>
@@ -201,7 +225,16 @@ public static class PluginWorkingDirectoryPolicy
 
         if (!ProjectLocation.IsOnThisComputer(project))
         {
-            throw PluginApiException.Invalid("Custom \"workingDirectory\" is only allowed for local projects.");
+            // Forwarding the project's own directory is not an override — it is exactly what a launch without
+            // "workingDirectory" would use — so accept it instead of failing the launch. Plugins that do not
+            // branch on location naturally pass project.path for every project; rejecting that made dispatching
+            // to a cloud/SSH project impossible with no way to recover but a plugin update.
+            if (SameDirectory(requested.Trim(), project.Path))
+            {
+                return null;
+            }
+            throw PluginApiException.Invalid(
+                "Custom \"workingDirectory\" is only allowed for local projects; omit it to run in the project directory.");
         }
 
         var trimmedRequest = requested.Trim();

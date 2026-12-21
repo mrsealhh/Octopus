@@ -1,3 +1,5 @@
+using Octopus.Core.Mcp;
+
 namespace Octopus.Core.Terminals;
 
 /// <summary>Exactly what a pty starts.</summary>
@@ -12,7 +14,10 @@ public sealed record LaunchSpec(
     string? AccountDirectory = null);
 
 /// <summary>A planned terminal launch bound to an optional per-process lease released when that process exits, fails, restarts, or closes.</summary>
-public sealed record TerminalLaunch(LaunchSpec Spec, IDisposable? Lease = null) : IDisposable
+public sealed record TerminalLaunch(
+    LaunchSpec Spec,
+    IDisposable? Lease = null,
+    IReadOnlyList<SessionMcpEntry>? McpServers = null) : IDisposable
 {
     public void Dispose() => Lease?.Dispose();
 }

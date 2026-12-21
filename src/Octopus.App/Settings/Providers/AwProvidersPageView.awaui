@@ -1,0 +1,1252 @@
+@using global::System.Globalization
+@using global::Octopus.Agents.Providers
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Remote
+@using global::Octopus.Core.Agents
+@using global::Octopus.Platform
+@using global::Octopus.Remote.Relay
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-providers-page" data-lang="@LangVersion" data-rev="@Revision" data-provider-count="@_providers.Count">
+    <!-- Single-row header matching 08-04-settings-providers.dark.png -->
+    <div class="octo-settings-page-header">
+        <div class="octo-settings-title-row">
+            <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.ProvidersTitle)</text>
+            <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.ProvidersSubtitle)" />
+        </div>
+        <div class="octo-row-inline">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                            Size="ControlSize.Small"
+                            Rest="@(new AttributeDictionary { ["data-action"] = "providers-import-link" })"
+                            OnClick="OnOpenImportLink">
+                <Icon Document="@ArcIcons.Link2" Size="13px" />
+                <span>@AwSettingsText.Bi("从链接导入", "Import from Link")</span>
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                            Size="ControlSize.Small"
+                            Rest="@(new AttributeDictionary { ["data-action"] = "providers-add" })"
+                            OnClick="OnStartNewProvider">
+                <Icon Document="@ArcIcons.Plus" Size="13px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.ProvidersAddButton)</span>
+            </AwA.Arc.Button>
+        </div>
+    </div>
+
+    <!-- CoWork Bound Model Quota Strip wired to CoWorkIntegrationService -->
+    <div class="octo-settings-card-muted" data-slot="providers-cowork-strip">
+        <div class="octo-row-between" style="flex-wrap: wrap;">
+            <div class="octo-col" style="gap: 3px; flex: 1; min-width: 220px;">
+                <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                    <Icon Document="@ArcIcons.Link2" Size="13px" />
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("CoWork 模型额度", "CoWork Model Quota")</text>
+                    <AwA.Arc.Badge Variant="@CoWorkBadgeVariant">@CoWorkBadgeText</AwA.Arc.Badge>
+                    @if (!string.IsNullOrWhiteSpace(CoWorkBalanceDisplay))
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@CoWorkBalanceDisplay</AwA.Arc.Badge>
+                    }
+                </div>
+                <text class="octo-settings-row-desc">@CoWorkSubtitleText</text>
+            </div>
+            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                @if (CoWorkTeamOptions.Count > 1)
+                {
+                    <div style="width: 170px;">
+                        <AwA.Arc.Select Value="@SelectedCoWorkTeamId"
+                                        ValueChanged="OnCoWorkTeamChanged"
+                                        Options="@CoWorkTeamOptions"
+                                        Disabled="@IsCoWorkBusy"
+                                        Size="ControlSize.Small" />
+                    </div>
+                }
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@IsCoWorkBusy" Disabled="@IsCoWorkBusy" OnClick="OnRefreshCoWork">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                </AwA.Arc.Button>
+                @if (IsCoWorkActive)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsCoWorkBusy" Disabled="@IsCoWorkBusy" OnClick="OnSyncCoWorkModels">
+                        <Icon Document="@ArcIcons.Zap" Size="12px" />
+                        <span>@AwSettingsText.Bi("同步模型", "Sync Models")</span>
+                    </AwA.Arc.Button>
+                }
+                else
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenCoWorkBind">
+                        <span>@(IsCoWorkSignedIn ? AwSettingsText.Bi("绑定 CoWork", "Link CoWork") : "CoWork")</span>
+                    </AwA.Arc.Button>
+                }
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(ErrorBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorBanner" Dismissible="true" OnDismiss="@(() => ErrorBanner = "")" />
+    }
+
+    @if (!string.IsNullOrWhiteSpace(StatusBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
+    }
+
+    @if (IsEditing)
+    {
+        <div class="octo-settings-card" data-slot="provider-editor-card">
+            <div class="octo-row-between">
+                <text style="font-weight: 600; font-size: var(--arc-type-base);">
+                    @(IsNewDraft ? AppLangResources.Get(AppLangResourceKind.ProvidersAddButton) : AppLangResources.Get(AppLangResourceKind.ProvidersConfigure))
+                </text>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelEditor())">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+
+            @if (IsNewDraft)
+            {
+                <div class="octo-col" style="gap: 6px;">
+                    <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.ProvidersQuickPresets)</text>
+                    <div class="octo-wrap-row">
+                        @foreach (var preset in ProviderPresets.All.Take(6))
+                        {
+                            var capturedPreset = preset;
+                            <AwA.Arc.Button @key="@capturedPreset.Id"
+                                            Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            OnClick="@(_ => ApplyPreset(capturedPreset))">
+                                @(AwSettingsText.IsChinese ? capturedPreset.NameZh : capturedPreset.Name)
+                            </AwA.Arc.Button>
+                        }
+                    </div>
+                </div>
+            }
+
+            <AwSettingsGroup>
+                <AwSettingsRow Header="@AwSettingsText.Bi("显示名称", "Name")">
+                    <div style="width: 280px;">
+                        <AwA.Arc.Input Value="@DraftName" ValueChanged="@(v => DraftName = v)" Placeholder="My Gateway / DeepSeek" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersProtocolLabel)">
+                    <div style="width: 240px;">
+                        <AwA.Arc.Select Value="@DraftProtocol" ValueChanged="@(v => DraftProtocol = v)" Options="@ProtocolOptions" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersBaseUrlLabel)">
+                    <div style="width: 320px;">
+                        <AwA.Arc.Input Value="@DraftBaseUrl" ValueChanged="@(v => DraftBaseUrl = v)" Placeholder="https://api.openai.com/v1" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersApiKeyLabel)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.ProvidersApiKeySavedHint)">
+                    <div style="width: 320px;">
+                        <AwA.Arc.PasswordField Value="@DraftApiKey" ValueChanged="@(v => DraftApiKey = v)" Placeholder="sk-..." Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersModelsHeading)"
+                               Description="@AwSettingsText.Bi("逗号分隔的模型 ID，可点击拉取自动从 /models 端点获取。", "Comma-separated model IDs; click Fetch Models to query /models automatically.")">
+                    <div class="octo-row-inline">
+                        <div style="width: 240px;">
+                            <AwA.Arc.Input Value="@DraftModels" ValueChanged="@(v => DraftModels = v)" Placeholder="claude-sonnet-4-5, gpt-5, gemini-2.5-pro" Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@IsFetchingModels" Disabled="@IsFetchingModels" OnClick="OnFetchDraftModels">
+                            <Icon Document="@ArcIcons.Download" Size="12px" />
+                            <span>@AppLangResources.Get(AppLangResourceKind.ProvidersFetchModels)</span>
+                        </AwA.Arc.Button>
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("附加请求头 (Headers)", "Custom HTTP Headers")"
+                               Description="@AwSettingsText.Bi("每行一个 Key=Value，随请求转发的非敏感自定义 HTTP 头。", "One Key=Value per line for non-secret custom HTTP headers.")">
+                    <div style="width: 320px;">
+                        <AwA.Arc.Textarea Value="@DraftHeadersText" ValueChanged="@(v => DraftHeadersText = v)" Rows="2" Placeholder="X-Custom-Header=value" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersAllowRemoteTunnelLabel)">
+                    <AwA.Arc.Switch Checked="@DraftAllowTunnel" CheckedChanged="@(v => DraftAllowTunnel = v)" />
+                </AwSettingsRow>
+            </AwSettingsGroup>
+
+            @if (!string.IsNullOrWhiteSpace(TestResultMessage))
+            {
+                <AwA.Arc.Alert Tone="@(TestResultOk ? AlertTone.Success : AlertTone.Warning)"
+                               Title="@TestResultMessage"
+                               Dismissible="true"
+                               OnDismiss="@(() => TestResultMessage = "")" />
+            }
+
+            <div class="octo-row-between">
+                <div class="octo-row-inline">
+                    @if (!IsNewDraft)
+                    {
+                        @if (ConfirmDeleteId == DraftId)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => RemoveProvider(DraftId))">
+                                @AwSettingsText.Bi("确认删除", "Confirm Delete")
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ConfirmDeleteId = "")">
+                                @AppLangResources.Get(AppLangResourceKind.Cancel)
+                            </AwA.Arc.Button>
+                        }
+                        else
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ConfirmDeleteId = DraftId)">
+                                <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                                <span>@AwSettingsText.Bi("删除", "Delete")</span>
+                            </AwA.Arc.Button>
+                        }
+                    }
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@IsTesting" OnClick="OnTestDraftConnection">
+                        @AppLangResources.Get(AppLangResourceKind.ProvidersTestConnection)
+                    </AwA.Arc.Button>
+                    @if (!IsNewDraft)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnCopyDraftShareLink">
+                            <Icon Document="@ArcIcons.Share2" Size="12px" />
+                            <span>@AwSettingsText.Bi("复制分享链接", "Copy Share Link")</span>
+                        </AwA.Arc.Button>
+                    }
+                </div>
+                <div class="octo-row-inline">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelEditor())">
+                        @AppLangResources.Get(AppLangResourceKind.Cancel)
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSaveProvider">
+                        @AppLangResources.Get(AppLangResourceKind.Save)
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Serene Empty State CTA matching 08-04-settings-providers.dark.png -->
+    @if (_providers.Count == 0 && !IsEditing)
+    {
+        <div class="octo-settings-empty-card" data-slot="providers-empty-state">
+            <div class="octo-settings-empty-icon-circle">
+                <Icon Document="@ArcIcons.Zap" Size="18px" />
+            </div>
+            <text class="octo-settings-row-desc" style="max-width: 440px;">@AppLangResources.Get(AppLangResourceKind.ProvidersEmptyHint)</text>
+            <div class="octo-row-inline" style="margin-top: 4px;">
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStartNewProvider">
+                    <Icon Document="@ArcIcons.Plus" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.ProvidersAddButton)</span>
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+    else if (_providers.Count > 0)
+    {
+        <div class="octo-col" style="gap: 6px;">
+            <text class="octo-settings-section-label">
+                @AwSettingsText.Bi($"已托管的模型提供商（{_providers.Count}）", $"Managed Providers ({_providers.Count})")
+            </text>
+            <div class="octo-settings-list-card">
+                @foreach (var item in _providers)
+                {
+                    var captured = item;
+                    <div @key="@captured.Id" class="octo-settings-list-row" data-slot="provider-row" data-provider-id="@captured.Id">
+                        <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 10px;">
+                            <ModelIconView IconKey="@ModelIcons.KeyFor(captured.PrimaryModel)" Size="18" />
+                            <div class="octo-col" style="gap: 3px; min-width: 0; flex: 1;">
+                                <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@captured.Name</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.ProtocolLabel</AwA.Arc.Badge>
+                                    @if (!string.IsNullOrWhiteSpace(captured.BaseUrl))
+                                    {
+                                        <text class="octo-settings-mono" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.BaseUrl</text>
+                                    }
+                                    @if (captured.AllowRemoteTunnel)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi("隧道", "Tunnel")</AwA.Arc.Badge>
+                                    }
+                                </div>
+                                <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                    @(captured.ModelCount > 0
+                                        ? AwSettingsText.Bi($"{captured.ModelCount} 个模型 · {captured.ModelsCsv}", $"{captured.ModelCount} model(s) · {captured.ModelsCsv}")
+                                        : AwSettingsText.Bi("使用协议默认模型列表", "Using protocol default models"))
+                                </text>
+                            </div>
+                        </div>
+                        <div class="octo-settings-row-control" style="gap: 6px;">
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CopyShareLink(captured))">
+                                <Icon Document="@ArcIcons.Share2" Size="12px" />
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => TestRowConnection(captured))">
+                                @AppLangResources.Get(AppLangResourceKind.ProvidersTestConnection)
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => EditProvider(captured))">
+                                @AppLangResources.Get(AppLangResourceKind.ProvidersConfigure)
+                            </AwA.Arc.Button>
+                            <div class="octo-settings-vsep" />
+                            <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleProvider(captured.Id, v))" />
+                            @if (ConfirmDeleteId == captured.Id)
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => RemoveProvider(captured.Id))">
+                                    @AwSettingsText.Bi("确认", "Confirm")
+                                </AwA.Arc.Button>
+                            }
+                            else
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ConfirmDeleteId = captured.Id)">
+                                    <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                                </AwA.Arc.Button>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    public sealed record ProviderRow(
+        string Id,
+        string Name,
+        ProviderProtocol Protocol,
+        string ProtocolLabel,
+        string BaseUrl,
+        string ModelsCsv,
+        string PrimaryModel,
+        int ModelCount,
+        bool AllowRemoteTunnel,
+        bool Enabled);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public IProviderStore? ProviderStore { get; set; }
+
+    public ISecretStore? SecretStore { get; set; }
+
+    public IModelProviderService? ModelProviderService { get; set; }
+
+    public CoWorkIntegrationService? CoWorkService { get; set; }
+
+    public int RefreshVersion { get; set; }
+
+    public Action? OnImportDeepLinkRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _isEditing;
+
+    [State]
+    private bool _isNewDraft;
+
+    [State]
+    private string _draftId = "";
+
+    [State]
+    private string _draftName = "";
+
+    [State]
+    private string _draftProtocol = nameof(ProviderProtocol.Anthropic);
+
+    [State]
+    private string _draftBaseUrl = "";
+
+    [State]
+    private string _draftApiKey = "";
+
+    [State]
+    private string _draftModels = "";
+
+    [State]
+    private string _draftHeadersText = "";
+
+    [State]
+    private bool _draftAllowTunnel = true;
+
+    [State]
+    private string _confirmDeleteId = "";
+
+    [State]
+    private bool _isTesting;
+
+    [State]
+    private bool _isFetchingModels;
+
+    [State]
+    private bool _isCoWorkBusy;
+
+    [State]
+    private string _selectedCoWorkTeamId = "";
+
+    [State]
+    private string _testResultMessage = "";
+
+    [State]
+    private bool _testResultOk;
+
+    [State]
+    private string _statusBanner = "";
+
+    [State]
+    private string _errorBanner = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<ProviderRow> _providers = [];
+    private IProviderStore? _subscribedStore;
+    private IModelProviderService? _subscribedService;
+    private CoWorkIntegrationService? _subscribedCoWork;
+    private bool _mounted;
+
+    public IReadOnlyList<ProviderRow> Providers => _providers;
+
+    public int ProviderCount => _providers.Count;
+
+    private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
+
+    private ISecretStore? EffectiveSecretStore => AwSettingsServices.Resolve(SecretStore);
+
+    private IModelProviderService? EffectiveProviderService => AwSettingsServices.Resolve(ModelProviderService);
+
+    private CoWorkIntegrationService? EffectiveCoWork => AwSettingsServices.Resolve(CoWorkService);
+
+    private bool IsCoWorkSignedIn => EffectiveCoWork?.IsSignedIn == true;
+
+    private bool IsCoWorkActive => EffectiveCoWork?.IsActive == true;
+
+    private string CoWorkBadgeText => EffectiveCoWork switch
+    {
+        null or { IsSignedIn: false } => AwSettingsText.Bi("未登录 Octopus", "Not Signed In"),
+        { IsActive: true } => AwSettingsText.Bi("已绑定", "Linked"),
+        { IsBound: true } => AwSettingsText.Bi("需重新授权", "Re-auth Required"),
+        _ => AwSettingsText.Bi("未绑定 CoWork", "Not Linked"),
+    };
+
+    private BadgeVariant CoWorkBadgeVariant => EffectiveCoWork switch
+    {
+        { IsActive: true } => BadgeVariant.Success,
+        { IsBound: true } => BadgeVariant.Warning,
+        _ => BadgeVariant.Secondary,
+    };
+
+    private string CoWorkBalanceDisplay
+    {
+        get
+        {
+            if (EffectiveCoWork?.Status?.Wallet is { } w)
+            {
+                var sym = string.Equals(w.Currency, "CNY", StringComparison.OrdinalIgnoreCase) ? "¥" : "$";
+                return string.Create(CultureInfo.InvariantCulture, $"{sym}{w.AvailableBalance:0.00}");
+            }
+
+            return "";
+        }
+    }
+
+    private string CoWorkSubtitleText
+    {
+        get
+        {
+            if (EffectiveCoWork is not { IsSignedIn: true } cw)
+            {
+                return AwSettingsText.Bi(
+                    "请先点击右上角登录 Octopus 账号，再在账号设置中一对一绑定 CoWork 使用模型余额。",
+                    "Sign in to your Octopus account first, then bind CoWork in Account settings to use shared credits.");
+            }
+
+            if (cw.IsActive && cw.Status is { } st)
+            {
+                var id = st.CoWorkEmail ?? st.CoWorkDisplayName ?? "CoWork";
+                var team = string.IsNullOrWhiteSpace(st.SelectedTeamName) ? "" : $" · {st.SelectedTeamName}";
+                return AwSettingsText.Bi($"已连接：{id}{team} — 点击「同步模型」将 CoWork 托管模型同步至所有智能体。", $"Connected: {id}{team} — Click Sync Models to provision CoWork models across agents.");
+            }
+
+            return AwSettingsText.Bi(
+                "尚未绑定 CoWork 账号，绑定后可直接共享模型余额与托管端点。",
+                "CoWork account not linked yet. Link it to share model credits and managed endpoints.");
+        }
+    }
+
+    private IReadOnlyList<SelectOption> CoWorkTeamOptions =>
+        EffectiveCoWork?.Teams is { Count: > 0 } teams
+            ? [.. teams.Select(static t => new SelectOption(t.Id, t.Name))]
+            : [];
+
+    private static readonly IReadOnlyList<SelectOption> ProtocolOptions =
+    [
+        new(nameof(ProviderProtocol.Anthropic), "Anthropic Messages"),
+        new(nameof(ProviderProtocol.OpenAIResponses), "OpenAI Responses"),
+        new(nameof(ProviderProtocol.OpenAIChat), "OpenAI Chat Compatible"),
+        new(nameof(ProviderProtocol.Gemini), "Google Gemini"),
+        new(nameof(ProviderProtocol.GeminiOfficialKey), "Gemini Official Key"),
+    ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        AttachStoreEvents();
+        _subscribedCoWork = EffectiveCoWork;
+        if (_subscribedCoWork is not null)
+        {
+            _subscribedCoWork.Changed += OnCoWorkChanged;
+            SelectedCoWorkTeamId = _subscribedCoWork.Status?.SelectedTeamId ?? "";
+            if (_subscribedCoWork.IsSignedIn && _subscribedCoWork.Status is null)
+            {
+                _ = RefreshCoWorkAsync(_subscribedCoWork);
+            }
+        }
+
+        ReloadProviders();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedCoWork is not null)
+        {
+            _subscribedCoWork.Changed -= OnCoWorkChanged;
+            _subscribedCoWork = null;
+        }
+
+        DetachStoreEvents();
+    }
+
+    public void ReloadProviders()
+    {
+        _providers.Clear();
+        IReadOnlyList<ModelProviderRecord> source = EffectiveProviderStore is { } store
+            ? store.Current.Providers
+            : EffectiveProviderService is { } svc
+                ? svc.ListProviders()
+                : [];
+
+        foreach (var record in source)
+        {
+            _providers.Add(ToRow(record));
+        }
+
+        Revision++;
+    }
+
+    public bool SaveProvider(
+        string name,
+        ProviderProtocol protocol,
+        string baseUrl,
+        string? apiKey = null,
+        string? modelsCsv = null,
+        bool allowRemoteTunnel = true,
+        string? existingId = null)
+    {
+        var trimmedName = name?.Trim() ?? "";
+        var trimmedUrl = baseUrl?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(trimmedName)
+            || (protocol != ProviderProtocol.GeminiOfficialKey && string.IsNullOrWhiteSpace(trimmedUrl)))
+        {
+            ErrorBanner = AwSettingsText.Bi("请填写提供商名称和 Base URL。", "Provider name and Base URL are required.");
+            return false;
+        }
+
+        ErrorBanner = "";
+        var id = string.IsNullOrWhiteSpace(existingId) ? Guid.NewGuid().ToString("N")[..12] : existingId.Trim();
+        var modelIds = (modelsCsv ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var record = new ModelProviderRecord
+        {
+            Id = id,
+            Name = trimmedName,
+            Protocol = protocol,
+            BaseUrl = trimmedUrl,
+            AllowRemoteTunnel = allowRemoteTunnel,
+            Enabled = true,
+            Models = [.. modelIds.Select(static m => new ManagedModelSpec { Id = m, Enabled = true })],
+            Headers = ParseKeyValueLines(DraftHeadersText),
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+
+        var store = EffectiveProviderStore;
+        var service = EffectiveProviderService;
+        var secrets = EffectiveSecretStore;
+
+        if (store is not null)
+        {
+            store.Update(doc =>
+            {
+                var idx = doc.Providers.FindIndex(p => string.Equals(p.Id, record.Id, StringComparison.Ordinal));
+                if (idx >= 0)
+                {
+                    record.CreatedAt = doc.Providers[idx].CreatedAt;
+                    record.Enabled = doc.Providers[idx].Enabled;
+                    doc.Providers[idx] = record;
+                }
+                else
+                {
+                    doc.Providers.Add(record);
+                }
+            });
+
+            if (secrets is not null && !string.IsNullOrWhiteSpace(apiKey))
+            {
+                _ = secrets.SetAsync(global::Octopus.Agents.Providers.ModelProviderService.SecretServiceName, record.Id, apiKey.Trim());
+            }
+
+            ReloadProviders();
+        }
+        else if (service is not null)
+        {
+            _ = SaveViaServiceAsync(service, record, string.IsNullOrWhiteSpace(apiKey) ? null : apiKey.Trim());
+        }
+        else
+        {
+            var row = ToRow(record);
+            var idx = _providers.FindIndex(p => string.Equals(p.Id, row.Id, StringComparison.Ordinal));
+            if (idx >= 0)
+            {
+                _providers[idx] = row;
+            }
+            else
+            {
+                _providers.Add(row);
+            }
+
+            Revision++;
+        }
+
+        IsEditing = false;
+        ConfirmDeleteId = "";
+        StatusBanner = AwSettingsText.Bi($"已保存提供商「{record.Name}」。", $"Saved provider '{record.Name}'.");
+        return true;
+    }
+
+    public void ToggleProvider(string id, bool enabled)
+    {
+        if (EffectiveProviderStore is { } store)
+        {
+            store.Update(doc =>
+            {
+                var target = doc.Providers.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+                if (target is not null)
+                {
+                    target.Enabled = enabled;
+                }
+            });
+            ReloadProviders();
+            return;
+        }
+
+        if (EffectiveProviderService is { } service)
+        {
+            service.SetEnabled(id, enabled);
+            ReloadProviders();
+            return;
+        }
+
+        var idx = _providers.FindIndex(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+        if (idx >= 0)
+        {
+            _providers[idx] = _providers[idx] with { Enabled = enabled };
+            Revision++;
+        }
+    }
+
+    public void RemoveProvider(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return;
+        }
+
+        if (EffectiveProviderStore is { } store)
+        {
+            var providerRef = AgentBackendRefs.Provider(id);
+            var tunnelRef = AgentBackendRefs.Tunnel(id);
+            store.Update(doc =>
+            {
+                doc.Providers.RemoveAll(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+                doc.PinnedPresets.RemoveAll(p =>
+                    string.Equals(p.BackendRef, providerRef, StringComparison.Ordinal)
+                    || string.Equals(p.BackendRef, tunnelRef, StringComparison.Ordinal));
+            });
+
+            if (EffectiveSecretStore is { } secrets)
+            {
+                _ = secrets.DeleteAsync(global::Octopus.Agents.Providers.ModelProviderService.SecretServiceName, id);
+            }
+
+            ReloadProviders();
+        }
+        else if (EffectiveProviderService is { } service)
+        {
+            _ = RemoveViaServiceAsync(service, id);
+        }
+        else
+        {
+            _providers.RemoveAll(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+            Revision++;
+        }
+
+        ConfirmDeleteId = "";
+        if (string.Equals(DraftId, id, StringComparison.Ordinal))
+        {
+            IsEditing = false;
+        }
+    }
+
+    private void AttachStoreEvents()
+    {
+        DetachStoreEvents();
+        _subscribedStore = EffectiveProviderStore;
+        if (_subscribedStore is not null)
+        {
+            _subscribedStore.Changed += OnExternalStoreChanged;
+            return;
+        }
+
+        _subscribedService = EffectiveProviderService;
+        if (_subscribedService is not null)
+        {
+            _subscribedService.Changed += OnExternalStoreChanged;
+        }
+    }
+
+    private void DetachStoreEvents()
+    {
+        if (_subscribedStore is not null)
+        {
+            _subscribedStore.Changed -= OnExternalStoreChanged;
+            _subscribedStore = null;
+        }
+
+        if (_subscribedService is not null)
+        {
+            _subscribedService.Changed -= OnExternalStoreChanged;
+            _subscribedService = null;
+        }
+    }
+
+    private void OnExternalStoreChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                ReloadProviders();
+            }
+        });
+
+    private void OnCoWorkChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted)
+            {
+                return;
+            }
+
+            SelectedCoWorkTeamId = EffectiveCoWork?.Status?.SelectedTeamId ?? "";
+            Revision++;
+        });
+
+    private void OnRefreshCoWork(global::AwAUI.UI.PointerEvent e)
+    {
+        ReloadProviders();
+        if (EffectiveCoWork is { } cw)
+        {
+            _ = RefreshCoWorkAsync(cw);
+        }
+    }
+
+    private async Task RefreshCoWorkAsync(CoWorkIntegrationService cw)
+    {
+        if (IsCoWorkBusy)
+        {
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                IsCoWorkBusy = true;
+            }
+        });
+        try
+        {
+            await cw.RefreshStatusAsync().ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    SelectedCoWorkTeamId = cw.Status?.SelectedTeamId ?? "";
+                    Revision++;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or RelayException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsCoWorkBusy = false;
+                }
+            });
+        }
+    }
+
+    private void OnCoWorkTeamChanged(string teamId)
+    {
+        SelectedCoWorkTeamId = teamId;
+        if (EffectiveCoWork is { } cw)
+        {
+            _ = SwitchCoWorkTeamAsync(cw, teamId);
+        }
+    }
+
+    private async Task SwitchCoWorkTeamAsync(CoWorkIntegrationService cw, string teamId)
+    {
+        IsCoWorkBusy = true;
+        try
+        {
+            var (ok, err) = await cw.SelectTeamAsync(teamId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                if (!ok && !string.IsNullOrWhiteSpace(err))
+                {
+                    ErrorBanner = err;
+                }
+                else
+                {
+                    StatusBanner = AwSettingsText.Bi("已切换 CoWork 计费团队。", "Switched CoWork billing team.");
+                }
+
+                Revision++;
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsCoWorkBusy = false;
+                }
+            });
+        }
+    }
+
+    private void OnSyncCoWorkModels(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveCoWork is { } cw)
+        {
+            _ = SyncCoWorkModelsAsync(cw);
+        }
+    }
+
+    private async Task SyncCoWorkModelsAsync(CoWorkIntegrationService cw)
+    {
+        if (IsCoWorkBusy)
+        {
+            return;
+        }
+
+        IsCoWorkBusy = true;
+        ErrorBanner = "";
+        try
+        {
+            var res = await cw.SyncProvidersAsync().ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                switch (res)
+                {
+                    case ProviderSyncOk ok:
+                        StatusBanner = AwSettingsText.Bi($"已从 CoWork 同步 {ok.ModelCount} 个可用模型。", $"Synced {ok.ModelCount} model(s) from CoWork.");
+                        ReloadProviders();
+                        break;
+                    case ProviderSyncFailed failed:
+                        ErrorBanner = failed.Error;
+                        break;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or RelayException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsCoWorkBusy = false;
+                }
+            });
+        }
+    }
+
+    private void OnOpenCoWorkBind(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveCoWork is { IsSignedIn: true } cw && cw.GetBindPageUrl() is { Length: > 0 } url
+            && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && AwSettingsServices.Resolve<AwPlatformServices>(null) is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+            return;
+        }
+
+        StatusBanner = AwSettingsText.Bi("请在「账号与设备」登录后绑定 CoWork。", "Sign in under Account & Devices to bind CoWork.");
+    }
+
+    private void OnFetchDraftModels(global::AwAUI.UI.PointerEvent e) => _ = FetchDraftModelsAsync();
+
+    private async Task FetchDraftModelsAsync()
+    {
+        if (IsFetchingModels)
+        {
+            return;
+        }
+
+        if (EffectiveProviderService is not { } svc)
+        {
+            ErrorBanner = AwSettingsText.Bi("当前未初始化模型提供商服务。", "Model provider service is unavailable.");
+            return;
+        }
+
+        var protocol = Enum.TryParse<ProviderProtocol>(DraftProtocol, ignoreCase: true, out var parsed)
+            ? parsed
+            : ProviderProtocol.OpenAIChat;
+        var record = new ModelProviderRecord
+        {
+            Id = string.IsNullOrWhiteSpace(DraftId) ? "draft-fetch" : DraftId,
+            Name = DraftName.Trim(),
+            Protocol = protocol,
+            BaseUrl = DraftBaseUrl.Trim(),
+            Headers = ParseKeyValueLines(DraftHeadersText),
+        };
+
+        IsFetchingModels = true;
+        ErrorBanner = "";
+        try
+        {
+            var models = await svc.FetchRemoteModelsAsync(record, string.IsNullOrWhiteSpace(DraftApiKey) ? null : DraftApiKey.Trim()).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                if (models.Count > 0)
+                {
+                    DraftModels = string.Join(", ", models.Select(static m => m.Id));
+                    StatusBanner = AwSettingsText.Bi($"已从端点拉取 {models.Count} 个模型。", $"Fetched {models.Count} model(s) from endpoint.");
+                }
+                else
+                {
+                    StatusBanner = AwSettingsText.Bi("端点未返回模型列表。", "Endpoint returned no models.");
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsFetchingModels = false;
+                }
+            });
+        }
+    }
+
+    private void OnCopyDraftShareLink(global::AwAUI.UI.PointerEvent _)
+    {
+        var protocol = Enum.TryParse<ProviderProtocol>(DraftProtocol, ignoreCase: true, out var parsed)
+            ? parsed
+            : ProviderProtocol.OpenAIChat;
+        var modelIds = DraftModels
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        var record = new ModelProviderRecord
+        {
+            Id = string.IsNullOrWhiteSpace(DraftId) ? Guid.NewGuid().ToString("N")[..12] : DraftId,
+            Name = DraftName.Trim(),
+            Protocol = protocol,
+            BaseUrl = DraftBaseUrl.Trim(),
+            AllowRemoteTunnel = DraftAllowTunnel,
+            Models = [.. modelIds.Select(static m => new ManagedModelSpec { Id = m, Enabled = true })],
+            Headers = ParseKeyValueLines(DraftHeadersText),
+        };
+        CopyShareUriForRecord(record);
+    }
+
+    private void CopyShareLink(ProviderRow row)
+    {
+        var record = EffectiveProviderStore?.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, row.Id, StringComparison.Ordinal))
+            ?? new ModelProviderRecord
+            {
+                Id = row.Id,
+                Name = row.Name,
+                Protocol = row.Protocol,
+                BaseUrl = row.BaseUrl,
+                AllowRemoteTunnel = row.AllowRemoteTunnel,
+                Models = [.. row.ModelsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(static m => new ManagedModelSpec { Id = m, Enabled = true })],
+            };
+        CopyShareUriForRecord(record);
+    }
+
+    private void CopyShareUriForRecord(ModelProviderRecord record)
+    {
+        var uri = ProviderImportLink.BuildShareUri(record);
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(uri);
+        }
+
+        StatusBanner = AwSettingsText.Bi($"已复制「{record.Name}」的 OPIP v1 分享链接（不含 API 密钥）。", $"Copied OPIP v1 share link for '{record.Name}' (API key excluded).");
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnOpenImportLink(global::AwAUI.UI.PointerEvent _)
+    {
+        ErrorBanner = "";
+        OnImportDeepLinkRequested?.Invoke();
+    }
+
+    private void OnStartNewProvider(global::AwAUI.UI.PointerEvent _)
+    {
+        ErrorBanner = "";
+        TestResultMessage = "";
+        ConfirmDeleteId = "";
+        IsNewDraft = true;
+        DraftId = "";
+        DraftName = "";
+        DraftProtocol = nameof(ProviderProtocol.OpenAIChat);
+        DraftBaseUrl = "";
+        DraftApiKey = "";
+        DraftModels = "";
+        DraftHeadersText = "";
+        DraftAllowTunnel = true;
+        IsEditing = true;
+    }
+
+    private void ApplyPreset(ProviderPreset preset)
+    {
+        DraftName = AwSettingsText.IsChinese ? preset.NameZh : preset.Name;
+        DraftProtocol = preset.Protocol.ToString();
+        DraftBaseUrl = preset.BaseUrl;
+        DraftModels = string.Join(", ", preset.DefaultModels.Select(static m => m.Id));
+        TestResultMessage = "";
+    }
+
+    private void EditProvider(ProviderRow row)
+    {
+        ErrorBanner = "";
+        TestResultMessage = "";
+        ConfirmDeleteId = "";
+        IsNewDraft = false;
+        DraftId = row.Id;
+        DraftName = row.Name;
+        DraftProtocol = row.Protocol.ToString();
+        DraftBaseUrl = row.BaseUrl;
+        DraftApiKey = "";
+        DraftModels = row.ModelsCsv;
+        DraftAllowTunnel = row.AllowRemoteTunnel;
+        var existing = EffectiveProviderStore?.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, row.Id, StringComparison.Ordinal));
+        DraftHeadersText = existing is { Headers.Count: > 0 }
+            ? string.Join('\n', existing.Headers.Select(static kv => $"{kv.Key}={kv.Value}"))
+            : "";
+        IsEditing = true;
+    }
+
+    private void CancelEditor()
+    {
+        IsEditing = false;
+        ConfirmDeleteId = "";
+        TestResultMessage = "";
+    }
+
+    private void OnSaveProvider(global::AwAUI.UI.PointerEvent _)
+    {
+        var protocol = Enum.TryParse<ProviderProtocol>(DraftProtocol, ignoreCase: true, out var parsed)
+            ? parsed
+            : ProviderProtocol.OpenAIChat;
+        SaveProvider(
+            DraftName,
+            protocol,
+            DraftBaseUrl,
+            string.IsNullOrWhiteSpace(DraftApiKey) ? null : DraftApiKey,
+            DraftModels,
+            DraftAllowTunnel,
+            IsNewDraft ? null : DraftId);
+    }
+
+    private void OnTestDraftConnection(global::AwAUI.UI.PointerEvent e)
+    {
+        var protocol = Enum.TryParse<ProviderProtocol>(DraftProtocol, ignoreCase: true, out var parsed)
+            ? parsed
+            : ProviderProtocol.OpenAIChat;
+        var record = new ModelProviderRecord
+        {
+            Id = string.IsNullOrWhiteSpace(DraftId) ? "draft-test" : DraftId,
+            Name = DraftName.Trim(),
+            Protocol = protocol,
+            BaseUrl = DraftBaseUrl.Trim(),
+        };
+        _ = RunTestAsync(record, string.IsNullOrWhiteSpace(DraftApiKey) ? null : DraftApiKey.Trim());
+    }
+
+    private void TestRowConnection(ProviderRow row)
+    {
+        var record = EffectiveProviderStore?.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, row.Id, StringComparison.Ordinal))
+            ?? new ModelProviderRecord { Id = row.Id, Name = row.Name, Protocol = row.Protocol, BaseUrl = row.BaseUrl };
+        _ = RunTestAsync(record, null);
+    }
+
+    private async Task RunTestAsync(ModelProviderRecord record, string? overrideKey)
+    {
+        if (EffectiveProviderService is not { } svc)
+        {
+            StatusBanner = AwSettingsText.Bi($"已校验端点格式：{record.BaseUrl}", $"Validated endpoint: {record.BaseUrl}");
+            return;
+        }
+
+        IsTesting = true;
+        try
+        {
+            var result = await svc.TestConnectionAsync(record, overrideKey).ConfigureAwait(false);
+            TestResultOk = result.Succeeded;
+            var msg = result.Succeeded
+                ? AwSettingsText.Bi($"连接成功（{result.LatencyMs} ms）", $"Connected ({result.LatencyMs} ms)")
+                : AwSettingsText.Bi($"连接失败：{result.ErrorMessage}", $"Connection failed: {result.ErrorMessage}");
+            TestResultMessage = msg;
+            if (!IsEditing)
+            {
+                if (result.Succeeded)
+                {
+                    StatusBanner = $"{record.Name}: {msg}";
+                }
+                else
+                {
+                    ErrorBanner = $"{record.Name}: {msg}";
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            TestResultOk = false;
+            TestResultMessage = ex.Message;
+            if (!IsEditing)
+            {
+                ErrorBanner = ex.Message;
+            }
+        }
+        finally
+        {
+            IsTesting = false;
+        }
+    }
+
+    private async Task SaveViaServiceAsync(IModelProviderService service, ModelProviderRecord record, string? apiKey)
+    {
+        try
+        {
+            await service.SaveAsync(record, apiKey).ConfigureAwait(false);
+            ReloadProviders();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            ErrorBanner = ex.Message;
+        }
+    }
+
+    private async Task RemoveViaServiceAsync(IModelProviderService service, string id)
+    {
+        try
+        {
+            await service.RemoveAsync(id).ConfigureAwait(false);
+            ReloadProviders();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            ErrorBanner = ex.Message;
+        }
+    }
+
+    private static Dictionary<string, string> ParseKeyValueLines(string raw)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return dict;
+        }
+
+        foreach (var line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var eq = line.IndexOf('=');
+            if (eq > 0)
+            {
+                var k = line[..eq].Trim();
+                var v = line[(eq + 1)..].Trim();
+                if (k.Length > 0)
+                {
+                    dict[k] = v;
+                }
+            }
+        }
+
+        return dict;
+    }
+
+    private static ProviderRow ToRow(ModelProviderRecord record)
+    {
+        var modelIds = record.Models.Select(static m => m.Id).Where(static id => !string.IsNullOrWhiteSpace(id)).ToList();
+        var primary = modelIds.FirstOrDefault() ?? "";
+        return new ProviderRow(
+            record.Id,
+            string.IsNullOrWhiteSpace(record.Name) ? record.Id : record.Name,
+            record.Protocol,
+            ProviderProtocolNames.DisplayLabel(record.Protocol),
+            record.BaseUrl,
+            string.Join(", ", modelIds),
+            primary,
+            modelIds.Count,
+            record.AllowRemoteTunnel,
+            record.Enabled);
+    }
+}

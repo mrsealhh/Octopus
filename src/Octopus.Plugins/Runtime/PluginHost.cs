@@ -68,6 +68,8 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     private IPluginRuntime? _runtime;
     private long _nextCall;
     private int _activationVersion;
+    private int _activatingLifecycle;
+    private volatile IReadOnlyList<string> _exportedMethods = [];
     private PluginHostState _state = PluginHostState.Inactive;
 
     internal PluginHost(PluginPackage package, PluginGrants grants, IPluginHostOwner owner)
@@ -104,6 +106,21 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
 
     public IReadOnlyCollection<string> Commands => _commands.Keys.ToList();
     public IReadOnlyCollection<(string Kind, string Id)> Providers => _providers.Keys.ToList();
+    /// <summary>Callable method names published by this plugin's <c>activate()</c> return value (<c>plugins.exports</c>).</summary>
+    public IReadOnlyList<string> ExportedMethods => _exportedMethods;
+    /// <summary>True while <c>activate()</c> is actively running inside the JS worker.</summary>
+    internal bool IsActivatingLifecycle => Volatile.Read(ref _activatingLifecycle) != 0;
+
+    internal void SetExportedMethods(IReadOnlyList<string> methods)
+    {
+        var cleaned = methods
+            .Where(static m => !string.IsNullOrWhiteSpace(m))
+            .Select(static m => m.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .Take(64)
+            .ToArray();
+        _exportedMethods = cleaned;
+    }
 
     /// <summary>The current registration of one provider, including replacements for the same id.</summary>
     public long? GetProviderRegistrationVersion(string kind, string id) =>
@@ -178,6 +195,7 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
                 ["dataPath"] = _owner.Paths.FilesDirectoryOf(Id),
                 ["tmpPath"] = TempDirectory,
             };
+            Volatile.Write(ref _activatingLifecycle, 1);
             try
             {
                 await CallAsync(InboundKind.Lifecycle, "activate", context.ToJsonString(), ActivateTimeout, cancellationToken).ConfigureAwait(false);
@@ -187,6 +205,10 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
             {
                 await StopRuntimeAsync().ConfigureAwait(false);
                 Fail($"activate() failed: {e.Message}");
+            }
+            finally
+            {
+                Volatile.Write(ref _activatingLifecycle, 0);
             }
         }
         finally
@@ -266,6 +288,7 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
         var hadRegistrations = !_commands.IsEmpty || !_providers.IsEmpty;
         _commands.Clear();
         _providers.Clear();
+        _exportedMethods = [];
         foreach (var module in _owner.Router.Modules)
         {
             try { module.Reset(this); } catch (Exception e) { Write(PluginLogLevel.Error, $"Reset failed in {module.GetType().Name}: {e.Message}"); }
@@ -334,9 +357,10 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     }
 
     /// <summary>
-    /// Sends a state-snapshot event, replacing any unconsumed queued snapshot for the same subscription key when the runtime supports coalescing.
+    /// Sends a state-snapshot event, replacing any unconsumed queued snapshot for the same subscription key
+    /// (optionally scoped by <paramref name="coalesceScope"/>, e.g. an editor id or repository root) when the runtime supports coalescing.
     /// </summary>
-    public void EmitCoalesced(string @event, JsonNode? payload, Func<JsonNode?, bool>? matches = null)
+    public void EmitCoalesced(string @event, JsonNode? payload, Func<JsonNode?, bool>? matches = null, string? coalesceScope = null)
     {
         if (_runtime is not { } runtime) return;
         var coalescing = runtime as IPluginCoalescingRuntime;
@@ -346,8 +370,15 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
             if (subscription.Event != @event || (matches is not null && !matches(subscription.Args))) continue;
             json ??= payload?.ToJsonString() ?? "null";
             var inbound = new PluginInbound(InboundKind.Event, 0, subscription.Key, json);
-            if (coalescing is not null) coalescing.PostCoalesced(subscription.Key, inbound);
-            else runtime.Post(inbound);
+            if (coalescing is not null)
+            {
+                var key = string.IsNullOrEmpty(coalesceScope) ? subscription.Key : $"{subscription.Key}\0{coalesceScope}";
+                coalescing.PostCoalesced(key, inbound);
+            }
+            else
+            {
+                runtime.Post(inbound);
+            }
         }
     }
 

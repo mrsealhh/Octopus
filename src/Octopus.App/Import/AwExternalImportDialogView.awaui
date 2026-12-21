@@ -1,0 +1,901 @@
+@using global::AwAUI.Platform
+@using global::Octopus.Core.Import
+@using global::Octopus.Runtime.Import
+@using global::Octopus.Storage
+@using Octopus.App.Composition
+@using Octopus.App.Platform
+
+<div class="octo-settings-card octo-settings-dialog-surface"
+     style="width: 560px; max-width: 94vw; max-height: 86vh; overflow-y: auto;"
+     data-slot="external-import-dialog"
+     data-source="@EffectiveSourceId"
+     data-lang="@LangVersion"
+     data-rev="@Revision"
+     tabindex="0"
+     @onkeydown="OnKeyDown"
+     @onclick="@(e => e.StopPropagation())">
+    <div class="octo-row-between">
+        <div class="octo-row-inline">
+            <Icon Document="@ArcIcons.Download" Size="16px" />
+            <text style="font-size: var(--arc-type-lg); font-weight: 600;">
+                @AppLangResources.Get(AppLangResourceKind.ExternalImportTitle)
+            </text>
+            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@EffectiveSourceDisplayName</AwA.Arc.Badge>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        Rest="@(new AttributeDictionary { ["data-action"] = "external-import-close" })"
+                        OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <text class="octo-settings-row-desc">
+        @AppLangResources.Get(AppLangResourceKind.ExternalImportDescription)
+    </text>
+
+    <!-- Source selector (Orca / T3 Code) + detection badges -->
+    <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;" data-slot="external-import-source-bar">
+        <AwA.Arc.SegmentedControl Value="@SelectedSourceKey"
+                                  ValueChanged="OnSourceSelected"
+                                  Options="@SourceOptions"
+                                  Size="ControlSize.Small" />
+        <div class="octo-row-inline" style="gap: 6px;">
+            @if (IsOrcaDetected)
+            {
+                <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.ExternalImportDetectedOrca)</AwA.Arc.Badge>
+            }
+            @if (IsT3CodeDetected)
+            {
+                <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.ExternalImportDetectedT3Code)</AwA.Arc.Badge>
+            }
+        </div>
+    </div>
+
+    <!-- Data directory + Browse / Rescan -->
+    <div class="octo-settings-card-muted" data-slot="external-import-directory">
+        <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;">
+            <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
+                <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.ExternalImportDataDirectory)</text>
+                <text class="octo-settings-mono" style="word-break: break-all;" data-slot="external-import-path">@EffectiveDirectoryDisplay</text>
+            </div>
+            <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                Disabled="@(IsScanning || IsImporting)"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "external-import-browse" })"
+                                OnClick="OnBrowseFolderClicked">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.ExternalImportChooseFolder)</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                IsLoading="@IsScanning"
+                                Disabled="@(IsScanning || IsImporting)"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "external-import-rescan" })"
+                                OnClick="OnRescanClicked">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.ExternalImportRescan)</span>
+                </AwA.Arc.Button>
+            </div>
+        </div>
+        @if (_profileOptions.Count > 1)
+        {
+            <div class="octo-row-between" style="gap: 8px; margin-top: 6px;">
+                <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.ExternalImportProfile)</text>
+                <div style="min-width: 170px; max-width: 60%;">
+                    <AwA.Arc.Select Value="@SelectedProfileId"
+                                    ValueChanged="OnProfileSelected"
+                                    Options="@_profileOptions"
+                                    Size="ControlSize.Small" />
+                </div>
+            </div>
+        }
+    </div>
+
+    <AwA.Arc.Alert Tone="AlertTone.Info" Title="@AppLangResources.Get(AppLangResourceKind.ExternalImportReadOnlyNotice)" />
+
+    @if (!string.IsNullOrWhiteSpace(ValidationError))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ValidationError" Dismissible="true" OnDismiss="@(() => ValidationError = "")" />
+    }
+
+    @if (!string.IsNullOrWhiteSpace(WarningsText))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@WarningsText" />
+    }
+
+    @if (!string.IsNullOrWhiteSpace(StatusMessage))
+    {
+        <div data-slot="external-import-summary">
+            <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusMessage" />
+        </div>
+    }
+
+    @if (_lastScan is { HasAnythingToImport: false, Projects.Count: 0 } && !IsScanning)
+    {
+        <AwA.Arc.EmptyState Icon="@ArcIcons.FolderOpen"
+                            Title="@AppLangResources.Get(AppLangResourceKind.ExternalImportEmptyTitle)"
+                            Description="@AppLangResources.Get(AppLangResourceKind.ExternalImportEmptyHint)" />
+    }
+
+    @if (_projectRows.Count > 0)
+    {
+        <div class="octo-col" style="gap: 6px;" data-slot="external-import-projects">
+            <div class="octo-row-between">
+                <text class="octo-settings-group-header">@ProjectsHeaderLabel</text>
+                <div class="octo-row-inline" style="gap: 4px;">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSelectAllProjects">
+                        @AppLangResources.Get(AppLangResourceKind.ExternalImportSelectAll)
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDeselectAllProjects">
+                        @AppLangResources.Get(AppLangResourceKind.ExternalImportDeselectAll)
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+            <AwSettingsGroup>
+                @foreach (var row in _projectRows)
+                {
+                    var captured = row;
+                    var isSelected = _selectedProjectIds.Contains(captured.SourceId);
+                    <div @key="@captured.SourceId" class="octo-settings-row" data-slot="external-import-project-row">
+                        <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 8px;">
+                            <AwA.Arc.Checkbox Checked="@isSelected"
+                                              Disabled="@(!captured.ExistsOnDisk)"
+                                              CheckedChanged="@(v => ToggleProject(captured.SourceId, v))" />
+                            <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
+                                <div class="octo-row-inline" style="gap: 6px;">
+                                    <text style="font-weight: 600;">@captured.Name</text>
+                                    <AwA.Arc.Badge Variant="@captured.StatusVariant">@captured.StatusLabel</AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-settings-mono" style="word-break: break-all;">@captured.Path</text>
+                                @if (!string.IsNullOrWhiteSpace(captured.MetaSummary))
+                                {
+                                    <text class="octo-settings-row-desc">@captured.MetaSummary</text>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                }
+            </AwSettingsGroup>
+        </div>
+    }
+
+    @if (_botRows.Count > 0)
+    {
+        <div class="octo-col" style="gap: 6px;" data-slot="external-import-bots">
+            <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportBotsHeader)">
+                @foreach (var bot in _botRows)
+                {
+                    var captured = bot;
+                    var isSelected = _selectedBotIds.Contains(captured.SourceId);
+                    <div @key="@captured.SourceId" class="octo-settings-row" data-slot="external-import-bot-row">
+                        <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 8px;">
+                            <AwA.Arc.Checkbox Checked="@isSelected"
+                                              Disabled="@captured.AlreadyInOctopus"
+                                              CheckedChanged="@(v => ToggleBot(captured.SourceId, v))" />
+                            <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
+                                <div class="octo-row-inline" style="gap: 6px;">
+                                    <text style="font-weight: 600;">@captured.Name</text>
+                                    <AwA.Arc.Badge Variant="@captured.StatusVariant">@captured.StatusLabel</AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-settings-row-desc">@captured.MetaSummary</text>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </AwSettingsGroup>
+        </div>
+    }
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportCategoriesHeader)">
+        <AwSettingsRow Header="@GroupsOptionLabel">
+            <AwA.Arc.Switch Checked="@IncludeProjects" CheckedChanged="@(v => IncludeProjects = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@WorkspacesOptionLabel">
+            <AwA.Arc.Switch Checked="@IncludeWorkspaces" CheckedChanged="@(v => IncludeWorkspaces = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@ScriptsOptionLabel">
+            <AwA.Arc.Switch Checked="@IncludeRunConfigurations" CheckedChanged="@(v => IncludeRunConfigurations = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@SessionsOptionLabel">
+            <AwA.Arc.Switch Checked="@IncludeSessions" CheckedChanged="@(v => IncludeSessions = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@BotsOptionLabel">
+            <AwA.Arc.Switch Checked="@IncludeBots" CheckedChanged="@(v => IncludeBots = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportOptionSettings)">
+            <AwA.Arc.Switch Checked="@IncludeSettings" CheckedChanged="@(v => IncludeSettings = v)" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <div class="octo-row-between">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AppLangResources.Get(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        @if (_lastImportResult is not null)
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                            Size="ControlSize.Small"
+                            Rest="@(new AttributeDictionary { ["data-action"] = "external-import-done" })"
+                            OnClick="OnDoneClicked">
+                @AppLangResources.Get(AppLangResourceKind.AccountLoginDone)
+            </AwA.Arc.Button>
+        }
+        else
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                            Size="ControlSize.Small"
+                            IsLoading="@IsImporting"
+                            Disabled="@(IsScanning || IsImporting)"
+                            Rest="@(new AttributeDictionary { ["data-action"] = "external-import-confirm" })"
+                            OnClick="OnConfirmClicked">
+                @ConfirmButtonLabel
+            </AwA.Arc.Button>
+        }
+    </div>
+</div>
+
+@code {
+    private sealed record ProjectRowItem(
+        string SourceId,
+        string Name,
+        string Path,
+        bool ExistsOnDisk,
+        string MetaSummary,
+        string StatusLabel,
+        BadgeVariant StatusVariant);
+
+    private sealed record BotRowItem(
+        string SourceId,
+        string Name,
+        bool AlreadyInOctopus,
+        string MetaSummary,
+        string StatusLabel,
+        BadgeVariant StatusVariant);
+
+    public string SourceName { get; set; } = "Orca";
+
+    public string? SourceKind { get; set; }
+
+    public ISettingsStore? Settings { get; set; }
+
+    public IExternalImportService? ImportService { get; set; }
+
+    public AwPlatformServices? PlatformServices { get; set; }
+
+    public Action? OnImport { get; set; }
+
+    public Action<ExternalImportSelection>? OnImportConfirmed { get; set; }
+
+    public Action<ExternalImportResult>? OnImportCompleted { get; set; }
+
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    [State]
+    private string _selectedSourceKey = ExternalImportSourceKinds.Orca;
+
+    [State]
+    private string _selectedProfileId = "";
+
+    [State]
+    private bool _isOrcaDetected;
+
+    [State]
+    private bool _isT3CodeDetected;
+
+    [State]
+    private string _resolvedPathText = "";
+
+    [State]
+    private bool _isScanning;
+
+    [State]
+    private bool _isImporting;
+
+    [State]
+    private bool _includeProjects = true;
+
+    [State]
+    private bool _includeWorkspaces = true;
+
+    [State]
+    private bool _includeRunConfigurations = true;
+
+    [State]
+    private bool _includeSessions = true;
+
+    [State]
+    private bool _includeBots = true;
+
+    [State]
+    private bool _includeSettings;
+
+    [State]
+    private string _validationError = "";
+
+    [State]
+    private string _warningsText = "";
+
+    [State]
+    private string _statusMessage = "";
+
+    private readonly Dictionary<ExternalImportSourceKind, string?> _customPathBySource = [];
+    private readonly List<ProjectRowItem> _projectRows = [];
+    private readonly List<BotRowItem> _botRows = [];
+    private readonly HashSet<string> _selectedProjectIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _selectedBotIds = new(StringComparer.Ordinal);
+    private IReadOnlyList<SelectOption> _profileOptions = [];
+    private ExternalImportScanResult? _lastScan;
+    private ExternalImportResult? _lastImportResult;
+    private CancellationTokenSource? _scanCts;
+    private int _scanVersion;
+    private bool _mounted;
+
+    private IExternalImportService? EffectiveImportService => AwSettingsServices.Resolve(ImportService);
+
+    private AwPlatformServices? EffectivePlatformServices => AwSettingsServices.Resolve(PlatformServices);
+
+    private ExternalImportSourceKind SelectedSourceKind =>
+        ExternalImportSourceKinds.TryParse(SelectedSourceKey, out var parsed)
+            ? parsed
+            : ExternalImportSourceKind.Orca;
+
+    public ExternalImportScanResult? LastScanResult => _lastScan;
+
+    public ExternalImportResult? LastImportResult => _lastImportResult;
+
+    public string EffectiveSourceId => ExternalImportSourceKinds.ToId(SelectedSourceKind);
+
+    public string EffectiveSourceDisplayName => ExternalImportSourceKinds.DisplayName(SelectedSourceKind);
+
+    private IReadOnlyList<SegmentedOption> SourceOptions =>
+    [
+        new(ExternalImportSourceKinds.Orca, "Orca"),
+        new(ExternalImportSourceKinds.T3Code, "T3 Code"),
+    ];
+
+    private string EffectiveDirectoryDisplay =>
+        !string.IsNullOrWhiteSpace(ResolvedPathText)
+            ? ResolvedPathText
+            : AppLangResources.Get(AppLangResourceKind.ExternalImportPathNotDetected);
+
+    private string ProjectsHeaderLabel => _lastScan is { } scan
+        ? AppLangResources.Format(AppLangResourceKind.ExternalImportProjectsHeader, scan.ExistingOnDiskProjectCount, scan.Projects.Count)
+        : AppLangResources.Format(AppLangResourceKind.ExternalImportProjectsHeader, 0, 0);
+
+    private string GroupsOptionLabel =>
+        AppLangResources.Format(AppLangResourceKind.ExternalImportOptionGroups, _lastScan?.Groups.Count ?? 0);
+
+    private string WorkspacesOptionLabel =>
+        AppLangResources.Format(AppLangResourceKind.ExternalImportOptionWorktrees, _lastScan?.TotalWorkspaceCount ?? 0);
+
+    private string ScriptsOptionLabel =>
+        AppLangResources.Format(AppLangResourceKind.ExternalImportOptionScripts, _lastScan?.TotalRunConfigurationCount ?? 0);
+
+    private string SessionsOptionLabel =>
+        AppLangResources.Format(
+            AppLangResourceKind.ExternalImportOptionSessions,
+            _lastScan?.TotalSessionCount ?? 0,
+            _lastScan?.SessionMaxAgeDays ?? ExternalImportDefaults.SessionMaxAgeDays);
+
+    private string BotsOptionLabel =>
+        AppLangResources.Format(AppLangResourceKind.ExternalImportOptionBots, _lastScan?.Bots.Count ?? 0);
+
+    private string ConfirmButtonLabel
+    {
+        get
+        {
+            if (_lastScan is null)
+            {
+                return AppLangResources.Get(AppLangResourceKind.ExternalImportConfirm);
+            }
+
+            var projectCount = _projectRows.Count(p => p.ExistsOnDisk && _selectedProjectIds.Contains(p.SourceId));
+            var botCount = IncludeBots ? _botRows.Count(b => !b.AlreadyInOctopus && _selectedBotIds.Contains(b.SourceId)) : 0;
+            var settingsCount = IncludeSettings && (_lastScan.Settings?.HasAnyValue ?? false) ? 1 : 0;
+            var total = projectCount + botCount + settingsCount;
+            return total > 0
+                ? AppLangResources.Format(AppLangResourceKind.ExternalImportConfirmWithCount, total)
+                : AppLangResources.Get(AppLangResourceKind.ExternalImportConfirm);
+        }
+    }
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+
+        ExternalImportSourceKind? explicitKind = null;
+        if (ExternalImportSourceKinds.TryParse(SourceKind, out var parsedKind))
+        {
+            explicitKind = parsedKind;
+        }
+        else if (ExternalImportSourceKinds.TryParse(SourceName, out var parsedName))
+        {
+            explicitKind = parsedName;
+        }
+
+        if (EffectiveImportService is { } svc)
+        {
+            var detections = svc.DetectAll();
+            var orca = detections.FirstOrDefault(static d => d.Kind == ExternalImportSourceKind.Orca);
+            var t3 = detections.FirstOrDefault(static d => d.Kind == ExternalImportSourceKind.T3Code);
+            IsOrcaDetected = orca?.IsDetected ?? false;
+            IsT3CodeDetected = t3?.IsDetected ?? false;
+
+            var chosen = explicitKind
+                ?? (IsOrcaDetected ? ExternalImportSourceKind.Orca
+                    : IsT3CodeDetected ? ExternalImportSourceKind.T3Code
+                    : ExternalImportSourceKind.Orca);
+            SelectedSourceKey = ExternalImportSourceKinds.ToId(chosen);
+            _ = ScanCurrentAsync();
+        }
+        else if (explicitKind is { } kind)
+        {
+            SelectedSourceKey = ExternalImportSourceKinds.ToId(kind);
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        _scanCts?.Cancel();
+        _scanCts?.Dispose();
+        _scanCts = null;
+    }
+
+    public ExternalImportSelection BuildSelection() => new()
+    {
+        SelectedProjectSourceIds = _projectRows.Count > 0
+            ? _projectRows.Where(p => p.ExistsOnDisk && _selectedProjectIds.Contains(p.SourceId)).Select(static p => p.SourceId).ToHashSet(StringComparer.Ordinal)
+            : null,
+        SelectedBotSourceIds = _botRows.Count > 0
+            ? _botRows.Where(b => !b.AlreadyInOctopus && _selectedBotIds.Contains(b.SourceId)).Select(static b => b.SourceId).ToHashSet(StringComparer.Ordinal)
+            : null,
+        IncludeGroups = IncludeProjects,
+        IncludeWorkspaces = IncludeWorkspaces,
+        IncludeRunConfigurations = IncludeRunConfigurations,
+        IncludeSessions = IncludeSessions,
+        IncludeBots = IncludeBots,
+        IncludeSettings = IncludeSettings,
+    };
+
+    public bool ConfirmImport()
+    {
+        if (EffectiveImportService is not null && _lastScan is not null)
+        {
+            var hasProjects = _projectRows.Any(p => p.ExistsOnDisk && _selectedProjectIds.Contains(p.SourceId));
+            var hasBots = IncludeBots && _botRows.Any(b => !b.AlreadyInOctopus && _selectedBotIds.Contains(b.SourceId));
+            var hasSettings = IncludeSettings && (_lastScan.Settings?.HasAnyValue ?? false);
+            if (!hasProjects && !hasBots && !hasSettings)
+            {
+                ValidationError = AwSettingsText.Bi("请至少选择一个项目、机器人或配置项进行导入。", "Select at least one project, bot, or settings option to import.");
+                return false;
+            }
+
+            ValidationError = "";
+            _ = ExecuteImportAsync();
+            return true;
+        }
+
+        if (!IncludeProjects && !IncludeWorkspaces && !IncludeRunConfigurations
+            && !IncludeSessions && !IncludeBots && !IncludeSettings)
+        {
+            ValidationError = AwSettingsText.Bi("请至少选择一项要导入的数据类别。", "Select at least one category to import.");
+            return false;
+        }
+
+        ValidationError = "";
+        var selection = BuildSelection();
+        StatusMessage = AwSettingsText.Bi($"已确认从 {EffectiveSourceDisplayName} 导入所选数据。", $"Confirmed import from {EffectiveSourceDisplayName}.");
+        OnImportConfirmed?.Invoke(selection);
+        OnImport?.Invoke();
+        return true;
+    }
+
+    public async Task<ExternalImportResult?> ExecuteImportAsync(CancellationToken ct = default)
+    {
+        if (IsImporting || EffectiveImportService is not { } svc || _lastScan is not { } scan)
+        {
+            return null;
+        }
+
+        var selection = BuildSelection();
+        IsImporting = true;
+        ValidationError = "";
+        try
+        {
+            var result = await svc.ExecuteAsync(scan, selection, ct).ConfigureAwait(false);
+            var summary = AppLangResources.Format(
+                AppLangResourceKind.ExternalImportCompletedSummary,
+                EffectiveSourceDisplayName,
+                result.ProjectsAdded + result.ProjectsMerged,
+                result.WorkspacesAdded,
+                result.SessionsAdded,
+                result.BotsAdded);
+
+            RunOnUiThread(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                _lastImportResult = result;
+                StatusMessage = summary;
+                if (result.Warnings.Count > 0)
+                {
+                    WarningsText = string.Join(Environment.NewLine, result.Warnings);
+                }
+
+                OnImportCompleted?.Invoke(result);
+                OnImportConfirmed?.Invoke(selection);
+                Revision++;
+            });
+
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    ValidationError = ex.Message;
+                }
+            });
+            return null;
+        }
+        finally
+        {
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    IsImporting = false;
+                }
+            });
+        }
+    }
+
+    public async Task BrowseFolderAsync(CancellationToken ct = default)
+    {
+        if (IsScanning || IsImporting)
+        {
+            return;
+        }
+
+        if (EffectivePlatformServices is not { StoragePicker.IsSupported: true } platform)
+        {
+            return;
+        }
+
+        var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+        {
+            Title = AppLangResources.Get(AppLangResourceKind.ExternalImportChooseFolder),
+        }, ct).ConfigureAwait(false);
+
+        var pickedPath = folder?.Path;
+        if (string.IsNullOrWhiteSpace(pickedPath))
+        {
+            return;
+        }
+
+        _customPathBySource[SelectedSourceKind] = pickedPath;
+        RunOnUiThread(() =>
+        {
+            SelectedProfileId = "";
+            ResolvedPathText = pickedPath;
+        });
+
+        await ScanCurrentAsync(ct).ConfigureAwait(false);
+    }
+
+    public Task RescanAsync(CancellationToken ct = default) => ScanCurrentAsync(ct);
+
+    private async Task ScanCurrentAsync(CancellationToken ct = default)
+    {
+        if (IsImporting || !_mounted || EffectiveImportService is not { } svc)
+        {
+            return;
+        }
+
+        _scanCts?.Cancel();
+        _scanCts?.Dispose();
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _scanCts = linked;
+        var version = ++_scanVersion;
+
+        RunOnUiThread(() =>
+        {
+            IsScanning = true;
+            ValidationError = "";
+            WarningsText = "";
+            StatusMessage = "";
+            _lastImportResult = null;
+        });
+
+        var source = SelectedSourceKind;
+        _customPathBySource.TryGetValue(source, out var customPath);
+        var profileId = string.IsNullOrWhiteSpace(SelectedProfileId) ? null : SelectedProfileId;
+
+        try
+        {
+            var scan = await svc.ScanAsync(
+                source,
+                customPath,
+                profileId,
+                ExternalImportDefaults.SessionMaxAgeDays,
+                linked.Token).ConfigureAwait(false);
+
+            if (version != _scanVersion || !_mounted)
+            {
+                return;
+            }
+
+            RunOnUiThread(() =>
+            {
+                if (version == _scanVersion && _mounted)
+                {
+                    ApplyScan(scan);
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            if (version != _scanVersion || !_mounted)
+            {
+                return;
+            }
+
+            RunOnUiThread(() =>
+            {
+                if (version == _scanVersion && _mounted)
+                {
+                    _lastScan = null;
+                    _projectRows.Clear();
+                    _botRows.Clear();
+                    _selectedProjectIds.Clear();
+                    _selectedBotIds.Clear();
+                    ValidationError = ex.Message;
+                    Revision++;
+                }
+            });
+        }
+        finally
+        {
+            RunOnUiThread(() =>
+            {
+                if (version == _scanVersion && _mounted)
+                {
+                    IsScanning = false;
+                }
+            });
+        }
+    }
+
+    private void ApplyScan(ExternalImportScanResult scan)
+    {
+        _lastScan = scan;
+        ResolvedPathText = string.IsNullOrWhiteSpace(scan.RootPath)
+            ? AppLangResources.Get(AppLangResourceKind.ExternalImportPathNotDetected)
+            : scan.RootPath;
+
+        _profileOptions = [.. scan.Profiles.Select(static p => new SelectOption(p.Id, p.Name))];
+        SelectedProfileId = scan.ProfileId ?? "";
+
+        _projectRows.Clear();
+        _selectedProjectIds.Clear();
+        foreach (var project in scan.Projects)
+        {
+            var parts = new List<string>(4);
+            if (!string.IsNullOrWhiteSpace(project.GroupName))
+            {
+                parts.Add(project.GroupName);
+            }
+
+            var wtCount = project.Workspaces.Count(static w => w.ExistsOnDisk);
+            if (wtCount > 0)
+            {
+                parts.Add(AppLangResources.Format(AppLangResourceKind.ExternalImportMetaWorktrees, wtCount));
+            }
+
+            if (project.RunConfigurations.Count > 0)
+            {
+                parts.Add(AppLangResources.Format(AppLangResourceKind.ExternalImportMetaScripts, project.RunConfigurations.Count));
+            }
+
+            if (project.Sessions.Count > 0)
+            {
+                parts.Add(AppLangResources.Format(AppLangResourceKind.ExternalImportMetaSessions, project.Sessions.Count));
+            }
+
+            var (statusLabel, statusVariant) = !project.ExistsOnDisk
+                ? (AppLangResources.Get(AppLangResourceKind.ExternalImportStatusMissing), BadgeVariant.Warning)
+                : project.AlreadyInOctopus
+                    ? (AppLangResources.Get(AppLangResourceKind.ExternalImportStatusExisting), BadgeVariant.Outline)
+                    : (AppLangResources.Get(AppLangResourceKind.ExternalImportStatusNew), BadgeVariant.Success);
+
+            _projectRows.Add(new ProjectRowItem(
+                project.SourceId,
+                project.Name,
+                project.Path,
+                project.ExistsOnDisk,
+                string.Join(" · ", parts),
+                statusLabel,
+                statusVariant));
+
+            if (project.ExistsOnDisk)
+            {
+                _selectedProjectIds.Add(project.SourceId);
+            }
+        }
+
+        _botRows.Clear();
+        _selectedBotIds.Clear();
+        foreach (var bot in scan.Bots)
+        {
+            var parts = new List<string>(4) { bot.AgentId };
+            if (!string.IsNullOrWhiteSpace(bot.Model))
+            {
+                parts.Add(bot.Model);
+            }
+
+            if (bot.HasSoul)
+            {
+                parts.Add("SOUL.md");
+            }
+
+            if (bot.HasMemory || bot.MemoryFileCount > 0)
+            {
+                parts.Add("MEMORY.md");
+            }
+
+            var (statusLabel, statusVariant) = bot.AlreadyInOctopus
+                ? (AppLangResources.Get(AppLangResourceKind.ExternalImportStatusExisting), BadgeVariant.Outline)
+                : (AppLangResources.Get(AppLangResourceKind.ExternalImportStatusNew), BadgeVariant.Success);
+
+            _botRows.Add(new BotRowItem(
+                bot.SourceId,
+                bot.Name,
+                bot.AlreadyInOctopus,
+                string.Join(" · ", parts),
+                statusLabel,
+                statusVariant));
+
+            if (!bot.AlreadyInOctopus)
+            {
+                _selectedBotIds.Add(bot.SourceId);
+            }
+        }
+
+        WarningsText = scan.Warnings.Count > 0 ? string.Join(Environment.NewLine, scan.Warnings) : "";
+        Revision++;
+    }
+
+    private void OnSourceSelected(string value)
+    {
+        if (string.Equals(SelectedSourceKey, value, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        SelectedSourceKey = value;
+        SelectedProfileId = "";
+        _ = ScanCurrentAsync();
+    }
+
+    private void OnProfileSelected(string value)
+    {
+        if (string.Equals(SelectedProfileId, value, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        SelectedProfileId = value;
+        _ = ScanCurrentAsync();
+    }
+
+    private void ToggleProject(string sourceId, bool selected)
+    {
+        if (selected)
+        {
+            _selectedProjectIds.Add(sourceId);
+        }
+        else
+        {
+            _selectedProjectIds.Remove(sourceId);
+        }
+
+        Revision++;
+    }
+
+    private void ToggleBot(string sourceId, bool selected)
+    {
+        if (selected)
+        {
+            _selectedBotIds.Add(sourceId);
+        }
+        else
+        {
+            _selectedBotIds.Remove(sourceId);
+        }
+
+        Revision++;
+    }
+
+    private void OnSelectAllProjects(global::AwAUI.UI.PointerEvent _)
+    {
+        foreach (var row in _projectRows)
+        {
+            if (row.ExistsOnDisk)
+            {
+                _selectedProjectIds.Add(row.SourceId);
+            }
+        }
+
+        Revision++;
+    }
+
+    private void OnDeselectAllProjects(global::AwAUI.UI.PointerEvent _)
+    {
+        _selectedProjectIds.Clear();
+        Revision++;
+    }
+
+    private void OnBrowseFolderClicked(global::AwAUI.UI.PointerEvent e) => _ = BrowseFolderAsync();
+
+    private void OnRescanClicked(global::AwAUI.UI.PointerEvent e) => _ = RescanAsync();
+
+    private void OnConfirmClicked(global::AwAUI.UI.PointerEvent _) => ConfirmImport();
+
+    private void OnDoneClicked(global::AwAUI.UI.PointerEvent _)
+    {
+        if (OnImport is not null)
+        {
+            OnImport.Invoke();
+        }
+        else
+        {
+            OnClose?.Invoke();
+        }
+    }
+
+    private void OnKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        {
+            e.StopPropagation();
+            OnClose?.Invoke();
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private static void RunOnUiThread(Action action)
+    {
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+}

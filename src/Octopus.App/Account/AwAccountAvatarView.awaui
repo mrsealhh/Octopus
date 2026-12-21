@@ -1,0 +1,37 @@
+<div class="octo-row-inline" data-slot="account-avatar-view" data-lang="@LangVersion">
+    <AwA.Arc.Avatar Name="@(string.IsNullOrWhiteSpace(DisplayName) ? "Octopus" : DisplayName)"
+                    Initials="@Initials"
+                    Src="@AvatarUrl"
+                    Size="@Size"
+                    Status="@(IsOnline ? PresenceStatus.Online : PresenceStatus.Offline)" />
+    @if (AllowUpload)
+    {
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnUploadAvatarRequested?.Invoke())">
+            <Icon Document="@ArcIcons.Camera" Size="13px" />
+            <span>@AppLangResources.Get(AppLangResourceKind.AccountAvatarChange)</span>
+        </AwA.Arc.Button>
+    }
+</div>
+
+@code {
+    public string DisplayName { get; set; } = "Octopus";
+    public string? Initials { get; set; }
+    public string? AvatarUrl { get; set; }
+    public ControlSize Size { get; set; } = ControlSize.Medium;
+    public bool IsOnline { get; set; }
+    public bool AllowUpload { get; set; }
+    public Action? OnUploadAvatarRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    protected override void OnMount()
+    {
+        AwAccountStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+}

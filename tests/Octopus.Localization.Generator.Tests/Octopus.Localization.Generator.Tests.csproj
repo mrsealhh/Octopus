@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <IsPackable>false</IsPackable>
+        <RootNamespace>Octopus.Localization.Generator.Tests</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+        <PackageReference Include="Microsoft.NET.Test.Sdk" />
+        <PackageReference Include="xunit.v3" />
+        <PackageReference Include="xunit.runner.visualstudio" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Run the source generator at compile time against the real AppLangResourceKind catalog,
+             and also reference the generator assembly so driver tests can invoke it directly. -->
+        <ProjectReference Include="../../src/Octopus.Localization.Generator/Octopus.Localization.Generator.csproj"
+                          OutputItemType="Analyzer"
+                          ReferenceOutputAssembly="true" />
+        <Using Include="Xunit" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Link the real production enum and XLIFF catalogs (3,199 units) directly without copying. -->
+        <Compile Include="../../src/Octopus.App/Localization/AppLangResourceKind.cs"
+                 Link="RealCatalog/AppLangResourceKind.cs" />
+        <AdditionalFiles Include="../../src/Octopus.App/Localization/en-US.xlf"
+                         Link="RealCatalog/en-US.xlf" />
+        <AdditionalFiles Include="../../src/Octopus.App/Localization/zh-CN.xlf"
+                         Link="RealCatalog/zh-CN.xlf" />
+    </ItemGroup>
+</Project>

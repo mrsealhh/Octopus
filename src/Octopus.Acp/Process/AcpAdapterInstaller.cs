@@ -21,6 +21,29 @@ public sealed class AcpAdapterInstaller(IAppPaths paths, AcpRegistryClient regis
     public string AdapterRoot(string agentId) =>
         Path.Combine(paths.CacheDirectory, "acp-adapters", SanitizeSegment(agentId));
 
+    /// <summary>
+    /// Deletes the cached companion ACP adapter directory for <paramref name="agentId"/> so the next ACP GUI session
+    /// downloads a fresh adapter version aligned with an upgraded CLI. Running sessions keep using their active process.
+    /// </summary>
+    public bool ClearCachedAdapter(string agentId)
+    {
+        var root = AdapterRoot(agentId);
+        if (!Directory.Exists(root))
+        {
+            return false;
+        }
+
+        try
+        {
+            Directory.Delete(root, recursive: true);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Returns an already-installed managed adapter executable if present and intact; null otherwise.</summary>
     public string? FindCachedExecutable(string agentId, AgentAcpAdapterSpec adapter)
     {

@@ -486,7 +486,11 @@ internal sealed class CloudPreviewResponse
     public DateTimeOffset? ExpiresAt { get; set; }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(CreateCloudMachinePayload))]
 [JsonSerializable(typeof(UpdateCloudMachinePayload))]
 [JsonSerializable(typeof(CreateCloudPreviewPayload))]

@@ -438,7 +438,7 @@ public sealed class ManagedProcessAndBinaryTests
         Assert.Empty(result.Issues);
         var manifest = result.Manifest!;
         Assert.Equal("octopus.douyin", manifest.Id);
-        Assert.Equal(">=2.2.0", manifest.Engines.Engine);
+        Assert.Equal(">=2.6.0", manifest.Engines.Engine);
         var bin = Assert.Single(manifest.Contributes.Binaries);
         Assert.Equal("douyin-open-cli", bin.Id);
         Assert.Equal(5, bin.Source.Targets.Count);

@@ -316,6 +316,24 @@ public class ProjectStoreTests
 
 public class SettingsStoreTests
 {
+    [Theory]
+    [InlineData("null")]
+    [InlineData("""{"skillLocations":null,"agentFileLocations":null,"syncTargets":null}""")]
+    [InlineData("""{"skillLocations":[null],"agentFileLocations":[null],"syncTargets":[null]}""")]
+    public void Load_NormalizesMissingCustomizationData(string json)
+    {
+        using var paths = new TempPaths();
+        Directory.CreateDirectory(paths.DataDirectory);
+        File.WriteAllText(paths.SettingsFile, "{\"agents\":{\"defaultAgentId\":\"kept\",\"customizations\":" + json + "}}");
+        using var store = new JsonSettingsStore(paths);
+        store.Load();
+        Assert.Equal("kept", store.Current.Agents.DefaultAgentId);
+        var settings = store.Current.Agents.Customizations;
+        Assert.Empty(settings.SyncTargets);
+        Assert.All(settings.SkillLocations, item => Assert.NotNull(item));
+        Assert.All(settings.AgentFileLocations, item => Assert.NotNull(item));
+    }
+
     [Fact]
     public void Defaults()
     {

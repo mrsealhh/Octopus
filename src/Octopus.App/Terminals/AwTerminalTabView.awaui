@@ -1,0 +1,1157 @@
+@using System.ComponentModel
+@using System.Globalization
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Activity
+@using Octopus.App.Localization
+@using Octopus.App.Settings
+@using Octopus.Terminal.AwAUI
+@using Octopus.Terminal.AwAUI.CommandBlocks
+
+<div class="aw-terminal-tab" data-slot="terminal-tab-view">
+    <div class="aw-terminal-header" data-slot="terminal-header">
+        <div class="aw-terminal-header-left">
+            <span class="@StatusDotClass" data-slot="terminal-status-dot"></span>
+
+            @if (!string.IsNullOrWhiteSpace(EffectiveTitle))
+            {
+                <text style="font-size: var(--arc-type-xs); font-weight: 600;">@EffectiveTitle</text>
+            }
+
+            @if (!State.HasError && State.HasStatusText && !State.IsRunning)
+            {
+                <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);" data-slot="terminal-status-text">
+                    @State.StatusText
+                </text>
+            }
+
+            @if (State.IsTeamReadOnlyViewer)
+            {
+                <span class="aw-terminal-pill warning" data-slot="terminal-readonly-badge">
+                    <Icon Document="@ArcIcons.Eye" Size="12px" />
+                    <text>@State.TeamReadOnlyBadgeText</text>
+                </span>
+            }
+
+            @if (State.IsSandboxed)
+            {
+                <span class="aw-terminal-pill" data-slot="terminal-sandbox-badge">
+                    <Icon Document="@ArcIcons.Box" Size="12px" />
+                    <text>@State.SandboxBadgeText</text>
+                </span>
+            }
+
+            @if (State.HasWorkspaceContext && !string.IsNullOrWhiteSpace(State.WorkspaceBranch))
+            {
+                <span class="aw-terminal-pill accent" data-slot="terminal-branch-badge">
+                    <Icon Document="@ArcIcons.GitBranch" Size="12px" />
+                    <text>@State.WorkspaceBranch</text>
+                </span>
+            }
+
+            @if (State.HasWorkspaceContext && !string.IsNullOrWhiteSpace(State.WorkspaceShortPath))
+            {
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandleRevealWorkspaceClick">
+                    <text style="font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
+                        @State.WorkspaceShortPath
+                    </text>
+                </ArcButton>
+            }
+
+            @foreach (var port in State.SandboxPorts)
+            {
+                <div @key="@port.Url" data-slot="terminal-port-pill">
+                    <ArcButton Variant="ButtonVariant.Ghost"
+                            Size="ControlSize.Small"
+                            OnClick="@(_ => OnOpenSandboxPort?.Invoke(port.Url))">
+                        <Icon Document="@ArcIcons.Globe" Size="11px" />
+                        <text style="margin-left: 3px; font-family: var(--arc-font-mono); font-size: var(--arc-type-xs);">
+                            @port.Label
+                        </text>
+                    </ArcButton>
+                </div>
+            }
+
+            @if (State.HasTask)
+            {
+                <span class="aw-terminal-pill" data-slot="terminal-task-badge">
+                    @if (!string.IsNullOrWhiteSpace(State.TaskKey))
+                    {
+                        <text style="font-family: var(--arc-font-mono);">@State.TaskKey</text>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(State.TaskTitle))
+                    {
+                        <text style="color: var(--arc-text-secondary); font-weight: 400;">@State.TaskTitle</text>
+                    }
+                </span>
+            }
+
+            @if (State.HasAttachedMcpServers)
+            {
+                <Popover Open="@IsMcpOpen" OpenChanged="HandleMcpOpenChanged">
+                    <PopoverTrigger>
+                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small">
+                            <Icon Document="@ArcIcons.Package" Size="11px" />
+                            <text style="margin-left: 4px; font-size: var(--arc-type-xs); font-weight: 600;">
+                                @State.AttachedMcpBadgeText
+                            </text>
+                        </ArcButton>
+                    </PopoverTrigger>
+                    <PopoverContent>
+                        <div style="width: 320px; display: flex; flex-direction: column; gap: 6px; padding: 8px;">
+                            <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
+                                <text style="font-size: var(--arc-type-sm); font-weight: 600;">
+                                    @AppLangResources.Get(AppLangResourceKind.SessionMcpTitle)
+                                </text>
+                                @if (!string.IsNullOrWhiteSpace(State.SessionMcpOverrideBadgeText))
+                                {
+                                    <Badge Variant="BadgeVariant.Secondary">@State.SessionMcpOverrideBadgeText</Badge>
+                                }
+                            </div>
+                            <ScrollArea MaxHeight="@("200px")">
+                                <div style="display: flex; flex-direction: column; gap: 4px;">
+                                    @foreach (var server in State.AttachedMcpServers)
+                                    {
+                                        <div @key="@server.Id"
+                                             style="padding: 6px 8px; border-radius: 6px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle); display: flex; flex-direction: column; gap: 3px;">
+                                            <div style="display: flex; flex-direction: row; align-items: center; gap: 4px; flex-wrap: wrap;">
+                                                <text style="font-weight: 600; font-size: 12px;">@server.Name</text>
+                                                <Badge Variant="BadgeVariant.Secondary">@server.SourceBadgeText</Badge>
+                                                <Badge Variant="BadgeVariant.Secondary">@server.TransportBadge</Badge>
+                                                <Badge Variant="@(server.IsHealthy ? BadgeVariant.Success : BadgeVariant.Danger)">
+                                                    @server.StateBadgeText
+                                                </Badge>
+                                            </div>
+                                            @if (server.HasEndpointSummary)
+                                            {
+                                                <text style="font-family: var(--arc-font-mono); font-size: 10.5px; color: var(--arc-text-muted);">
+                                                    @server.EndpointSummary
+                                                </text>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            </ScrollArea>
+                            <text style="font-size: 11px; color: var(--arc-text-muted);">
+                                @AppLangResources.Get(AppLangResourceKind.SessionMcpTerminalReadOnlyHint)
+                            </text>
+                        </div>
+                    </PopoverContent>
+                </Popover>
+            }
+
+            @if (State.HasTaskUrl)
+            {
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="@(_ => OnOpenTaskUrl?.Invoke(State.TaskUrl))">
+                    <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                </ArcButton>
+            }
+        </div>
+
+        <div class="aw-terminal-header-actions" data-slot="terminal-toolbar-actions">
+            <div data-slot="terminal-find-btn">
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandleToggleSearchClick">
+                    <Icon Document="@ArcIcons.Search" Size="13px" />
+                </ArcButton>
+            </div>
+            <div data-slot="terminal-paste-btn">
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandlePasteClick">
+                    <Icon Document="@ArcIcons.ClipboardPaste" Size="13px" />
+                </ArcButton>
+            </div>
+            <div data-slot="terminal-clear-btn">
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandleClearClick">
+                    <Icon Document="@ArcIcons.Eraser" Size="13px" />
+                </ArcButton>
+            </div>
+            <div data-slot="terminal-split-btn">
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandleSplitRightClick">
+                    <Icon Document="@ArcIcons.Columns2" Size="13px" />
+                </ArcButton>
+            </div>
+            <div data-slot="terminal-restart-btn">
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandleRestartClick">
+                    <Icon Document="@ArcIcons.RotateCw" Size="13px" />
+                </ArcButton>
+            </div>
+        </div>
+    </div>
+
+    @if (State.PendingPaste is { } pendingPaste)
+    {
+        <div class="aw-terminal-paste-bar" data-slot="terminal-paste-confirm" @onkeydown="HandlePendingPasteKeyDown">
+            <text style="font-weight: 600; font-size: var(--arc-type-sm);">
+                @AppLangResources.Format(AppLangResourceKind.TerminalPasteTitle, pendingPaste.EffectiveLineCount)
+            </text>
+            <text style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">
+                @AppLangResources.Get(AppLangResourceKind.TerminalPasteDescription)
+            </text>
+            <AwPastePreviewView PreviewLines="@pendingPaste.PreviewLines"
+                                RemainingLineCount="@pendingPaste.RemainingLineCount" />
+            <div style="display: flex; flex-direction: row; gap: 6px; justify-content: flex-end;">
+                <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelPendingPaste())">
+                    @AppLangResources.Get(AppLangResourceKind.Cancel)
+                </ArcButton>
+                <ArcButton Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => ConfirmPendingPaste())">
+                    @AppLangResources.Get(AppLangResourceKind.TerminalPasteConfirm)
+                </ArcButton>
+            </div>
+        </div>
+    }
+
+    <div class="aw-terminal-host" data-slot="terminal-body-host">
+        @BuildTerminalSurfaceWrapper()
+
+        @if (State.IsSearchOpen)
+        {
+            <div class="aw-terminal-search-overlay" data-slot="terminal-search-overlay">
+                <AwTerminalSearchBar Terminal="@_terminal"
+                                     Query="@State.SearchQuery"
+                                     TotalMatches="@State.SearchTotal"
+                                     CurrentMatchIndex="@State.SearchPosition"
+                                     FocusRequestVersion="@_searchFocusVersion"
+                                     OnQueryChanged="HandleSearchQueryChanged"
+                                     OnNext="HandleSearchNext"
+                                     OnPrevious="HandleSearchPrevious"
+                                     OnClose="HandleSearchClosed" />
+            </div>
+        }
+
+        @if (_contextMenuBlock is { } contextBlock)
+        {
+            <div class="aw-terminal-context-backdrop"
+                 data-slot="terminal-block-context-backdrop"
+                 @onclick="@(_ => CloseCommandBlockContextMenu())"
+                 @onpointerdown="HandleContextBackdropPointerDown"></div>
+            @BuildCommandBlockContextMenu(contextBlock)
+        }
+
+        @if (State.Connect.IsVisible)
+        {
+            <div class="aw-terminal-connect-card" data-slot="terminal-ssh-connect-card">
+                <div style="display: flex; flex-direction: row; align-items: center; gap: 8px;">
+                    @if (State.Connect.IsConnecting)
+                    {
+                        <ProgressRing Indeterminate="true" Size="14f" />
+                    }
+                    else
+                    {
+                        <Icon Document="@ArcIcons.CircleAlert" Size="15px" />
+                    }
+                    <text style="font-weight: 600;">@State.Connect.Title</text>
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 4px;">
+                    @foreach (var step in State.Connect.Steps)
+                    {
+                        <div @key="@step.Key" style="display: flex; flex-direction: row; align-items: center; gap: 8px;">
+                            @if (step.IsDone)
+                            {
+                                <Icon Document="@ArcIcons.Check" Size="13px" />
+                            }
+                            else if (step.IsCurrent)
+                            {
+                                <ProgressRing Indeterminate="true" Size="12f" />
+                            }
+                            else
+                            {
+                                <Icon Document="@ArcIcons.Circle" Size="8px" />
+                            }
+                            <text style="font-size: var(--arc-type-xs);">@step.Label</text>
+                        </div>
+                    }
+                </div>
+                @if (!string.IsNullOrWhiteSpace(State.Connect.ProtocolTitle))
+                {
+                    <text style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">
+                        @State.Connect.ProtocolTitle
+                    </text>
+                }
+                @if (State.Connect.RecentLines.Count > 0)
+                {
+                    <ScrollArea MaxHeight="@("180px")">
+                        <div style="display: flex; flex-direction: column; gap: 2px;">
+                            @for (var i = 0; i < State.Connect.RecentLines.Count; i++)
+                            {
+                                var line = State.Connect.RecentLines[i];
+                                <text @key="@i" style="font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">
+                                    @line
+                                </text>
+                            }
+                        </div>
+                    </ScrollArea>
+                }
+            </div>
+        }
+
+        @if (State.HasError)
+        {
+            <div style="position: absolute; top: 12px; left: 16px; right: 16px; z-index: 18;" data-slot="terminal-error-alert">
+                <Alert Tone="AlertTone.Danger" Title="@State.Error" />
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    public AwTerminalTabState State { get; set; } = new();
+
+    public Func<Task<string?>>? ReadClipboardTextAsync { get; set; }
+
+    public TerminalSessionRegistry? SessionRegistry { get; set; }
+
+    public string? SessionKey { get; set; }
+
+    public IItemActivityService? ActivityService { get; set; }
+
+    public Action? OnRevealWorkspace { get; set; }
+
+    public Action<string>? OnOpenSandboxPort { get; set; }
+
+    public Action<string>? OnOpenTaskUrl { get; set; }
+
+    /// <summary>
+    /// Invoked when the user activates a URL link in the terminal.
+    /// Parameters are <c>(url, preferInternalPreview)</c>, where <c>preferInternalPreview</c> is
+    /// <see langword="false"/> when Shift was held to force opening in the external browser.
+    /// </summary>
+    public Action<string, bool>? OnOpenUrl { get; set; }
+
+    /// <summary>
+    /// Invoked when the user activates a local file or directory path link in the terminal.
+    /// Parameters are <c>(path, line, column)</c>.
+    /// </summary>
+    public Action<string, int?, int?>? OnOpenFilePath { get; set; }
+
+    public Func<IReadOnlyList<string>, Task>? OnExternalFilesDropped { get; set; }
+
+    public Action<string>? OnPasteRequested { get; set; }
+
+    public Action? OnClearRequested { get; set; }
+
+    public Action? OnSplitRightRequested { get; set; }
+
+    public Action? OnRestartRequested { get; set; }
+
+    public Action<Exception>? OnStartFailed { get; set; }
+
+    public Action<TerminalLinkExitedEventArgs>? OnLinkExited { get; set; }
+
+    public Action? OnBell { get; set; }
+
+    [State]
+    private bool _isMcpOpen;
+
+    private readonly TerminalControl _terminal = new();
+    private readonly global::AwAUI.UI.Div _searchBarAnchor = new() { Style = "display: none;" };
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _hostRef = new();
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _contextMenuRef = new();
+    private bool _started;
+    private bool _isHostVisible = true;
+    private bool _lastTerminalSearchOpen;
+    private int _searchFocusVersion;
+    private TaskCompletionSource<bool>? _pendingPasteTcs;
+    private TerminalCommandBlock? _contextMenuBlock;
+    private float _lastPointerLocalX = 16f;
+    private float _lastPointerLocalY = 16f;
+    private float _lastHostWidth;
+    private float _lastHostHeight;
+    private float _contextMenuX = 16f;
+    private float _contextMenuY = 16f;
+
+    public TerminalControl Terminal => _terminal;
+
+    public bool IsHostVisible => _isHostVisible;
+
+    private TerminalSessionRegistry? EffectiveSessionRegistry => SessionRegistry ?? State.SessionRegistry;
+
+    private IItemActivityService? EffectiveActivityService => ActivityService ?? State.ActivityService;
+
+    private Func<IReadOnlyList<string>, Task>? EffectiveExternalFilesDropped =>
+        OnExternalFilesDropped ?? State.OnExternalFilesDropped;
+
+    private string EffectiveTitle =>
+        !string.IsNullOrWhiteSpace(State.Title)
+            ? State.Title
+            : (_terminal.Title ?? AppLangResources.Get(AppLangResourceKind.Terminals));
+
+    private string CommandBlockContextMenuStyle =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"left: {_contextMenuX:0.##}px; top: {_contextMenuY:0.##}px;");
+
+    private string StatusDotClass
+    {
+        get
+        {
+            if (State.HasError)
+            {
+                return "aw-terminal-status-dot error";
+            }
+
+            if (State.IsRunning || _terminal.IsRunning)
+            {
+                return "aw-terminal-status-dot running";
+            }
+
+            return State.ExitCode.HasValue
+                ? "aw-terminal-status-dot exited"
+                : "aw-terminal-status-dot";
+        }
+    }
+
+    public void OpenSearch()
+    {
+        State.IsSearchOpen = true;
+        _searchFocusVersion++;
+        _terminal.OpenSearch();
+        _lastTerminalSearchOpen = _terminal.IsSearchOpen;
+        Invalidate();
+    }
+
+    public void CloseSearch()
+    {
+        var wasTerminalOpen = _terminal.IsSearchOpen;
+        State.IsSearchOpen = false;
+        State.SearchQuery = string.Empty;
+        State.SearchTotal = 0;
+        State.SearchPosition = null;
+        _terminal.CloseSearch();
+        _lastTerminalSearchOpen = _terminal.IsSearchOpen;
+        if (!wasTerminalOpen)
+        {
+            _terminal.FocusTerminal();
+        }
+
+        Invalidate();
+    }
+
+    public void PasteText(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        _terminal.PasteText(text);
+        OnPasteRequested?.Invoke(text);
+    }
+
+    public void ClearScreen()
+    {
+        if (_terminal.IsRunning)
+        {
+            _terminal.SendText("\u001b[2J\u001b[H");
+        }
+
+        OnClearRequested?.Invoke();
+    }
+
+    public void FocusContent() => _terminal.FocusTerminal();
+
+    public Task<bool> HasRunningChildAsync() => _terminal.HasRunningChildAsync();
+
+    public Task CloseAsync()
+    {
+        CancelPendingPasteTcs();
+        _contextMenuBlock = null;
+        return _terminal.CloseAsync();
+    }
+
+    public async Task RestartAsync()
+    {
+        State.Error = string.Empty;
+        State.StatusText = string.Empty;
+        State.ExitCode = null;
+        Invalidate();
+        await _terminal.RestartAsync().ConfigureAwait(true);
+        State.IsRunning = _terminal.IsRunning;
+        Invalidate();
+    }
+
+    public void SetHostVisible(bool visible)
+    {
+        if (_isHostVisible == visible)
+        {
+            return;
+        }
+
+        _isHostVisible = visible;
+        _terminal.SetHostVisible(visible);
+        if (EffectiveSessionRegistry is { } registry && ResolveSessionKey() is { } key)
+        {
+            registry.Find(key)?.SetVisible(visible && IsMounted);
+        }
+
+        if (visible)
+        {
+            State.HasPendingBell = false;
+            if (EffectiveActivityService is { } activity && ResolveActivityItemId() is { } itemId)
+            {
+                activity.MarkSeen(itemId);
+            }
+        }
+    }
+
+    public void TrimVisualCaches() => _terminal.TrimVisualCaches();
+
+    public void EnsureStartedWhenHidden()
+    {
+        State.StartWhenHidden = true;
+        TryStartTerminal();
+        _terminal.EnsureStartedWhenHidden();
+    }
+
+    protected override void OnMount()
+    {
+        AwTerminalStyles.EnsureRegistered();
+        _terminal.SearchBar = _searchBarAnchor;
+        _terminal.PasteConfirmer = ConfirmMultilinePasteAsync;
+        _terminal.SetHostVisible(_isHostVisible);
+        SyncTerminalOptions();
+
+        State.PropertyChanged += HandleStatePropertyChanged;
+        State.Connect.PropertyChanged += HandleStatePropertyChanged;
+
+        _terminal.TitleChanged += HandleTerminalTitleChanged;
+        _terminal.Exited += HandleTerminalExited;
+        _terminal.LinkExited += HandleTerminalLinkExited;
+        _terminal.StartFailed += HandleTerminalStartFailed;
+        _terminal.Bell += HandleTerminalBell;
+        _terminal.SearchChanged += HandleTerminalSearchChanged;
+        _terminal.SearchFocusRequested += HandleTerminalSearchFocusRequested;
+        _terminal.LinkActivatedDetails += HandleTerminalLinkActivatedDetails;
+        _terminal.PathActivated += HandleTerminalPathActivated;
+        _terminal.CommandBlockContextRequested += HandleCommandBlockContextRequested;
+
+        TryStartTerminal();
+    }
+
+    protected override void OnUnmount()
+    {
+        State.PropertyChanged -= HandleStatePropertyChanged;
+        State.Connect.PropertyChanged -= HandleStatePropertyChanged;
+
+        _terminal.TitleChanged -= HandleTerminalTitleChanged;
+        _terminal.Exited -= HandleTerminalExited;
+        _terminal.LinkExited -= HandleTerminalLinkExited;
+        _terminal.StartFailed -= HandleTerminalStartFailed;
+        _terminal.Bell -= HandleTerminalBell;
+        _terminal.SearchChanged -= HandleTerminalSearchChanged;
+        _terminal.SearchFocusRequested -= HandleTerminalSearchFocusRequested;
+        _terminal.LinkActivatedDetails -= HandleTerminalLinkActivatedDetails;
+        _terminal.PathActivated -= HandleTerminalPathActivated;
+        _terminal.CommandBlockContextRequested -= HandleCommandBlockContextRequested;
+
+        _terminal.PasteConfirmer = null;
+        _terminal.ExternalFileDropHandler = null;
+        CancelPendingPasteTcs();
+        _contextMenuBlock = null;
+    }
+
+    private void TryStartTerminal()
+    {
+        if (_started || State.ConnectionFactory is not { } factory)
+        {
+            return;
+        }
+
+        var registry = EffectiveSessionRegistry;
+        var key = ResolveSessionKey();
+        if (State.LaunchFactory is { } launchFactory)
+        {
+            _started = true;
+            _terminal.Start(launchFactory, factory, registry: registry, key: key, startWhenHidden: State.StartWhenHidden);
+            State.IsRunning = _terminal.IsRunning;
+        }
+        else if (State.LaunchSpec is { } launchSpec)
+        {
+            _started = true;
+            _terminal.Start(launchSpec, factory, registry: registry, key: key, startWhenHidden: State.StartWhenHidden);
+            State.IsRunning = _terminal.IsRunning;
+        }
+    }
+
+    private string? ResolveSessionKey()
+    {
+        if (!string.IsNullOrWhiteSpace(SessionKey))
+        {
+            return SessionKey;
+        }
+
+        if (!string.IsNullOrWhiteSpace(State.SessionKey))
+        {
+            return State.SessionKey;
+        }
+
+        return !string.IsNullOrWhiteSpace(State.TabId) ? State.TabId : null;
+    }
+
+    private string? ResolveActivityItemId() =>
+        !string.IsNullOrWhiteSpace(State.TabId) ? State.TabId : ResolveSessionKey();
+
+    private void SyncTerminalOptions()
+    {
+        _terminal.FontSize = State.TerminalFontSize;
+        _terminal.LineHeight = State.TerminalLineHeight;
+        _terminal.ScrollbackLines = State.ScrollbackLines;
+        if (!string.IsNullOrWhiteSpace(State.TerminalFontFamily))
+        {
+            _terminal.FontFamily = State.TerminalFontFamily;
+        }
+
+        _terminal.ConfirmMultilinePaste = State.ConfirmMultilinePaste;
+        _terminal.EnableInlineImages = State.EnableInlineImages;
+        _terminal.InlineImageMaxMemoryMb = State.InlineImageMaxMemoryMb;
+        _terminal.InlineImageMaxSingleMb = State.InlineImageMaxSingleMb;
+        _terminal.EnableShellIntegration = State.EnableShellIntegration;
+        _terminal.PathLinksEnabled = State.PathLinksEnabled;
+        _terminal.IsMirror = State.IsMirror;
+        _terminal.IsDarkTheme = State.IsDarkTheme;
+        _terminal.DropOverlayHint = State.DropOverlayHint;
+        var externalDropHandler = EffectiveExternalFilesDropped;
+        _terminal.ExternalFileDropHandler = externalDropHandler is null
+            ? null
+            : async paths =>
+            {
+                await externalDropHandler(paths).ConfigureAwait(false);
+                return true;
+            };
+        _terminal.ExitedMessageFormat = AppLangResources.Get(AppLangResourceKind.TerminalExited);
+        _terminal.RecoveryMessage = AppLangResources.Get(AppLangResourceKind.TerminalCollabPasteCancelled);
+        _terminal.RecoveryFocusHintFormat = AppLangResources.Get(AppLangResourceKind.TerminalCollabRecoveryFocusHint);
+        _terminal.RecoveryConfirmLabel = AppLangResources.Get(AppLangResourceKind.TerminalCollabMarkInputClean);
+        _terminal.RecoveryRestartLabel = AppLangResources.Get(AppLangResourceKind.Restart);
+    }
+
+    private global::AwAUI.UI.Node BuildTerminalSurfaceWrapper() =>
+        new global::AwAUI.UI.Div
+        {
+            Ref = _hostRef,
+            Style = "flex: 1; display: flex; min-width: 0; min-height: 0;",
+            OnPointerDownCapture = HandleHostPointerDownCapture,
+            Children = new global::AwAUI.UI.NodeList { _terminal },
+        };
+
+    private global::AwAUI.UI.Node BuildCommandBlockContextMenu(TerminalCommandBlock block)
+    {
+        var items = new global::AwAUI.UI.NodeList
+        {
+            BuildContextMenuItem(
+                "terminal-block-copy",
+                ArcIcons.Copy,
+                AwSettingsText.Bi("复制本块输出", "Copy block output"),
+                () => HandleCopyBlockOutputClick(block.Id)),
+        };
+
+        if (!string.IsNullOrWhiteSpace(block.CommandLine))
+        {
+            items.Add(BuildContextMenuItem(
+                "terminal-block-rerun",
+                ArcIcons.RotateCw,
+                AwSettingsText.Bi("重跑此命令", "Rerun command"),
+                () => HandleRerunBlockClick(block.Id)));
+        }
+
+        if (block.OutputStartRow is not null)
+        {
+            var foldIcon = block.IsCollapsed ? ArcIcons.ChevronDown : ArcIcons.ChevronUp;
+            var foldLabel = block.IsCollapsed
+                ? AwSettingsText.Bi("展开此块输出", "Expand block output")
+                : AwSettingsText.Bi("折叠此块输出", "Collapse block output");
+            items.Add(BuildContextMenuItem(
+                "terminal-block-toggle-collapse",
+                foldIcon,
+                foldLabel,
+                () => HandleToggleBlockCollapseClick(block.Id)));
+        }
+
+        items.Add(BuildContextMenuItem(
+            "terminal-block-search",
+            ArcIcons.Search,
+            AwSettingsText.Bi("在块内搜索", "Search in block"),
+            () => HandleSearchInBlockClick(block.Id)));
+
+        items.Add(new global::AwAUI.UI.Div { Class = "aw-terminal-context-separator" });
+
+        items.Add(BuildContextMenuItem(
+            "terminal-block-jump-failed",
+            ArcIcons.CircleAlert,
+            AwSettingsText.Bi("跳到上一条失败命令", "Jump to previous failed command"),
+            HandleJumpToPreviousFailedClick));
+
+        var menu = new global::AwAUI.UI.Div
+        {
+            Ref = _contextMenuRef,
+            Class = "aw-terminal-context-menu",
+            Style = CommandBlockContextMenuStyle,
+            TabIndex = 0,
+            OnKeyDown = HandleCommandBlockMenuKeyDown,
+            Children = items,
+        };
+        menu.Attributes["data-slot"] = "terminal-block-context-menu";
+        return menu;
+    }
+
+    private static global::AwAUI.UI.Div BuildContextMenuItem(
+        string slot,
+        SvgDocument icon,
+        string label,
+        Action onClick)
+    {
+        var item = new global::AwAUI.UI.Div
+        {
+            Class = "aw-terminal-context-item",
+            OnClick = _ => onClick(),
+            Children = new global::AwAUI.UI.NodeList
+            {
+                new global::AwAUI.UI.Svg(icon)
+                {
+                    Style = "width: 13px; height: 13px; flex-shrink: 0; color: var(--arc-text-secondary);",
+                },
+                new global::AwAUI.UI.Text(label)
+                {
+                    Style = "font-size: var(--arc-type-xs); color: var(--arc-foreground);",
+                },
+            },
+        };
+        item.Attributes["data-slot"] = slot;
+        return item;
+    }
+
+    private void HandleHostPointerDownCapture(global::AwAUI.UI.PointerEvent e)
+    {
+        if (_hostRef.Current is { } host)
+        {
+            var rect = host.GetBoundingClientRect();
+            _lastPointerLocalX = MathF.Max(8f, e.Position.X - rect.X);
+            _lastPointerLocalY = MathF.Max(8f, e.Position.Y - rect.Y);
+            _lastHostWidth = rect.Width;
+            _lastHostHeight = rect.Height;
+        }
+        else
+        {
+            _lastPointerLocalX = MathF.Max(8f, e.Position.X);
+            _lastPointerLocalY = MathF.Max(8f, e.Position.Y);
+        }
+    }
+
+    private void HandleStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        SyncTerminalOptions();
+        Invalidate();
+    }
+
+    private void HandleTerminalTitleChanged(object? sender, string title)
+    {
+        State.Title = title;
+        if (EffectiveActivityService is { } activity && ResolveActivityItemId() is { } itemId)
+        {
+            activity.ReportTitle(itemId, title);
+        }
+
+        Invalidate();
+    }
+
+    private void HandleTerminalExited(object? sender, int? code)
+    {
+        State.IsRunning = false;
+        State.ExitCode = code;
+        State.StatusText = AppLangResources.Format(
+            AppLangResourceKind.TerminalExited,
+            (object?)(code?.ToString(CultureInfo.InvariantCulture) ?? "?"));
+        Invalidate();
+    }
+
+    private void HandleTerminalLinkExited(object? sender, TerminalLinkExitedEventArgs e)
+    {
+        if (e.IsCurrentLink)
+        {
+            State.IsRunning = false;
+            State.ExitCode = e.ExitCode;
+            State.StatusText = AppLangResources.Format(
+                AppLangResourceKind.TerminalExited,
+                (object?)(e.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "?"));
+            if (EffectiveActivityService is { } activity && ResolveActivityItemId() is { } itemId)
+            {
+                activity.ReportExit(itemId);
+            }
+        }
+
+        OnLinkExited?.Invoke(e);
+        Invalidate();
+    }
+
+    private void HandleTerminalStartFailed(object? sender, Exception ex)
+    {
+        State.IsRunning = false;
+        State.Error = ex.Message;
+        State.StatusText = ex.Message;
+        if (EffectiveActivityService is { } activity && ResolveActivityItemId() is { } itemId)
+        {
+            activity.ReportExit(itemId);
+        }
+
+        OnStartFailed?.Invoke(ex);
+        Invalidate();
+    }
+
+    private void HandleTerminalBell(object? sender, EventArgs e)
+    {
+        State.BellCount++;
+        if (!_isHostVisible)
+        {
+            State.HasPendingBell = true;
+        }
+
+        if (EffectiveActivityService is { } activity && ResolveActivityItemId() is { } itemId)
+        {
+            activity.ReportStatus(itemId, ItemActivity.Waiting);
+        }
+
+        OnBell?.Invoke();
+        Invalidate();
+    }
+
+    private void HandleTerminalSearchChanged(object? sender, EventArgs e)
+    {
+        var terminalOpen = _terminal.IsSearchOpen;
+        if (terminalOpen != _lastTerminalSearchOpen)
+        {
+            _lastTerminalSearchOpen = terminalOpen;
+            State.IsSearchOpen = terminalOpen;
+        }
+
+        State.SearchQuery = _terminal.SearchQuery;
+        State.SearchTotal = _terminal.SearchTotal;
+        State.SearchPosition = _terminal.SearchPosition;
+        Invalidate();
+    }
+
+    private void HandleTerminalSearchFocusRequested(object? sender, EventArgs e)
+    {
+        _lastTerminalSearchOpen = _terminal.IsSearchOpen;
+        State.IsSearchOpen = true;
+        _searchFocusVersion++;
+        Invalidate();
+    }
+
+    private void HandleTerminalLinkActivatedDetails(object? sender, TerminalLinkActivatedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(e.Url))
+        {
+            return;
+        }
+
+        var preferInternalPreview = !e.ForceExternal;
+        if (OnOpenUrl is { } openUrl)
+        {
+            openUrl(e.Url, preferInternalPreview);
+            return;
+        }
+
+        if (Uri.TryCreate(e.Url, UriKind.Absolute, out var uri)
+            && Root?.Platform.Launcher is { IsSupported: true } launcher
+            && launcher.CanLaunchUri(uri))
+        {
+            _ = launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private void HandleTerminalPathActivated(object? sender, TerminalPathActivatedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(e.Path))
+        {
+            return;
+        }
+
+        OnOpenFilePath?.Invoke(e.Path, e.Line, e.Column);
+    }
+
+    private void HandleCommandBlockContextRequested(object? sender, TerminalCommandBlock block)
+    {
+        const float menuWidth = 220f;
+        const float menuHeight = 200f;
+        const float margin = 8f;
+
+        var x = _lastPointerLocalX;
+        var y = _lastPointerLocalY;
+        x = _lastHostWidth > menuWidth + (margin * 2f)
+            ? Math.Clamp(x, margin, _lastHostWidth - menuWidth - margin)
+            : MathF.Max(margin, x);
+        y = _lastHostHeight > menuHeight + (margin * 2f)
+            ? Math.Clamp(y, margin, _lastHostHeight - menuHeight - margin)
+            : MathF.Max(margin, y);
+
+        _contextMenuX = x;
+        _contextMenuY = y;
+        _contextMenuBlock = block;
+        Invalidate();
+
+        Root?.Host?.Dispatcher?.Post(() =>
+        {
+            if (IsMounted && _contextMenuBlock is not null)
+            {
+                _contextMenuRef.Current?.Focus();
+            }
+        });
+    }
+
+    private void HandleContextBackdropPointerDown(global::AwAUI.UI.PointerEvent e)
+    {
+        if (e.Button == global::AwAUI.Platform.PointerButtons.Right)
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            CloseCommandBlockContextMenu();
+        }
+    }
+
+    private void HandleCommandBlockMenuKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Escape
+            || string.Equals(e.Key, global::AwAUI.Platform.KeyValues.Escape, StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            CloseCommandBlockContextMenu();
+        }
+    }
+
+    private void CloseCommandBlockContextMenu(bool restoreFocus = true)
+    {
+        if (_contextMenuBlock is null)
+        {
+            return;
+        }
+
+        _contextMenuBlock = null;
+        Invalidate();
+        if (restoreFocus && IsMounted)
+        {
+            _terminal.FocusTerminal();
+        }
+    }
+
+    private void HandleCopyBlockOutputClick(long blockId)
+    {
+        CloseCommandBlockContextMenu();
+        _ = _terminal.CopyBlockOutputAsync(blockId);
+    }
+
+    private void HandleRerunBlockClick(long blockId)
+    {
+        CloseCommandBlockContextMenu();
+        _ = _terminal.RerunCommandBlock(blockId);
+    }
+
+    private void HandleToggleBlockCollapseClick(long blockId)
+    {
+        CloseCommandBlockContextMenu();
+        _ = _terminal.ToggleCommandBlockCollapse(blockId);
+    }
+
+    private void HandleSearchInBlockClick(long blockId)
+    {
+        CloseCommandBlockContextMenu(restoreFocus: false);
+        _terminal.SearchInCommandBlock(blockId);
+        State.IsSearchOpen = true;
+        _lastTerminalSearchOpen = _terminal.IsSearchOpen;
+        _searchFocusVersion++;
+        Invalidate();
+    }
+
+    private void HandleJumpToPreviousFailedClick()
+    {
+        CloseCommandBlockContextMenu();
+        _ = _terminal.JumpToPreviousFailedCommand();
+    }
+
+    private Task<bool> ConfirmMultilinePasteAsync(string text, PastePreview preview)
+    {
+        if (!State.ConfirmMultilinePaste)
+        {
+            return Task.FromResult(true);
+        }
+
+        if (!IsMounted)
+        {
+            return Task.FromResult(false);
+        }
+
+        CancelPendingPasteTcs();
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingPasteTcs = tcs;
+
+        var previewLines = string.Join('\n', preview.Lines);
+        State.PendingPaste = new AwPendingPasteRequest(
+            text,
+            previewLines,
+            preview.MoreLines,
+            Confirm: () => ResolvePendingPaste(tcs, confirmed: true),
+            Cancel: () => ResolvePendingPaste(tcs, confirmed: false),
+            LineCount: preview.LineCount);
+        Invalidate();
+        return tcs.Task;
+    }
+
+    private void ResolvePendingPaste(TaskCompletionSource<bool> tcs, bool confirmed)
+    {
+        if (ReferenceEquals(_pendingPasteTcs, tcs))
+        {
+            _pendingPasteTcs = null;
+        }
+
+        tcs.TrySetResult(confirmed);
+        if (IsMounted)
+        {
+            _terminal.FocusTerminal();
+        }
+    }
+
+    private void CancelPendingPasteTcs()
+    {
+        var existing = Interlocked.Exchange(ref _pendingPasteTcs, null);
+        existing?.TrySetResult(false);
+        if (State.PendingPaste is not null)
+        {
+            State.PendingPaste = null;
+        }
+    }
+
+    private void HandleMcpOpenChanged(bool open)
+    {
+        IsMcpOpen = open;
+    }
+
+    private void HandleRevealWorkspaceClick(global::AwAUI.UI.PointerEvent e)
+    {
+        OnRevealWorkspace?.Invoke();
+    }
+
+    private void HandleToggleSearchClick(global::AwAUI.UI.PointerEvent e)
+    {
+        if (State.IsSearchOpen || _terminal.IsSearchOpen)
+        {
+            CloseSearch();
+        }
+        else
+        {
+            OpenSearch();
+        }
+    }
+
+    private void HandlePasteClick(global::AwAUI.UI.PointerEvent e)
+    {
+        if (ReadClipboardTextAsync is null)
+        {
+            OnPasteRequested?.Invoke(string.Empty);
+            return;
+        }
+
+        _ = PasteFromClipboardAsync();
+    }
+
+    private async Task PasteFromClipboardAsync()
+    {
+        if (ReadClipboardTextAsync is null)
+        {
+            return;
+        }
+
+        var text = await ReadClipboardTextAsync().ConfigureAwait(true);
+        if (string.IsNullOrEmpty(text) || !IsMounted)
+        {
+            return;
+        }
+
+        if (TerminalPasteGuard.NeedsConfirmation(text, bracketedPaste: false, State.ConfirmMultilinePaste))
+        {
+            var allowed = await ConfirmMultilinePasteAsync(text, TerminalPasteGuard.Preview(text)).ConfigureAwait(true);
+            if (!allowed || !IsMounted)
+            {
+                return;
+            }
+        }
+
+        PasteText(text);
+    }
+
+    private void HandleClearClick(global::AwAUI.UI.PointerEvent e)
+    {
+        ClearScreen();
+    }
+
+    private void HandleSplitRightClick(global::AwAUI.UI.PointerEvent e)
+    {
+        OnSplitRightRequested?.Invoke();
+    }
+
+    private void HandleRestartClick(global::AwAUI.UI.PointerEvent e)
+    {
+        _ = RestartAsync();
+        OnRestartRequested?.Invoke();
+        Invalidate();
+    }
+
+    private void HandleSearchQueryChanged(string query)
+    {
+        State.SearchQuery = query;
+        Invalidate();
+    }
+
+    private void HandleSearchNext()
+    {
+        Invalidate();
+    }
+
+    private void HandleSearchPrevious()
+    {
+        Invalidate();
+    }
+
+    private void HandleSearchClosed()
+    {
+        CloseSearch();
+    }
+
+    private void HandlePendingPasteKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Escape
+            || string.Equals(e.Key, global::AwAUI.Platform.KeyValues.Escape, StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            CancelPendingPaste();
+        }
+    }
+
+    private void ConfirmPendingPaste()
+    {
+        var pending = State.PendingPaste;
+        State.PendingPaste = null;
+        pending?.Confirm();
+        Invalidate();
+    }
+
+    private void CancelPendingPaste()
+    {
+        var pending = State.PendingPaste;
+        State.PendingPaste = null;
+        pending?.Cancel();
+        Invalidate();
+    }
+}

@@ -45,6 +45,10 @@ public sealed class BotDefinition
     public int LookAroundIntervalHours { get; set; } = 4;
     /// <summary>Whether nightly memory maintenance ("记忆维护") is enabled.</summary>
     public bool TidyUpMemoryEnabled { get; set; } = true;
+    /// <summary>Whether scheduled runs automatically compact context when usage reaches <see cref="AutoCompactThresholdPercent"/> (#351).</summary>
+    public bool AutoCompactEnabled { get; set; } = true;
+    /// <summary>Context utilization percentage (50–95, default 80) that triggers automatic compaction before scheduled runs (#351).</summary>
+    public int AutoCompactThresholdPercent { get; set; } = 80;
     /// <summary>Days of inactivity before a work item is marked stale.</summary>
     public int StaleAfterDays { get; set; } = 5;
     /// <summary>Access control scope: <c>only_you</c>, <c>members</c>, <c>anyone</c>.</summary>
@@ -116,6 +120,8 @@ public sealed class BotChat
     public string? BackendRef { get; set; }
     /// <summary>Optional per-chat environment overrides.</summary>
     public Dictionary<string, string>? Env { get; set; }
+    /// <summary>Optional per-chat MCP server allowlist override; null follows global/project/agent default rules.</summary>
+    public List<string>? McpServers { get; set; }
     /// <summary>Short preview or status line shown under the chat title.</summary>
     public string? Subtitle { get; set; }
     public string? SessionId { get; set; }
@@ -205,6 +211,8 @@ public sealed class BotWorkItem
     public BotWorkItemPriority Priority { get; set; } = BotWorkItemPriority.Normal;
     /// <summary>Optional completion percentage (0..100) rendered inside timeline bars.</summary>
     public int? Progress { get; set; }
+    /// <summary>Ids of prerequisite work items owned by the same bot (drawn as dependency links in GanttTimeline).</summary>
+    public List<string> DependsOn { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
@@ -245,6 +253,8 @@ public sealed class BotScheduleRunRecord
     /// <summary>Concise summary captured from the bot's reply (max 200 chars).</summary>
     public string? Summary { get; set; }
     public string? Error { get; set; }
+    /// <summary>Optional elapsed execution time in milliseconds, shown in AgentRoutines run history.</summary>
+    public int? DurationMs { get; set; }
 }
 
 /// <summary>

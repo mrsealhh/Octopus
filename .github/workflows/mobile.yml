@@ -7,12 +7,12 @@ on:
     branches: [main]
     paths: &mobile-paths
       - src/Octopus.Mobile*/**
-      # Shared with the desktop composer and compiled into the phone app (Octopus.Mobile.csproj links it).
-      - src/Octopus.App/Common/Mentions/**
+      # Shared assets embedded into the phone app (Octopus.Mobile.csproj links them).
+      - src/Octopus.App/Assets/**
       - src/Octopus.Remote/**
       - src/Octopus.Remote.Client/**
       - src/Octopus.Terminal/**
-      - src/Octopus.Terminal.Avalonia/**
+      - src/Octopus.Terminal.AwAUI/**
       - src/Octopus.Core/**
       - src/Octopus.Platform/**
       - src/Octopus.Updates/**

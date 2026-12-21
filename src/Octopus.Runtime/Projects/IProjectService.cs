@@ -97,6 +97,9 @@ public interface IProjectService
     void SetProjectAgentBackend(string projectId, string agentId, string? backendRef);
     /// <summary>Persists the backend binding (<c>account:*</c>, <c>provider:*</c>, or <c>tunnel:*</c>) on one session item.</summary>
     void SetItemBackendRef(string itemId, string? backendRef) { }
+
+    /// <summary>Sets or clears a per-session MCP server allowlist override on an agent item and persists it.</summary>
+    void SetItemMcpServers(string itemId, IReadOnlyList<string>? mcpServers) { }
     /// <summary>Sets or clears a project's sandbox execution configuration.</summary>
     void SetProjectSandbox(string projectId, Octopus.Core.Sandboxes.ProjectSandboxConfig? sandbox);
     /// <summary>Hides a project into the rail's bottom-left overflow drawer or restores it to the main rail.</summary>
@@ -197,6 +200,8 @@ public interface IProjectService
     void RecordItemCompletion(string itemId, DateTimeOffset timestamp, SessionOutcome outcome) { }
     /// <summary>Aligns a mirrored remote project's session order to the host's authoritative item order.</summary>
     void ReconcileRemoteItemOrder(Project project, IReadOnlyList<string> orderedItemIds) { }
+    /// <summary>Notifies listeners when a mirrored remote item's structural metadata (parent, workspace, surface) changed.</summary>
+    void NotifyRemoteItemMetadataChanged(Project project, ProjectItem item) { }
     void RenameItem(string itemId, string? customTitle);
     /// <summary>Plugin tabs: the default title the plugin set (the user's own title still wins).</summary>
     void SetItemTitle(string itemId, string title);
@@ -214,6 +219,8 @@ public interface IProjectService
     void SetItemViewState(string itemId, string pluginId, string? state);
     /// <summary>Agents: records the live or resumed session id so restarts can continue the same session; saved after a pause, nothing is redrawn.</summary>
     void SetItemSessionId(string itemId, string? sessionId, bool isAcp = false);
+    /// <summary>Agents (GUI): records whether a prompt turn is currently in flight so restarts can recover interrupted turns; saved silently.</summary>
+    void SetItemPendingTurn(string itemId, bool pending) { }
     /// <summary>
     /// Agents (GUI): switches an existing session item in place to another agent while preserving its stable
     /// <see cref="ProjectItem.Id"/>, workspace, collaboration identity, and segment history.
@@ -232,4 +239,18 @@ public interface IProjectService
     void ActivateItem(string itemId);
     /// <summary>Stores the dock layout JSON of a project (saved after a pause).</summary>
     void SetDockLayout(Project project, string? layout);
+    /// <summary>Stores the active right-panel tab key remembered for this project.</summary>
+    void SetRightPanelTab(Project project, string? tabKey) { }
+    /// <summary>
+    /// Applies client-remembered remote tab state (active tab, closed tabs, dock layout) once the remote host's items
+    /// finish rehydrating into <paramref name="project"/>.
+    /// </summary>
+    void ReconcileRememberedRemoteState(Project project, IReadOnlySet<string> knownItemIds) { }
+    /// <summary>
+    /// Returns true if <paramref name="project"/> is currently waiting for its remembered active item to arrive from
+    /// remote sync before picking a fallback tab.
+    /// </summary>
+    bool HasPendingRememberedActive(Project project, string? incomingItemId = null) => false;
+    /// <summary>Enables or revokes persistent, cursor-resumable agent lifecycle events for a project (Issue #367).</summary>
+    void SetLifecycleEventsEnabled(string projectId, bool enabled) { }
 }

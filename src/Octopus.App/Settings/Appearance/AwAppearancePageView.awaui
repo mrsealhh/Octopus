@@ -1,0 +1,936 @@
+@using global::System.Globalization
+@using global::System.Text
+@using global::Octopus.App.Appearance.Overlays
+@using global::Octopus.App.Shell
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+@using global::StreamMark.AwAUI
+@using global::StreamMark.AwAUI.Extensions
+
+<div class="octo-settings-page" data-slot="settings-appearance-page" data-lang="@LangVersion" data-layout-rev="@LayoutRevision">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavAppearance)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.AppearanceDescription)" />
+    </div>
+
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTheme)">
+            <AwA.Arc.SegmentedControl Value="@ThemeMode"
+                                      ValueChanged="OnThemeModeChanged"
+                                      Options="@ThemeModeOptions"
+                                      Size="ControlSize.Small" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDensity)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsDensityHint)">
+            <AwA.Arc.SegmentedControl Value="@DensityMode"
+                                      ValueChanged="OnDensityChanged"
+                                      Options="@DensityOptions"
+                                      Size="ControlSize.Small" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.Accent)">
+            <div class="octo-settings-swatch-row" data-slot="accent-swatches">
+                @foreach (var preset in AwThemeChoices.AllAccents)
+                {
+                    var captured = preset;
+                    var isSelected = !HasCustomAccentHex && SelectedAccent == captured;
+                    var dotColor = captured == ArcAccentPreset.Neutral
+                        ? "#2c2c30"
+                        : AwThemeChoices.ToCssHex(ArcPalette.GetSeed(captured));
+                    var label = AccentLabel(captured);
+                    <div @key="@captured"
+                         class="@(isSelected ? "octo-settings-swatch selected" : "octo-settings-swatch")"
+                         data-accent="@captured.ToString().ToLowerInvariant()"
+                         title="@label"
+                         @onclick="@(() => SelectAccent(captured))">
+                        <div class="octo-settings-swatch-dot" style="@($"background-color:{dotColor};")" />
+                    </div>
+                }
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsTypographyGroup)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUiFont)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUiFontHint)">
+            <div class="octo-row-inline">
+                <div style="width: 240px;">
+                    <AwA.Arc.Select Value="@SelectedFontFamily"
+                                    ValueChanged="OnFontFamilyChanged"
+                                    Options="@FontOptions"
+                                    Size="ControlSize.Small" />
+                </div>
+                @if (HasCustomFontFamily)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetFontFamily">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsTypographyReset)
+                    </AwA.Arc.Button>
+                }
+            </div>
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUiFontSize)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUiFontSizeHint)">
+            <div class="octo-row-inline">
+                <div style="width: 140px;">
+                    <AwA.Arc.Slider Value="@FontSize"
+                                    ValueChanged="OnFontSizeChanged"
+                                    Min="8"
+                                    Max="24"
+                                    Step="1" />
+                </div>
+                <div style="width: 112px;">
+                    <AwA.Arc.NumberField Value="@FontSize"
+                                         ValueChanged="OnFontSizeChanged"
+                                         Min="8"
+                                         Max="24"
+                                         Step="1"
+                                         Size="ControlSize.Small" />
+                </div>
+                @if (HasCustomFontSize)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetFontSize">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsTypographyReset)
+                    </AwA.Arc.Button>
+                }
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealGroup)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffect)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectHint)">
+            <div style="width: 200px;">
+                <AwA.Arc.Select Value="@StreamRevealEffect"
+                                ValueChanged="OnStreamRevealEffectChanged"
+                                Options="@StreamRevealEffectOptions"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealUnit)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealUnitHint)">
+            <AwA.Arc.SegmentedControl Value="@StreamRevealUnit"
+                                      ValueChanged="OnStreamRevealUnitChanged"
+                                      Options="@StreamRevealUnitOptions"
+                                      Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <!-- Three-sentence lighthouse streaming entrance animation live preview -->
+    <div class="octo-settings-card" data-slot="stream-reveal-preview">
+        <div class="octo-row-between">
+            <text class="octo-settings-subtitle">@StreamRevealDescription</text>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnReplayClicked">
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealReplay)</span>
+            </AwA.Arc.Button>
+        </div>
+        <div style="min-height: 72px; padding: 4px 2px;">
+            <AwA.Arc.Markdown Stream="@_previewStream"
+                              Services="@_previewServices"
+                              StreamReveal="@AwStreamRevealHelper.ResolveRevealOptions(StreamRevealEffect, StreamRevealUnit)"
+                              ShowStreamCaret="false"
+                              IsPaced="true" />
+        </div>
+    </div>
+
+    <!-- Inline Workbench Layout Customizer (1:1 with 08-02-settings-appearance-full.dark.png) -->
+    <div class="octo-layout-customizer" data-slot="appearance-layout-customizer">
+        <div class="octo-row-between">
+            <div class="octo-col" style="gap: 2px;">
+                <div class="octo-row-inline" style="gap: 6px;">
+                    <Icon Document="@ArcIcons.SlidersHorizontal" Size="14px" />
+                    <text style="font-size: var(--arc-type-base); font-weight: 600;">@AwSettingsText.Bi("工作台布局自定义", "Customize Workbench Layout")</text>
+                </div>
+                <text class="octo-settings-row-desc">@AwSettingsText.Bi("所有更改实时生效，插件扩展也会自动接入", "All changes apply live; plugin extensions connect automatically.")</text>
+            </div>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetLayoutToDefault">
+                @AwSettingsText.Bi("恢复默认", "Reset Default")
+            </AwA.Arc.Button>
+        </div>
+
+        <!-- Layout Presets -->
+        <div class="octo-col" style="gap: 6px;">
+            <text class="octo-settings-section-label">@AwSettingsText.Bi("布局预设", "Layout Presets")</text>
+            <div class="@(LayoutPreset == WorkbenchLayoutPresets.Classic ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
+                 data-layout-preset="classic"
+                 @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Classic))">
+                <div class="octo-col" style="gap: 2px;">
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("经典双栏", "Classic Dual-Rail")</text>
+                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("54px 项目图标轨 + 会话列表 + 右侧辅助栏", "54px project rail + session list + right inspector")</text>
+                </div>
+                @if (LayoutPreset == WorkbenchLayoutPresets.Classic)
+                {
+                    <Icon Document="@ArcIcons.Check" Size="14px" />
+                }
+            </div>
+
+            <div class="@(LayoutPreset == WorkbenchLayoutPresets.Codex ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
+                 data-layout-preset="codex"
+                 @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Codex))">
+                <div class="octo-col" style="gap: 2px;">
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("Codex 单栏树", "Codex Single-Column Tree")</text>
+                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("收起图标轨，左侧以项目折叠树直接列出聊天与浮层菜单", "Collapses icon rail; expandable project tree with inline chats")</text>
+                </div>
+                @if (LayoutPreset == WorkbenchLayoutPresets.Codex)
+                {
+                    <Icon Document="@ArcIcons.Check" Size="14px" />
+                }
+            </div>
+
+            <div class="@(LayoutPreset == WorkbenchLayoutPresets.Focus ? "octo-layout-preset-card selected" : "octo-layout-preset-card")"
+                 data-layout-preset="focus"
+                 @onclick="@(() => OnLayoutPresetChanged(WorkbenchLayoutPresets.Focus))">
+                <div class="octo-col" style="gap: 2px;">
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("专注模式", "Focus Mode")</text>
+                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("隐藏图标轨与两侧边栏，聚焦主对话工作区", "Hides icon rail and sidebars to focus on main workspace")</text>
+                </div>
+                @if (LayoutPreset == WorkbenchLayoutPresets.Focus)
+                {
+                    <Icon Document="@ArcIcons.Check" Size="14px" />
+                }
+            </div>
+        </div>
+
+        <!-- Primary Sidebar Design -->
+        <div class="octo-col" style="gap: 6px;">
+            <text class="octo-settings-section-label">@AwSettingsText.Bi("左侧主边栏设计", "Primary Sidebar Style")</text>
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="@(SidebarMode == SidebarLayoutModes.Classic ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => SetSidebarMode(SidebarLayoutModes.Classic))">
+                    @AwSettingsText.Bi("经典会话栏", "Classic Sessions")
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="@(SidebarMode == SidebarLayoutModes.CodexTree ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => SetSidebarMode(SidebarLayoutModes.CodexTree))">
+                    @AwSettingsText.Bi("Codex 单栏树", "Codex Tree")
+                </AwA.Arc.Button>
+            </div>
+        </div>
+
+        <!-- Slot Visibility Switches -->
+        <div class="octo-col" style="gap: 6px;">
+            <text class="octo-settings-section-label">@AwSettingsText.Bi("槽位开关", "Workbench Slots")</text>
+            <div class="octo-layout-check-box">
+                <div class="octo-layout-check-row">
+                    <AwA.Arc.Checkbox Checked="@ShowActivityBar"
+                                      CheckedChanged="@(v => SetSlot(nameof(ShowActivityBar), v))"
+                                      Label="@AwSettingsText.Bi("左侧图标轨 (Activity Bar)", "Activity Bar")" />
+                </div>
+                <div class="octo-layout-check-row">
+                    <AwA.Arc.Checkbox Checked="@ShowPrimarySidebar"
+                                      CheckedChanged="@(v => SetSlot(nameof(ShowPrimarySidebar), v))"
+                                      Label="@AwSettingsText.Bi("左侧主边栏 (Primary Sidebar)", "Primary Sidebar")" />
+                </div>
+                <div class="octo-layout-check-row">
+                    <AwA.Arc.Checkbox Checked="@ShowSecondarySidebar"
+                                      CheckedChanged="@(v => SetSlot(nameof(ShowSecondarySidebar), v))"
+                                      Label="@AwSettingsText.Bi("右侧辅助栏 (Secondary Sidebar)", "Secondary Sidebar")" />
+                </div>
+                <div class="octo-layout-check-row">
+                    <AwA.Arc.Checkbox Checked="@ShowStatusBar"
+                                      CheckedChanged="@(v => SetSlot(nameof(ShowStatusBar), v))"
+                                      Label="@AwSettingsText.Bi("底部状态栏 (Status Bar)", "Status Bar")" />
+                </div>
+            </div>
+        </div>
+
+        <!-- Sidebar Sections Order & Visibility -->
+        <div class="octo-col" style="gap: 6px;">
+            <text class="octo-settings-section-label">@AwSettingsText.Bi("左侧菜单区块 (显示与排序)", "Sidebar Sections (Show & Order)")</text>
+            <div class="octo-layout-check-box">
+                @for (var i = 0; i < _sidebarSections.Count; i++)
+                {
+                    var idx = i;
+                    var sec = _sidebarSections[idx];
+                    <div @key="@sec.Id" class="octo-layout-check-row">
+                        <AwA.Arc.Checkbox Checked="@sec.Visible"
+                                          CheckedChanged="@(v => ToggleSidebarSection(sec.Id, v))"
+                                          Label="@sec.Label" />
+                        <div class="octo-row-inline" style="gap: 2px;">
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx == 0)" OnClick="@(_ => MoveSidebarSection(sec.Id, -1))">
+                                <Icon Document="@ArcIcons.ArrowUp" Size="12px" />
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(idx == _sidebarSections.Count - 1)" OnClick="@(_ => MoveSidebarSection(sec.Id, 1))">
+                                <Icon Document="@ArcIcons.ArrowDown" Size="12px" />
+                            </AwA.Arc.Button>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <!-- Project Context Menu Items -->
+        <div class="octo-col" style="gap: 6px;">
+            <text class="octo-settings-section-label">@AwSettingsText.Bi("项目 … / 右键菜单项", "Project Context Menu Items")</text>
+            <div class="octo-layout-check-box">
+                @foreach (var menu in _projectMenuItems)
+                {
+                    var captured = menu;
+                    <div @key="@captured.Id" class="octo-layout-check-row">
+                        <AwA.Arc.Checkbox Checked="@captured.Visible"
+                                          CheckedChanged="@(v => ToggleProjectMenuItem(captured.Id, v))"
+                                          Label="@captured.Label" />
+                    </div>
+                }
+            </div>
+        </div>
+
+        <!-- Status Bar Items -->
+        <div class="octo-col" style="gap: 6px;">
+            <text class="octo-settings-section-label">@AwSettingsText.Bi("底部状态栏条目", "Status Bar Items")</text>
+            <div class="octo-layout-check-box">
+                @foreach (var item in _statusBarItems)
+                {
+                    var captured = item;
+                    <div @key="@captured.Id" class="octo-layout-check-row">
+                        <AwA.Arc.Checkbox Checked="@captured.Visible"
+                                          CheckedChanged="@(v => ToggleStatusBarItem(captured.Id, v))"
+                                          Label="@captured.Label" />
+                    </div>
+                }
+            </div>
+        </div>
+
+        <!-- View layout.json config toggle -->
+        <div>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsLayoutJsonOpen = !IsLayoutJsonOpen)">
+                <Icon Document="@ArcIcons.Code" Size="13px" />
+                <span>@AwSettingsText.Bi("查看 layout.json 配置", "View layout.json config")</span>
+            </AwA.Arc.Button>
+        </div>
+
+        @if (IsLayoutJsonOpen)
+        {
+            <div class="octo-settings-card-muted">
+                <text class="octo-settings-mono" style="white-space: pre-wrap;">@BuildLayoutJsonPreview()</text>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private sealed record ToggleItem(string Id, string Label, bool Visible);
+
+    public AwThemeService? ThemeService { get; set; }
+
+    public ISettingsStore? Settings { get; set; }
+
+    public AwThemeEffectsState? EffectsState { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _themeMode = "system";
+
+    [State]
+    private string _densityMode = UiDensityValues.Compact;
+
+    [State]
+    private ArcAccentPreset _selectedAccent = ArcAccentPreset.Neutral;
+
+    [State]
+    private bool _hasCustomAccentHex;
+
+    [State]
+    private string _selectedFontFamily = "";
+
+    [State]
+    private bool _hasCustomFontFamily;
+
+    [State]
+    private double _fontSize = 13.0;
+
+    [State]
+    private bool _hasCustomFontSize;
+
+    [State]
+    private string _streamRevealEffect = StreamRevealEffectValues.Fade;
+
+    [State]
+    private string _streamRevealUnit = StreamRevealUnitValues.Character;
+
+    [State]
+    private int _previewRevision;
+
+    [State]
+    private string _layoutPreset = WorkbenchLayoutPresets.Classic;
+
+    [State]
+    private string _sidebarMode = SidebarLayoutModes.Classic;
+
+    [State]
+    private bool _showActivityBar = true;
+
+    [State]
+    private bool _showPrimarySidebar = true;
+
+    [State]
+    private bool _showSecondarySidebar;
+
+    [State]
+    private bool _showStatusBar;
+
+    [State]
+    private bool _isLayoutJsonOpen;
+
+    [State]
+    private int _layoutRevision;
+
+    private readonly List<ToggleItem> _sidebarSections = [];
+    private readonly List<ToggleItem> _projectMenuItems = [];
+    private readonly List<ToggleItem> _statusBarItems = [];
+
+    private MarkdownServices? _previewServices;
+    private MarkdownStream? _previewStream;
+    private CancellationTokenSource? _previewCts;
+    private AwThemeService? _subscribedTheme;
+
+    private AwThemeService? EffectiveThemeService => AwSettingsServices.Resolve(ThemeService);
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private LayoutCustomizerState? EffectiveLayoutState => AwSettingsServices.Resolve<LayoutCustomizerState>(null);
+
+    private IReadOnlyList<SegmentedOption> ThemeModeOptions =>
+    [
+        new("system", AppLangResources.Get(AppLangResourceKind.AppearanceSystem)),
+        new("light", AppLangResources.Get(AppLangResourceKind.AppearanceLight)),
+        new("dark", AppLangResources.Get(AppLangResourceKind.AppearanceDark)),
+    ];
+
+    private IReadOnlyList<SegmentedOption> DensityOptions =>
+    [
+        new(UiDensityValues.Compact, AppLangResources.Get(AppLangResourceKind.DensityCompact)),
+        new(UiDensityValues.Comfortable, AppLangResources.Get(AppLangResourceKind.DensityComfortable)),
+    ];
+
+    private static readonly string[] CuratedUiFonts =
+    [
+        "Geist",
+        "Inter",
+        "SF Pro Text",
+        "Segoe UI",
+        "PingFang SC",
+        "Noto Sans SC",
+    ];
+
+    private IReadOnlyList<SelectOption>? _cachedFontOptions;
+    private string _cachedFontDefaultLabel = "";
+
+    private IReadOnlyList<SelectOption> FontOptions
+    {
+        get
+        {
+            var defaultLabel = AppLangResources.Get(AppLangResourceKind.SettingsUiFontThemeDefault);
+            if (_cachedFontOptions is not null && string.Equals(_cachedFontDefaultLabel, defaultLabel, StringComparison.Ordinal))
+            {
+                return _cachedFontOptions;
+            }
+
+            var options = new List<SelectOption>
+            {
+                new("", defaultLabel),
+            };
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var font in CuratedUiFonts)
+            {
+                if (seen.Add(font))
+                {
+                    options.Add(new SelectOption(font, font));
+                }
+            }
+
+            foreach (var font in AwSystemFontCatalog.Shared.GetInstalledFontFamilies())
+            {
+                if (seen.Add(font))
+                {
+                    options.Add(new SelectOption(font, font));
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(SelectedFontFamily) && seen.Add(SelectedFontFamily.Trim()))
+            {
+                var custom = SelectedFontFamily.Trim();
+                options.Add(new SelectOption(custom, custom));
+            }
+
+            _cachedFontDefaultLabel = defaultLabel;
+            _cachedFontOptions = options;
+            return options;
+        }
+    }
+
+    private IReadOnlyList<SelectOption> StreamRevealEffectOptions =>
+    [
+        new(StreamRevealEffectValues.Fade, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectFade)),
+        new(StreamRevealEffectValues.SoftEdge, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectSoftEdge)),
+        new(StreamRevealEffectValues.Decode, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectDecode)),
+        new(StreamRevealEffectValues.PixelTrail, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectPixelTrail)),
+        new(StreamRevealEffectValues.BlurIn, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectBlurIn)),
+        new(StreamRevealEffectValues.Rise, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectRise)),
+        new(StreamRevealEffectValues.None, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectNone)),
+    ];
+
+    private IReadOnlyList<SegmentedOption> StreamRevealUnitOptions =>
+    [
+        new(StreamRevealUnitValues.Character, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealUnitCharacter)),
+        new(StreamRevealUnitValues.Word, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealUnitWord)),
+        new(StreamRevealUnitValues.Phrase, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealUnitPhrase)),
+    ];
+
+    private string StreamRevealDescription => AwStreamRevealHelper.ResolveDescription(StreamRevealEffect);
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        _previewServices = AwStreamRevealHelper.CreatePreviewServices();
+        SyncFromThemeService();
+        SyncLayoutFromSettings();
+        ReplayStreamPreview();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        _subscribedTheme = EffectiveThemeService;
+        if (_subscribedTheme is not null)
+        {
+            _subscribedTheme.ThemeApplied += OnThemeApplied;
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        StopPreviewPlayback();
+        _previewStream?.Dispose();
+        _previewStream = null;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedTheme is not null)
+        {
+            _subscribedTheme.ThemeApplied -= OnThemeApplied;
+            _subscribedTheme = null;
+        }
+    }
+
+    public void SelectThemeMode(string mode) => OnThemeModeChanged(mode);
+
+    public void SelectAccent(ArcAccentPreset preset)
+    {
+        HasCustomAccentHex = false;
+        SelectedAccent = preset;
+        EffectiveThemeService?.SetAccent(preset);
+    }
+
+    public void SelectDensity(string density) => OnDensityChanged(density);
+
+    public void SelectLayoutPreset(string preset) => OnLayoutPresetChanged(preset);
+
+    public void ReplayStreamPreview()
+    {
+        StopPreviewPlayback();
+        var services = _previewServices ??= AwStreamRevealHelper.CreatePreviewServices();
+        var previous = _previewStream;
+        var stream = AwStreamRevealHelper.CreatePreviewStream(services, StreamRevealEffect, StreamRevealUnit);
+        _previewStream = stream;
+        previous?.Dispose();
+
+        var sample = AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealSampleText);
+        if (string.IsNullOrEmpty(sample))
+        {
+            stream.Complete();
+            PreviewRevision++;
+            return;
+        }
+
+        var initialLen = Math.Min(sample.Length, 16);
+        stream.Push(sample[..initialLen]);
+        PreviewRevision++;
+
+        if (initialLen >= sample.Length)
+        {
+            stream.Complete();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _previewCts = cts;
+        _ = StreamSampleAsync(stream, sample, initialLen, cts.Token);
+    }
+
+    private static async Task StreamSampleAsync(MarkdownStream stream, string sample, int offset, CancellationToken ct)
+    {
+        var isCjk = sample.Any(static ch => ch >= 0x2E80);
+        var delayMs = isCjk ? 28 : 26;
+        var chunkSize = isCjk ? 2 : 4;
+        try
+        {
+            while (offset < sample.Length && !ct.IsCancellationRequested)
+            {
+                await Task.Delay(delayMs, ct).ConfigureAwait(false);
+                var next = Math.Min(sample.Length, offset + chunkSize);
+                if (next < sample.Length && char.IsHighSurrogate(sample[next - 1]))
+                {
+                    next++;
+                }
+
+                stream.Push(sample[offset..next]);
+                offset = next;
+            }
+
+            if (!ct.IsCancellationRequested)
+            {
+                stream.Complete();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void StopPreviewPlayback()
+    {
+        if (_previewCts is not null)
+        {
+            _previewCts.Cancel();
+            _previewCts.Dispose();
+            _previewCts = null;
+        }
+    }
+
+    private void SyncFromThemeService()
+    {
+        if (EffectiveThemeService is { } theme)
+        {
+            ThemeMode = theme.ThemeMode;
+            DensityMode = theme.Density;
+            SelectedFontFamily = theme.FontFamily ?? "";
+            HasCustomFontFamily = theme.FontFamily is not null;
+            FontSize = theme.EffectiveFontSize;
+            HasCustomFontSize = theme.FontSize is not null;
+            StreamRevealEffect = theme.StreamRevealEffect;
+            StreamRevealUnit = theme.StreamRevealUnit;
+        }
+
+        var currentTokens = ArcThemeManager.Tokens;
+        SelectedAccent = ParsePreset(currentTokens.AccentPreset);
+    }
+
+    private void SyncLayoutFromSettings()
+    {
+        var layout = EffectiveSettings?.Current.Layout;
+        if (layout is not null)
+        {
+            LayoutPreset = string.IsNullOrWhiteSpace(layout.Preset) ? WorkbenchLayoutPresets.Classic : layout.Preset;
+            SidebarMode = string.IsNullOrWhiteSpace(layout.SidebarMode) ? SidebarLayoutModes.Classic : layout.SidebarMode;
+            ShowActivityBar = layout.ShowActivityBar;
+            ShowPrimarySidebar = layout.ShowPrimarySidebar;
+            ShowStatusBar = layout.ShowStatusBar;
+        }
+
+        ShowSecondarySidebar = EffectiveSettings?.Current.RightPanel.IsOpen ?? false;
+
+        var hiddenSections = layout?.HiddenSidebarSections ?? [];
+        IReadOnlyList<string> order = layout?.SidebarSectionOrder is { Count: > 0 } saved
+            ? saved
+            : ["projects", "recent", "bots"];
+        _sidebarSections.Clear();
+        foreach (var id in order)
+        {
+            var label = id switch
+            {
+                "projects" => AwSettingsText.Bi("项目", "Projects"),
+                "recent" => AwSettingsText.Bi("最近会话", "Recent"),
+                "bots" => AwSettingsText.Bi("Bots 自动化", "Bots Automation"),
+                _ => id,
+            };
+            _sidebarSections.Add(new ToggleItem(id, label, !hiddenSections.Contains(id)));
+        }
+
+        var hiddenMenu = layout?.HiddenProjectMenuItems ?? [];
+        _projectMenuItems.Clear();
+        _projectMenuItems.Add(new ToggleItem("rename", AwSettingsText.Bi("编辑项目 / 重命名", "Edit / Rename Project"), !hiddenMenu.Contains("rename")));
+        _projectMenuItems.Add(new ToggleItem("reveal", AwSettingsText.Bi("在访达 / 文件管理器中显示", "Reveal in File Manager"), !hiddenMenu.Contains("reveal")));
+        _projectMenuItems.Add(new ToggleItem("move-group", AwSettingsText.Bi("移动至项目分组", "Move to Project Group"), !hiddenMenu.Contains("move-group")));
+        _projectMenuItems.Add(new ToggleItem("hide", AwSettingsText.Bi("隐藏 / 取消隐藏项目", "Hide / Unhide Project"), !hiddenMenu.Contains("hide")));
+        _projectMenuItems.Add(new ToggleItem("remove", AwSettingsText.Bi("移除项目", "Remove Project"), !hiddenMenu.Contains("remove")));
+
+        var hiddenStatus = layout?.HiddenStatusBarItems ?? [];
+        _statusBarItems.Clear();
+        _statusBarItems.Add(new ToggleItem("context", AwSettingsText.Bi("设备与项目上下文", "Device & Project Context"), !hiddenStatus.Contains("context")));
+        _statusBarItems.Add(new ToggleItem("mode", AwSettingsText.Bi("当前模式状态文字", "Current Mode Status"), !hiddenStatus.Contains("mode")));
+        _statusBarItems.Add(new ToggleItem("settings", AwSettingsText.Bi("设置按钮", "Settings Button"), !hiddenStatus.Contains("settings")));
+
+        LayoutRevision++;
+    }
+
+    private void PersistLayout()
+    {
+        EffectiveSettings?.Update(s =>
+        {
+            s.Layout.Preset = LayoutPreset;
+            s.Layout.SidebarMode = SidebarMode;
+            s.Layout.ShowActivityBar = ShowActivityBar;
+            s.Layout.ShowPrimarySidebar = ShowPrimarySidebar;
+            s.Layout.ShowStatusBar = ShowStatusBar;
+            s.Layout.SidebarSectionOrder = [.. _sidebarSections.Select(static x => x.Id)];
+            s.Layout.HiddenSidebarSections = [.. _sidebarSections.Where(static x => !x.Visible).Select(static x => x.Id)];
+            s.Layout.HiddenProjectMenuItems = [.. _projectMenuItems.Where(static x => !x.Visible).Select(static x => x.Id)];
+            s.Layout.HiddenStatusBarItems = [.. _statusBarItems.Where(static x => !x.Visible).Select(static x => x.Id)];
+            s.RightPanel.IsOpen = ShowSecondarySidebar;
+        });
+        LayoutRevision++;
+    }
+
+    private void OnThemeApplied(object? sender, ArcThemeState state)
+    {
+        if (EffectiveThemeService is { } theme)
+        {
+            ThemeMode = theme.ThemeMode;
+            DensityMode = theme.Density;
+        }
+
+        SelectedAccent = ParsePreset(ArcThemeManager.Tokens.AccentPreset);
+    }
+
+    private static ArcAccentPreset ParsePreset(string? raw) =>
+        Enum.TryParse<ArcAccentPreset>(raw, ignoreCase: true, out var preset)
+            ? preset
+            : ArcAccentPreset.Neutral;
+
+    private void OnLanguageChanged(object? sender, string language)
+    {
+        LangVersion++;
+        SyncLayoutFromSettings();
+        ReplayStreamPreview();
+    }
+
+    private void OnThemeModeChanged(string value)
+    {
+        var normalized = AwThemeService.NormalizeThemeMode(value);
+        ThemeMode = normalized;
+        EffectiveThemeService?.SetTheme(normalized);
+    }
+
+    private void OnDensityChanged(string value)
+    {
+        var normalized = AwUiDensityMetrics.Normalize(value);
+        DensityMode = normalized;
+        if (EffectiveThemeService is { } theme)
+        {
+            theme.SetDensity(normalized);
+            FontSize = theme.EffectiveFontSize;
+        }
+    }
+
+    private void OnFontFamilyChanged(string value)
+    {
+        SelectedFontFamily = value;
+        var normalized = AppearanceSettings.NormalizeFontFamily(value);
+        HasCustomFontFamily = normalized is not null;
+        EffectiveThemeService?.SetFontFamily(normalized);
+    }
+
+    private void OnResetFontFamily(global::AwAUI.UI.PointerEvent _)
+    {
+        SelectedFontFamily = "";
+        HasCustomFontFamily = false;
+        EffectiveThemeService?.SetFontFamily(null);
+    }
+
+    private void OnFontSizeChanged(double value)
+    {
+        var clamped = AppearanceSettings.NormalizeFontSize(value) ?? 13.0;
+        FontSize = clamped;
+        HasCustomFontSize = true;
+        EffectiveThemeService?.SetFontSize(clamped);
+    }
+
+    private void OnResetFontSize(global::AwAUI.UI.PointerEvent _)
+    {
+        HasCustomFontSize = false;
+        EffectiveThemeService?.SetFontSize(null);
+        FontSize = EffectiveThemeService?.EffectiveFontSize ?? 13.0;
+    }
+
+    private void OnStreamRevealEffectChanged(string value)
+    {
+        var normalized = StreamRevealEffectValues.Normalize(value);
+        StreamRevealEffect = normalized;
+        EffectiveThemeService?.SetStreamRevealEffect(normalized);
+        ReplayStreamPreview();
+    }
+
+    private void OnStreamRevealUnitChanged(string value)
+    {
+        var normalized = StreamRevealUnitValues.Normalize(value);
+        StreamRevealUnit = normalized;
+        EffectiveThemeService?.SetStreamRevealUnit(normalized);
+        ReplayStreamPreview();
+    }
+
+    private void OnReplayClicked(global::AwAUI.UI.PointerEvent _) => ReplayStreamPreview();
+
+    private void OnLayoutPresetChanged(string value)
+    {
+        LayoutPreset = value;
+        if (string.Equals(value, WorkbenchLayoutPresets.Codex, StringComparison.Ordinal))
+        {
+            ShowActivityBar = false;
+            ShowPrimarySidebar = true;
+            SidebarMode = SidebarLayoutModes.CodexTree;
+            ShowStatusBar = false;
+        }
+        else if (string.Equals(value, WorkbenchLayoutPresets.Focus, StringComparison.Ordinal))
+        {
+            ShowActivityBar = false;
+            ShowPrimarySidebar = false;
+            ShowSecondarySidebar = false;
+            ShowStatusBar = false;
+        }
+        else
+        {
+            LayoutPreset = WorkbenchLayoutPresets.Classic;
+            ShowActivityBar = true;
+            ShowPrimarySidebar = true;
+            SidebarMode = SidebarLayoutModes.Classic;
+        }
+
+        EffectiveLayoutState?.ApplyPreset(LayoutPreset);
+        PersistLayout();
+    }
+
+    private void SetSidebarMode(string mode)
+    {
+        SidebarMode = mode;
+        LayoutPreset = WorkbenchLayoutPresets.Custom;
+        EffectiveLayoutState?.SetSidebarMode(mode);
+        PersistLayout();
+    }
+
+    private void SetSlot(string slotName, bool visible)
+    {
+        switch (slotName)
+        {
+            case nameof(ShowActivityBar):
+                ShowActivityBar = visible;
+                LayoutPreset = WorkbenchLayoutPresets.Custom;
+                break;
+            case nameof(ShowPrimarySidebar):
+                ShowPrimarySidebar = visible;
+                LayoutPreset = WorkbenchLayoutPresets.Custom;
+                break;
+            case nameof(ShowSecondarySidebar):
+                ShowSecondarySidebar = visible;
+                break;
+            case nameof(ShowStatusBar):
+                ShowStatusBar = visible;
+                break;
+        }
+
+        PersistLayout();
+    }
+
+    private void ToggleSidebarSection(string id, bool visible)
+    {
+        var idx = _sidebarSections.FindIndex(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+        if (idx >= 0)
+        {
+            _sidebarSections[idx] = _sidebarSections[idx] with { Visible = visible };
+            PersistLayout();
+        }
+    }
+
+    private void MoveSidebarSection(string id, int delta)
+    {
+        var idx = _sidebarSections.FindIndex(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+        var next = idx + delta;
+        if (idx >= 0 && next >= 0 && next < _sidebarSections.Count)
+        {
+            (_sidebarSections[idx], _sidebarSections[next]) = (_sidebarSections[next], _sidebarSections[idx]);
+            PersistLayout();
+        }
+    }
+
+    private void ToggleProjectMenuItem(string id, bool visible)
+    {
+        var idx = _projectMenuItems.FindIndex(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+        if (idx >= 0)
+        {
+            _projectMenuItems[idx] = _projectMenuItems[idx] with { Visible = visible };
+            PersistLayout();
+        }
+    }
+
+    private void ToggleStatusBarItem(string id, bool visible)
+    {
+        var idx = _statusBarItems.FindIndex(x => string.Equals(x.Id, id, StringComparison.Ordinal));
+        if (idx >= 0)
+        {
+            _statusBarItems[idx] = _statusBarItems[idx] with { Visible = visible };
+            PersistLayout();
+        }
+    }
+
+    private void OnResetLayoutToDefault(global::AwAUI.UI.PointerEvent _)
+    {
+        LayoutPreset = WorkbenchLayoutPresets.Classic;
+        SidebarMode = SidebarLayoutModes.Classic;
+        ShowActivityBar = true;
+        ShowPrimarySidebar = true;
+        ShowSecondarySidebar = false;
+        ShowStatusBar = false;
+        EffectiveSettings?.Update(s =>
+        {
+            s.Layout.Preset = WorkbenchLayoutPresets.Classic;
+            s.Layout.SidebarMode = SidebarLayoutModes.Classic;
+            s.Layout.ShowActivityBar = true;
+            s.Layout.ShowPrimarySidebar = true;
+            s.Layout.ShowStatusBar = false;
+            s.Layout.SidebarSectionOrder = [];
+            s.Layout.HiddenSidebarSections = [];
+            s.Layout.HiddenProjectMenuItems = [];
+            s.Layout.HiddenStatusBarItems = [];
+            s.RightPanel.IsOpen = false;
+        });
+        EffectiveLayoutState?.ResetToDefault();
+        SyncLayoutFromSettings();
+    }
+
+    private string BuildLayoutJsonPreview()
+    {
+        var sb = new StringBuilder(256);
+        sb.Append("{\n");
+        sb.Append("  \"preset\": \"").Append(LayoutPreset).Append("\",\n");
+        sb.Append("  \"sidebarMode\": \"").Append(SidebarMode).Append("\",\n");
+        sb.Append("  \"showActivityBar\": ").Append(ShowActivityBar ? "true" : "false").Append(",\n");
+        sb.Append("  \"showPrimarySidebar\": ").Append(ShowPrimarySidebar ? "true" : "false").Append(",\n");
+        sb.Append("  \"showSecondarySidebar\": ").Append(ShowSecondarySidebar ? "true" : "false").Append(",\n");
+        sb.Append("  \"showStatusBar\": ").Append(ShowStatusBar ? "true" : "false").Append(",\n");
+        sb.Append("  \"sections\": [");
+        for (var i = 0; i < _sidebarSections.Count; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append(", ");
+            }
+
+            sb.Append('"').Append(_sidebarSections[i].Id).Append('"');
+        }
+
+        sb.Append("]\n}");
+        return sb.ToString();
+    }
+
+    private static string AccentLabel(ArcAccentPreset preset) => preset switch
+    {
+        ArcAccentPreset.Neutral => AppLangResources.Get(AppLangResourceKind.AccentNeutral),
+        ArcAccentPreset.Violet => AppLangResources.Get(AppLangResourceKind.AccentViolet),
+        ArcAccentPreset.Blue => AppLangResources.Get(AppLangResourceKind.AccentBlue),
+        ArcAccentPreset.Green => AppLangResources.Get(AppLangResourceKind.AccentGreen),
+        ArcAccentPreset.Amber => AppLangResources.Get(AppLangResourceKind.AccentAmber),
+        ArcAccentPreset.Orange => AppLangResources.Get(AppLangResourceKind.AccentOrange),
+        ArcAccentPreset.Coral => AppLangResources.Get(AppLangResourceKind.AccentCoral),
+        ArcAccentPreset.Rose => AppLangResources.Get(AppLangResourceKind.AccentRose),
+        _ => preset.ToString(),
+    };
+}

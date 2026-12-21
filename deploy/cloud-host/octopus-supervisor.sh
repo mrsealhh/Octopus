@@ -8,7 +8,7 @@ set -u
 RUNTIME_DIR="${OCTOPUS_RUNTIME_DIR:-/var/lib/octopus/runtime}"
 BAKED_DIR="${OCTOPUS_BAKED_HOST_DIR:-/opt/octopus-host}"
 HOT_RELOAD_EXIT_CODE=75
-VALIDATION_WINDOW_SECONDS=20
+CRASH_BACKOFF_RESET_SECONDS=20
 MAX_PENDING_FAILURES=2
 
 export OCTOPUS_SUPERVISOR_VERSION="1"
@@ -134,31 +134,27 @@ while true; do
         continue
     fi
 
-    if [ "${exit_code}" -eq 0 ]; then
+    # The host clears this only after the original device is online. Even a clean or late exit
+    # before confirmation is a failed boot; uptime alone must never validate the release.
+    if [ -f "${RUNTIME_DIR}/pending-validation" ]; then
+        pending_failures=$((pending_failures + 1))
+        log "unconfirmed runtime exited (exit=${exit_code}, uptime=${elapsed}s, attempt=${pending_failures}/${MAX_PENDING_FAILURES})"
+        if [ "${pending_failures}" -ge "${MAX_PENDING_FAILURES}" ]; then
+            rollback_pending_release "exit_${exit_code}_after_${elapsed}s"
+            pending_failures=0
+            crash_backoff=1
+            continue
+        fi
+    elif [ "${exit_code}" -eq 0 ]; then
         log "octopus-host exited cleanly (exit=0); stopping supervisor"
         exit 0
-    fi
-
-    # Crash-loop guard for a freshly activated hot-update release.
-    if [ -f "${RUNTIME_DIR}/pending-validation" ]; then
-        if [ "${elapsed}" -lt "${VALIDATION_WINDOW_SECONDS}" ]; then
-            pending_failures=$((pending_failures + 1))
-            log "pending runtime exited unexpectedly (exit=${exit_code}, uptime=${elapsed}s, attempt=${pending_failures}/${MAX_PENDING_FAILURES})"
-            if [ "${pending_failures}" -ge "${MAX_PENDING_FAILURES}" ]; then
-                rollback_pending_release "exit_${exit_code}_after_${elapsed}s"
-                pending_failures=0
-                crash_backoff=1
-                continue
-            fi
-        else
-            rm -f "${RUNTIME_DIR}/pending-validation"
-            pending_failures=0
-        fi
+    else
+        pending_failures=0
     fi
 
     log "octopus-host crashed (exit=${exit_code}, uptime=${elapsed}s); restarting in ${crash_backoff}s..."
     sleep "${crash_backoff}"
-    if [ "${elapsed}" -ge "${VALIDATION_WINDOW_SECONDS}" ]; then
+    if [ "${elapsed}" -ge "${CRASH_BACKOFF_RESET_SECONDS}" ]; then
         crash_backoff=1
     elif [ "${crash_backoff}" -lt 5 ]; then
         crash_backoff=$((crash_backoff + 1))

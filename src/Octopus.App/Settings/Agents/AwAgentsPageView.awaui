@@ -1,0 +1,1449 @@
+@using global::System.Globalization
+@using global::System.Runtime.InteropServices
+@using global::Octopus.Acp.Process
+@using global::Octopus.Acp.Protocol
+@using global::Octopus.Agents
+@using global::Octopus.Agents.Accounts
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Agents
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-agents-page" data-lang="@LangVersion" data-rev="@Revision">
+    <!-- Top Header -->
+    <div class="octo-settings-page-header">
+        <div class="octo-settings-title-row">
+            <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsAgentsTitle)</text>
+            <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAgentsSubtitle)" />
+        </div>
+        <div class="octo-row-inline">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnToggleRegistry">
+                <Icon Document="@ArcIcons.Globe" Size="13px" />
+                <span>@AwSettingsText.Bi("ACP 注册表", "ACP Registry")</span>
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnAddCustomAgent">
+                <Icon Document="@ArcIcons.Plus" Size="13px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsAddAgent)</span>
+            </AwA.Arc.Button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(StatusBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
+    }
+
+    @if (!string.IsNullOrWhiteSpace(ErrorBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorBanner" Dismissible="true" OnDismiss="@(() => ErrorBanner = "")" />
+    }
+
+    @if (!string.IsNullOrEmpty(EditingAgentId))
+    {
+        <AwAgentEditorView AgentId="@EditingAgentId"
+                           DisplayName="@EditingAgentName"
+                           InitialCommand="@EditingAgentCommand"
+                           IsNewCustomAgent="@EditingIsNewCustom"
+                           Settings="@EffectiveSettings"
+                           AccountStore="@EffectiveAccountStore"
+                           AccountService="@EffectiveAccountService"
+                           Catalog="@EffectiveCatalog"
+                           DefinitionStore="@EffectiveDefinitionStore"
+                           OnClose="@(() => { EditingAgentId = ""; EditingIsNewCustom = false; })"
+                           OnSaved="OnAgentSaved"
+                           OnDefinitionDeleted="OnAgentDefinitionDeleted" />
+    }
+    else
+    {
+        <!-- Default Open Mode: GUI (ACP) vs Terminal (CLI) visual preview cards -->
+        <div class="octo-col" style="gap: 6px;">
+            <div class="octo-row-inline" style="gap: 5px;">
+                <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceSectionTitle)</text>
+                <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceSectionHint)" />
+            </div>
+            <div class="octo-surface-grid">
+                <!-- Card 1: GUI (ACP) -->
+                <div class="@(DefaultSurface == AgentSurface.Gui ? "octo-surface-card selected" : "octo-surface-card")"
+                     data-slot="surface-card-gui"
+                     @onclick="@(() => SelectDefaultSurface(AgentSurface.Gui))">
+                    <div class="octo-surface-preview-gui">
+                        <div class="octo-row-between">
+                            <div class="octo-row-inline" style="gap: 5px;">
+                                <div style="width: 6px; height: 6px; border-radius: 999px; background-color: var(--arc-success);" />
+                                <div style="width: 56px; height: 5px; border-radius: 3px; background-color: var(--arc-border);" />
+                            </div>
+                            <text style="font-size: 9px; font-weight: 600; color: var(--arc-accent-strong); padding: 1px 4px; border-radius: 3px; background-color: var(--arc-surface-muted);">ACP</text>
+                        </div>
+                        <div style="display: flex; flex-direction: row; align-items: center; gap: 5px; padding: 3px 6px; border-radius: 5px; background-color: var(--arc-surface); border: 1px solid var(--arc-border-subtle);">
+                            <Icon Document="@ArcIcons.FileCode" Size="9px" />
+                            <text class="octo-settings-mono" style="font-size: 9px;">Edit Program.cs</text>
+                            <text class="octo-settings-mono" style="font-size: 9px; color: var(--arc-success);">+14</text>
+                            <text class="octo-settings-mono" style="font-size: 9px; color: var(--arc-danger);">-3</text>
+                        </div>
+                        <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; padding: 2px 6px; border-radius: 5px; background-color: var(--arc-surface); border: 1px solid var(--arc-border-subtle);">
+                            <text class="octo-settings-mono" style="font-size: 9px;">/ @@</text>
+                            <div style="width: 12px; height: 12px; border-radius: 3px; background-color: var(--arc-foreground);" />
+                        </div>
+                    </div>
+                    <div class="octo-row-between">
+                        <div class="octo-row-inline" style="gap: 6px;">
+                            <Icon Document="@ArcIcons.MessageSquare" Size="13px" />
+                            <text style="font-weight: 500; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceGuiTitle)</text>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceGuiBadge)</AwA.Arc.Badge>
+                            <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceGuiDesc)" />
+                        </div>
+                        @if (DefaultSurface == AgentSurface.Gui)
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceSelectedBadge)</AwA.Arc.Badge>
+                        }
+                    </div>
+                </div>
+
+                <!-- Card 2: Terminal (CLI) -->
+                <div class="@(DefaultSurface == AgentSurface.Terminal ? "octo-surface-card selected" : "octo-surface-card")"
+                     data-slot="surface-card-terminal"
+                     @onclick="@(() => SelectDefaultSurface(AgentSurface.Terminal))">
+                    <div class="octo-surface-preview-term">
+                        <div class="octo-row-inline" style="gap: 4px; margin-bottom: 2px;">
+                            <div style="width: 6px; height: 6px; border-radius: 999px; background-color: #f87171;" />
+                            <div style="width: 6px; height: 6px; border-radius: 999px; background-color: #fbbf24;" />
+                            <div style="width: 6px; height: 6px; border-radius: 999px; background-color: #4ade80;" />
+                            <text class="octo-settings-mono" style="font-size: 9px; color: #8b949e; margin-left: 4px;">zsh — 80×24</text>
+                        </div>
+                        <text class="octo-settings-mono" style="font-size: 9.5px; color: #e6edf3;">$ claude --model sonnet</text>
+                        <text class="octo-settings-mono" style="font-size: 9.5px; color: #79c0ff;">> Refactoring auth middleware...</text>
+                        <text class="octo-settings-mono" style="font-size: 9.5px; color: #3fb950;">  ✓ Updated src/Auth.cs (+14 -3)</text>
+                    </div>
+                    <div class="octo-row-between">
+                        <div class="octo-row-inline" style="gap: 6px;">
+                            <Icon Document="@ArcIcons.Terminal" Size="13px" />
+                            <text style="font-weight: 500; font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceTerminalTitle)</text>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceTerminalBadge)</AwA.Arc.Badge>
+                            <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceTerminalDesc)" />
+                        </div>
+                        @if (DefaultSurface == AgentSurface.Terminal)
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.SettingsSurfaceSelectedBadge)</AwA.Arc.Badge>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Global Permission, Rescan, Default Model Card -->
+        <AwSettingsGroup Card="true">
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultPermission)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultPermissionHint)">
+                <div class="octo-row-inline">
+                    <div style="width: 190px;">
+                        <AwA.Arc.Select Value="@GlobalPermission"
+                                        ValueChanged="OnGlobalPermissionChanged"
+                                        Options="@GlobalPermissionOptions"
+                                        Size="ControlSize.Small" />
+                    </div>
+                    <text class="octo-settings-row-desc">@LastScanText</text>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                    Size="ControlSize.Small"
+                                    IsLoading="@IsScanning"
+                                    OnClick="OnRescanClicked">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsRescan)
+                    </AwA.Arc.Button>
+                </div>
+            </AwSettingsRow>
+
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultModel)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultModelHint)">
+                <div style="width: 260px;">
+                    <AwA.Arc.Input Value="@GlobalModel"
+                                   ValueChanged="OnGlobalModelChanged"
+                                   Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsDefaultModelPlaceholder)"
+                                   Size="ControlSize.Small" />
+                </div>
+            </AwSettingsRow>
+        </AwSettingsGroup>
+
+        @if (GlobalPermission == PermissionModes.Full)
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Warning"
+                           Title="@AppLangResources.Get(AppLangResourceKind.SettingsFullAccessWarningTitle)"
+                           Description="@AppLangResources.Get(AppLangResourceKind.SettingsFullAccessWarning)" />
+        }
+
+        <!-- ACP & Multi-Agent Collaboration Global Settings Card -->
+        <AwSettingsGroup Card="true">
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicy)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAcpAdapterPolicyHint)">
+                <div style="width: 240px;">
+                    <AwA.Arc.Select Value="@AcpAdapterPolicyKey"
+                                    ValueChanged="OnAcpAdapterPolicyChanged"
+                                    Options="@AcpPolicyOptions"
+                                    Size="ControlSize.Small" />
+                </div>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAcpFormElicitation)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAcpFormElicitationHint)">
+                <AwA.Arc.Switch Checked="@AcpFormElicitation" CheckedChanged="OnAcpFormElicitationChanged" />
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAcpUrlElicitation)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAcpUrlElicitationHint)">
+                <AwA.Arc.Switch Checked="@AcpUrlElicitation" CheckedChanged="OnAcpUrlElicitationChanged" />
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAcpClientFileSystem)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAcpClientFileSystemHint)">
+                <AwA.Arc.Switch Checked="@AcpClientFileSystem" CheckedChanged="OnAcpClientFileSystemChanged" />
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAcpClientTerminal)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAcpClientTerminalHint)">
+                <AwA.Arc.Switch Checked="@AcpClientTerminal" CheckedChanged="OnAcpClientTerminalChanged" />
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAcpPromptSuggestions)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAcpPromptSuggestionsHint)">
+                <AwA.Arc.Switch Checked="@AcpPromptSuggestions" CheckedChanged="OnAcpPromptSuggestionsChanged" />
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCollabEnabled)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCollabEnabledHint)">
+                <AwA.Arc.Switch Checked="@CollabEnabled" CheckedChanged="OnCollabEnabledChanged" />
+            </AwSettingsRow>
+            @if (CollabEnabled)
+            {
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCollabDefaultIsolation)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCollabDefaultIsolationHint)">
+                    <div style="width: 240px;">
+                        <AwA.Arc.Select Value="@CollabIsolationKey"
+                                        ValueChanged="OnCollabIsolationChanged"
+                                        Options="@CollabIsolationOptions"
+                                        Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCollabTerminalBridge)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCollabTerminalBridgeHint)">
+                    <AwA.Arc.Switch Checked="@CollabTerminalBridge" CheckedChanged="OnCollabTerminalBridgeChanged" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCollabAllowRemoteHosts)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCollabAllowRemoteHostsHint)">
+                    <AwA.Arc.Switch Checked="@CollabAllowRemoteHosts" CheckedChanged="OnCollabAllowRemoteHostsChanged" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCollabMaxHops)"
+                               Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCollabMaxHopsHint)">
+                    <div style="width: 110px;">
+                        <AwA.Arc.Select Value="@CollabMaxHopsKey"
+                                        ValueChanged="OnCollabMaxHopsChanged"
+                                        Options="@CollabMaxHopsOptions"
+                                        Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+            }
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUseSystemProxy)"
+                           Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUseSystemProxyHint)">
+                <AwA.Arc.Switch Checked="@UseSystemProxy" CheckedChanged="OnUseSystemProxyChanged" />
+            </AwSettingsRow>
+        </AwSettingsGroup>
+
+        <!-- Search & Filter bar -->
+        <div class="octo-row-between">
+            <div style="flex: 1;">
+                <AwA.Arc.SearchField Value="@SearchQuery"
+                                     ValueChanged="@(v => SearchQuery = v)"
+                                     Placeholder="@AwSettingsText.Bi("搜索智能体名称或命令…", "Search agents by name or command…")"
+                                     Size="ControlSize.Small" />
+            </div>
+            <AwA.Arc.SegmentedControl Value="@FilterMode"
+                                      ValueChanged="@(v => FilterMode = v)"
+                                      Options="@FilterOptions"
+                                      Size="ControlSize.Small" />
+        </div>
+
+        <!-- Installed Agents List -->
+        <div class="octo-col" style="gap: 6px;">
+            <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.SettingsInstalled)</text>
+            @if (FilteredInstalled.Count == 0)
+            {
+                <div class="octo-settings-list-card">
+                    <div class="octo-settings-empty" data-slot="agents-empty-state">
+                        <Icon Document="@ArcIcons.Cpu" Size="20px" />
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsNoneInstalled)</text>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="octo-settings-list-card" data-slot="agents-installed-list">
+                    @foreach (var item in FilteredInstalled)
+                    {
+                        var captured = item;
+                        <AwAgentRowView @key="@captured.Id"
+                                        AgentId="@captured.Id"
+                                        DisplayName="@captured.Name"
+                                        CommandSummary="@captured.Command"
+                                        DefaultCommand="@captured.DefaultCommand"
+                                        Version="@captured.Version"
+                                        IsInstalled="true"
+                                        SupportsAcp="@captured.SupportsAcp"
+                                        AcpBadgeText="@captured.AcpBadgeText"
+                                        AcpSummary="@captured.AcpSummary"
+                                        IsEnabled="@captured.Enabled"
+                                        IsDefault="@string.Equals(DefaultAgentId, captured.Id, StringComparison.OrdinalIgnoreCase)"
+                                        IsCustomDefinition="@captured.IsCustom"
+                                        AccountCount="@captured.AccountCount"
+                                        Settings="@EffectiveSettings"
+                                        ProviderStore="@EffectiveProviderStore"
+                                        Catalog="@EffectiveCatalog"
+                                        AccountService="@EffectiveAccountService"
+                                        OnEnabledChanged="@(v => ToggleAgent(captured.Id, v))"
+                                        OnToggleDefault="@(() => ToggleDefaultAgent(captured.Id))"
+                                        OnConfigure="@(() => OpenAgent(captured))"
+                                        OnOpenProviders="@(() => OnNavigateSection?.Invoke("providers"))"
+                                        OnProfileChanged="LoadAgents" />
+                    }
+                </div>
+            }
+        </div>
+
+        <!-- Not Installed Collapsible Section -->
+        @if (FilteredNotInstalled.Count > 0)
+        {
+            <div class="octo-col" style="gap: 6px;">
+                <div class="octo-agent-disclosure-btn" @onclick="@(() => IsNotInstalledExpanded = !IsNotInstalledExpanded)">
+                    <text class="octo-settings-section-label">@AwSettingsText.Bi($"未安装 ({FilteredNotInstalled.Count})", $"Not Installed ({FilteredNotInstalled.Count})")</text>
+                    <Icon Document="@(IsNotInstalledExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="14px" />
+                </div>
+
+                @if (IsNotInstalledExpanded)
+                {
+                    <div class="octo-settings-list-card" data-slot="agents-not-installed-list">
+                        @foreach (var item in FilteredNotInstalled)
+                        {
+                            var captured = item;
+                            var isInstallingThis = string.Equals(InstallingAgentId, captured.Id, StringComparison.OrdinalIgnoreCase);
+                            <div @key="@captured.Id" class="octo-settings-list-row" data-slot="agent-uninstalled-row">
+                                <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 10px;">
+                                    <AgentIcon AgentId="@captured.Id" AgentName="@captured.Name" Size="22" />
+                                    <div class="octo-col" style="gap: 2px; min-width: 0;">
+                                        <div class="octo-row-inline" style="gap: 6px;">
+                                            <text style="font-weight: 500; font-size: var(--arc-type-sm);">@captured.Name</text>
+                                            <AwA.Arc.Badge Variant="@(captured.SupportsAcp ? BadgeVariant.Accent : BadgeVariant.Secondary)">@captured.AcpBadgeText</AwA.Arc.Badge>
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(captured.InstallCommand))
+                                        {
+                                            <text class="octo-settings-mono">@captured.InstallCommand</text>
+                                        }
+                                    </div>
+                                </div>
+                                <div class="octo-row-inline" style="gap: 6px;">
+                                    @if (EffectiveInstaller is not null && !string.IsNullOrWhiteSpace(captured.InstallCommand))
+                                    {
+                                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                        Size="ControlSize.Small"
+                                                        IsLoading="@isInstallingThis"
+                                                        Disabled="@(!string.IsNullOrEmpty(InstallingAgentId))"
+                                                        OnClick="@(_ => InstallAgentCli(captured))">
+                                            <Icon Document="@ArcIcons.Download" Size="12px" />
+                                            <span>@AwSettingsText.Bi("一键安装", "Install")</span>
+                                        </AwA.Arc.Button>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(captured.InstallCommand))
+                                    {
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CopyInstallCommand(captured.InstallCommand!))">
+                                            <Icon Document="@ArcIcons.Copy" Size="12px" />
+                                            <span>@AwSettingsText.Bi("复制命令", "Copy Cmd")</span>
+                                        </AwA.Arc.Button>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(captured.Homepage))
+                                    {
+                                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(captured.Homepage!))">
+                                            <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                                            <span>@AwSettingsText.Bi("主页", "Homepage")</span>
+                                        </AwA.Arc.Button>
+                                    }
+                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OpenAgent(captured))">
+                                        @AwSettingsText.Bi("手动配置", "Configure")
+                                    </AwA.Arc.Button>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+
+        <!-- ACP Registry Discovery Collapsible Section -->
+        <div class="octo-col" style="gap: 6px;">
+            <div class="octo-agent-disclosure-btn" @onclick="ToggleRegistryExpanded">
+                <div class="octo-row-inline" style="gap: 6px;">
+                    <text class="octo-settings-section-label">@AwSettingsText.Bi("ACP 注册表发现", "ACP Registry Discovery")</text>
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@CurrentPlatformTarget</AwA.Arc.Badge>
+                </div>
+                <Icon Document="@(IsRegistryExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="14px" />
+            </div>
+
+            @if (IsRegistryExpanded)
+            {
+                <div class="octo-settings-card" style="gap: 10px;" data-slot="agents-acp-registry-panel">
+                    <text class="octo-settings-row-desc">
+                        @AwSettingsText.Bi("浏览官方 Agent Client Protocol 注册表并一键安装/更新兼容适配器。", "Browse the official Agent Client Protocol Registry and install or update compatible adapters in one click.")
+                    </text>
+
+                    <div class="octo-row-between" style="flex-wrap: wrap;">
+                        <div style="flex: 1; min-width: 180px;">
+                            <AwA.Arc.SearchField Value="@RegistrySearchQuery"
+                                                 ValueChanged="@(v => RegistrySearchQuery = v)"
+                                                 Placeholder="@AwSettingsText.Bi("搜索 ACP 注册表智能体…", "Search ACP Registry agents…")"
+                                                 Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Checkbox Checked="@RegistryCompatibleOnly"
+                                          CheckedChanged="@(v => RegistryCompatibleOnly = v)"
+                                          Label="@AwSettingsText.Bi("仅显示兼容本机", "Compatible only")" />
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        IsLoading="@IsRegistryLoading"
+                                        Disabled="@IsRegistryLoading"
+                                        OnClick="OnRefreshRegistry">
+                            <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                            <span>@AwSettingsText.Bi("刷新注册表", "Refresh")</span>
+                        </AwA.Arc.Button>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(RegistryWarning))
+                    {
+                        <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@RegistryWarning" Dismissible="true" OnDismiss="@(() => RegistryWarning = "")" />
+                    }
+
+                    @if (IsRegistryLoading && _registryEntries.Count == 0)
+                    {
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("正在从官方 ACP 注册表拉取目录…", "Fetching catalog from ACP Registry…")</text>
+                    }
+                    else if (FilteredRegistryEntries.Count == 0)
+                    {
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("没有匹配的 ACP 注册表条目。", "No matching ACP Registry entries.")</text>
+                    }
+                    else
+                    {
+                        <div class="octo-settings-list-card">
+                            @foreach (var entry in FilteredRegistryEntries)
+                            {
+                                var captured = entry;
+                                var installingEntry = string.Equals(InstallingRegistryId, captured.Id, StringComparison.OrdinalIgnoreCase);
+                                <div @key="@captured.Id" class="octo-settings-list-row" data-slot="acp-registry-row">
+                                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 3px;">
+                                        <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                            <text style="font-weight: 600; font-size: var(--arc-type-sm);">@captured.Name</text>
+                                            @if (!string.IsNullOrWhiteSpace(captured.Version))
+                                            {
+                                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@($"v{captured.Version.TrimStart('v')}")</AwA.Arc.Badge>
+                                            }
+                                            <AwA.Arc.Badge Variant="@(captured.IsCompatible ? BadgeVariant.Accent : BadgeVariant.Outline)">@captured.DistLabel</AwA.Arc.Badge>
+                                            @if (captured.IsAdded)
+                                            {
+                                                <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwSettingsText.Bi("已添加", "Added")</AwA.Arc.Badge>
+                                            }
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(captured.Description))
+                                        {
+                                            <text class="octo-settings-row-desc">@captured.Description</text>
+                                        }
+                                    </div>
+                                    <div class="octo-row-inline" style="gap: 6px;">
+                                        @if (!string.IsNullOrWhiteSpace(captured.ProjectUrl))
+                                        {
+                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenUrl(captured.ProjectUrl!))">
+                                                <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                                            </AwA.Arc.Button>
+                                        }
+                                        <AwA.Arc.Button Variant="@(captured.IsAdded ? ButtonVariant.Secondary : ButtonVariant.Primary)"
+                                                        Size="ControlSize.Small"
+                                                        IsLoading="@installingEntry"
+                                                        Disabled="@(!captured.IsCompatible || !string.IsNullOrEmpty(InstallingRegistryId))"
+                                                        OnClick="@(_ => InstallRegistryEntry(captured))">
+                                            @(captured.IsAdded ? AwSettingsText.Bi("更新", "Update") : AwSettingsText.Bi("安装", "Install"))
+                                        </AwA.Arc.Button>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private sealed record AgentCatalogRow(
+        string Id,
+        string Name,
+        string Command,
+        string DefaultCommand,
+        string? Version,
+        bool Installed,
+        bool SupportsAcp,
+        string AcpBadgeText,
+        string? AcpSummary,
+        string? InstallCommand,
+        string? Homepage,
+        bool IsCustom,
+        bool Enabled,
+        int AccountCount);
+
+    private sealed record RegistryEntryRow(
+        AcpRegistryAgent Raw,
+        string Id,
+        string Name,
+        string Version,
+        string Description,
+        string? ProjectUrl,
+        bool IsCompatible,
+        string DistLabel,
+        bool IsAdded);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public IAgentCatalog? Catalog { get; set; }
+
+    public IAccountStore? AccountStore { get; set; }
+
+    public IAgentAccountService? AccountService { get; set; }
+
+    public IProviderStore? ProviderStore { get; set; }
+
+    public IAgentScanner? Scanner { get; set; }
+
+    public IAgentDefinitionStore? DefinitionStore { get; set; }
+
+    public IAgentInstaller? Installer { get; set; }
+
+    public AcpRegistryClient? RegistryClient { get; set; }
+
+    public AcpAdapterInstaller? AdapterInstaller { get; set; }
+
+    public Action<string>? OnNavigateSection { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _searchQuery = "";
+
+    [State]
+    private string _filterMode = "all";
+
+    [State]
+    private string _editingAgentId = "";
+
+    [State]
+    private string _editingAgentName = "";
+
+    [State]
+    private string _editingAgentCommand = "";
+
+    [State]
+    private bool _editingIsNewCustom;
+
+    [State]
+    private string _installingAgentId = "";
+
+    [State]
+    private string _registrySearchQuery = "";
+
+    [State]
+    private bool _registryCompatibleOnly = true;
+
+    [State]
+    private bool _isRegistryLoading;
+
+    [State]
+    private string _installingRegistryId = "";
+
+    [State]
+    private string _registryWarning = "";
+
+    [State]
+    private string _statusBanner = "";
+
+    [State]
+    private string _errorBanner = "";
+
+    [State]
+    private AgentSurface _defaultSurface = AgentSurface.Terminal;
+
+    [State]
+    private string _defaultAgentId = "";
+
+    [State]
+    private string _globalPermission = PermissionModes.Default;
+
+    [State]
+    private string _globalModel = "";
+
+    [State]
+    private string _acpAdapterPolicyKey = nameof(AcpAdapterPolicy.UseLocalRunners);
+
+    [State]
+    private bool _acpFormElicitation = true;
+
+    [State]
+    private bool _acpUrlElicitation = true;
+
+    [State]
+    private bool _acpClientFileSystem;
+
+    [State]
+    private bool _acpClientTerminal;
+
+    [State]
+    private bool _acpPromptSuggestions = true;
+
+    [State]
+    private bool _collabEnabled = true;
+
+    [State]
+    private string _collabIsolationKey = nameof(CollabIsolationMode.Shared);
+
+    [State]
+    private bool _collabTerminalBridge = true;
+
+    [State]
+    private bool _collabAllowRemoteHosts = true;
+
+    [State]
+    private string _collabMaxHopsKey = "6";
+
+    [State]
+    private bool _useSystemProxy = true;
+
+    [State]
+    private bool _isScanning;
+
+    [State]
+    private string _lastScanText = "";
+
+    [State]
+    private bool _isNotInstalledExpanded;
+
+    [State]
+    private bool _isRegistryExpanded;
+
+    [State]
+    private int _revision;
+
+    private readonly List<AgentCatalogRow> _agents = [];
+    private readonly List<RegistryEntryRow> _registryEntries = [];
+    private bool _mounted;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IAgentCatalog? EffectiveCatalog => AwSettingsServices.Resolve(Catalog);
+
+    private IAccountStore? EffectiveAccountStore => AwSettingsServices.Resolve(AccountStore);
+
+    private IAgentAccountService? EffectiveAccountService => AwSettingsServices.Resolve(AccountService);
+
+    private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
+
+    private IAgentScanner? EffectiveScanner => AwSettingsServices.Resolve(Scanner);
+
+    private IAgentDefinitionStore? EffectiveDefinitionStore => AwSettingsServices.Resolve(DefinitionStore);
+
+    private IAgentInstaller? EffectiveInstaller => AwSettingsServices.Resolve(Installer);
+
+    private AcpRegistryClient? EffectiveRegistryClient => AwSettingsServices.Resolve(RegistryClient);
+
+    private AcpAdapterInstaller? EffectiveAdapterInstaller => AwSettingsServices.Resolve(AdapterInstaller);
+
+    private static string CurrentPlatformTarget =>
+        AcpRegistryClient.CurrentTargetKey()
+        ?? $"{(OperatingSystem.IsMacOS() ? "darwin" : OperatingSystem.IsWindows() ? "windows" : "linux")}-{RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant()}";
+
+    private IReadOnlyList<RegistryEntryRow> FilteredRegistryEntries =>
+    [
+        .. _registryEntries.Where(e =>
+            (!RegistryCompatibleOnly || e.IsCompatible)
+            && (string.IsNullOrWhiteSpace(RegistrySearchQuery)
+                || e.Name.Contains(RegistrySearchQuery, StringComparison.OrdinalIgnoreCase)
+                || e.Id.Contains(RegistrySearchQuery, StringComparison.OrdinalIgnoreCase)
+                || e.Description.Contains(RegistrySearchQuery, StringComparison.OrdinalIgnoreCase))),
+    ];
+
+    private IReadOnlyList<SegmentedOption> FilterOptions =>
+    [
+        new("all", AwSettingsText.Bi("全部", "All")),
+        new("enabled", AppLangResources.Get(AppLangResourceKind.SettingsEnabled)),
+        new("acp", "ACP"),
+    ];
+
+    private IReadOnlyList<SelectOption> GlobalPermissionOptions =>
+    [
+        new(PermissionModes.Default, AppLangResources.Get(AppLangResourceKind.SettingsPermDefault)),
+        new(PermissionModes.AcceptEdits, AppLangResources.Get(AppLangResourceKind.SettingsPermAcceptEdits)),
+        new(PermissionModes.Plan, AppLangResources.Get(AppLangResourceKind.SettingsPermPlan)),
+        new(PermissionModes.Auto, AppLangResources.Get(AppLangResourceKind.SettingsPermAuto)),
+        new(PermissionModes.DontAsk, AppLangResources.Get(AppLangResourceKind.SettingsPermDontAsk)),
+        new(PermissionModes.Full, AppLangResources.Get(AppLangResourceKind.SettingsPermFull)),
+    ];
+
+    private IReadOnlyList<SelectOption> AcpPolicyOptions =>
+    [
+        new(nameof(AcpAdapterPolicy.NativeOnly), AppLangResources.Get(AppLangResourceKind.SettingsAcpPolicyNativeOnly)),
+        new(nameof(AcpAdapterPolicy.UseLocalRunners), AppLangResources.Get(AppLangResourceKind.SettingsAcpPolicyLocalRunners)),
+        new(nameof(AcpAdapterPolicy.ManagedRegistry), AppLangResources.Get(AppLangResourceKind.SettingsAcpPolicyManagedRegistry)),
+    ];
+
+    private IReadOnlyList<SelectOption> CollabIsolationOptions =>
+    [
+        new(nameof(CollabIsolationMode.Shared), AppLangResources.Get(AppLangResourceKind.SettingsCollabIsolationShared)),
+        new(nameof(CollabIsolationMode.Worktree), AppLangResources.Get(AppLangResourceKind.SettingsCollabIsolationWorktree)),
+        new(nameof(CollabIsolationMode.ReadOnly), AppLangResources.Get(AppLangResourceKind.SettingsCollabIsolationReadOnly)),
+    ];
+
+    private static readonly IReadOnlyList<SelectOption> CollabMaxHopsOptions =
+    [
+        new("2", "2"),
+        new("4", "4"),
+        new("6", "6"),
+        new("8", "8"),
+        new("12", "12"),
+        new("16", "16"),
+        new("24", "24"),
+    ];
+
+    private bool MatchesFilter(AgentCatalogRow a) =>
+        (FilterMode == "all" || (FilterMode == "enabled" && a.Enabled) || (FilterMode == "acp" && a.SupportsAcp))
+        && (string.IsNullOrWhiteSpace(SearchQuery)
+            || a.Name.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
+            || a.Id.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
+            || a.Command.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase));
+
+    private IReadOnlyList<AgentCatalogRow> FilteredInstalled =>
+        [.. _agents.Where(a => a.Installed && MatchesFilter(a))];
+
+    private IReadOnlyList<AgentCatalogRow> FilteredNotInstalled =>
+        [.. _agents.Where(a => !a.Installed && MatchesFilter(a))];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        SyncGlobalsFromSettings();
+        LoadAgents();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    private void OnLanguageChanged(object? sender, string _)
+    {
+        LangVersion++;
+        UpdateLastScanText();
+    }
+
+    private void SyncGlobalsFromSettings()
+    {
+        if (EffectiveSettings is { Current.Agents: { } ag })
+        {
+            DefaultSurface = ag.DefaultSurface;
+            DefaultAgentId = ag.DefaultAgentId ?? "";
+            GlobalPermission = string.IsNullOrWhiteSpace(ag.DefaultPermission) ? PermissionModes.Default : ag.DefaultPermission;
+            GlobalModel = ag.DefaultModel ?? "";
+            AcpAdapterPolicyKey = ag.AcpAdapterPolicy.ToString();
+            AcpFormElicitation = ag.AcpEnableFormElicitation;
+            AcpUrlElicitation = ag.AcpEnableUrlElicitation;
+            AcpClientFileSystem = ag.AcpEnableClientFileSystem;
+            AcpClientTerminal = ag.AcpEnableClientTerminal;
+            AcpPromptSuggestions = ag.AcpEnablePromptSuggestions;
+            CollabEnabled = ag.Collab.Enabled;
+            CollabIsolationKey = ag.Collab.DefaultIsolation.ToString();
+            CollabTerminalBridge = ag.Collab.EnableTerminalBridge;
+            CollabAllowRemoteHosts = ag.Collab.AllowRemoteHosts;
+            CollabMaxHopsKey = ag.Collab.MaxNegotiationHops.ToString(CultureInfo.InvariantCulture);
+            UseSystemProxy = ag.UseSystemProxy;
+        }
+
+        UpdateLastScanText();
+    }
+
+    private void UpdateLastScanText()
+    {
+        var scannedAt = EffectiveScanner?.Current.ScannedAt ?? default;
+        LastScanText = scannedAt == default
+            ? AppLangResources.Get(AppLangResourceKind.SettingsNeverScanned)
+            : scannedAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+    }
+
+    private void LoadAgents()
+    {
+        _agents.Clear();
+        var profiles = EffectiveSettings?.Current.Agents.Profiles;
+        var accounts = EffectiveAccountStore?.Current.Accounts;
+        var scanner = EffectiveScanner;
+        var hasScan = scanner is { Current.Installations.Count: > 0 };
+
+        if (EffectiveCatalog is { } catalog)
+        {
+            foreach (var def in catalog.Definitions)
+            {
+                AgentProfile? profile = null;
+                profiles?.TryGetValue(def.Id, out profile);
+                var installed = scanner?.Find(def.Id);
+                var isInstalled = installed is not null || !hasScan || !string.IsNullOrWhiteSpace(profile?.Command);
+                var defaultCmd = def.Detect.Executables.FirstOrDefault() ?? def.Id;
+                var command = !string.IsNullOrWhiteSpace(profile?.Command)
+                    ? profile!.Command!
+                    : installed?.Path ?? defaultCmd;
+                var accountCount = accounts?.Count(a => string.Equals(a.AgentId, def.Id, StringComparison.OrdinalIgnoreCase)) ?? 0;
+                var acpBadge = def.Acp is null
+                    ? AppLangResources.Get(AppLangResourceKind.SettingsAcpBadgeTerminalOnly)
+                    : string.Equals(def.Acp.Mode, "adapter", StringComparison.OrdinalIgnoreCase)
+                        ? AppLangResources.Get(AppLangResourceKind.SettingsAcpBadgeAdapter)
+                        : AppLangResources.Get(AppLangResourceKind.SettingsAcpBadgeNative);
+                var acpSummary = BuildAcpSummary(def);
+                var installCmd = def.Detect.InstallHints.FirstOrDefault()?.Command;
+                var isCustom = def.IsCustom || (EffectiveDefinitionStore?.HasUserFile(def.Id) == true);
+
+                _agents.Add(new AgentCatalogRow(
+                    def.Id,
+                    def.Name,
+                    command,
+                    defaultCmd,
+                    installed?.Version,
+                    isInstalled,
+                    SupportsAcp: def.Acp is not null,
+                    AcpBadgeText: acpBadge,
+                    AcpSummary: acpSummary,
+                    InstallCommand: installCmd,
+                    Homepage: def.Homepage,
+                    IsCustom: isCustom,
+                    Enabled: profile?.Enabled ?? true,
+                    AccountCount: accountCount));
+            }
+        }
+        else if (profiles is { Count: > 0 })
+        {
+            foreach (var (id, profile) in profiles.OrderBy(static kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                var accountCount = accounts?.Count(a => string.Equals(a.AgentId, id, StringComparison.OrdinalIgnoreCase)) ?? 0;
+                _agents.Add(new AgentCatalogRow(
+                    id,
+                    id,
+                    string.IsNullOrWhiteSpace(profile.Command) ? id : profile.Command,
+                    id,
+                    null,
+                    Installed: true,
+                    SupportsAcp: false,
+                    AcpBadgeText: AppLangResources.Get(AppLangResourceKind.SettingsAcpBadgeTerminalOnly),
+                    AcpSummary: null,
+                    InstallCommand: null,
+                    Homepage: null,
+                    IsCustom: false,
+                    Enabled: profile.Enabled,
+                    AccountCount: accountCount));
+            }
+        }
+
+        Revision++;
+    }
+
+    private static string? BuildAcpSummary(AgentDefinition def)
+    {
+        if (def.Acp is null)
+        {
+            return null;
+        }
+
+        var parts = new List<string>();
+        if (def.Acp.Adapter?.Executables.FirstOrDefault() is { Length: > 0 } exec)
+        {
+            parts.Add(exec);
+        }
+
+        if (!string.IsNullOrWhiteSpace(def.Acp.Adapter?.NpxPackage))
+        {
+            parts.Add($"npx {def.Acp.Adapter.NpxPackage}");
+        }
+
+        if (parts.Count == 0 && def.Detect.Executables.FirstOrDefault() is { Length: > 0 } cli)
+        {
+            var args = def.Acp.Args.Count > 0 ? " " + string.Join(' ', def.Acp.Args) : "";
+            parts.Add(cli + args);
+        }
+
+        return $"{string.Join(" / ", parts)} (dialect: {def.Acp.Dialect})";
+    }
+
+    private void SelectDefaultSurface(AgentSurface surface)
+    {
+        DefaultSurface = surface;
+        EffectiveSettings?.Update(s => s.Agents.DefaultSurface = surface);
+    }
+
+    private void OnGlobalPermissionChanged(string value)
+    {
+        GlobalPermission = value;
+        EffectiveSettings?.Update(s => s.Agents.DefaultPermission = value);
+    }
+
+    private void OnGlobalModelChanged(string value)
+    {
+        GlobalModel = value;
+        EffectiveSettings?.Update(s => s.Agents.DefaultModel = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+    }
+
+    private void OnAcpAdapterPolicyChanged(string value)
+    {
+        AcpAdapterPolicyKey = value;
+        if (Enum.TryParse<AcpAdapterPolicy>(value, out var policy))
+        {
+            EffectiveSettings?.Update(s => s.Agents.AcpAdapterPolicy = policy);
+        }
+    }
+
+    private void OnAcpFormElicitationChanged(bool v)
+    {
+        AcpFormElicitation = v;
+        EffectiveSettings?.Update(s => s.Agents.AcpEnableFormElicitation = v);
+    }
+
+    private void OnAcpUrlElicitationChanged(bool v)
+    {
+        AcpUrlElicitation = v;
+        EffectiveSettings?.Update(s => s.Agents.AcpEnableUrlElicitation = v);
+    }
+
+    private void OnAcpClientFileSystemChanged(bool v)
+    {
+        AcpClientFileSystem = v;
+        EffectiveSettings?.Update(s => s.Agents.AcpEnableClientFileSystem = v);
+    }
+
+    private void OnAcpClientTerminalChanged(bool v)
+    {
+        AcpClientTerminal = v;
+        EffectiveSettings?.Update(s => s.Agents.AcpEnableClientTerminal = v);
+    }
+
+    private void OnAcpPromptSuggestionsChanged(bool v)
+    {
+        AcpPromptSuggestions = v;
+        EffectiveSettings?.Update(s => s.Agents.AcpEnablePromptSuggestions = v);
+    }
+
+    private void OnCollabEnabledChanged(bool v)
+    {
+        CollabEnabled = v;
+        EffectiveSettings?.Update(s => s.Agents.Collab.Enabled = v);
+    }
+
+    private void OnCollabIsolationChanged(string value)
+    {
+        CollabIsolationKey = value;
+        if (Enum.TryParse<CollabIsolationMode>(value, out var mode))
+        {
+            EffectiveSettings?.Update(s => s.Agents.Collab.DefaultIsolation = mode);
+        }
+    }
+
+    private void OnCollabTerminalBridgeChanged(bool v)
+    {
+        CollabTerminalBridge = v;
+        EffectiveSettings?.Update(s => s.Agents.Collab.EnableTerminalBridge = v);
+    }
+
+    private void OnCollabAllowRemoteHostsChanged(bool v)
+    {
+        CollabAllowRemoteHosts = v;
+        EffectiveSettings?.Update(s => s.Agents.Collab.AllowRemoteHosts = v);
+    }
+
+    private void OnCollabMaxHopsChanged(string value)
+    {
+        CollabMaxHopsKey = value;
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var hops))
+        {
+            var clamped = Math.Clamp(hops, CollabSettings.MinNegotiationHops, CollabSettings.MaxAllowedNegotiationHops);
+            EffectiveSettings?.Update(s => s.Agents.Collab.MaxNegotiationHops = clamped);
+        }
+    }
+
+    private void OnUseSystemProxyChanged(bool v)
+    {
+        UseSystemProxy = v;
+        EffectiveSettings?.Update(s => s.Agents.UseSystemProxy = v);
+    }
+
+    private void OnRescanClicked(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveScanner is not { } scanner)
+        {
+            LoadAgents();
+            return;
+        }
+
+        _ = RunScanAsync(scanner);
+    }
+
+    private async Task RunScanAsync(IAgentScanner scanner)
+    {
+        IsScanning = true;
+        try
+        {
+            await scanner.ScanAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+        }
+        finally
+        {
+            IsScanning = false;
+            UpdateLastScanText();
+            LoadAgents();
+        }
+    }
+
+    private void ToggleDefaultAgent(string id)
+    {
+        var next = string.Equals(DefaultAgentId, id, StringComparison.OrdinalIgnoreCase) ? null : id;
+        DefaultAgentId = next ?? "";
+        EffectiveSettings?.Update(s => s.Agents.DefaultAgentId = next);
+        Revision++;
+    }
+
+    private void ToggleAgent(string id, bool enabled)
+    {
+        EffectiveSettings?.Update(s =>
+        {
+            if (!s.Agents.Profiles.TryGetValue(id, out var profile))
+            {
+                profile = new AgentProfile();
+                s.Agents.Profiles[id] = profile;
+            }
+
+            profile.Enabled = enabled;
+        });
+
+        var idx = _agents.FindIndex(a => string.Equals(a.Id, id, StringComparison.Ordinal));
+        if (idx >= 0)
+        {
+            _agents[idx] = _agents[idx] with { Enabled = enabled };
+            Revision++;
+        }
+    }
+
+    private void OpenAgent(AgentCatalogRow row)
+    {
+        EditingIsNewCustom = false;
+        EditingAgentId = row.Id;
+        EditingAgentName = row.Name;
+        EditingAgentCommand = row.Command;
+    }
+
+    private void OnAddCustomAgent(global::AwAUI.UI.PointerEvent _)
+    {
+        EditingIsNewCustom = true;
+        var suggested = EffectiveDefinitionStore?.SuggestId("custom-agent") ?? $"custom-{_agents.Count + 1}";
+        EditingAgentId = suggested;
+        EditingAgentName = AppLangResources.Get(AppLangResourceKind.SettingsCustomAgent);
+        EditingAgentCommand = "";
+    }
+
+    private void OnAgentSaved(string id, string command, string model)
+    {
+        EffectiveSettings?.Update(s =>
+        {
+            if (!s.Agents.Profiles.TryGetValue(id, out var profile))
+            {
+                profile = new AgentProfile();
+                s.Agents.Profiles[id] = profile;
+            }
+
+            profile.Command = string.IsNullOrWhiteSpace(command) ? null : command.Trim();
+            profile.Model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        });
+
+        EditingIsNewCustom = false;
+        EditingAgentId = "";
+        LoadAgents();
+    }
+
+    private void OnAgentDefinitionDeleted(string id)
+    {
+        EditingIsNewCustom = false;
+        EditingAgentId = "";
+        StatusBanner = AwSettingsText.Bi($"已删除/重置智能体「{id}」。", $"Deleted/reset agent '{id}'.");
+        LoadAgents();
+    }
+
+    private void OnToggleRegistry(global::AwAUI.UI.PointerEvent _) => ToggleRegistryExpanded();
+
+    private void ToggleRegistryExpanded()
+    {
+        IsRegistryExpanded = !IsRegistryExpanded;
+        if (IsRegistryExpanded && _registryEntries.Count == 0 && EffectiveRegistryClient is not null)
+        {
+            _ = FetchRegistryAsync(forceRefresh: false);
+        }
+    }
+
+    private void OnRefreshRegistry(global::AwAUI.UI.PointerEvent e) => _ = FetchRegistryAsync(forceRefresh: true);
+
+    private async Task FetchRegistryAsync(bool forceRefresh)
+    {
+        if (EffectiveRegistryClient is not { } client || IsRegistryLoading)
+        {
+            return;
+        }
+
+        IsRegistryLoading = true;
+        RegistryWarning = "";
+        try
+        {
+            var items = forceRefresh
+                ? await client.RefreshAsync().ConfigureAwait(false)
+                : await client.ListAsync().ConfigureAwait(false);
+            var targetKey = AcpRegistryClient.CurrentTargetKey();
+            var built = new List<RegistryEntryRow>(items.Count);
+            foreach (var item in items.OrderBy(static a => a.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var (compatible, distLabel) = InspectRegistryDistribution(item, targetKey);
+                var projectUrl = ResolveRegistryUrl(item);
+                var isAdded = EffectiveCatalog?.Find(item.Id) is not null;
+                built.Add(new RegistryEntryRow(
+                    item,
+                    item.Id,
+                    string.IsNullOrWhiteSpace(item.Name) ? item.Id : item.Name.Trim(),
+                    item.Version ?? "",
+                    item.Description?.Trim() ?? "",
+                    projectUrl,
+                    compatible,
+                    distLabel,
+                    isAdded));
+            }
+
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                _registryEntries.Clear();
+                _registryEntries.AddRange(built);
+                if (client.IsUsingCachedFallback)
+                {
+                    RegistryWarning = AwSettingsText.Bi("无法联网访问注册表，当前展示本地缓存目录。", "Offline: showing cached ACP Registry entries.");
+                }
+                else if (client.LastFetchFailed && !string.IsNullOrWhiteSpace(client.LastError))
+                {
+                    RegistryWarning = client.LastError;
+                }
+
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    RegistryWarning = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsRegistryLoading = false;
+                }
+            });
+        }
+    }
+
+    private void InstallRegistryEntry(RegistryEntryRow entry) => _ = InstallRegistryEntryAsync(entry);
+
+    private async Task InstallRegistryEntryAsync(RegistryEntryRow entry)
+    {
+        if (!string.IsNullOrEmpty(InstallingRegistryId))
+        {
+            return;
+        }
+
+        InstallingRegistryId = entry.Id;
+        ErrorBanner = "";
+        StatusBanner = "";
+        try
+        {
+            var targetKey = AcpRegistryClient.CurrentTargetKey();
+            var raw = entry.Raw;
+            AcpRegistryBinary? binaryDist = null;
+            if (raw.Distribution?.Binary is { } binaries && !string.IsNullOrWhiteSpace(targetKey))
+            {
+                binaries.TryGetValue(targetKey, out binaryDist);
+            }
+
+            var adapterSpec = new AgentAcpAdapterSpec
+            {
+                RegistryId = raw.Id,
+                Executables = !string.IsNullOrWhiteSpace(binaryDist?.Cmd)
+                    ? [Path.GetFileName(binaryDist.Cmd.TrimStart('.', '/', '\\'))]
+                    : [raw.Id],
+                Args = binaryDist?.Args is { Count: > 0 } ? [.. binaryDist.Args] : [],
+                NpxPackage = raw.Distribution?.Npx?.Package,
+                NpxArgs = raw.Distribution?.Npx?.Args is { Count: > 0 } ? [.. raw.Distribution.Npx.Args] : [],
+                UvxPackage = raw.Distribution?.Uvx?.Package,
+                UvxArgs = raw.Distribution?.Uvx?.Args is { Count: > 0 } ? [.. raw.Distribution.Uvx.Args] : [],
+            };
+
+            string? installedPath = null;
+            if (EffectiveAdapterInstaller is { } adapterInstaller && binaryDist is not null)
+            {
+                installedPath = await adapterInstaller.TryEnsureRegistryBinaryAsync(raw.Id, adapterSpec).ConfigureAwait(false);
+            }
+
+            if (EffectiveDefinitionStore is { } defStore)
+            {
+                var existing = EffectiveCatalog?.Find(raw.Id);
+                var def = existing is not null
+                    ? defStore.Clone(existing)
+                    : new AgentDefinition
+                    {
+                        Schema = 1,
+                        Id = defStore.IsValidId(raw.Id) ? raw.Id : defStore.SuggestId(entry.Name),
+                        Name = entry.Name,
+                        Homepage = entry.ProjectUrl,
+                        Capabilities = new AgentCapabilities
+                        {
+                            ExtraArgs = true,
+                            Env = new EnvCapability { AllowCustom = true },
+                        },
+                    };
+
+                def.Acp = new AgentAcpDefinition
+                {
+                    Mode = "adapter",
+                    Dialect = "generic",
+                    Adapter = adapterSpec,
+                };
+                if (!string.IsNullOrWhiteSpace(installedPath))
+                {
+                    var exeName = Path.GetFileName(installedPath);
+                    if (!def.Detect.Executables.Contains(exeName, StringComparer.OrdinalIgnoreCase))
+                    {
+                        def.Detect.Executables.Insert(0, exeName);
+                    }
+
+                    var exeDir = Path.GetDirectoryName(installedPath);
+                    if (!string.IsNullOrWhiteSpace(exeDir) && !def.Detect.ExtraDirs.Contains(exeDir, StringComparer.OrdinalIgnoreCase))
+                    {
+                        def.Detect.ExtraDirs.Add(exeDir);
+                    }
+                }
+                else if (def.Detect.Executables.Count == 0)
+                {
+                    def.Detect.Executables.Add(def.Id);
+                }
+
+                defStore.Save(def);
+            }
+
+            if (EffectiveScanner is { } scanner)
+            {
+                await scanner.ScanAsync().ConfigureAwait(false);
+            }
+
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                StatusBanner = AwSettingsText.Bi($"已安装/更新 ACP 智能体「{entry.Name}」。", $"Installed/updated ACP agent '{entry.Name}'.");
+                LoadAgents();
+                var idx = _registryEntries.FindIndex(r => string.Equals(r.Id, entry.Id, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0)
+                {
+                    _registryEntries[idx] = _registryEntries[idx] with { IsAdded = true };
+                }
+
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    InstallingRegistryId = "";
+                }
+            });
+        }
+    }
+
+    private void InstallAgentCli(AgentCatalogRow row) => _ = InstallAgentCliAsync(row);
+
+    private async Task InstallAgentCliAsync(AgentCatalogRow row)
+    {
+        if (EffectiveInstaller is not { } installer || !string.IsNullOrEmpty(InstallingAgentId))
+        {
+            return;
+        }
+
+        var def = EffectiveCatalog?.Find(row.Id);
+        if (def is null)
+        {
+            return;
+        }
+
+        InstallingAgentId = row.Id;
+        ErrorBanner = "";
+        StatusBanner = "";
+        try
+        {
+            var plan = await installer.PlanAsync(def).ConfigureAwait(false);
+            if (plan is null)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        ErrorBanner = AwSettingsText.Bi(
+                            $"未找到可用于安装「{row.Name}」的包管理器，请复制安装命令手动执行。",
+                            $"No compatible package manager found for '{row.Name}'. Copy the install command and run it manually.");
+                    }
+                });
+                return;
+            }
+
+            var result = await installer.InstallAsync(plan).ConfigureAwait(false);
+            if (!result.Succeeded && result.NeedsAdmin && installer.CanElevateInBackground)
+            {
+                result = await installer.InstallElevatedAsync(plan).ConfigureAwait(false);
+            }
+
+            if (result.Succeeded)
+            {
+                if (EffectiveScanner is { } scanner)
+                {
+                    await scanner.ScanAsync().ConfigureAwait(false);
+                }
+
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    StatusBanner = AwSettingsText.Bi($"已成功安装「{row.Name}」。", $"Successfully installed '{row.Name}'.");
+                    UpdateLastScanText();
+                    LoadAgents();
+                });
+            }
+            else
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        ErrorBanner = string.IsNullOrWhiteSpace(result.Output)
+                            ? AwSettingsText.Bi($"安装「{row.Name}」失败。", $"Failed to install '{row.Name}'.")
+                            : result.Output;
+                    }
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    InstallingAgentId = "";
+                }
+            });
+        }
+    }
+
+    private void CopyInstallCommand(string command)
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(command);
+        }
+
+        StatusBanner = AwSettingsText.Bi($"已复制安装命令：{command}", $"Copied install command: {command}");
+    }
+
+    private static void OpenUrl(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && AwSettingsServices.Resolve<AwPlatformServices>(null) is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private static (bool IsCompatible, string Label) InspectRegistryDistribution(AcpRegistryAgent entry, string? targetKey)
+    {
+        var dist = entry.Distribution;
+        if (dist?.Binary is { } binaries && !string.IsNullOrWhiteSpace(targetKey)
+            && binaries.TryGetValue(targetKey, out var bin) && !string.IsNullOrWhiteSpace(bin.Archive))
+        {
+            return (true, $"Binary ({targetKey})");
+        }
+
+        if (dist?.Npx is { Package.Length: > 0 })
+        {
+            return (true, "npx");
+        }
+
+        if (dist?.Uvx is { Package.Length: > 0 })
+        {
+            return (true, "uvx");
+        }
+
+        return (false, AwSettingsText.Bi("不兼容当前平台", "Incompatible"));
+    }
+
+    private static string? ResolveRegistryUrl(AcpRegistryAgent entry)
+    {
+        string?[] candidates = [entry.Repository, entry.Homepage, entry.Website, entry.Url];
+        foreach (var raw in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(raw)
+                && Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri)
+                && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))
+            {
+                return raw.Trim();
+            }
+        }
+
+        return null;
+    }
+}

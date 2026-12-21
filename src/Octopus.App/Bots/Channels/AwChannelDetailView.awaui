@@ -1,0 +1,598 @@
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Bots.Channels
+
+@{
+    var channel = Channel;
+    var binding = EffectiveBinding;
+    var currentDeliveryMode = NormalizeDeliveryModeKey(binding?.Delivery.StreamMode ?? channel?.DeliveryMode);
+    var currentGroupPolicy = NormalizeGroupPolicyKey(binding?.Access.GroupPolicy ?? channel?.GroupPolicy);
+    var currentPermission = ChannelPermissions.Normalize(binding?.Permission ?? channel?.PermissionMode);
+    var currentEnabled = binding?.Enabled ?? channel?.IsConnected ?? false;
+}
+
+<div class="@(Inline ? "octo-channel-detail-inline" : "octo-settings-page")"
+     data-slot="channel-detail-view"
+     data-inline="@(Inline ? "true" : "false")"
+     data-channel-id="@(channel?.Id ?? "")"
+     data-lang="@LangVersion"
+     data-rev="@Revision">
+    @if (channel is null)
+    {
+        <AwA.Arc.EmptyState Icon="@ArcIcons.MessageSquare"
+                            Title="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsEmptyTitle)"
+                            Description="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsEmptyDescription)" />
+    }
+    else
+    {
+        var platformTitle = AwBotUiHelpers.FormatChannelPlatformTitle(channel.Platform);
+        var localizedStatus = AwBotUiHelpers.FormatChannelStatus(channel.StatusText, currentEnabled);
+
+        @if (OnBack is not null)
+        {
+            <div class="octo-channel-detail-back-bar" data-slot="channel-detail-back-bar">
+                <div class="octo-channel-detail-back-btn"
+                     data-action="channel-detail-back"
+                     @onclick="@(() => OnBack.Invoke())">
+                    <Icon Document="@ArcIcons.ChevronLeft" Size="14px" />
+                    <text style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailBack)</text>
+                </div>
+                <div class="octo-bots-icon-btn"
+                     data-action="channel-detail-reconnect"
+                     title="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelReconnect)"
+                     @onclick="@(() => HandleReconnect(channel))">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                </div>
+            </div>
+        }
+
+        <div class="octo-bot-card-surface" data-slot="channel-detail-header">
+            <div class="octo-row-between" style="gap: 8px; min-width: 0;">
+                <div class="octo-row-inline" style="gap: 8px; flex: 1; min-width: 0;">
+                    <div class="octo-channel-card-icon">
+                        <Icon Document="@AwBotIcons.ResolveChannelIcon(channel.Platform)" Size="15px" />
+                    </div>
+                    <div class="octo-col" style="gap: 1px; flex: 1; min-width: 0;">
+                        <text style="font-size: 13px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                            @channel.DisplayName
+                        </text>
+                        <text style="font-size: 11px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                            @platformTitle
+                        </text>
+                    </div>
+                </div>
+                <div style="flex-shrink: 0;" data-slot="channel-detail-status">
+                    <AwA.Arc.Badge Variant="@(currentEnabled ? BadgeVariant.Success : BadgeVariant.Outline)">
+                        @localizedStatus
+                    </AwA.Arc.Badge>
+                </div>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(StatusBanner))
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Info"
+                           Title="@StatusBanner"
+                           Dismissible="true"
+                           OnDismiss="@(() => StatusBanner = "")" />
+        }
+
+        <div class="octo-col" style="gap: 6px; min-width: 0;">
+            <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailDeliverySection)</text>
+            <div class="octo-bot-group-box">
+                <div class="octo-channel-detail-row" data-slot="channel-detail-toggle-row">
+                    <text style="color: var(--arc-foreground); font-weight: 500;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsEnabled)</text>
+                    <div data-slot="channel-detail-toggle">
+                        <AwA.Arc.Switch Checked="@currentEnabled"
+                                        CheckedChanged="@(enabled => HandleToggleEnabled(channel, enabled))" />
+                    </div>
+                </div>
+                <div class="octo-channel-detail-row">
+                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotRightTabChannels)</text>
+                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@platformTitle</AwA.Arc.Badge>
+                </div>
+                <div class="octo-channel-detail-row" data-slot="channel-detail-stream-mode">
+                    <div class="octo-col" style="gap: 1px; min-width: 0;">
+                        <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailStreamMode)</text>
+                        <text style="font-size: 10.5px; color: var(--arc-text-muted);">@AwBotUiHelpers.FormatDeliveryMode(currentDeliveryMode)</text>
+                    </div>
+                    <div style="min-width: 118px;">
+                        <AwA.Arc.Select Value="@currentDeliveryMode"
+                                        ValueChanged="@(mode => HandleDeliveryModeChanged(channel, mode))"
+                                        Options="@DeliveryOptions"
+                                        Size="ControlSize.Small" />
+                    </div>
+                </div>
+                <div class="octo-channel-detail-row" data-slot="channel-detail-group-policy">
+                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailGroupPolicy)</text>
+                    <div style="min-width: 118px;">
+                        <AwA.Arc.Select Value="@currentGroupPolicy"
+                                        ValueChanged="@(policy => HandleGroupPolicyChanged(channel, policy))"
+                                        Options="@GroupPolicyOptions"
+                                        Size="ControlSize.Small" />
+                    </div>
+                </div>
+                <div class="octo-channel-detail-row" data-slot="channel-detail-permission">
+                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermission)</text>
+                    <div style="min-width: 118px;">
+                        <AwA.Arc.Select Value="@currentPermission"
+                                        ValueChanged="@(perm => HandlePermissionChanged(channel, perm))"
+                                        Options="@PermissionOptions"
+                                        Size="ControlSize.Small" />
+                    </div>
+                </div>
+                <div class="octo-channel-detail-row">
+                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailRunningOn)</text>
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">
+                        @(channel.IsRemoteHost ? AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionRemote) : AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionLocal))
+                    </AwA.Arc.Badge>
+                </div>
+            </div>
+        </div>
+
+        <!-- Access & Allowlist Management -->
+        <div class="octo-col" style="gap: 6px; min-width: 0;" data-slot="channel-detail-access">
+            <div class="octo-row-between" style="gap: 6px;">
+                <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailAccessSection)</text>
+                @if (EffectiveBridge is not null && !string.IsNullOrWhiteSpace(EffectiveBotId))
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    OnClick="@(_ => HandleGeneratePairingCode(channel))">
+                        <Icon Document="@ArcIcons.Key" Size="11px" />
+                        <span>@(AwBotUiHelpers.IsZh ? "配对码" : "Pair Code")</span>
+                    </AwA.Arc.Button>
+                }
+            </div>
+
+            <div class="octo-bot-group-box">
+                @if (binding is not null && binding.Access.Owners.Count > 0)
+                {
+                    <div class="octo-channel-detail-row" style="flex-direction: column; align-items: stretch; gap: 4px;">
+                        <text style="font-size: 11px; font-weight: 600; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailOwners)</text>
+                        @foreach (var owner in binding.Access.Owners)
+                        {
+                            var capturedOwner = owner;
+                            <div @key="@($"owner:{capturedOwner.Id}")" class="octo-row-between" style="gap: 6px;">
+                                <text style="font-size: 12px; color: var(--arc-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                    @capturedOwner.DisplayLabel
+                                </text>
+                                <div class="octo-bots-icon-btn"
+                                     data-action="channel-remove-owner"
+                                     @onclick="@(() => HandleRemoveUser(channel, capturedOwner.Id, isOwner: true))">
+                                    <Icon Document="@ArcIcons.X" Size="11px" />
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+
+                <div class="octo-channel-detail-row" style="flex-direction: column; align-items: stretch; gap: 6px;">
+                    <text style="font-size: 11px; font-weight: 600; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailAllowed)</text>
+                    @{
+                        var allowedUsers = GetEffectiveAllowedUsers(binding);
+                    }
+                    @if (allowedUsers.Count == 0)
+                    {
+                        <text style="font-size: 11.5px; color: var(--arc-text-muted);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNone)</text>
+                    }
+                    else
+                    {
+                        @foreach (var user in allowedUsers)
+                        {
+                            var capturedUser = user;
+                            <div @key="@($"allow:{capturedUser.Id}")" class="octo-row-between" style="gap: 6px;">
+                                <text style="font-size: 12px; color: var(--arc-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                    @capturedUser.DisplayLabel
+                                </text>
+                                <div class="octo-bots-icon-btn"
+                                     data-action="channel-remove-allowed"
+                                     @onclick="@(() => HandleRemoveUser(channel, capturedUser.Id, isOwner: false))">
+                                    <Icon Document="@ArcIcons.X" Size="11px" />
+                                </div>
+                            </div>
+                        }
+                    }
+
+                    <div class="octo-row-inline" style="gap: 6px;">
+                        <div style="flex: 1; min-width: 0;">
+                            <AwA.Arc.Input Value="@NewAllowedUserId"
+                                           ValueChanged="@(v => NewAllowedUserId = v)"
+                                           Placeholder="@(AwBotUiHelpers.IsZh ? "输入用户 ID 添加白名单…" : "User ID to allow…")"
+                                           Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        OnClick="@(_ => HandleAddAllowedUser(channel))">
+                            <Icon Document="@ArcIcons.Plus" Size="12px" />
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+
+                @if (binding is not null && binding.Access.PendingRequests.Count > 0)
+                {
+                    <div class="octo-channel-detail-row" style="flex-direction: column; align-items: stretch; gap: 6px;" data-slot="channel-pending-requests">
+                        <text style="font-size: 11px; font-weight: 600; color: var(--arc-warning);">
+                            @AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailPendingRequests)
+                        </text>
+                        @foreach (var req in binding.Access.PendingRequests)
+                        {
+                            var capturedReq = req;
+                            <div @key="@capturedReq.Code" class="octo-row-between" style="gap: 6px;">
+                                <div class="octo-col" style="gap: 1px; min-width: 0;">
+                                    <text class="octo-settings-mono" style="font-size: 11.5px; font-weight: 600;">@capturedReq.Code</text>
+                                    @if (!string.IsNullOrWhiteSpace(capturedReq.Sender.DisplayLabel))
+                                    {
+                                        <text style="font-size: 11px; color: var(--arc-text-muted);">@capturedReq.Sender.DisplayLabel</text>
+                                    }
+                                </div>
+                                <div class="octo-row-inline" style="gap: 4px;">
+                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                    Size="ControlSize.Small"
+                                                    OnClick="@(_ => HandleApprovePending(channel, capturedReq.Code))">
+                                        @AwBotUiHelpers.L(AppLangResourceKind.BotChannelApprove)
+                                    </AwA.Arc.Button>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                    Size="ControlSize.Small"
+                                                    OnClick="@(_ => HandleRejectPending(channel, capturedReq.Code))">
+                                        @AwBotUiHelpers.L(AppLangResourceKind.BotChannelReject)
+                                    </AwA.Arc.Button>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        <!-- Re-auth / Reconnect action -->
+        <div class="octo-row-inline" style="gap: 8px;">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                            Size="ControlSize.Small"
+                            IsLoading="@IsReconnecting"
+                            Disabled="@IsReconnecting"
+                            OnClick="@(_ => HandleReconnect(channel))">
+                <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                <span>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelReconnect)</span>
+            </AwA.Arc.Button>
+        </div>
+
+        @if (OnDelete is not null)
+        {
+            <div class="octo-bot-group-box">
+                <div class="octo-bot-group-row clickable"
+                     data-action="channel-detail-delete"
+                     style="color: var(--arc-danger);"
+                     @onclick="@(() => OnDelete.Invoke())">
+                    <div class="octo-row-inline" style="gap: 8px;">
+                        <Icon Document="@ArcIcons.Trash2" Size="14px" />
+                        <text>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelRemove)</text>
+                    </div>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private readonly List<ChannelIdentity> _localAllowed = [];
+
+    public AwBotRuntimeBridge? Bridge { get; set; }
+
+    public string? BotId { get; set; }
+
+    public BotChannelBinding? Binding { get; set; }
+
+    public AwBotChannelEntry? Channel { get; set; }
+
+    public bool Inline { get; set; }
+
+    public Action<string>? OnReconnect { get; set; }
+
+    public Action<bool>? OnToggleEnabled { get; set; }
+
+    public Action<AwBotChannelEntry>? OnChannelUpdated { get; set; }
+
+    public Action? OnDelete { get; set; }
+
+    public Action? OnBack { get; set; }
+
+    [State]
+    private string _newAllowedUserId = "";
+
+    [State]
+    private string _statusBanner = "";
+
+    [State]
+    private bool _isReconnecting;
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    private AwBotRuntimeBridge? EffectiveBridge =>
+        Bridge ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwBotRuntimeBridge>() : null);
+
+    private string? EffectiveBotId =>
+        !string.IsNullOrWhiteSpace(BotId) ? BotId : EffectiveBridge?.SelectedBotId;
+
+    private BotChannelBinding? EffectiveBinding =>
+        Binding ?? (Channel is { } ch ? EffectiveBridge?.FindChannelBinding(EffectiveBotId, ch.Id) : null);
+
+    private IReadOnlyList<SelectOption> DeliveryOptions =>
+    [
+        new(ChannelStreamModes.Auto, AwBotUiHelpers.FormatDeliveryMode(ChannelStreamModes.Auto)),
+        new(ChannelStreamModes.Native, AwBotUiHelpers.FormatDeliveryMode(ChannelStreamModes.Native)),
+        new(ChannelStreamModes.Draft, AwBotUiHelpers.FormatDeliveryMode(ChannelStreamModes.Draft)),
+        new(ChannelStreamModes.Edit, AwBotUiHelpers.FormatDeliveryMode(ChannelStreamModes.Edit)),
+        new(ChannelStreamModes.Blocks, AwBotUiHelpers.FormatDeliveryMode(ChannelStreamModes.Blocks)),
+        new(ChannelStreamModes.Final, AwBotUiHelpers.FormatDeliveryMode(ChannelStreamModes.Final)),
+    ];
+
+    private IReadOnlyList<SelectOption> GroupPolicyOptions =>
+    [
+        new(ChannelGroupPolicies.Mention, AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailGroupPolicyMention)),
+        new(ChannelGroupPolicies.All, AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailGroupPolicyAll)),
+        new(ChannelGroupPolicies.Off, AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailGroupPolicyOff)),
+    ];
+
+    private IReadOnlyList<SelectOption> PermissionOptions =>
+    [
+        new(ChannelPermissions.Ask, AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionAsk)),
+        new(ChannelPermissions.ReadOnly, AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionReadOnly)),
+        new(ChannelPermissions.Auto, AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermissionAuto)),
+    ];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private IReadOnlyList<ChannelIdentity> GetEffectiveAllowedUsers(BotChannelBinding? binding) =>
+        binding is not null ? binding.Access.Allowed : _localAllowed;
+
+    private static string NormalizeDeliveryModeKey(string? mode) => (mode ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "stream_edit" or "edit" => ChannelStreamModes.Edit,
+        "native" => ChannelStreamModes.Native,
+        "draft" => ChannelStreamModes.Draft,
+        "block" or "blocks" => ChannelStreamModes.Blocks,
+        "final_only" or "none" or "final" => ChannelStreamModes.Final,
+        _ => ChannelStreamModes.Auto,
+    };
+
+    private static string NormalizeGroupPolicyKey(string? policy) => (policy ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "all_messages" or "all" => ChannelGroupPolicies.All,
+        "off" or "none" or "disabled" => ChannelGroupPolicies.Off,
+        _ => ChannelGroupPolicies.Mention,
+    };
+
+    private void HandleToggleEnabled(AwBotChannelEntry channel, bool enabled)
+    {
+        if (OnToggleEnabled is not null)
+        {
+            OnToggleEnabled.Invoke(enabled);
+        }
+        else if (EffectiveBridge is { } bridge && !string.IsNullOrWhiteSpace(EffectiveBotId))
+        {
+            _ = bridge.UpdateChannelAsync(EffectiveBotId!, channel.Id, b => b.Enabled = enabled, restartRuntime: true);
+        }
+        else if (EffectiveBinding is { } binding)
+        {
+            binding.Enabled = enabled;
+        }
+
+        Revision++;
+    }
+
+    private void HandleDeliveryModeChanged(AwBotChannelEntry channel, string mode)
+    {
+        var normalized = ChannelStreamModes.Normalize(mode);
+        if (EffectiveBridge is { } bridge && !string.IsNullOrWhiteSpace(EffectiveBotId))
+        {
+            _ = bridge.UpdateChannelAsync(EffectiveBotId!, channel.Id, b => b.Delivery.StreamMode = normalized, restartRuntime: false);
+        }
+        else if (EffectiveBinding is { } binding)
+        {
+            binding.Delivery.StreamMode = normalized;
+        }
+
+        OnChannelUpdated?.Invoke(channel with { DeliveryMode = normalized });
+        Revision++;
+    }
+
+    private void HandleGroupPolicyChanged(AwBotChannelEntry channel, string policy)
+    {
+        var normalized = ChannelGroupPolicies.Normalize(policy);
+        if (EffectiveBridge is { } bridge && !string.IsNullOrWhiteSpace(EffectiveBotId))
+        {
+            _ = bridge.UpdateChannelAsync(EffectiveBotId!, channel.Id, b => b.Access.GroupPolicy = normalized, restartRuntime: false);
+        }
+        else if (EffectiveBinding is { } binding)
+        {
+            binding.Access.GroupPolicy = normalized;
+        }
+
+        OnChannelUpdated?.Invoke(channel with { GroupPolicy = normalized });
+        Revision++;
+    }
+
+    private void HandlePermissionChanged(AwBotChannelEntry channel, string permission)
+    {
+        var normalized = ChannelPermissions.Normalize(permission);
+        if (EffectiveBridge is { } bridge && !string.IsNullOrWhiteSpace(EffectiveBotId))
+        {
+            _ = bridge.UpdateChannelAsync(EffectiveBotId!, channel.Id, b => b.Permission = normalized, restartRuntime: false);
+        }
+        else if (EffectiveBinding is { } binding)
+        {
+            binding.Permission = normalized;
+        }
+
+        OnChannelUpdated?.Invoke(channel with { PermissionMode = normalized });
+        Revision++;
+    }
+
+    private void HandleAddAllowedUser(AwBotChannelEntry channel)
+    {
+        var userId = NewAllowedUserId.Trim();
+        if (userId.Length == 0)
+        {
+            return;
+        }
+
+        if (EffectiveBridge is { } bridge && !string.IsNullOrWhiteSpace(EffectiveBotId))
+        {
+            _ = bridge.UpdateChannelAsync(EffectiveBotId!, channel.Id, b =>
+            {
+                if (!b.Access.IsAllowed(userId))
+                {
+                    b.Access.Allowed.Add(new ChannelIdentity { Id = userId, Name = userId });
+                }
+            });
+        }
+        else if (EffectiveBinding is { } binding)
+        {
+            if (!binding.Access.IsAllowed(userId))
+            {
+                binding.Access.Allowed.Add(new ChannelIdentity { Id = userId, Name = userId });
+            }
+        }
+        else if (!_localAllowed.Any(u => string.Equals(u.Id, userId, StringComparison.Ordinal)))
+        {
+            _localAllowed.Add(new ChannelIdentity { Id = userId, Name = userId });
+        }
+
+        NewAllowedUserId = "";
+        Revision++;
+    }
+
+    private void HandleRemoveUser(AwBotChannelEntry channel, string userId, bool isOwner)
+    {
+        if (EffectiveBridge is { } bridge && !string.IsNullOrWhiteSpace(EffectiveBotId))
+        {
+            _ = bridge.UpdateChannelAsync(EffectiveBotId!, channel.Id, b =>
+            {
+                if (isOwner)
+                {
+                    b.Access.Owners.RemoveAll(o => string.Equals(o.Id, userId, StringComparison.Ordinal));
+                }
+                else
+                {
+                    b.Access.Allowed.RemoveAll(a => string.Equals(a.Id, userId, StringComparison.Ordinal));
+                }
+            });
+        }
+        else if (EffectiveBinding is { } binding)
+        {
+            if (isOwner)
+            {
+                binding.Access.Owners.RemoveAll(o => string.Equals(o.Id, userId, StringComparison.Ordinal));
+            }
+            else
+            {
+                binding.Access.Allowed.RemoveAll(a => string.Equals(a.Id, userId, StringComparison.Ordinal));
+            }
+        }
+        else
+        {
+            _localAllowed.RemoveAll(a => string.Equals(a.Id, userId, StringComparison.Ordinal));
+        }
+
+        Revision++;
+    }
+
+    private void HandleGeneratePairingCode(AwBotChannelEntry channel)
+    {
+        if (EffectiveBridge is not { } bridge || string.IsNullOrWhiteSpace(EffectiveBotId))
+        {
+            return;
+        }
+
+        var created = bridge.CreateChannelPairingCode(EffectiveBotId!, channel.Id);
+        if (created is not null)
+        {
+            StatusBanner = AwBotUiHelpers.IsZh
+                ? $"已生成配对码：/pair {created.Code}"
+                : $"Pairing code issued: /pair {created.Code}";
+            Revision++;
+        }
+    }
+
+    private void HandleApprovePending(AwBotChannelEntry channel, string code)
+    {
+        if (EffectiveBridge is { } bridge && !string.IsNullOrWhiteSpace(EffectiveBotId))
+        {
+            bridge.ApproveChannelPendingRequest(EffectiveBotId!, channel.Id, code);
+            Revision++;
+        }
+    }
+
+    private void HandleRejectPending(AwBotChannelEntry channel, string code)
+    {
+        if (EffectiveBridge is { } bridge && !string.IsNullOrWhiteSpace(EffectiveBotId))
+        {
+            bridge.RejectChannelPendingRequest(EffectiveBotId!, channel.Id, code);
+            Revision++;
+        }
+    }
+
+    private void HandleReconnect(AwBotChannelEntry channel)
+    {
+        if (OnReconnect is not null)
+        {
+            OnReconnect.Invoke(channel.Id);
+        }
+
+        if (EffectiveBridge is { } bridge)
+        {
+            IsReconnecting = true;
+            _ = ReconnectAsync(bridge, channel.Id);
+        }
+    }
+
+    private async Task ReconnectAsync(AwBotRuntimeBridge bridge, string bindingId)
+    {
+        try
+        {
+            await bridge.ReconnectChannelAsync(bindingId).ConfigureAwait(false);
+            PostToUi(() =>
+            {
+                IsReconnecting = false;
+                StatusBanner = AwBotUiHelpers.IsZh ? "已请求重新连接频道。" : "Channel reconnect requested.";
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            PostToUi(() =>
+            {
+                IsReconnecting = false;
+                StatusBanner = ex.Message;
+                Revision++;
+            });
+        }
+    }
+
+    private void PostToUi(Action action)
+    {
+        var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+}

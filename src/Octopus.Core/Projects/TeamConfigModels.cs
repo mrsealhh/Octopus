@@ -248,6 +248,7 @@ public sealed record TeamConfigExportResult(
 
 /// <summary>NativeAOT-compatible source-generated JSON serializer context for <c>.octopus/team.json</c>.</summary>
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
     WriteIndented = true,

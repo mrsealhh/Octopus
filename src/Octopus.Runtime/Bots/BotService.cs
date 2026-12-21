@@ -255,6 +255,8 @@ public sealed class BotService : IBotService
             Soul = string.IsNullOrWhiteSpace(request.Soul) ? null : request.Soul.Trim(),
             IsPaused = false,
             IsExpanded = true,
+            LookAroundEnabled = request.LookAroundEnabled,
+            TidyUpMemoryEnabled = request.TidyUpMemoryEnabled,
             HomeChatId = homeChat.Id,
             ActiveChatId = homeChat.Id,
             Chats = [homeChat],
@@ -267,21 +269,34 @@ public sealed class BotService : IBotService
                 null,
                 name,
                 d.Bots.Select(b => b.Slug).Concat(Home.GetOccupiedSlugsOnDisk(botId)));
-            d.Bots.Insert(0, bot);
-            d.ActiveBotId = bot.Id;
-            d.ActiveChatId = homeChat.Id;
-            d.ActiveGroupId = null;
-            d.ActiveGroupThreadId = null;
-            d.IsBotMode = true;
+            if (request.Activate)
+            {
+                d.Bots.Insert(0, bot);
+                d.ActiveBotId = bot.Id;
+                d.ActiveChatId = homeChat.Id;
+                d.ActiveGroupId = null;
+                d.ActiveGroupThreadId = null;
+                d.IsBotMode = true;
+            }
+            else
+            {
+                d.Bots.Add(bot);
+            }
         });
 
-        _isCalendarActive = false;
+        if (request.Activate)
+        {
+            _isCalendarActive = false;
+        }
         var persisted = FindBot(botId)!;
         Home.EnsureHome(persisted);
         EnsureBackingProject(persisted);
 
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Bots, persisted, homeChat));
-        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Mode, persisted, homeChat));
+        if (request.Activate)
+        {
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Mode, persisted, homeChat));
+        }
         return persisted;
     }
 
@@ -588,6 +603,9 @@ public sealed class BotService : IBotService
                     if (FindBot(botId) is null)
                     {
                         _backingProjects.Remove(botId);
+                        // Drop the Octopus-owned manifest mirror so host orphan recovery cannot resurrect the bot;
+                        // user files in the home folder stay on disk as the delete confirmation promises.
+                        Home.DeleteManifest(removed);
                         foreach (var chat in removed.Chats)
                         {
                             _groupMemberItems.Remove(chat.Id);
@@ -1681,7 +1699,8 @@ public sealed class BotService : IBotService
         DateTimeOffset? dueAt = null,
         bool isAllDay = false,
         BotWorkItemPriority priority = BotWorkItemPriority.Normal,
-        int? progress = null)
+        int? progress = null,
+        IReadOnlyList<string>? dependsOn = null)
     {
         EnsureLoaded();
         if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(title)) return null;
@@ -1716,6 +1735,10 @@ public sealed class BotService : IBotService
         {
             if (doc.Bots.FirstOrDefault(b => b.Id == botId) is not { } target) return false;
             item.Number = target.Items.Count > 0 ? target.Items.Max(i => i.Number) + 1 : 1;
+            if (dependsOn is { Count: > 0 })
+            {
+                item.DependsOn = NormalizeWorkItemDependencies(target, item.Id, dependsOn);
+            }
             target.Items.Insert(0, item);
             return true;
         });
@@ -1743,7 +1766,9 @@ public sealed class BotService : IBotService
         bool? isAllDay = null,
         BotWorkItemPriority? priority = null,
         int? progress = null,
-        bool updateProgress = false)
+        bool updateProgress = false,
+        IReadOnlyList<string>? dependsOn = null,
+        bool updateDependsOn = false)
     {
         EnsureLoaded();
         if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(itemId)) return null;
@@ -1843,6 +1868,15 @@ public sealed class BotService : IBotService
                 item.Progress = normalizedProgress;
                 modified = true;
             }
+            if (updateDependsOn)
+            {
+                var nextDeps = NormalizeWorkItemDependencies(bot, item.Id, dependsOn);
+                if (!item.DependsOn.SequenceEqual(nextDeps, StringComparer.Ordinal))
+                {
+                    item.DependsOn = nextDeps;
+                    modified = true;
+                }
+            }
 
             if (!modified) return false;
             item.UpdatedAt = now;
@@ -1875,6 +1909,10 @@ public sealed class BotService : IBotService
         {
             if (doc.Bots.FirstOrDefault(b => b.Id == botId) is not { } bot) return false;
             if (bot.Items.RemoveAll(i => i.Id == itemId) == 0) return false;
+            foreach (var other in bot.Items)
+            {
+                other.DependsOn.RemoveAll(depId => string.Equals(depId, itemId, StringComparison.Ordinal));
+            }
             schedulesRemoved = bot.Schedules.RemoveAll(s => !s.IsBuiltIn && string.Equals(s.WorkItemId, itemId, StringComparison.Ordinal)) > 0;
             return true;
         });
@@ -1887,6 +1925,60 @@ public sealed class BotService : IBotService
             Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Schedules, updatedBot));
         }
         return true;
+    }
+
+    /// <summary>
+    /// Normalizes a work item's prerequisite list: trims/deduplicates, removes self/unknown ids, and drops any
+    /// dependency that would introduce a cycle in the bot's work item dependency graph.
+    /// </summary>
+    private static List<string> NormalizeWorkItemDependencies(BotDefinition bot, string itemId, IReadOnlyList<string>? raw)
+    {
+        if (raw is null || raw.Count == 0) return [];
+        var byId = bot.Items.ToDictionary(i => i.Id, StringComparer.Ordinal);
+        var result = new List<string>(raw.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in raw)
+        {
+            var depId = entry?.Trim();
+            if (string.IsNullOrWhiteSpace(depId)
+                || string.Equals(depId, itemId, StringComparison.Ordinal)
+                || !byId.ContainsKey(depId)
+                || !seen.Add(depId))
+            {
+                continue;
+            }
+            if (CreatesDependencyCycle(byId, itemId, depId))
+            {
+                continue;
+            }
+            result.Add(depId);
+        }
+        return result;
+    }
+
+    private static bool CreatesDependencyCycle(Dictionary<string, BotWorkItem> byId, string sourceId, string candidateDepId)
+    {
+        // Adding edge sourceId -> candidateDepId creates a cycle iff sourceId is reachable from candidateDepId.
+        var stack = new Stack<string>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        stack.Push(candidateDepId);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (string.Equals(current, sourceId, StringComparison.Ordinal)) return true;
+            if (!visited.Add(current)) continue;
+            if (byId.TryGetValue(current, out var node))
+            {
+                foreach (var next in node.DependsOn)
+                {
+                    if (!visited.Contains(next))
+                    {
+                        stack.Push(next);
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     public void ResolveWorkItem(string botId, string itemId, string? chosenOption = null)
@@ -2488,7 +2580,8 @@ public sealed class BotService : IBotService
             || accountId is not null
             || backendRef is not null
             || sessionId is not null
-            || env is not null;
+            || env is not null
+            || chat.McpServers is not null;
 
         if (!hasPersistedFields && item.Launch is null)
         {
@@ -2502,6 +2595,7 @@ public sealed class BotService : IBotService
         item.Launch.Permission = effectivePermission;
         item.Launch.AccountId = accountId;
         item.Launch.BackendRef = backendRef;
+        item.Launch.McpServers = chat.McpServers is { } mcps ? [.. mcps] : null;
         if (sessionId is not null)
         {
             item.Launch.SessionId = sessionId;

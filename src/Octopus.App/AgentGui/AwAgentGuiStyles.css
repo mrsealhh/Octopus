@@ -1,0 +1,3795 @@
+.aw-agent-tab {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    background-color: var(--arc-background);
+    color: var(--arc-foreground);
+    position: relative;
+}
+
+/* ==================== Slim IDE Conversation Header (01 & 02 PNGs) ==================== */
+.aw-agent-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: var(--octopus-agent-gui-header-height, 28px);
+    min-height: var(--octopus-agent-gui-header-height, 28px);
+    padding: 0 6px 0 10px;
+    background-color: var(--arc-background);
+    border-bottom: 1px solid var(--arc-border-subtle);
+    flex-shrink: 0;
+    position: relative;
+    z-index: 25;
+}
+
+.aw-agent-header-left {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+}
+
+.aw-agent-header-title {
+    font-size: var(--arc-type-sm, 12.5px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 160px;
+    flex-shrink: 0;
+}
+
+.aw-agent-header-dot {
+    font-size: 11.5px;
+    color: var(--arc-text-muted);
+    opacity: 0.72;
+    flex-shrink: 0;
+}
+
+.aw-agent-header-muted {
+    font-size: var(--arc-type-xs, 11.5px);
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-agent-header-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    position: relative;
+    z-index: 65;
+}
+
+/* Tahoe slim concentric pill capsules in header */
+.aw-header-capsule {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 1px;
+    height: 24px;
+    padding: 2px;
+    border-radius: 999px;
+    background-color: var(--octopus-theme-capsule-background, var(--arc-surface));
+    border: 1px solid var(--octopus-theme-capsule-border, var(--arc-border-subtle));
+    flex-shrink: 0;
+}
+
+.aw-header-capsule-sep {
+    width: 1px;
+    height: 12px;
+    margin: 0 2px;
+    background-color: var(--arc-border-subtle);
+    flex-shrink: 0;
+}
+
+.aw-header-icon-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 20px;
+    min-width: 20px;
+    padding: 0 5px;
+    border-radius: 999px;
+    border: 0;
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-header-icon-btn.icon-only {
+    width: 20px;
+    padding: 0;
+}
+
+.aw-header-icon-btn:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.aw-header-telemetry-chip {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    color: var(--arc-foreground);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+.aw-header-telemetry-chip:hover,
+.aw-header-telemetry-chip.open {
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-header-icon-btn.open {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+/* ==================== Header Capsule Popovers (Impacted Files / Usage / History / MCP) ==================== */
+.aw-header-popover-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background-color: transparent;
+}
+
+.aw-header-popover {
+    position: absolute;
+    top: calc(100% + 5px);
+    right: 8px;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 320px;
+    max-width: 460px;
+    max-height: 440px;
+    padding: 10px;
+    border-radius: 10px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+    color: var(--arc-foreground);
+}
+
+.aw-header-popover.usage {
+    width: 320px;
+    min-width: 300px;
+}
+
+.aw-header-popover.impacted {
+    width: 420px;
+}
+
+.aw-header-popover.history {
+    width: 440px;
+}
+
+.aw-header-popover.mcp {
+    width: 380px;
+}
+
+.aw-header-popover-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 2px;
+}
+
+.aw-header-popover-title {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--arc-type-xs, 11.5px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.aw-header-popover-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-height: 320px;
+    overflow-y: auto;
+}
+
+.aw-impact-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 7px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+.aw-impact-row:hover {
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-impact-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    background-color: var(--arc-surface-muted);
+    font-family: var(--arc-font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--arc-text-secondary);
+    flex-shrink: 0;
+}
+
+.aw-impact-badge.add {
+    background-color: rgba(34, 197, 94, 0.14);
+    color: var(--arc-success);
+}
+
+.aw-impact-badge.mod {
+    background-color: rgba(59, 130, 246, 0.14);
+    color: var(--arc-accent-strong);
+}
+
+.aw-impact-badge.del {
+    background-color: rgba(239, 68, 68, 0.14);
+    color: var(--arc-danger);
+}
+
+.aw-impact-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+    gap: 1px;
+}
+
+.aw-impact-name {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-impact-dir {
+    font-family: var(--arc-font-mono);
+    font-size: 10px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-usage-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-usage-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11px;
+}
+
+.aw-usage-bar-track {
+    flex: 1;
+    height: 5px;
+    border-radius: 999px;
+    background-color: var(--arc-border-subtle);
+    overflow: hidden;
+}
+
+.aw-usage-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background-color: var(--arc-accent-strong);
+}
+
+.aw-history-card {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 8px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.aw-history-card:hover {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-border-subtle);
+}
+
+.aw-history-card.current {
+    background-color: var(--arc-accent-subtle);
+    border-color: var(--arc-accent-strong);
+}
+
+.aw-mcp-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+}
+
+.aw-fork-banner {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    background-color: var(--arc-accent-subtle);
+    border-bottom: 1px solid var(--arc-border-subtle);
+    font-size: 11.5px;
+    color: var(--arc-accent-strong);
+}
+
+.aw-header-telemetry-mono {
+    font-family: var(--arc-font-mono);
+    font-size: 10.5px;
+    font-weight: 500;
+}
+
+.aw-header-mcp-count {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--arc-text-secondary);
+}
+
+.aw-header-mcp-warning-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--arc-warning);
+    flex-shrink: 0;
+}
+
+.aw-parent-crumb {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 6px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-secondary);
+    font-size: 11px;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.aw-parent-crumb:hover {
+    background-color: var(--arc-accent-subtle);
+    border-color: var(--arc-accent-strong);
+    color: var(--arc-foreground);
+}
+
+.aw-acp-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    flex-shrink: 0;
+}
+
+.aw-remote-host-pill {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 5px;
+    border: 1px solid var(--arc-border);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.aw-remote-host-pill.cloud {
+    background-color: var(--octopus-cloud-subtle);
+    border-color: var(--octopus-cloud-border);
+    color: var(--octopus-cloud-foreground);
+}
+
+.aw-remote-host-pill.peer {
+    background-color: var(--arc-accent-subtle);
+    border-color: var(--arc-border);
+    color: var(--arc-accent-strong);
+}
+
+.aw-remote-lifecycle-strip {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+    flex-shrink: 0;
+}
+
+.aw-remote-lifecycle-strip.cloud {
+    background-color: var(--octopus-cloud-strip-background);
+    border-bottom-color: var(--octopus-cloud-strip-border);
+}
+
+/* ==================== Banners, Diagnostics & Loading Placeholder ==================== */
+.aw-agent-banners {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 14px 4px 14px;
+    width: 100%;
+    max-width: 908px;
+    margin: 0 auto;
+    flex-shrink: 0;
+}
+
+.aw-agent-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+    max-height: 124px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.aw-agent-banner.warning {
+    background-color: var(--octopus-warning-tint-background, var(--arc-surface-muted));
+    border-color: var(--octopus-warning-tint-border, var(--arc-warning));
+}
+
+.aw-agent-banner.danger {
+    background-color: var(--octopus-danger-tint-background, var(--arc-surface-muted));
+    border-color: var(--octopus-danger-tint-border, var(--arc-danger));
+}
+
+.aw-agent-banner-top {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+}
+
+.aw-agent-banner-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 18px;
+    flex-shrink: 0;
+}
+
+.aw-agent-banner-icon.warning {
+    color: var(--arc-warning);
+}
+
+.aw-agent-banner-icon.danger {
+    color: var(--arc-danger);
+}
+
+.aw-agent-banner-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+    max-height: 56px;
+    overflow: hidden;
+}
+
+.aw-agent-banner-title {
+    font-size: var(--arc-type-xs, 12px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+    line-height: 1.4;
+}
+
+.aw-agent-banner-desc {
+    font-size: var(--arc-type-xs, 12px);
+    color: var(--arc-text-secondary);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 56px;
+    overflow: hidden;
+    line-height: 1.45;
+}
+
+.aw-agent-banner-actions {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding-left: 20px;
+}
+
+.aw-agent-banner-diag-toggle {
+    display: inline-flex;
+    align-items: center;
+}
+
+.aw-agent-banner-dismiss {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    align-self: flex-start;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-agent-banner-dismiss:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.aw-agent-diagnostics-drawer {
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--octopus-console-background, var(--arc-surface));
+    max-height: 200px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.aw-agent-diagnostics-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+    flex-shrink: 0;
+}
+
+.aw-agent-diagnostics-body {
+    max-height: 168px;
+    overflow-y: auto;
+    padding: 8px 10px;
+}
+
+.aw-agent-diagnostics-mono {
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--octopus-console-foreground, var(--arc-text-secondary));
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+@keyframes aw-skeleton-shimmer {
+    0% {
+        opacity: 0.32;
+    }
+    50% {
+        opacity: 0.72;
+    }
+    100% {
+        opacity: 0.32;
+    }
+}
+
+.aw-agent-loading-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    min-height: 0;
+    padding: 36px 24px;
+    gap: 10px;
+}
+
+.aw-agent-loading-header {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+}
+
+.aw-agent-loading-name {
+    font-size: var(--arc-type-sm, 13.5px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.aw-agent-loading-status {
+    font-size: var(--arc-type-xs, 12px);
+    color: var(--arc-text-muted);
+}
+
+.aw-skeleton-bars {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    max-width: 340px;
+    margin-top: 6px;
+}
+
+.aw-skeleton-bar {
+    height: 8px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    animation: aw-skeleton-shimmer 1.5s ease-in-out infinite;
+}
+
+.aw-skeleton-bar.delay-1 {
+    animation-delay: 180ms;
+}
+
+.aw-skeleton-bar.delay-2 {
+    animation-delay: 360ms;
+}
+
+/* ==================== Empty State (01-shell-project-files.dark.png) ==================== */
+.aw-agent-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    flex: 1;
+    min-height: 0;
+    padding: 44px 20px 20px 20px;
+    gap: 8px;
+    overflow-y: auto;
+}
+
+.aw-agent-empty-caps {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 2px;
+}
+
+.aw-agent-cap-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-muted);
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.aw-agent-empty-chips {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    max-width: 680px;
+    margin-top: 6px;
+}
+
+.aw-prompt-chip {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    padding: 5px 12px;
+    border-radius: 6px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-secondary);
+    font-size: var(--arc-type-xs, 12px);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 100ms ease;
+}
+
+.aw-prompt-chip:hover {
+    background-color: var(--arc-surface);
+    border-color: var(--arc-border);
+    color: var(--arc-foreground);
+}
+
+.aw-prompt-chip:active {
+    transform: scale(0.97);
+}
+
+/* ==================== Timeline & Scheme-C Work Cluster (02, 02b, 02c PNGs) ==================== */
+.aw-agent-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+}
+
+.aw-agent-timeline {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    position: relative;
+    overflow: hidden;
+}
+
+.aw-timeline-scroll {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    padding: 0;
+}
+
+.aw-timeline-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 2px 0;
+}
+
+/* ContextMenu wraps children inside a non-flex PopperAnchor div; restore full-width flex layout here. */
+.aw-timeline-context-host {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+}
+
+/* Right-aligned compact user turn capsule (02-agent-conversation.dark.png) */
+.aw-user-turn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    align-self: flex-end;
+    margin-left: auto;
+    padding-left: 28px;
+    max-width: 668px;
+    gap: 2px;
+}
+
+.aw-user-bubble {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-width: 100%;
+    padding: 6px 10px;
+    border-radius: 9px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-foreground);
+}
+
+.aw-user-body-plain {
+    display: flex;
+    flex-direction: column;
+    max-width: 100%;
+}
+
+.aw-user-body-text {
+    font-size: var(--arc-type-sm, 13px);
+    line-height: 1.48;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--arc-foreground);
+}
+
+.aw-user-turn-actions {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
+    height: 22px;
+    min-height: 22px;
+    opacity: 0;
+    transition: opacity 140ms ease;
+}
+
+.aw-user-turn-actions .arc-btn,
+.aw-assistant-actions .arc-btn,
+.aw-work-step-copy .arc-btn,
+.aw-tool-action-strip .arc-btn {
+    min-height: 22px;
+    height: 22px;
+    width: 22px;
+    padding: 0;
+}
+
+.aw-user-turn:hover .aw-user-turn-actions,
+.aw-user-turn:focus-within .aw-user-turn-actions {
+    opacity: 0.88;
+}
+
+.aw-assistant-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 2px 0 8px 0;
+    width: 100%;
+}
+
+/* Collapsible Work / Tool-Step Group (pure-text, zero heavy card, 02 & 02b PNGs) */
+.aw-work-group {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    width: 100%;
+}
+
+.aw-work-group-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 0;
+    cursor: pointer;
+    user-select: none;
+}
+
+.aw-work-group-header-left {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+}
+
+.aw-work-group-title {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: color 120ms ease;
+}
+
+.aw-work-group-header:hover .aw-work-group-title {
+    color: var(--arc-foreground);
+}
+
+.aw-work-group-counts {
+    font-size: 12px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+    transition: color 120ms ease;
+}
+
+.aw-work-group-header:hover .aw-work-group-counts {
+    color: var(--arc-text-secondary);
+}
+
+.aw-work-group-header-right {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.aw-work-group-failed {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--arc-danger);
+    white-space: nowrap;
+}
+
+.aw-disclosure-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-text-muted);
+    opacity: 0.65;
+    transform: rotate(0deg);
+    transition: transform 160ms ease-out, opacity 120ms ease, color 120ms ease;
+}
+
+.aw-disclosure-chevron.expanded {
+    transform: rotate(180deg);
+}
+
+.aw-work-group-header:hover .aw-disclosure-chevron {
+    opacity: 1;
+    color: var(--arc-text-secondary);
+}
+
+.aw-step-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transform: rotate(0deg);
+    transition: transform 160ms ease-out;
+}
+
+.aw-step-chevron.expanded {
+    transform: rotate(90deg);
+}
+
+.aw-work-steps-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-left: 1px solid var(--arc-border-subtle);
+    margin: 2px 0 4px 2px;
+    padding: 1px 0 1px 12px;
+}
+
+.aw-work-step-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.aw-work-step-line {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 0;
+    cursor: pointer;
+}
+
+.aw-work-step-left {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.aw-work-step-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    color: var(--arc-text-muted);
+}
+
+.aw-work-step-mark.done {
+    color: var(--arc-text-muted);
+}
+
+.aw-work-step-mark.failed {
+    color: var(--arc-danger);
+}
+
+.aw-work-step-verb {
+    font-size: 12px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.aw-work-step-verb.failed {
+    color: var(--arc-danger);
+}
+
+.aw-work-step-target {
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+}
+
+.aw-work-step-target.prose {
+    font-family: var(--arc-font-body);
+    font-size: 12px;
+    color: var(--arc-text-muted);
+}
+
+.aw-work-step-target.failed {
+    color: var(--arc-danger);
+}
+
+.aw-work-step-line:hover .aw-work-step-target:not(.failed) {
+    color: var(--arc-foreground);
+}
+
+.aw-work-step-right {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.aw-work-step-copy {
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.aw-work-step-line:hover .aw-work-step-copy,
+.aw-work-step-line:focus-within .aw-work-step-copy {
+    opacity: 1;
+}
+
+.aw-tool-detail-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border-left: 1px solid var(--arc-border);
+    margin: 2px 0 6px 16px;
+    padding: 2px 0 2px 10px;
+}
+
+.aw-tool-action-strip {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.aw-tool-action-links {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    min-width: 0;
+}
+
+.aw-tool-meta-text {
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+}
+
+.aw-text-link {
+    background-color: transparent;
+    border: 0;
+    padding: 0;
+    font-size: 11px;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color 120ms ease;
+}
+
+.aw-text-link:hover {
+    color: var(--arc-foreground);
+}
+
+.aw-text-link.accent {
+    color: var(--arc-accent-strong);
+}
+
+.aw-text-link.accent:hover {
+    color: var(--arc-foreground);
+}
+
+.aw-tool-command-preview {
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    white-space: pre-wrap;
+    max-height: 76px;
+    overflow-y: auto;
+    line-height: 1.45;
+}
+
+.aw-tool-scroll-body {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.aw-tool-plain-output {
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    white-space: pre-wrap;
+    line-height: 1.45;
+}
+
+.aw-tool-plain-output.stderr {
+    color: var(--arc-danger);
+}
+
+/* Assistant bottom action strip (Copy, Copy Markdown/Retry, Fork — 02 PNG) */
+.aw-assistant-actions {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    margin-top: -2px;
+    opacity: 0.62;
+    transition: opacity 120ms ease;
+}
+
+.aw-assistant-block:hover .aw-assistant-actions {
+    opacity: 1;
+}
+
+.aw-msg-ghost-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-msg-ghost-btn:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+/* Streaming waiting status pill (02c-agent-streaming.dark.png) */
+@keyframes aw-status-shimmer {
+    0% {
+        opacity: 0.72;
+    }
+    50% {
+        opacity: 1;
+    }
+    100% {
+        opacity: 0.72;
+    }
+}
+
+.aw-live-status-pill {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    align-self: flex-start;
+    gap: 6px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-secondary);
+    font-size: var(--arc-type-xs, 12px);
+    margin-top: 2px;
+    animation: aw-status-shimmer 1.8s ease-in-out infinite;
+}
+
+/* Dark Markdown code block polish (02-agent-conversation.dark.png) */
+[data-slot="timeline-markdown-body"] pre,
+[data-slot="timeline-markdown-body"] .sm-code-block {
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    border-radius: 8px;
+}
+
+.aw-mention-inline {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 5px;
+    margin: 0 1px;
+    border-radius: 4px;
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+    font-weight: 600;
+    font-size: var(--arc-type-xs);
+}
+
+.aw-tool-output {
+    padding: 8px 10px;
+    border-radius: 6px;
+    background-color: var(--octopus-console-background, var(--arc-surface));
+    border: 1px solid var(--octopus-console-border, var(--arc-border-subtle));
+    color: var(--octopus-console-foreground, var(--arc-text-secondary));
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+    white-space: pre-wrap;
+}
+
+.aw-diff-lines {
+    display: flex;
+    flex-direction: column;
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+}
+
+.aw-diff-line {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    padding: 1px 6px;
+    line-height: 1.45;
+}
+
+.aw-diff-prefix {
+    width: 14px;
+    flex-shrink: 0;
+    opacity: 0.7;
+    user-select: none;
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+}
+
+.aw-diff-text {
+    flex: 1;
+    min-width: 0;
+    white-space: pre-wrap;
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+}
+
+.aw-diff-line.add {
+    background-color: var(--octopus-success-tint-background);
+    color: var(--arc-success);
+}
+
+.aw-diff-line.remove {
+    background-color: var(--octopus-danger-tint-background);
+    color: var(--arc-danger);
+}
+
+/* Lightweight left-accent Permission / Question / Plan / UrlAuth strips (1:1 Avalonia parity) */
+.aw-approval-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    margin: 2px 0 6px 0;
+    padding: 3px 0 3px 10px;
+    border-left: 2px solid var(--arc-accent-strong);
+    transition: border-color 180ms ease, opacity 160ms ease;
+}
+
+.aw-approval-strip.permission {
+    border-left-color: var(--arc-warning);
+}
+
+.aw-approval-strip.resolved {
+    border-left-color: var(--arc-border-subtle);
+}
+
+.aw-approval-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.aw-approval-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+}
+
+.aw-chip-choice {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-foreground);
+    font-size: var(--arc-type-xs, 12px);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.aw-chip-choice:hover {
+    border-color: var(--arc-border);
+}
+
+.aw-chip-choice:active {
+    transform: scale(0.97);
+}
+
+.aw-chip-choice.selected {
+    background-color: var(--arc-accent-subtle);
+    border-color: var(--arc-accent-strong);
+}
+
+/* Lightweight left-accent pure-text notice strips (Error / Interrupted / Compaction) */
+.aw-notice-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-left: 2px solid var(--arc-border-subtle);
+    padding: 2px 0 2px 10px;
+    margin: 2px 0;
+    color: var(--arc-text-muted);
+}
+
+.aw-notice-strip.danger {
+    border-left-color: var(--arc-danger);
+    color: var(--arc-danger);
+}
+
+.aw-notice-strip.warning {
+    border-left-color: var(--arc-warning);
+    color: var(--arc-warning);
+}
+
+.aw-notice-strip.info {
+    border-left-color: var(--arc-accent-strong);
+    color: var(--arc-text-secondary);
+}
+
+.aw-notice-strip.subtle {
+    border-left-color: var(--arc-border);
+    color: var(--arc-text-muted);
+}
+
+.aw-notice-strip-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--arc-text-secondary);
+}
+
+.aw-notice-strip-body {
+    font-size: 11.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+}
+
+/* Centered System / Agent-Switch divider pill flanked by subtle 1px rules */
+.aw-system-divider-wrap {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    margin: 6px 0;
+    width: 100%;
+}
+
+.aw-system-divider-rule {
+    flex: 1;
+    height: 1px;
+    background-color: var(--arc-border-subtle);
+}
+
+.aw-agent-switch-pill {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    font-size: 11px;
+    color: var(--arc-text-secondary);
+}
+
+.aw-jump-bottom {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 8px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 10;
+}
+
+.aw-jump-bottom-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: auto;
+    border-radius: 999px;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+}
+
+.aw-jump-bottom-btn > * {
+    border-radius: 999px;
+}
+
+/* Floating cross-message selection quote bar */
+.aw-selection-quote-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 44px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 12;
+}
+
+.aw-selection-quote-pill {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    max-width: 540px;
+    padding: 4px 6px 4px 9px;
+    border-radius: 999px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-strong);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+    pointer-events: auto;
+}
+
+.aw-selection-quote-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-accent-strong);
+    flex-shrink: 0;
+}
+
+.aw-selection-quote-preview {
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 280px;
+}
+
+.aw-selection-quote-action {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-selection-quote-action:hover {
+    background-color: var(--arc-accent);
+    color: var(--arc-accent-foreground, #ffffff);
+}
+
+.aw-selection-quote-dismiss {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-selection-quote-dismiss:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+/* ==================== Docked Bottom Trays + Composer (01, 02, 03a PNGs) ==================== */
+.aw-agent-dock {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 4px 12px 6px 12px;
+    width: 100%;
+    flex-shrink: 0;
+    background-color: var(--arc-background);
+}
+
+/* Unified ActivityTray */
+.aw-activity-tray {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 880px;
+    margin: 0 auto;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    border-radius: 9px;
+    overflow: hidden;
+    flex-shrink: 0;
+    transition: opacity 150ms ease, border-color 150ms ease;
+}
+
+.aw-activity-tray.muted {
+    border-color: var(--arc-border-subtle);
+    opacity: 0.86;
+}
+
+.aw-activity-tray.muted:hover {
+    border-color: var(--arc-border);
+    opacity: 1;
+}
+
+.aw-activity-tray.failed {
+    border-color: var(--octopus-danger-tint-border);
+}
+
+.aw-activity-tray-header {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 30px;
+    min-height: 30px;
+    padding: 0 8px;
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-activity-spinner {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.aw-activity-mini-progress {
+    width: 54px;
+    height: 4px;
+    border-radius: 2px;
+    background-color: var(--arc-border);
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.aw-activity-mini-progress-fill {
+    height: 100%;
+    border-radius: 2px;
+    background-color: var(--arc-accent-strong);
+    transition: width 220ms ease-out, background-color 180ms ease;
+}
+
+.aw-activity-mini-progress-fill.done {
+    background-color: var(--arc-success);
+}
+
+.aw-activity-mini-progress-fill.failed {
+    background-color: var(--arc-danger);
+}
+
+.aw-activity-ratio-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    height: 17px;
+    border-radius: 999px;
+    background-color: var(--arc-accent-subtle);
+    font-family: var(--arc-font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--arc-accent-strong);
+    flex-shrink: 0;
+}
+
+.aw-activity-ratio-badge.done {
+    background-color: var(--octopus-success-tint-bg);
+    color: var(--arc-success);
+}
+
+.aw-activity-progress-track {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background-color: transparent;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.aw-activity-progress-fill {
+    height: 100%;
+    background-color: var(--arc-accent-strong);
+    transition: width 220ms ease-out, background-color 180ms ease;
+}
+
+.aw-activity-progress-fill.done {
+    background-color: var(--arc-success);
+}
+
+.aw-activity-progress-fill.failed {
+    background-color: var(--arc-danger);
+}
+
+.aw-activity-tray-header .aw-disclosure-chevron {
+    color: var(--arc-text-secondary);
+    opacity: 0.82;
+}
+
+.aw-activity-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background-color: var(--arc-success);
+    flex-shrink: 0;
+}
+
+.aw-activity-dot.warning {
+    background-color: var(--arc-warning);
+}
+
+.aw-activity-dot.danger {
+    background-color: var(--arc-danger);
+}
+
+.aw-activity-tray-body {
+    display: flex;
+    flex-direction: column;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.aw-activity-row {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 9px;
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
+.aw-activity-row:hover {
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-activity-row.failed {
+    background-color: var(--octopus-danger-tint-background);
+}
+
+.aw-activity-row.muted {
+    opacity: 0.82;
+}
+
+.aw-activity-row.muted:hover {
+    opacity: 1;
+}
+
+.aw-bg-activity-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+    flex-shrink: 0;
+}
+
+.aw-bg-activity-badge.completed {
+    background-color: var(--octopus-success-tint-background);
+    color: var(--arc-success);
+}
+
+.aw-bg-activity-badge.failed {
+    background-color: var(--octopus-danger-tint-background);
+    border: 1px solid var(--octopus-danger-tint-border);
+    color: var(--arc-danger);
+}
+
+.aw-bg-activity-badge.stopped {
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-muted);
+}
+
+/* Task List */
+.aw-task-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 6px 6px 6px;
+}
+
+.aw-task-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 6px;
+    border-radius: 6px;
+}
+
+.aw-task-rail {
+    width: 2.5px;
+    height: 16px;
+    border-radius: 2px;
+    background-color: var(--arc-border-subtle);
+    flex-shrink: 0;
+}
+
+.aw-task-rail.active {
+    background-color: var(--arc-accent-strong);
+}
+
+.aw-task-rail.done {
+    background-color: var(--arc-success);
+}
+
+.aw-task-rail.failed {
+    background-color: var(--arc-danger);
+}
+
+/* Queued Prompts Tray */
+.aw-queue-tray {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 880px;
+    margin: 0 auto;
+    border-radius: 9px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    overflow: hidden;
+}
+
+.aw-queue-tray.paused {
+    border-color: var(--octopus-warning-tint-border);
+}
+
+.aw-queue-items-list {
+    border-top: 1px solid var(--arc-border-subtle);
+    padding: 4px 5px;
+}
+
+.aw-queue-item {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.aw-queue-item:hover {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-border-subtle);
+}
+
+.aw-queue-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    opacity: 0.72;
+    transition: opacity 120ms ease;
+}
+
+.aw-queue-item:hover .aw-queue-actions,
+.aw-queue-item:focus-within .aw-queue-actions {
+    opacity: 1;
+}
+
+.aw-queue-send-now-chip {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+    height: 21px;
+    padding: 0 6px;
+    border-radius: 5px;
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms ease, transform 100ms ease;
+}
+
+.aw-queue-send-now-chip:active {
+    transform: scale(0.97);
+}
+
+.aw-queue-index {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    background-color: var(--arc-surface-muted);
+    font-family: var(--arc-font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    flex-shrink: 0;
+}
+
+.aw-queue-index.next {
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+}
+
+/* ==================== Composer Card & Unified Toolbar (01, 02, 03a PNGs) ==================== */
+.aw-composer-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    position: relative;
+    width: 100%;
+    max-width: 880px;
+    margin: 0 auto;
+}
+
+.aw-composer-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: var(--octopus-agent-gui-composer-padding, 10px 12px 8px 12px);
+    border-radius: var(--octopus-theme-composer-corner-radius, 10px);
+    background-color: var(--octopus-theme-composer-background, var(--arc-surface));
+    border: 1px solid var(--octopus-theme-composer-border, var(--arc-border));
+    transition: border-color 160ms ease;
+}
+
+.aw-composer-card:focus-within {
+    border-color: var(--octopus-theme-composer-focus-border, var(--arc-border-strong));
+}
+
+.aw-composer-card.drag-over {
+    border-color: var(--arc-accent);
+    background-color: var(--arc-accent-subtle);
+}
+
+.aw-composer-edit-banner {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px 5px 9px;
+    border-radius: 6px;
+    background-color: var(--arc-accent-subtle);
+    border: 1px solid var(--arc-accent);
+}
+
+.aw-composer-edit-banner-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-accent-strong);
+    flex-shrink: 0;
+}
+
+.aw-composer-edit-banner-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 1;
+    min-width: 0;
+}
+
+.aw-composer-edit-banner-title {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--arc-accent-strong);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-composer-edit-banner-preview {
+    font-size: 11px;
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-composer-edit-banner-cancel {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-composer-edit-banner-cancel:hover {
+    background-color: var(--arc-surface);
+    color: var(--arc-foreground);
+}
+
+/* Staged cross-message quote chips above the composer (matching Avalonia composerQuoteCard) */
+.aw-composer-quotes-tray {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+}
+
+.aw-composer-quotes-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 2px;
+}
+
+.aw-composer-quotes-title {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+}
+
+.aw-composer-quotes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 132px;
+    overflow-y: auto;
+}
+
+.aw-composer-quote-card {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 5px 4px 7px;
+    border-radius: 7px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.aw-composer-quote-card:hover {
+    border-color: var(--arc-border);
+}
+
+.aw-composer-quote-accent {
+    width: 2.5px;
+    height: 16px;
+    border-radius: 2px;
+    background-color: var(--arc-accent);
+    flex-shrink: 0;
+}
+
+.aw-composer-quote-accent.user {
+    background-color: var(--arc-text-muted);
+}
+
+.aw-composer-quote-role-badge {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+    flex-shrink: 0;
+}
+
+.aw-composer-quote-preview {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--arc-type-xs, 11.5px);
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-composer-quote-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 19px;
+    height: 19px;
+    border-radius: 4px;
+    color: var(--arc-text-muted);
+    opacity: 0.72;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.aw-composer-quote-remove:hover {
+    background-color: var(--arc-surface);
+    color: var(--arc-foreground);
+    opacity: 1;
+}
+
+.aw-composer-queue-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 999px;
+    background-color: var(--arc-accent-subtle);
+    border: 1px solid var(--arc-accent);
+    color: var(--arc-accent-strong);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, transform 100ms ease;
+}
+
+.aw-composer-queue-btn:hover {
+    background-color: var(--arc-accent);
+    color: #FFFFFF;
+}
+
+.aw-composer-queue-btn:active {
+    transform: scale(0.97);
+}
+
+.aw-user-bubble.editing {
+    border: 1px solid var(--arc-accent);
+    box-shadow: 0 0 0 2px var(--arc-accent-subtle);
+}
+
+.aw-approval-questions-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.aw-approval-question-block {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+}
+
+.aw-approval-plan-revise-box {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding-top: 2px;
+}
+
+.aw-composer-input-host {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    padding: 0 2px;
+    overflow: visible;
+}
+
+/* Make nested ArcTextarea frameless inside ComposerCard without clipping left edge */
+.aw-composer-input-host textarea,
+.aw-composer-input-host .arc-textarea,
+.aw-composer-input-host .arc-textarea-field {
+    background-color: transparent;
+    border-width: 0;
+    outline: none;
+    box-shadow: none;
+    padding: 2px 4px;
+    font-size: var(--arc-type-sm, 13px);
+    line-height: 1.45;
+    min-height: var(--octopus-agent-gui-composer-min-height, 42px);
+}
+
+.aw-composer-toolbar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.aw-composer-toolbar-left {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 0;
+}
+
+.aw-composer-toolbar-right {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.aw-composer-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+    flex-shrink: 0;
+}
+
+.aw-composer-icon-btn:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+/* Unified Split Engine / Model + Account Badge + Effort Capsule (subtle border, never harsh white) */
+.aw-split-model-capsule {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    height: var(--octopus-agent-gui-composer-control-height, 26px);
+    padding: 2px;
+    border-radius: 999px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    transition: border-color 150ms ease;
+    flex-shrink: 0;
+}
+
+.aw-split-model-capsule:hover,
+.aw-split-model-capsule.open {
+    border-color: var(--arc-border-strong);
+}
+
+.aw-composer-account-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 6px;
+    height: 16px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-secondary);
+    font-size: 10px;
+    font-weight: 500;
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.aw-chevron-pop,
+.aw-chevron-popup {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.68;
+    transform: rotate(0deg);
+    transition: transform 160ms ease-out, opacity 120ms ease;
+}
+
+.aw-chevron-pop.open,
+.aw-chevron-popup.open {
+    transform: rotate(180deg);
+    opacity: 0.92;
+}
+
+.aw-split-capsule-part {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    height: var(--octopus-agent-gui-composer-capsule-inner-height, 22px);
+    padding: 0 7px;
+    border-radius: 999px;
+    background-color: transparent;
+    color: var(--arc-foreground);
+    font-size: var(--arc-type-xs, 12px);
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, transform 100ms ease;
+}
+
+.aw-split-capsule-part:hover,
+.aw-split-capsule-part.open {
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-split-capsule-part:active {
+    transform: scale(0.96);
+}
+
+.aw-split-capsule-sep {
+    width: 1px;
+    height: 13px;
+    margin: 0 1px;
+    background-color: var(--arc-border);
+    flex-shrink: 0;
+}
+
+.aw-effort-bars {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 2px;
+    height: 10px;
+}
+
+.aw-effort-bar {
+    width: 2.5px;
+    border-radius: 2px;
+    background-color: var(--arc-border-strong);
+}
+
+.aw-effort-bar.on {
+    background-color: var(--arc-accent);
+}
+
+.aw-composer-chip {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    height: var(--octopus-agent-gui-composer-control-height, 26px);
+    padding: 0 8px;
+    border-radius: 999px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: var(--arc-text-secondary);
+    font-size: var(--arc-type-xs, 12px);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 100ms ease;
+}
+
+.aw-composer-chip:hover {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-border-subtle);
+    color: var(--arc-foreground);
+}
+
+.aw-composer-chip:active {
+    transform: scale(0.97);
+}
+
+.aw-composer-chip.active {
+    background-color: var(--arc-accent-subtle);
+    border-color: var(--arc-accent-strong);
+    color: var(--arc-accent-strong);
+}
+
+.aw-composer-chip.open {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    color: var(--arc-foreground);
+}
+
+.aw-composer-chip.danger {
+    background-color: var(--octopus-danger-tint-background);
+    border-color: var(--octopus-danger-tint-border);
+    color: var(--arc-danger);
+}
+
+.aw-composer-inline-hint {
+    font-size: 11px;
+    color: var(--arc-text-muted);
+    opacity: 0.62;
+    white-space: nowrap;
+}
+
+/* 28x28 Circular high-contrast Send/Stop button (01, 02, 02c, 03a PNGs) */
+.aw-composer-send-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--octopus-agent-gui-composer-send-button-size, 28px);
+    height: var(--octopus-agent-gui-composer-send-button-size, 28px);
+    border-radius: 999px;
+    background-color: var(--arc-foreground);
+    color: var(--arc-background);
+    border: 1px solid transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    transition: opacity 120ms ease, transform 100ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+[data-arc-theme="dark"] .aw-composer-send-btn {
+    background-color: #F2F2F2;
+    color: #141414;
+}
+
+.aw-composer-send-btn.disabled {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-muted);
+    border-color: var(--arc-border-subtle);
+    opacity: 0.78;
+    cursor: default;
+}
+
+[data-arc-theme="dark"] .aw-composer-send-btn.disabled {
+    background-color: rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.45);
+    border-color: rgba(255, 255, 255, 0.08);
+    opacity: 1;
+}
+
+.aw-composer-send-btn:not(.disabled):hover {
+    opacity: 0.9;
+}
+
+.aw-composer-send-btn:not(.disabled):active {
+    transform: scale(0.94);
+}
+
+.aw-send-btn-visual {
+    position: relative;
+    width: 14px;
+    height: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.aw-send-loading-ring {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 1;
+    transition: opacity 120ms ease;
+}
+
+.aw-send-stop-icon {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transform: scale(0.85);
+    transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.aw-composer-send-btn.loading,
+[data-arc-theme="dark"] .aw-composer-send-btn.loading {
+    opacity: 1;
+}
+
+.aw-composer-send-btn.can-stop:hover,
+[data-arc-theme="dark"] .aw-composer-send-btn.can-stop:hover {
+    background-color: var(--arc-danger);
+    border-color: transparent;
+    color: #FFFFFF;
+    opacity: 1;
+}
+
+.aw-composer-send-btn.can-stop:hover .aw-send-loading-ring {
+    opacity: 0;
+}
+
+.aw-composer-send-btn.can-stop:hover .aw-send-stop-icon {
+    opacity: 1;
+    transform: scale(1);
+}
+
+.aw-composer-send-btn.stopping,
+[data-arc-theme="dark"] .aw-composer-send-btn.stopping {
+    background-color: var(--arc-danger);
+    border-color: transparent;
+    color: #FFFFFF;
+    opacity: 1;
+}
+
+/* Composer Footer Strip (01, 02, 03a PNGs) */
+.aw-composer-footer {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 4px 2px 4px;
+    min-height: 18px;
+    font-size: 11px;
+    color: var(--arc-text-muted);
+}
+
+.aw-composer-footer-metric {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 4px;
+    margin-left: -4px;
+    border-radius: 4px;
+    font-family: var(--arc-font-mono);
+    font-size: 10.5px;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+}
+
+.aw-composer-footer-metric:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.aw-composer-footer-right {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+}
+
+.aw-composer-footer-shortcut {
+    font-size: 10.5px;
+    color: var(--arc-text-muted);
+    opacity: 0.56;
+    white-space: nowrap;
+}
+
+.aw-composer-footer-gear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    color: var(--arc-text-muted);
+    opacity: 0.65;
+    cursor: pointer;
+    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.aw-composer-footer-gear:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+    opacity: 1;
+}
+
+.aw-voice-pill {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background-color: var(--octopus-danger-tint-background);
+    border: 1px solid var(--octopus-danger-tint-border);
+    color: var(--arc-danger);
+    font-size: var(--arc-type-xs);
+    font-weight: 600;
+}
+
+/* Attachment Thumbnail Card (60x60 decoded bitmap + bottom scrim + circular close), Compact Plain Chip, & Image Lightbox */
+.aw-attachment-thumb {
+    position: relative;
+    width: 60px;
+    height: 60px;
+    border-radius: 6px;
+    overflow: hidden;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin: 0 4px 2px 0;
+}
+
+.aw-attachment-thumb.clickable {
+    cursor: pointer;
+}
+
+.aw-attachment-thumb-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.aw-attachment-thumb-caption {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 1px 3px;
+    background-color: var(--octopus-scrim-strong, rgba(0, 0, 0, 0.68));
+    color: #FFFFFF;
+    font-size: 9px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.aw-attachment-thumb-remove {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    background-color: var(--octopus-scrim-strong, rgba(0, 0, 0, 0.72));
+    color: #FFFFFF;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: opacity 120ms ease;
+}
+
+.aw-attachment-thumb-remove:hover {
+    opacity: 0.9;
+}
+
+.aw-attachment-plain-chip {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    margin: 0 4px 2px 0;
+    border-radius: 5px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-muted);
+    font-size: 11px;
+}
+
+.aw-attachment-plain-chip-label {
+    font-size: 11px;
+    color: var(--arc-text-muted);
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.aw-image-lightbox-scrim {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: var(--octopus-scrim-strong, rgba(0, 0, 0, 0.78));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 28px;
+    z-index: 60;
+    outline: none;
+}
+
+.aw-image-lightbox-dialog {
+    display: flex;
+    flex-direction: column;
+    max-width: 90%;
+    max-height: 90%;
+    border-radius: 10px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    overflow: hidden;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+.aw-image-lightbox-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-image-lightbox-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.aw-image-lightbox-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-image-lightbox-close:hover {
+    background-color: var(--arc-surface);
+    color: var(--arc-foreground);
+}
+
+.aw-image-lightbox-body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    overflow: auto;
+}
+
+.aw-image-lightbox-img {
+    max-width: 820px;
+    max-height: 620px;
+    object-fit: contain;
+    display: block;
+    border-radius: 4px;
+}
+
+/* Mention Picker */
+.aw-mention-card {
+    display: flex;
+    flex-direction: column;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.aw-mention-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    background-color: var(--arc-surface-muted);
+    border-bottom: 1px solid var(--arc-border-subtle);
+}
+
+.aw-mention-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color 100ms ease;
+}
+
+.aw-mention-row:hover {
+    background-color: var(--octopus-engine-row-hover-bg, var(--arc-surface-muted));
+}
+
+.aw-mention-row.selected {
+    background-color: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    color: var(--arc-foreground);
+}
+
+.aw-mention-footer {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 10px;
+    background-color: var(--arc-surface-muted);
+    border-top: 1px solid var(--arc-border-subtle);
+    font-size: 10px;
+    color: var(--arc-text-muted);
+}
+
+/* Permission Segmented Panel (gliding spring thumb + interpolated gradient track fill) */
+.aw-perm-track-outer {
+    border-radius: 999px;
+    padding: 3px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    cursor: pointer;
+    outline: none;
+    user-select: none;
+    transition: border-color 140ms ease;
+}
+
+.aw-perm-track-outer:focus-visible {
+    border-color: var(--arc-accent);
+}
+
+.aw-perm-track-host {
+    position: relative;
+    height: 36px;
+    width: 100%;
+    border-radius: 999px;
+}
+
+.aw-perm-track-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    border-radius: 999px;
+    pointer-events: none;
+}
+
+.aw-perm-stop-slot {
+    position: absolute;
+    top: 1px;
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: transparent;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.aw-perm-stop-slot.hovered,
+.aw-perm-stop-slot:hover {
+    background-color: var(--arc-surface);
+    color: var(--arc-foreground);
+}
+
+.aw-perm-thumb {
+    position: absolute;
+    top: 1px;
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--octopus-permission-thumb-background, #FFFFFF);
+    border: 1.75px solid #10B981;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.14);
+    pointer-events: none;
+    transition: transform 120ms ease-out;
+}
+
+/* Stepped Pill Slider (DrawingSurface pill track + labels) */
+.aw-stepped-slider {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+}
+
+.aw-stepped-slider-surface {
+    display: block;
+    width: 100%;
+    height: 28px;
+    outline: none;
+}
+
+.aw-stepped-slider-labels {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+    padding: 0 1px;
+}
+
+/* ==================== Unified EnginePickerView Popover (03a PNG & EnginePickerView.axaml) ==================== */
+/* Strip AwA.Arc PopoverContent default w-72 / p-4 / border chrome so .aw-engine-picker is the sole surface */
+div[data-slot="arc-popover-content"].aw-engine-popover-content,
+.aw-engine-popover-content {
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    border-width: 0;
+    border-radius: 0;
+    background-color: transparent;
+    box-shadow: none;
+}
+
+/* Clean tight popover shell for Mode and Custom Options pickers (no w-72 overflow or p-4 double padding) */
+div[data-slot="arc-popover-content"].aw-composer-popover-content,
+.aw-composer-popover-content {
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    border-radius: 10px;
+    background-color: var(--arc-surface-raised);
+    border: 1px solid var(--arc-border);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+@keyframes aw-engine-pop-in {
+    from {
+        opacity: 0.92;
+        transform: translateY(3px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.aw-engine-picker {
+    display: flex;
+    flex-direction: column;
+    min-width: 396px;
+    max-width: 460px;
+    border-radius: 12px;
+    background-color: var(--arc-surface-raised);
+    border: 1px solid var(--arc-border);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+    position: relative;
+    animation: aw-engine-pop-in 120ms ease-out;
+}
+
+.aw-engine-search-bar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 6px 8px 12px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+}
+
+.aw-engine-search-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-text-muted);
+    flex-shrink: 0;
+}
+
+.aw-engine-search-input {
+    flex: 1;
+    min-width: 0;
+    height: 26px;
+    padding: 0 2px;
+    background-color: transparent;
+    border: 0;
+    border-width: 0;
+    outline: none;
+    box-shadow: none;
+    font-size: 13.5px;
+    color: var(--arc-foreground);
+}
+
+.aw-engine-search-input:focus {
+    background-color: transparent;
+    border: 0;
+    border-width: 0;
+    outline: none;
+    box-shadow: none;
+}
+
+.aw-engine-bar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 8px 6px 8px;
+}
+
+.aw-engine-tabs {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+}
+
+.aw-engine-tab {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    opacity: 0.82;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.aw-engine-tab:hover {
+    opacity: 1;
+    background-color: var(--octopus-engine-row-hover-bg, var(--arc-surface-muted));
+    color: var(--arc-foreground);
+}
+
+.aw-engine-tab.selected {
+    opacity: 1;
+    background-color: rgba(15, 23, 42, 0.08);
+    border-color: rgba(15, 23, 42, 0.16);
+    color: var(--arc-foreground);
+}
+
+[data-arc-theme="dark"] .aw-engine-tab.selected {
+    background-color: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: var(--arc-foreground);
+}
+
+.aw-engine-running-dot {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--arc-success);
+    border: 1px solid var(--arc-surface-raised);
+}
+
+.aw-engine-icon-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-engine-icon-action:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.aw-engine-backends-bar {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px 7px 8px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+    margin-bottom: 4px;
+}
+
+.aw-engine-backend-pill {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.aw-engine-backend-pill:hover {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    color: var(--arc-foreground);
+}
+
+.aw-engine-backend-pill.selected {
+    background-color: var(--arc-accent-subtle);
+    border-color: var(--arc-accent-strong);
+    color: var(--arc-accent-strong);
+}
+
+.aw-engine-backend-label {
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.aw-engine-backend-meta {
+    font-family: var(--arc-font-mono);
+    font-size: 10px;
+    opacity: 0.72;
+    white-space: nowrap;
+}
+
+.aw-engine-loading-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 18px 14px;
+}
+
+.aw-engine-model-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 250px;
+    overflow-y: auto;
+    padding: 0 6px 8px 6px;
+}
+
+.aw-engine-model-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background-color 100ms ease;
+}
+
+.aw-engine-model-row:hover,
+.aw-engine-model-row.kb-focus {
+    background-color: var(--octopus-engine-row-hover-bg, var(--arc-surface-muted));
+}
+
+.aw-engine-model-left {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 9px;
+    flex: 1;
+    min-width: 0;
+}
+
+.aw-engine-model-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-engine-model-check {
+    display: inline-flex;
+    align-items: center;
+    color: var(--arc-text-secondary);
+    flex-shrink: 0;
+}
+
+.aw-engine-model-desc {
+    font-size: 10.5px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-engine-model-trailing {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.aw-engine-model-meta {
+    padding: 1px 6px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    font-family: var(--arc-font-mono);
+    font-size: 10px;
+    color: var(--arc-text-muted);
+}
+
+/* Hover-revealed inline 4-bar effort selector (InlineEffortBars parity) */
+.aw-inline-effort {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    height: 20px;
+    padding: 0 2px;
+    opacity: 0;
+    transition: opacity 100ms ease;
+}
+
+.aw-engine-model-row:hover .aw-inline-effort,
+.aw-engine-model-row.kb-focus .aw-inline-effort {
+    opacity: 1;
+}
+
+.aw-inline-effort-label {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+}
+
+.aw-inline-effort-label.bright {
+    font-weight: 500;
+    color: var(--arc-foreground);
+}
+
+.aw-inline-effort-bars {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: flex-end;
+    height: 15px;
+}
+
+.aw-inline-effort-hit {
+    display: inline-flex;
+    align-items: flex-end;
+    justify-content: center;
+    height: 18px;
+    padding: 0 1.4px;
+    cursor: pointer;
+}
+
+.aw-inline-effort-bar {
+    width: 2.6px;
+    border-radius: 2px;
+    background-color: rgba(15, 23, 42, 0.18);
+    transition: background-color 100ms ease;
+}
+
+[data-arc-theme="dark"] .aw-inline-effort-bar {
+    background-color: rgba(255, 255, 255, 0.22);
+}
+
+.aw-inline-effort-bar.on {
+    background-color: rgba(15, 23, 42, 0.65);
+}
+
+[data-arc-theme="dark"] .aw-inline-effort-bar.on {
+    background-color: rgba(255, 255, 255, 0.72);
+}
+
+.aw-inline-effort-bar.on.bright {
+    background-color: var(--arc-foreground);
+}
+
+.aw-engine-model-star {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    color: var(--arc-text-muted);
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity 100ms ease, color 100ms ease;
+}
+
+.aw-engine-model-star.pinned {
+    opacity: 0.92;
+    color: var(--arc-warning);
+}
+
+.aw-engine-model-row:hover .aw-engine-model-star,
+.aw-engine-model-row.kb-focus .aw-engine-model-star {
+    opacity: 0.88;
+}
+
+.aw-engine-model-star:hover {
+    opacity: 1;
+    color: var(--arc-warning);
+}
+
+.aw-engine-effort-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 11px 12px 9px 12px;
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
+.aw-engine-footer {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
+.aw-engine-footer-pill {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
+    background-color: var(--octopus-engine-footer-pill-bg, var(--arc-surface-muted));
+    border: 1px solid var(--octopus-engine-footer-pill-border, var(--arc-border-subtle));
+    color: var(--arc-text-secondary);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.aw-engine-footer-pill:hover {
+    background-color: var(--octopus-engine-footer-pill-hover-bg, var(--arc-surface-muted));
+    border-color: var(--arc-border);
+    color: var(--arc-foreground);
+}
+
+.aw-engine-footer-pill.active {
+    background-color: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: var(--arc-foreground);
+}
+
+.aw-engine-footer-pill.fast-on {
+    background-color: var(--octopus-engine-fast-on-bg, var(--arc-accent-subtle));
+    border-color: var(--octopus-engine-fast-on-border, var(--arc-warning));
+    color: var(--octopus-engine-fast-on-fg, var(--arc-warning));
+}
+
+.aw-engine-perm-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 8px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: var(--arc-text-secondary);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    margin-left: auto;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.aw-engine-perm-btn:hover,
+.aw-engine-perm-btn.open {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-border-subtle);
+    color: var(--arc-foreground);
+}
+
+.aw-engine-perm-btn.danger {
+    color: #FF817A;
+}
+
+.aw-engine-sub-overlay {
+    margin: 0 10px 8px 10px;
+    padding: 12px 14px 14px 14px;
+    border-radius: 12px;
+    background-color: var(--arc-surface-raised);
+    border: 1px solid var(--arc-border);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+/* Script Preview Modal */
+.aw-script-modal-scrim {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: var(--octopus-scrim-medium);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    z-index: 40;
+}
+
+.aw-script-modal {
+    display: flex;
+    flex-direction: column;
+    width: 720px;
+    max-width: 100%;
+    max-height: 540px;
+    background-color: var(--arc-background);
+    border: 1px solid var(--arc-border);
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+/* Phase 6A: Session History Scope/Sort Controls & Pagination */
+.aw-history-controls {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.aw-history-segmented {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 7px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+}
+
+.aw-history-seg-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-history-seg-btn:hover {
+    color: var(--arc-foreground);
+}
+
+.aw-history-seg-btn.active {
+    background-color: var(--arc-surface-raised, var(--arc-background));
+    color: var(--arc-foreground);
+    font-weight: 600;
+}
+
+.aw-history-load-more-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    padding: 6px 0 2px 0;
+}
+
+.aw-history-load-more-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    padding: 5px 10px;
+    border-radius: 7px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-secondary);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.aw-history-load-more-btn:hover {
+    background-color: var(--arc-surface-raised, var(--arc-surface));
+    border-color: var(--arc-border);
+    color: var(--arc-foreground);
+}
+
+.aw-history-load-more-btn.loading {
+    opacity: 0.72;
+    cursor: default;
+}
+
+/* Phase 6A: Clickable Subagent Rows & Subagent Inspector Drawer */
+.aw-activity-row.clickable {
+    cursor: pointer;
+    border-radius: 6px;
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.aw-activity-row.clickable:hover {
+    background-color: var(--arc-surface-muted);
+}
+
+.aw-activity-row.selected {
+    background-color: var(--arc-accent-subtle);
+}
+
+.aw-subagent-inspector {
+    display: flex;
+    flex-direction: column;
+    border-radius: 10px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    overflow: hidden;
+    margin-bottom: 6px;
+}
+
+.aw-subagent-inspector-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    background-color: var(--arc-surface-muted);
+    border-bottom: 1px solid var(--arc-border-subtle);
+}
+
+.aw-subagent-inspector-title-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.aw-subagent-inspector-name {
+    font-size: var(--arc-type-xs, 12px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-subagent-status-pill {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-secondary);
+    font-size: 10.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-subagent-status-pill.running {
+    border-color: var(--arc-accent-strong);
+    color: var(--arc-accent-strong);
+}
+
+.aw-subagent-inspector-duration {
+    font-family: var(--arc-font-mono);
+    font-size: 10.5px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.aw-subagent-inspector-actions {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.aw-subagent-inspector-body {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 8px 10px;
+    max-height: 180px;
+    overflow-y: auto;
+    background-color: var(--arc-background);
+}
+
+.aw-subagent-trace-line {
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--arc-text-secondary);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.aw-subagent-trace-empty {
+    font-size: 11.5px;
+    color: var(--arc-text-muted);
+    font-style: italic;
+}
+
+/* Phase 6A: Composer Top Resize Grip & Ghost Prompt Suggestion */
+.aw-composer-resize-grip {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 10px;
+    margin: -4px 0 2px 0;
+    cursor: ns-resize;
+    user-select: none;
+}
+
+.aw-composer-resize-pill {
+    width: 34px;
+    height: 3px;
+    border-radius: 999px;
+    background-color: var(--arc-border);
+    opacity: 0.45;
+    transition: opacity 120ms ease, width 120ms ease, background-color 120ms ease;
+}
+
+.aw-composer-resize-grip:hover .aw-composer-resize-pill,
+.aw-composer-resize-grip.dragging .aw-composer-resize-pill {
+    width: 48px;
+    opacity: 0.95;
+    background-color: var(--arc-accent-strong);
+}
+
+.aw-composer-prompt-suggestion {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    margin-bottom: 4px;
+    border-radius: 7px;
+    background-color: var(--arc-surface-muted);
+    border: 1px dashed var(--arc-border);
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.aw-composer-prompt-suggestion:hover {
+    background-color: var(--arc-accent-subtle);
+    border-color: var(--arc-accent-strong);
+    color: var(--arc-foreground);
+}
+
+.aw-composer-prompt-suggestion-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--arc-accent-strong);
+    flex-shrink: 0;
+}
+
+.aw-composer-prompt-suggestion-text {
+    flex: 1;
+    min-width: 0;
+    font-size: 11.5px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-composer-prompt-suggestion:hover .aw-composer-prompt-suggestion-text {
+    color: var(--arc-foreground);
+}
+
+.aw-composer-prompt-suggestion-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 5px;
+    height: 17px;
+    border-radius: 4px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    font-family: var(--arc-font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--arc-text-secondary);
+    flex-shrink: 0;
+}
+
+.aw-composer-prompt-suggestion-dismiss {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.aw-composer-prompt-suggestion-dismiss:hover {
+    background-color: var(--arc-surface);
+    color: var(--arc-foreground);
+}
+
+/* Phase 6A: Inline Bubbled Collab Approvals Banner */
+.aw-bubbled-approvals {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 6px;
+}
+
+.aw-bubbled-approval-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: 9px;
+    background-color: var(--octopus-warning-tint-background, var(--arc-surface-muted));
+    border: 1px solid var(--octopus-warning-tint-border, var(--arc-warning));
+}
+
+.aw-bubbled-approval-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+}
+
+.aw-bubbled-approval-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.aw-bubbled-approval-icon {
+    display: inline-flex;
+    align-items: center;
+    color: var(--arc-warning);
+    flex-shrink: 0;
+}
+
+.aw-bubbled-approval-agent {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.aw-bubbled-approval-title {
+    font-size: var(--arc-type-xs, 12px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+}
+
+.aw-bubbled-approval-detail {
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-bubbled-approval-actions {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}

@@ -1,0 +1,377 @@
+@using global::AwAUI.Platform
+@using global::Octopus.Remote.Relay
+@using Octopus.App.Composition
+@using Octopus.App.Platform
+@using Octopus.App.Remote
+
+<div class="octo-account-menu" data-slot="account-menu-view" data-signed-in="@(IsSignedIn ? "true" : "false")" data-lang="@LangVersion">
+    <div class="octo-account-menu-header">
+        <AwAccountAvatarView DisplayName="@EffectiveDisplayName" AvatarUrl="@AvatarUrl" IsOnline="@(IsSignedIn && EffectiveRelayOnline)" />
+        <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
+            <div class="octo-row-inline" style="gap: 6px; min-width: 0;">
+                <text style="font-size: 13px; font-weight: 600; color: var(--arc-foreground);" data-slot="account-display-name">@EffectiveDisplayName</text>
+                @if (IsSignedIn)
+                {
+                    <div data-slot="account-relay-badge" data-relay-status="@EffectiveRelayStatusKey">
+                        <AwA.Arc.Badge Variant="@RelayBadgeVariant">
+                            @RelayBadgeLabel
+                        </AwA.Arc.Badge>
+                    </div>
+                }
+            </div>
+            <text class="octo-settings-mono" data-slot="account-subtitle">@SubtitleText</text>
+        </div>
+    </div>
+
+    <div class="octo-account-menu-divider"></div>
+
+    @if (IsSignedIn)
+    {
+        <div class="octo-account-menu-list" data-slot="account-menu-actions">
+            <div class="octo-account-menu-item" data-slot="account-menu-open-web" @onclick="HandleOpenWebManage">
+                <Icon Document="@ArcIcons.ExternalLink" Size="14px" />
+                <span class="octo-account-menu-item-label">@AppLangResources.Get(AppLangResourceKind.AccountOpenWebManage)</span>
+                <span class="octo-account-menu-item-meta">@EffectiveServerHost</span>
+            </div>
+            <div class="octo-account-menu-item" data-slot="account-menu-wallet" @onclick="@(_ => OnOpenWallet?.Invoke())">
+                <Icon Document="@ArcIcons.CreditCard" Size="14px" />
+                <span class="octo-account-menu-item-label">@AwSettingsText.Bi("钱包", "Wallet")</span>
+                @if (!string.IsNullOrWhiteSpace(WalletBadge))
+                {
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@WalletBadge</AwA.Arc.Badge>
+                }
+            </div>
+            <div class="octo-account-menu-item" data-slot="account-menu-cowork" @onclick="@(_ => OnOpenCoWorkQuota?.Invoke())">
+                <Icon Document="@ArcIcons.Sparkles" Size="14px" />
+                <span class="octo-account-menu-item-label">@AwSettingsText.Bi("CoWork 模型额度", "CoWork Model Quota")</span>
+                @if (!string.IsNullOrWhiteSpace(CoWorkQuotaBadge))
+                {
+                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@CoWorkQuotaBadge</AwA.Arc.Badge>
+                }
+            </div>
+            <div class="octo-account-menu-divider" style="margin: 4px 0;"></div>
+            <div class="octo-account-menu-item" data-slot="account-menu-upload-avatar" @onclick="HandleUploadAvatar">
+                <Icon Document="@ArcIcons.Camera" Size="14px" />
+                <span class="octo-account-menu-item-label">@AppLangResources.Get(AvatarBusy ? AppLangResourceKind.AccountAvatarUploading : AppLangResourceKind.AccountAvatarChange)</span>
+            </div>
+            @if (ShowRemoveAvatar)
+            {
+                <div class="octo-account-menu-item" data-slot="account-menu-remove-avatar" @onclick="HandleRemoveAvatar">
+                    <Icon Document="@ArcIcons.Trash2" Size="14px" />
+                    <span class="octo-account-menu-item-label">@AppLangResources.Get(AppLangResourceKind.AccountAvatarRemove)</span>
+                </div>
+            }
+            @if (!string.IsNullOrWhiteSpace(AvatarError))
+            {
+                <text class="octo-settings-row-desc" style="color: var(--arc-danger); padding: 2px 9px;">@AvatarError</text>
+            }
+            <div class="octo-account-menu-item" data-slot="account-menu-devices" @onclick="@(_ => OnOpenDevices?.Invoke())">
+                <Icon Document="@ArcIcons.Smartphone" Size="14px" />
+                <span class="octo-account-menu-item-label">@AppLangResources.Get(AppLangResourceKind.AccountDevicesTitle)</span>
+            </div>
+            @if (OnOpenQrPairing is not null)
+            {
+                <div class="octo-account-menu-item" data-slot="account-menu-qr-pairing" @onclick="@(_ => OnOpenQrPairing?.Invoke())">
+                    <Icon Document="@ArcIcons.Link2" Size="14px" />
+                    <span class="octo-account-menu-item-label">@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairing)</span>
+                </div>
+            }
+            <div class="octo-account-menu-item" data-slot="account-menu-remote-settings" @onclick="@(_ => OnOpenRemoteSettings?.Invoke())">
+                <Icon Document="@ArcIcons.SlidersHorizontal" Size="14px" />
+                <span class="octo-account-menu-item-label">@AppLangResources.Get(AppLangResourceKind.AccountOpenRemoteSettings)</span>
+            </div>
+            <div class="octo-account-menu-divider" style="margin: 4px 0;"></div>
+            <div class="octo-account-menu-item danger" data-slot="account-menu-signout" @onclick="@(_ => OnSignOut?.Invoke())">
+                <Icon Document="@ArcIcons.LogOut" Size="14px" />
+                <span class="octo-account-menu-item-label">@AppLangResources.Get(AppLangResourceKind.AccountSignOut)</span>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="octo-col" style="gap: 6px;" data-slot="account-menu-signed-out">
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnSignIn?.Invoke())">
+                <Icon Document="@ArcIcons.User" Size="14px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.AccountSignIn)</span>
+            </AwA.Arc.Button>
+            @if (OnOpenQrPairing is not null)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenQrPairing?.Invoke())">
+                    <Icon Document="@ArcIcons.Smartphone" Size="14px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairing)</span>
+                </AwA.Arc.Button>
+            }
+            <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.AccountLanNoSignInHint)</text>
+        </div>
+    }
+</div>
+
+@code {
+    public bool IsSignedIn { get; set; }
+    public string DisplayName { get; set; } = "Octopus";
+    public string Email { get; set; } = string.Empty;
+    public string? AvatarUrl { get; set; }
+    public bool CanRemoveAvatar { get; set; }
+    public string ServerUrl { get; set; } = "https://octoterm.si";
+    public string? ServerHost { get; set; }
+    public bool IsRelayOnline { get; set; }
+    public bool IsRelayConnecting { get; set; }
+    public string? RelayStatus { get; set; }
+    public string? WalletBadge { get; set; }
+    public string? CoWorkQuotaBadge { get; set; }
+    public RelayAccess? RelayAccess { get; set; }
+    public Action? OnOpenWebManage { get; set; }
+    public Action? OnOpenWallet { get; set; }
+    public Action? OnOpenCoWorkQuota { get; set; }
+    public Action? OnUploadAvatar { get; set; }
+    public Action? OnRemoveAvatar { get; set; }
+    public Action? OnOpenDevices { get; set; }
+    public Action? OnOpenQrPairing { get; set; }
+    public Action? OnOpenRemoteSettings { get; set; }
+    public Action? OnSignIn { get; set; }
+    public Action? OnSignOut { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _avatarBusy;
+
+    [State]
+    private string _avatarError = string.Empty;
+
+    private RelayAccess? EffectiveRelayAccess => AwSettingsServices.Resolve(RelayAccess);
+
+    private string EffectiveDisplayName =>
+        string.IsNullOrWhiteSpace(DisplayName) ? "Octopus" : DisplayName;
+
+    private string EffectiveServerUrl =>
+        !string.IsNullOrWhiteSpace(EffectiveRelayAccess?.Url)
+            ? EffectiveRelayAccess.Url
+            : (string.IsNullOrWhiteSpace(ServerUrl) ? "https://octoterm.si" : ServerUrl.Trim());
+
+    private string EffectiveServerHost
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(ServerHost))
+            {
+                return ServerHost.Trim();
+            }
+
+            if (Uri.TryCreate(EffectiveServerUrl, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host))
+            {
+                return uri.IsDefaultPort ? uri.Host : $"{uri.Host}:{uri.Port}";
+            }
+
+            return "octoterm.si";
+        }
+    }
+
+    private string EffectiveRelayStatusKey
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(RelayStatus))
+            {
+                var normalized = RelayStatus.Trim().ToLowerInvariant();
+                if (normalized is "online" or "connected")
+                {
+                    return "online";
+                }
+
+                if (normalized is "connecting" or "reconnecting")
+                {
+                    return "connecting";
+                }
+
+                return "offline";
+            }
+
+            if (IsRelayOnline)
+            {
+                return "online";
+            }
+
+            if (IsRelayConnecting)
+            {
+                return "connecting";
+            }
+
+            return "offline";
+        }
+    }
+
+    private bool EffectiveRelayOnline => EffectiveRelayStatusKey == "online";
+
+    private BadgeVariant RelayBadgeVariant => EffectiveRelayStatusKey switch
+    {
+        "online" => BadgeVariant.Success,
+        "connecting" => BadgeVariant.Warning,
+        _ => BadgeVariant.Outline,
+    };
+
+    private string RelayBadgeLabel => EffectiveRelayStatusKey switch
+    {
+        "online" => AppLangResources.Get(AppLangResourceKind.AccountStatusOnline),
+        "connecting" => AppLangResources.Get(AppLangResourceKind.AccountStatusConnecting),
+        _ => AppLangResources.Get(AppLangResourceKind.AccountStatusRelayOff),
+    };
+
+    private bool ShowRemoveAvatar =>
+        CanRemoveAvatar
+        || OnRemoveAvatar is not null
+        || (!string.IsNullOrWhiteSpace(AvatarUrl)
+            && Uri.TryCreate(AvatarUrl, UriKind.Absolute, out var avatarUri)
+            && avatarUri.AbsolutePath.StartsWith("/api/avatars/", StringComparison.Ordinal));
+
+    private string SubtitleText =>
+        !IsSignedIn
+            ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignedOut)
+            : string.IsNullOrWhiteSpace(Email)
+                ? EffectiveServerHost
+                : Email;
+
+    protected override void OnMount()
+    {
+        AwAccountStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void HandleOpenWebManage(global::AwAUI.UI.PointerEvent e)
+    {
+        if (OnOpenWebManage is not null)
+        {
+            OnOpenWebManage.Invoke();
+            return;
+        }
+
+        if (RelayAccountClient.ParseUrl(EffectiveServerUrl) is { } baseUri
+            && AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(new Uri(baseUri, "/account"));
+        }
+    }
+
+    private void HandleUploadAvatar(global::AwAUI.UI.PointerEvent e)
+    {
+        if (AvatarBusy)
+        {
+            return;
+        }
+
+        if (OnUploadAvatar is not null)
+        {
+            OnUploadAvatar.Invoke();
+            return;
+        }
+
+        if (EffectiveRelayAccess is { } relay
+            && AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { StoragePicker.IsSupported: true } platform)
+        {
+            _ = UploadAvatarCoreAsync(relay, platform);
+        }
+    }
+
+    private void HandleRemoveAvatar(global::AwAUI.UI.PointerEvent e)
+    {
+        if (AvatarBusy)
+        {
+            return;
+        }
+
+        if (OnRemoveAvatar is not null)
+        {
+            OnRemoveAvatar.Invoke();
+            return;
+        }
+
+        if (EffectiveRelayAccess is { } relay)
+        {
+            _ = RemoveAvatarCoreAsync(relay);
+        }
+    }
+
+    private async Task UploadAvatarCoreAsync(RelayAccess relay, AwPlatformServices platform)
+    {
+        AvatarBusy = true;
+        AvatarError = string.Empty;
+        try
+        {
+            var picked = await platform.StoragePicker.OpenFileAsync(new FilePickerOptions
+            {
+                Title = AppLangResources.Get(AppLangResourceKind.AccountAvatarChange),
+                FileTypes = { new FilePickerFileType("Images") { Patterns = { "*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif" } } },
+            }).ConfigureAwait(false);
+            var path = picked?.Path;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            {
+                return;
+            }
+
+            if (new FileInfo(path).Length > RelayAccountClient.MaxAvatarBytes)
+            {
+                RunOnUiThread(() => AvatarError = AppLangResources.Get(AppLangResourceKind.AccountAvatarTooLarge));
+                return;
+            }
+
+            var bytes = await File.ReadAllBytesAsync(path).ConfigureAwait(false);
+            await relay.UploadAvatarAsync(bytes).ConfigureAwait(false);
+        }
+        catch (RelayException ex)
+        {
+            var message = AppLangResources.Get(ex.Code switch
+            {
+                "avatar_too_large" => AppLangResourceKind.AccountAvatarTooLarge,
+                "avatar_dimensions_too_large" => AppLangResourceKind.AccountAvatarDimensions,
+                "unsupported_image" or "avatar_empty" => AppLangResourceKind.AccountAvatarUnsupported,
+                _ => AppLangResourceKind.AccountAvatarFailed,
+            });
+            RunOnUiThread(() => AvatarError = message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            RunOnUiThread(() => AvatarError = AppLangResources.Get(AppLangResourceKind.AccountAvatarFailed));
+        }
+        finally
+        {
+            RunOnUiThread(() => AvatarBusy = false);
+        }
+    }
+
+    private async Task RemoveAvatarCoreAsync(RelayAccess relay)
+    {
+        AvatarBusy = true;
+        AvatarError = string.Empty;
+        try
+        {
+            await relay.RemoveAvatarAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            RunOnUiThread(() => AvatarError = AppLangResources.Get(AppLangResourceKind.AccountAvatarFailed));
+        }
+        finally
+        {
+            RunOnUiThread(() => AvatarBusy = false);
+        }
+    }
+
+    private static void RunOnUiThread(Action action)
+    {
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+}

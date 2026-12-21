@@ -29,6 +29,9 @@ public static class SshConfigParser
     /// <summary>The name of the comment that keeps a host's protocol in its block; ssh ignores the line.</summary>
     internal const string ProtocolMarker = "octopus: protocol=";
 
+    /// <summary>The name of the comment that keeps a host's optional test command in its block; ssh ignores the line.</summary>
+    internal const string TestCommandMarker = "octopus: test-command=";
+
     /// <summary>The protocol a marker comment line (<c># octopus: protocol=mosh</c>) names, or null for any other line.</summary>
     internal static SshHostProtocol? ProtocolOf(string line)
     {
@@ -41,6 +44,22 @@ public static class SshConfigParser
             ? protocol
             : null;
     }
+
+    /// <summary>The test command a marker comment line (<c># octopus: test-command=preflight</c>) names, or null for any other line.</summary>
+    internal static string? TestCommandOf(string line)
+    {
+        var text = line.TrimStart('#', ' ', '\t');
+        if (!text.StartsWith(TestCommandMarker, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        var value = text[TestCommandMarker.Length..].Trim();
+        return value.Length > 0 && !value.Any(char.IsControl) ? value : null;
+    }
+
+    /// <summary>True when a comment line is an Octopus-managed metadata marker.</summary>
+    internal static bool IsManagedMarker(string line) =>
+        ProtocolOf(line) is not null || TestCommandOf(line) is not null;
 
     /// <summary>True for a pattern with <c>*</c> or <c>?</c>: a pattern for many hosts, not a host.</summary>
     internal static bool IsWildcard(string pattern) => pattern.IndexOfAny(['*', '?']) >= 0;
@@ -88,6 +107,9 @@ public static class SshConfigParser
 
         /// <summary>What the block's marker comment says (see <see cref="SshConfigParser.ProtocolOf"/>); null when it has none.</summary>
         public SshHostProtocol? Protocol { get; set; }
+
+        /// <summary>What the block's test-command marker comment says (see <see cref="SshConfigParser.TestCommandOf"/>); null when it has none.</summary>
+        public string? TestCommand { get; set; }
 
         public bool Applies(string host) =>
             Active && Positive.Any(p => Matches(p, host)) && !Negative.Any(n => Matches(n, host));
@@ -138,6 +160,10 @@ public static class SshConfigParser
                     if (ProtocolOf(line) is { } marked)
                     {
                         _current.Protocol = marked;
+                    }
+                    else if (TestCommandOf(line) is { } testCommand)
+                    {
+                        _current.TestCommand = testCommand;
                     }
                     continue;
                 }
@@ -217,7 +243,8 @@ public static class SshConfigParser
             Port(alias),
             Value(alias, "identityfile"),
             Value(alias, "proxyjump"),
-            _blocks.Where(b => b.Applies(alias)).Select(b => b.Protocol).FirstOrDefault(p => p is not null) ?? SshHostProtocol.Ssh);
+            _blocks.Where(b => b.Applies(alias)).Select(b => b.Protocol).FirstOrDefault(p => p is not null) ?? SshHostProtocol.Ssh,
+            TestCommand: _blocks.Where(b => b.Applies(alias)).Select(b => b.TestCommand).FirstOrDefault(c => c is not null));
 
         /// <summary>The first value of an option among the blocks that apply to <paramref name="host"/>.</summary>
         private string? Value(string host, string key) =>

@@ -389,6 +389,33 @@ public sealed class ManifestReaderTests : IDisposable
         Assert.True(result.IsValid);
         Assert.Equal(PermissionRisk.High, Assert.Single(result.Manifest!.Permissions.Requests).Risk);
     }
+
+    [Theory]
+    [InlineData("true")]
+    [InlineData("\"read\"")]
+    public void Lsp_permission_is_recognized_as_medium_risk(string shape)
+    {
+        var result = Parse(Package.Manifest(extra: $"\"permissions\": {{ \"lsp\": {shape} }}"));
+        Assert.True(result.IsValid);
+        var req = Assert.Single(result.Manifest!.Permissions.Requests);
+        Assert.Equal("lsp", req.Key);
+        Assert.Equal(PermissionRisk.Medium, req.Risk);
+    }
+
+    [Fact]
+    public void Editor_context_menu_location_is_accepted_without_warnings()
+    {
+        var result = Parse(Package.Manifest(extra: """
+            "main": "main.js",
+            "contributes": {
+              "commands": [{ "id": "acme.sample.refs", "title": "Find References" }],
+              "menus": { "editor/context": [{ "command": "acme.sample.refs", "group": "navigation" }] }
+            }
+            """));
+        Assert.True(result.IsValid);
+        Assert.Empty(result.Issues);
+        Assert.True(result.Manifest!.Contributes.Menus.ContainsKey("editor/context"));
+    }
 }
 
 public class SemanticVersionTests

@@ -1,0 +1,494 @@
+@using global::System.Globalization
+@using global::Octopus.App.Services
+@using global::Octopus.Core.Usage
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-budget-page" data-lang="@LangVersion" data-rev="@Revision">
+    <!-- Header matching 08-07-settings-budget.dark.png -->
+    <div class="octo-col" style="gap: 4px;">
+        <div class="octo-settings-title-row" style="gap: 8px;">
+            <text class="octo-settings-title">@AwSettingsText.Bi("用量预算与熔断", "Usage Budget & Breaker")</text>
+            <AwA.Arc.Badge Variant="@StatusBadgeVariant">@StatusBadgeText</AwA.Arc.Badge>
+        </div>
+        <text class="octo-settings-subtitle">
+            @AwSettingsText.Bi("设定日 / 周 / 月硬预算上限，超限时自动暂停智能体或降级模型，防止无人值守循环失控。", "Set daily, weekly, and monthly hard caps to pause agents or downgrade models when unattended loops run away.")
+        </text>
+    </div>
+
+    <!-- Pricing Disclaimer Alert matching 08-07 -->
+    <AwA.Arc.Alert Tone="AlertTone.Info"
+                   Title="@AwSettingsText.Bi("费用为公开价格估算", "Estimated from Public Pricing")"
+                   Description="@AwSettingsText.Bi("以下费用基于公开 API 定价和本地会话日志估算，仅用于防止用量失控，与实际订阅/账单可能存在差异。", "Spend figures are estimated from public API pricing and local session logs for circuit-breaking only and may differ from your actual bill.")" />
+
+    <!-- Spend Summary Strip matching 08-07 -->
+    <div class="octo-settings-card-muted" data-slot="budget-spend-summary">
+        <div class="octo-col" style="gap: 4px;">
+            <text style="font-weight: 600; font-size: var(--arc-type-base);">@SpendSummaryText</text>
+            <text class="octo-settings-subtitle">@ForecastText</text>
+            @if (IsTripped && !string.IsNullOrWhiteSpace(TrippedReason))
+            {
+                <text style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@TrippedReason</text>
+                <div class="octo-row-inline" style="margin-top: 4px;">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => EffectiveGuard?.GrantOneTimeBypass(1))">
+                        @AwSettingsText.Bi("放行一次", "Bypass Once")
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => EffectiveGuard?.GrantTemporaryBypass(TimeSpan.FromMinutes(30)))">
+                        @AwSettingsText.Bi("放行 30 分钟", "Bypass 30 min")
+                    </AwA.Arc.Button>
+                    @if (IsBypassActive)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => EffectiveGuard?.ResetBypass())">
+                            @AwSettingsText.Bi("撤销放行", "Reset Bypass")
+                        </AwA.Arc.Button>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(SpikeAlert))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Warning"
+                       Title="@AwSettingsText.Bi("单轮上下文 / Token 异常波动", "Context / Token Spike")"
+                       Description="@SpikeAlert"
+                       Dismissible="true"
+                       OnDismiss="@(() => { EffectiveGuard?.ClearSpikeAlert(); SpikeAlert = ""; })" />
+    }
+
+    <!-- Flat hairline-separated budget rules matching 08-07 -->
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AwSettingsText.Bi("启用硬预算熔断", "Enable Hard Budget Breaker")"
+                       Tip="@AwSettingsText.Bi("开启后，当估算消费达到任意已配置的限额时自动触发保护动作。", "When enabled, reaching any configured spend cap triggers the selected circuit-breaker action.")">
+            <AwA.Arc.Switch Checked="@BudgetEnabled" CheckedChanged="OnBudgetEnabledChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AwSettingsText.Bi("每日预算上限 (USD)", "Daily Budget Cap (USD)")">
+            <div style="width: 160px;">
+                <AwA.Arc.Input Value="@DailyLimitText"
+                               ValueChanged="OnDailyLimitTextChanged"
+                               Placeholder="e.g. 20"
+                               Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AwSettingsText.Bi("每周预算上限 (USD)", "Weekly Budget Cap (USD)")">
+            <div style="width: 160px;">
+                <AwA.Arc.Input Value="@WeeklyLimitText"
+                               ValueChanged="OnWeeklyLimitTextChanged"
+                               Placeholder="e.g. 100"
+                               Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AwSettingsText.Bi("每月预算上限 (USD)", "Monthly Budget Cap (USD)")">
+            <div style="width: 160px;">
+                <AwA.Arc.Input Value="@MonthlyLimitText"
+                               ValueChanged="OnMonthlyLimitTextChanged"
+                               Placeholder="e.g. 300"
+                               Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AwSettingsText.Bi("到达上限时的动作", "Action When Limit Reached")">
+            <div style="width: 240px;">
+                <AwA.Arc.Select Value="@BudgetAction"
+                                ValueChanged="OnBudgetActionChanged"
+                                Options="@ActionOptions"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+
+        @if (BudgetAction == UsageBudgetActions.FallbackModel)
+        {
+            <AwSettingsRow Header="@AwSettingsText.Bi("降级备选模型", "Fallback Model ID")">
+                <div style="width: 240px;">
+                    <AwA.Arc.Input Value="@FallbackModelId"
+                                   ValueChanged="OnFallbackModelChanged"
+                                   Placeholder="e.g. claude-haiku-4-5"
+                                   Size="ControlSize.Small" />
+                </div>
+            </AwSettingsRow>
+        }
+
+        <AwSettingsRow Header="@AwSettingsText.Bi("单轮异常波动倍数", "Single-Turn Spike Multiplier")"
+                       Tip="@AwSettingsText.Bi("单轮 Token 超过滚动均值的该倍数时触发异常警告（0 为关闭）。", "Triggers a warning alert when one turn exceeds this multiple of the rolling average tokens (0 disables).")" >
+            <div style="width: 120px;">
+                <AwA.Arc.Input Value="@SpikeMultiplierText"
+                               ValueChanged="OnSpikeMultiplierChanged"
+                               Placeholder="10"
+                               Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <!-- Per-Agent Independent Daily Caps matching 08-07-settings-budget-full.dark.png -->
+    <div class="octo-col" style="gap: 4px; margin-top: 6px;">
+        <text class="octo-settings-section-label">@AwSettingsText.Bi("按智能体独立每日上限 (USD)", "Per-Agent Daily Caps (USD)")</text>
+        @foreach (var row in _agentLimits)
+        {
+            var captured = row;
+            <div @key="@captured.AgentId" class="octo-budget-limit-row">
+                <text style="font-size: var(--arc-type-sm); font-weight: 500;">@captured.DisplayName</text>
+                <div style="width: 140px;">
+                    <AwA.Arc.Input Value="@captured.LimitText"
+                                   ValueChanged="@(v => OnAgentLimitChanged(captured.AgentId, v))"
+                                   Placeholder="@AppLangResources.Get(AppLangResourceKind.BudgetUnlimitedPlaceholder)"
+                                   Size="ControlSize.Small" />
+                </div>
+            </div>
+        }
+    </div>
+
+    <!-- Per-Project Independent Daily Caps matching 08-07-settings-budget-full.dark.png -->
+    @if (_projectLimits.Count > 0)
+    {
+        <div class="octo-col" style="gap: 4px; margin-top: 6px;">
+            <text class="octo-settings-section-label">@AwSettingsText.Bi("按项目独立每日上限 (USD)", "Per-Project Daily Caps (USD)")</text>
+            @foreach (var row in _projectLimits)
+            {
+                var captured = row;
+                <div @key="@captured.ProjectPath" class="octo-budget-limit-row">
+                    <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                        <text style="font-size: var(--arc-type-sm); font-weight: 500;">@captured.DisplayName</text>
+                        <text class="octo-settings-mono" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.ProjectPath</text>
+                    </div>
+                    <div style="width: 140px;">
+                        <AwA.Arc.Input Value="@captured.LimitText"
+                                       ValueChanged="@(v => OnProjectLimitChanged(captured.ProjectPath, v))"
+                                       Placeholder="@AppLangResources.Get(AppLangResourceKind.BudgetUnlimitedPlaceholder)"
+                                       Size="ControlSize.Small" />
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private sealed record AgentLimitRow(string AgentId, string DisplayName, string LimitText);
+    private sealed record ProjectLimitRow(string ProjectPath, string DisplayName, string LimitText);
+
+    private static readonly (string Id, string Name)[] DefaultBudgetAgents =
+    [
+        ("claude", "Claude Code"),
+        ("codex", "Codex CLI"),
+        ("agy", "Antigravity CLI"),
+        ("copilot", "GitHub Copilot CLI"),
+        ("cursor", "Cursor Agent"),
+        ("opencode", "OpenCode"),
+        ("gemini", "Gemini CLI"),
+    ];
+
+    public ISettingsStore? Settings { get; set; }
+
+    public IUsageBudgetGuard? BudgetGuard { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _budgetEnabled;
+
+    [State]
+    private string _dailyLimitText = "";
+
+    [State]
+    private string _weeklyLimitText = "";
+
+    [State]
+    private string _monthlyLimitText = "";
+
+    [State]
+    private string _budgetAction = UsageBudgetActions.PauseAllAgents;
+
+    [State]
+    private string _fallbackModelId = "";
+
+    [State]
+    private string _spikeMultiplierText = "10";
+
+    [State]
+    private double _todayUsd;
+
+    [State]
+    private double _weekUsd;
+
+    [State]
+    private double _monthUsd;
+
+    [State]
+    private double _forecastTodayUsd;
+
+    [State]
+    private bool _isTripped;
+
+    [State]
+    private bool _isBypassActive;
+
+    [State]
+    private string _trippedReason = "";
+
+    [State]
+    private string _spikeAlert = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<AgentLimitRow> _agentLimits = [];
+    private readonly List<ProjectLimitRow> _projectLimits = [];
+    private IUsageBudgetGuard? _subscribedGuard;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IUsageBudgetGuard? EffectiveGuard => AwSettingsServices.Resolve(BudgetGuard);
+
+    private IProjectService? EffectiveProjects => AwSettingsServices.Resolve<IProjectService>(null);
+
+    private BadgeVariant StatusBadgeVariant => !BudgetEnabled
+        ? BadgeVariant.Secondary
+        : IsTripped
+            ? BadgeVariant.Danger
+            : BadgeVariant.Success;
+
+    private string StatusBadgeText => !BudgetEnabled
+        ? AwSettingsText.Bi("未启用", "Disabled")
+        : IsTripped
+            ? AwSettingsText.Bi("已触发熔断", "Tripped")
+            : AwSettingsText.Bi("监控中", "Active");
+
+    private string SpendSummaryText =>
+        AwSettingsText.Bi(
+            string.Create(CultureInfo.InvariantCulture, $"今日估算 ${TodayUsd:0.00} · 近 7 日 ${WeekUsd:0.00} · 近 30 日 ${MonthUsd:0.00}"),
+            string.Create(CultureInfo.InvariantCulture, $"Today ${TodayUsd:0.00} · 7-day ${WeekUsd:0.00} · 30-day ${MonthUsd:0.00}"));
+
+    private string ForecastText => TodayUsd > 0 && ForecastTodayUsd > 0
+        ? AwSettingsText.Bi(
+            string.Create(CultureInfo.InvariantCulture, $"按当前速率预计今日约 ${ForecastTodayUsd:0.00}"),
+            string.Create(CultureInfo.InvariantCulture, $"Projected today at current pace: ${ForecastTodayUsd:0.00}"))
+        : AwSettingsText.Bi("尚无今日估算消费记录", "No estimated spend recorded today yet.");
+
+    private IReadOnlyList<SelectOption> ActionOptions =>
+    [
+        new(UsageBudgetActions.PauseAllAgents, AwSettingsText.Bi("暂停所有智能体", "Pause all agents")),
+        new(UsageBudgetActions.PauseBackgroundOnly, AwSettingsText.Bi("仅暂停后台智能体", "Pause background only")),
+        new(UsageBudgetActions.FallbackModel, AwSettingsText.Bi("降级到备选模型", "Fallback model")),
+        new(UsageBudgetActions.WarnOnly, AwSettingsText.Bi("仅发出提醒", "Warn only")),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        SyncFromStores();
+        _subscribedGuard = EffectiveGuard;
+        if (_subscribedGuard is not null)
+        {
+            _subscribedGuard.Changed += OnGuardChanged;
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedGuard is not null)
+        {
+            _subscribedGuard.Changed -= OnGuardChanged;
+            _subscribedGuard = null;
+        }
+    }
+
+    private void SyncFromStores()
+    {
+        var cfg = EffectiveSettings?.Current.UsageBudget;
+        if (cfg is not null)
+        {
+            BudgetEnabled = cfg.Enabled;
+            DailyLimitText = FormatOptionalUsd(cfg.DailyLimitUsd);
+            WeeklyLimitText = FormatOptionalUsd(cfg.WeeklyLimitUsd);
+            MonthlyLimitText = FormatOptionalUsd(cfg.MonthlyLimitUsd);
+            BudgetAction = cfg.EffectiveAction();
+            FallbackModelId = cfg.FallbackModelId ?? "";
+            SpikeMultiplierText = cfg.SingleTurnSpikeMultiplier.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
+        _agentLimits.Clear();
+        foreach (var (id, name) in DefaultBudgetAgents)
+        {
+            double? cap = cfg is not null && cfg.PerAgentDailyLimits.TryGetValue(id, out var v) ? v : null;
+            _agentLimits.Add(new AgentLimitRow(id, name, FormatOptionalUsd(cap)));
+        }
+
+        _projectLimits.Clear();
+        var seenProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (EffectiveProjects is { Projects: { Count: > 0 } projects })
+        {
+            foreach (var p in projects)
+            {
+                if (string.IsNullOrWhiteSpace(p.Path) || !seenProjects.Add(p.Path))
+                {
+                    continue;
+                }
+
+                double? cap = cfg is not null && cfg.PerProjectDailyLimits.TryGetValue(p.Path, out var v) ? v : null;
+                _projectLimits.Add(new ProjectLimitRow(p.Path, string.IsNullOrWhiteSpace(p.Name) ? Path.GetFileName(p.Path) : p.Name, FormatOptionalUsd(cap)));
+            }
+        }
+
+        if (cfg is not null)
+        {
+            foreach (var (path, cap) in cfg.PerProjectDailyLimits)
+            {
+                if (seenProjects.Add(path))
+                {
+                    _projectLimits.Add(new ProjectLimitRow(path, Path.GetFileName(path), FormatOptionalUsd(cap)));
+                }
+            }
+        }
+
+        if (EffectiveGuard is { CurrentStatus: { } status })
+        {
+            ApplyGuardStatus(status);
+        }
+        else
+        {
+            TodayUsd = 0;
+            WeekUsd = 0;
+            MonthUsd = 0;
+            ForecastTodayUsd = 0;
+            IsTripped = false;
+            IsBypassActive = false;
+            TrippedReason = "";
+            SpikeAlert = "";
+        }
+
+        Revision++;
+    }
+
+    private void ApplyGuardStatus(UsageBudgetStatus status)
+    {
+        TodayUsd = status.TodayUsd;
+        WeekUsd = status.WeekUsd;
+        MonthUsd = status.MonthUsd;
+        ForecastTodayUsd = status.ForecastTodayUsd;
+        IsTripped = status.IsTripped;
+        IsBypassActive = status.IsBypassActive;
+        TrippedReason = status.SummaryReason;
+        SpikeAlert = status.SpikeAlert ?? "";
+    }
+
+    private void OnGuardChanged(object? sender, UsageBudgetStatus status) => ApplyGuardStatus(status);
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnBudgetEnabledChanged(bool value)
+    {
+        BudgetEnabled = value;
+        PersistBudget(b => b.Enabled = value);
+    }
+
+    private void OnDailyLimitTextChanged(string value)
+    {
+        DailyLimitText = value;
+        PersistBudget(b => b.DailyLimitUsd = ParseOptionalUsd(value));
+    }
+
+    private void OnWeeklyLimitTextChanged(string value)
+    {
+        WeeklyLimitText = value;
+        PersistBudget(b => b.WeeklyLimitUsd = ParseOptionalUsd(value));
+    }
+
+    private void OnMonthlyLimitTextChanged(string value)
+    {
+        MonthlyLimitText = value;
+        PersistBudget(b => b.MonthlyLimitUsd = ParseOptionalUsd(value));
+    }
+
+    private void OnBudgetActionChanged(string value)
+    {
+        if (!UsageBudgetActions.IsKnown(value))
+        {
+            return;
+        }
+
+        BudgetAction = value;
+        PersistBudget(b => b.Action = value);
+    }
+
+    private void OnFallbackModelChanged(string value)
+    {
+        FallbackModelId = value;
+        PersistBudget(b => b.FallbackModelId = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+    }
+
+    private void OnSpikeMultiplierChanged(string value)
+    {
+        SpikeMultiplierText = value;
+        if (double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var mult) && mult >= 0)
+        {
+            PersistBudget(b => b.SingleTurnSpikeMultiplier = mult);
+        }
+    }
+
+    private void OnAgentLimitChanged(string agentId, string value)
+    {
+        var idx = _agentLimits.FindIndex(x => string.Equals(x.AgentId, agentId, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0)
+        {
+            _agentLimits[idx] = _agentLimits[idx] with { LimitText = value };
+        }
+
+        var parsed = ParseOptionalUsd(value);
+        PersistBudget(b =>
+        {
+            if (parsed is > 0)
+            {
+                b.PerAgentDailyLimits[agentId] = parsed.Value;
+            }
+            else
+            {
+                b.PerAgentDailyLimits.Remove(agentId);
+            }
+        });
+        Revision++;
+    }
+
+    private void OnProjectLimitChanged(string projectPath, string value)
+    {
+        var idx = _projectLimits.FindIndex(x => string.Equals(x.ProjectPath, projectPath, StringComparison.OrdinalIgnoreCase));
+        if (idx >= 0)
+        {
+            _projectLimits[idx] = _projectLimits[idx] with { LimitText = value };
+        }
+
+        var parsed = ParseOptionalUsd(value);
+        PersistBudget(b =>
+        {
+            if (parsed is > 0)
+            {
+                b.PerProjectDailyLimits[projectPath] = parsed.Value;
+            }
+            else
+            {
+                b.PerProjectDailyLimits.Remove(projectPath);
+            }
+        });
+        Revision++;
+    }
+
+    private void PersistBudget(Action<UsageBudgetSettings> mutate)
+    {
+        if (EffectiveSettings is { } store)
+        {
+            store.Update(s => mutate(s.UsageBudget));
+            EffectiveGuard?.UpdateSettings(store.Current.UsageBudget);
+        }
+    }
+
+    private static string FormatOptionalUsd(double? value) =>
+        value is > 0 ? value.Value.ToString("0.##", CultureInfo.InvariantCulture) : "";
+
+    private static double? ParseOptionalUsd(string? raw) =>
+        double.TryParse(raw?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && v > 0 ? v : null;
+}

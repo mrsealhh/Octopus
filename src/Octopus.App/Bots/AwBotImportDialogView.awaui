@@ -1,0 +1,264 @@
+@using global::AwAUI.Platform
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Bots
+
+<div class="octo-bot-dialog-card" data-slot="bot-import-dialog" data-lang="@LangVersion" data-rev="@Revision">
+    <div class="octo-bot-form-header">
+        <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotImportTitle)</text>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <div class="octo-row-inline" style="gap: 6px;">
+        <div style="flex: 1; min-width: 0;">
+            <AwA.Arc.Input Value="@BundlePath"
+                           ValueChanged="HandleInputChanged"
+                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotImportLinkPlaceholder)"
+                           Size="ControlSize.Small" />
+        </div>
+        <div data-action="import-pick-file">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandlePickJsonFile())">
+                <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                <span>@(AwBotUiHelpers.IsZh ? "选择 JSON" : "JSON")</span>
+            </AwA.Arc.Button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(DecodeError))
+    {
+        <div class="octo-channel-danger-banner" data-slot="bot-import-error">
+            <text>@DecodeError</text>
+        </div>
+    }
+
+    @if (_previewBundle is { } bundle)
+    {
+        var payload = bundle.Payload;
+        var clean = bundle.SecurityFindings.Count == 0;
+        <div class="octo-col" style="gap: 8px;" data-slot="bot-import-preview">
+            <div class="octo-bot-card-surface" style="padding: 10px 12px;">
+                <div class="octo-row-inline" style="gap: 10px;">
+                    <div class="octo-bot-avatar-lg sm" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(payload.Color)};")">
+                        @if (AwBotIcons.ResolveAvatarIcon(payload.Icon) is { } iconDoc)
+                        {
+                            <Icon Document="@iconDoc" Size="18px" />
+                        }
+                        else
+                        {
+                            @AwBotUiHelpers.GetInitial(payload.Name)
+                        }
+                    </div>
+                    <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
+                        <text style="font-size: 13.5px; font-weight: 600;">@payload.Name</text>
+                        <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@payload.AgentId</AwA.Arc.Badge>
+                            @if (!string.IsNullOrWhiteSpace(payload.Model))
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Outline">@payload.Model</AwA.Arc.Badge>
+                            }
+                            <AwA.Arc.Badge Variant="BadgeVariant.Outline">@AwBotUiHelpers.FormatPermissionMode(payload.PermissionMode)</AwA.Arc.Badge>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <AwA.Arc.Alert Tone="@(clean ? AlertTone.Info : AlertTone.Warning)"
+                           Title="@(clean
+                               ? AwBotUiHelpers.L(AppLangResourceKind.BotShareSecurityClean)
+                               : AwBotUiHelpers.Format(AppLangResourceKind.BotShareSecurityWarning, bundle.SecurityFindings.Count))" />
+
+            <div class="octo-bot-group-box inset-seps">
+                <div class="octo-bot-group-row">
+                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsSoul)</text>
+                    <text style="font-size: 12px;">
+                        @(bundle.SoulLineCount > 0
+                            ? AwBotUiHelpers.Format(AppLangResourceKind.BotShareLinesCount, bundle.SoulLineCount)
+                            : AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNone))
+                    </text>
+                </div>
+                <div class="octo-bot-group-sep" />
+                <div class="octo-bot-group-row">
+                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsMemory)</text>
+                    <text style="font-size: 12px;">
+                        @(bundle.HasMemory
+                            ? AwBotUiHelpers.L(AppLangResourceKind.BotSettingsEnabled)
+                            : AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNone))
+                    </text>
+                </div>
+                <div class="octo-bot-group-sep" />
+                <div class="octo-bot-group-row">
+                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotShareAutomations)</text>
+                    <text style="font-size: 12px;">@(bundle.ScheduleCount > 0 ? $"{bundle.ScheduleCount}" : AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNone))</text>
+                </div>
+                <div class="octo-bot-group-sep" />
+                <div class="octo-bot-group-row">
+                    <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotImportConnectors)</text>
+                    <text style="font-size: 12px;">
+                        @(payload.Connectors.Count > 0
+                            ? string.Join(", ", payload.Connectors.Select(static c => string.IsNullOrWhiteSpace(c.DisplayName) ? c.AppId : c.DisplayName))
+                            : AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNone))
+                    </text>
+                </div>
+                @if (payload.Channels.Count > 0)
+                {
+                    <div class="octo-bot-group-sep" />
+                    <div class="octo-bot-group-row">
+                        <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotRightTabChannels)</text>
+                        <text style="font-size: 12px;">
+                            @string.Join(", ", payload.Channels.Select(static c => string.IsNullOrWhiteSpace(c.DisplayName) ? c.ProviderId : c.DisplayName))
+                        </text>
+                    </div>
+                }
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(payload.SetupNotes))
+            {
+                <div class="octo-settings-card-muted" style="padding: 8px 10px;">
+                    <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@payload.SetupNotes</text>
+                </div>
+            }
+        </div>
+    }
+
+    <div class="octo-bot-form-footer">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        <div data-action="import-confirm">
+            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                            Size="ControlSize.Small"
+                            Disabled="@(string.IsNullOrWhiteSpace(BundlePath) && _previewBundle is null)"
+                            OnClick="@(_ => HandleConfirmImport())">
+                @AwBotUiHelpers.L(AppLangResourceKind.BotImportConfirm)
+            </AwA.Arc.Button>
+        </div>
+    </div>
+</div>
+
+@code {
+    private BotShareBundle? _previewBundle;
+
+    public AwBotRuntimeBridge? Bridge { get; set; }
+    public Action<string>? OnImport { get; set; }
+    public Action<BotDefinition>? OnBotImported { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _bundlePath = "";
+
+    [State]
+    private string _decodeError = "";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    private AwBotRuntimeBridge? EffectiveBridge =>
+        Bridge ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwBotRuntimeBridge>() : null);
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void HandleInputChanged(string value)
+    {
+        BundlePath = value;
+        TryPreview(value);
+    }
+
+    private void TryPreview(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            _previewBundle = null;
+            DecodeError = "";
+            Revision++;
+            return;
+        }
+
+        var (bundle, error) = EffectiveBridge is { } bridge
+            ? bridge.PreviewImport(raw)
+            : AwBotRuntimeBridge.DecodeShareBundle(raw);
+        _previewBundle = bundle;
+        DecodeError = bundle is null ? (error ?? AwBotUiHelpers.L(AppLangResourceKind.BotImportInvalidBody)) : "";
+        Revision++;
+    }
+
+    private void HandlePickJsonFile()
+    {
+        var platform = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null;
+        if (platform is not { StoragePicker.IsSupported: true })
+        {
+            return;
+        }
+
+        _ = PickJsonFileAsync(platform);
+    }
+
+    private async Task PickJsonFileAsync(AwPlatformServices platform)
+    {
+        try
+        {
+            var file = await platform.StoragePicker.OpenFileAsync(new FilePickerOptions
+            {
+                Title = AwBotUiHelpers.L(AppLangResourceKind.BotImportTitle),
+                FileTypes = { new FilePickerFileType("Bot Bundle JSON") { Patterns = { "*.json" } } },
+            }).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(file?.Path))
+            {
+                var path = file.Path;
+                if (!platform.Dispatcher.CheckAccess())
+                {
+                    platform.Dispatcher.Post(() =>
+                    {
+                        BundlePath = path;
+                        TryPreview(path);
+                    });
+                }
+                else
+                {
+                    BundlePath = path;
+                    TryPreview(path);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private void HandleConfirmImport()
+    {
+        if (_previewBundle is null && !string.IsNullOrWhiteSpace(BundlePath))
+        {
+            TryPreview(BundlePath);
+        }
+
+        if (_previewBundle is { } bundle && EffectiveBridge is { } bridge)
+        {
+            var imported = bridge.CommitImport(bundle);
+            OnBotImported?.Invoke(imported);
+            OnClose?.Invoke();
+            return;
+        }
+
+        if (_previewBundle is null && !string.IsNullOrWhiteSpace(DecodeError))
+        {
+            return;
+        }
+
+        OnImport?.Invoke(BundlePath.Trim());
+    }
+}

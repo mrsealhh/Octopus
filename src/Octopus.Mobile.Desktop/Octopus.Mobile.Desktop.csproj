@@ -1,28 +1,42 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- The phone app in a desktop window the size of a phone: for development and for looking at it without a device.
-         The iOS and Android heads are separate projects (they need their workloads) and start the same MobileApp. -->
+    <!-- Phone-sized desktop preview host on AwAUI + AwAUI.Desktop: renders MobileAwApplication at 390x844
+         with F12 DevTools and cross-platform AwAUI.Media backends, without needing Android/iOS workloads. -->
     <PropertyGroup>
         <OutputType>WinExe</OutputType>
         <AssemblyName>octopus-mobile-preview</AssemblyName>
+        <!-- Omit '.AwAUI' from RootNamespace so AwAUI namespace resolution stays unambiguous. -->
         <RootNamespace>Octopus.Mobile.Desktop</RootNamespace>
         <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
-        <!-- The .NET 11 SDK's optimized AOT publish drops Avalonia's compiled XAML (see Octopus.App.csproj). -->
-        <UseOptimizedPublish>false</UseOptimizedPublish>
+        <IsAotCompatible>true</IsAotCompatible>
+        <IsPackable>false</IsPackable>
     </PropertyGroup>
 
-    <!-- Published for a runtime it is NativeAOT, as every head of the phone app is: what trimming breaks shows here first. -->
+    <!-- NativeAOT release publishing when a RuntimeIdentifier is supplied (mirrors Octopus.App.csproj). -->
     <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' And '$(Configuration)' == 'Release'">
         <PublishAot>true</PublishAot>
+        <OptimizationPreference>Speed</OptimizationPreference>
+        <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
         <StripSymbols>true</StripSymbols>
+        <EventSourceSupport>false</EventSourceSupport>
+        <DebuggerSupport>false</DebuggerSupport>
+        <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+        <MetricsSupport>false</MetricsSupport>
+        <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+        <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
+        <UseSystemResourceKeys>false</UseSystemResourceKeys>
     </PropertyGroup>
-    <ItemGroup Condition="'$(PublishAot)' == 'true'">
-        <!-- The SVG library used by Mermaid diagrams looks up unit converters by reflection (TypeDescriptor); kept whole so trimming never drops one. -->
-        <TrimmerRootAssembly Include="Svg.Custom" />
-        <TrimmerRootAssembly Include="Svg.Model" />
-    </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Avalonia.Desktop" />
+        <!-- AwAUI desktop host, OS-specific windowing/GPU backends, F12 DevTools, and cross-platform media. -->
+        <PackageReference Include="AwAUI.Desktop" />
+        <PackageReference Include="AwAUI.Desktop.macOS" Condition="$([MSBuild]::IsOSPlatform('OSX')) Or $(RuntimeIdentifier.StartsWith('osx'))" />
+        <PackageReference Include="AwAUI.Desktop.Windows" Condition="$([MSBuild]::IsOSPlatform('Windows')) Or $(RuntimeIdentifier.StartsWith('win'))" />
+        <PackageReference Include="AwAUI.Desktop.Linux" Condition="$([MSBuild]::IsOSPlatform('Linux')) Or $(RuntimeIdentifier.StartsWith('linux'))" />
+        <PackageReference Include="AwAUI.DevTools" />
+        <PackageReference Include="AwAUI.Media.Desktop" />
+        <PackageReference Include="AwAUI.Media.MacOS" Condition="$([MSBuild]::IsOSPlatform('OSX')) Or $(RuntimeIdentifier.StartsWith('osx'))" />
+        <PackageReference Include="AwAUI.Media.Win32" Condition="$([MSBuild]::IsOSPlatform('Windows')) Or $(RuntimeIdentifier.StartsWith('win'))" />
+        <PackageReference Include="AwAUI.Media.Linux" Condition="$([MSBuild]::IsOSPlatform('Linux')) Or $(RuntimeIdentifier.StartsWith('linux'))" />
     </ItemGroup>
 
     <ItemGroup>

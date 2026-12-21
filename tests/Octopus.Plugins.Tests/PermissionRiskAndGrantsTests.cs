@@ -359,10 +359,53 @@ public sealed class PermissionRiskAndGrantsTests
     [InlineData("net", PermissionRisk.Medium)]
     [InlineData("shell.open:example.com", PermissionRisk.Medium)]
     [InlineData("system.metrics", PermissionRisk.Medium)]
+    [InlineData("projectadmin", PermissionRisk.Medium)]
+    [InlineData("bots", PermissionRisk.Low)]
+    [InlineData("bots:write", PermissionRisk.Medium)]
     [InlineData("clipboard.write", PermissionRisk.Low)]
     public void Risk_catalog_never_understates_wildcard_or_bare_scanner_tokens(string token, PermissionRisk expected)
     {
         Assert.Equal(expected, PermissionRiskCatalog.RiskOfDeclaredCapability(token));
+    }
+
+    [Fact]
+    public void Bot_write_level_is_required_independently_from_bot_read()
+    {
+        var readOnlyManifest = ParseValid("""
+            "permissions": {
+              "bots": "read",
+              "projectAdmin": "write"
+            }
+            """);
+        var readRecord = new PluginRecord
+        {
+            Enabled = true,
+            Source = PluginSource.File,
+            Version = readOnlyManifest.Version,
+            Grants = new Dictionary<string, string> { ["bots"] = "read", ["projectAdmin"] = "write" },
+        };
+        var readGrants = new PluginGrants(readOnlyManifest, readRecord, builtin: false, PluginSource.File);
+        Assert.True(readGrants.Has("bots"));
+        Assert.True(readGrants.HasLevel("bots", "read"));
+        Assert.False(readGrants.HasLevel("bots", "write"));
+        Assert.Throws<PluginApiException>(() => readGrants.RequireLevel("bots", "write"));
+
+        var writeManifest = ParseValid("""
+            "permissions": {
+              "bots": "write",
+              "projectAdmin": "write"
+            }
+            """);
+        var writeRecord = new PluginRecord
+        {
+            Enabled = true,
+            Source = PluginSource.File,
+            Version = writeManifest.Version,
+            Grants = new Dictionary<string, string> { ["bots"] = "write", ["projectAdmin"] = "write" },
+        };
+        var writeGrants = new PluginGrants(writeManifest, writeRecord, builtin: false, PluginSource.File);
+        Assert.True(writeGrants.HasLevel("bots", "read"));
+        Assert.True(writeGrants.HasLevel("bots", "write"));
     }
 
     [Fact]

@@ -58,6 +58,7 @@ try
         "attach" => await RemoteCommands.RunAttachAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "exec" => await RemoteCommands.RunExecAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "projects" => await WorkspaceCommands.RunProjectsAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
+        "import" => await ImportCommands.RunAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "schedule" or "schedules" => await ScheduleCommands.RunAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "agents" => await WorkspaceCommands.RunAgentsAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "update" => await MaintenanceCommands.RunUpdateAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
@@ -138,6 +139,7 @@ static void PrintHelp()
 
         LOCAL WORKSPACE & MAINTENANCE
           projects list|add <path>|remove <id>            Manage local projects
+          import detect|orca|t3code [--dry-run]           One-click import from Orca or T3 Code
           schedule list|create|update|pause|resume|delete|runs|run
                                                           Manage project-level scheduled agent tasks
           agents list [--all]                             Detect installed coding agents

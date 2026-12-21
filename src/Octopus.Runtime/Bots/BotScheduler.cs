@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
 using Octopus.App.Collab;
 using Octopus.Core.Bots;
 using Octopus.Runtime;
@@ -20,6 +23,12 @@ public sealed class BotScheduler : IDisposable
     public const int MaxCompletedSchedulesPerBot = 100;
     public static readonly TimeSpan CompletedRetention = TimeSpan.FromDays(90);
     public const string MemoryMaintenanceCron = "0 3 * * *";
+    public const int DefaultAutoCompactThresholdPercent = 80;
+    public const int MinAutoCompactThresholdPercent = 50;
+    public const int MaxAutoCompactThresholdPercent = 95;
+
+    internal const string AutoCompactPrompt =
+        "/compact Preserve the current patrol objective, recent findings, pending work items, MEMORY.md references, and the latest user or system instructions.";
 
     internal const string LookAroundPrompt =
         "Look around: check your connected apps, open work items and recent chats for anything new that needs the owner's attention. " +
@@ -34,9 +43,54 @@ public sealed class BotScheduler : IDisposable
     private readonly Func<IRuntimeSessionHost?> _tabs;
     private readonly TimeProvider _time;
     private readonly Func<Channels.BotChannelRuntime?>? _channelRuntime;
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _chatRunGates = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<Task, byte> _activeRuns = new();
+    private readonly Lock _timerGate = new();
     private IDisposable? _timer;
+    private bool _started;
+    private bool _disposed;
     private bool _ticking;
     private bool _syncing;
+
+    /// <summary>Maximum time allowed for an automatic compaction turn before falling back to a fresh session (#351).</summary>
+    internal TimeSpan CompactTurnTimeout { get; set; } = TimeSpan.FromMinutes(3);
+    /// <summary>Maximum time allowed for one scheduled patrol turn before cancelling so future runs never stall (#351).</summary>
+    internal TimeSpan ScheduleTurnTimeout { get; set; } = TimeSpan.FromMinutes(15);
+
+    public static int ClampAutoCompactThreshold(int percent) =>
+        Math.Clamp(percent, MinAutoCompactThresholdPercent, MaxAutoCompactThresholdPercent);
+
+    /// <summary>Returns true when an agent turn error indicates the conversation hit its context/token window limit (#351).</summary>
+    public static bool IsContextLimitError(string? error)
+    {
+        if (string.IsNullOrWhiteSpace(error)) return false;
+        var lower = error.ToLowerInvariant();
+        if (lower.Contains("context_length_exceeded", StringComparison.Ordinal)
+            || lower.Contains("context length", StringComparison.Ordinal)
+            || lower.Contains("context window", StringComparison.Ordinal)
+            || lower.Contains("maximum context", StringComparison.Ordinal)
+            || lower.Contains("prompt is too long", StringComparison.Ordinal)
+            || lower.Contains("input is too long", StringComparison.Ordinal)
+            || lower.Contains("too many tokens", StringComparison.Ordinal)
+            || lower.Contains("token limit", StringComparison.Ordinal)
+            || lower.Contains("exceeds the maximum", StringComparison.Ordinal)
+            || lower.Contains("maximum token", StringComparison.Ordinal)
+            || lower.Contains("max_tokens", StringComparison.Ordinal)
+            || lower.Contains("request too large", StringComparison.Ordinal)
+            || lower.Contains("content too large", StringComparison.Ordinal)
+            || lower.Contains("上下文超", StringComparison.Ordinal)
+            || lower.Contains("上下文长度", StringComparison.Ordinal)
+            || lower.Contains("上下文已满", StringComparison.Ordinal)
+            || lower.Contains("上下文达到上限", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        return lower.Contains("413", StringComparison.Ordinal)
+            && (lower.Contains("token", StringComparison.Ordinal) || lower.Contains("context", StringComparison.Ordinal) || lower.Contains("length", StringComparison.Ordinal));
+    }
+
+    internal Task WaitForActiveRunsAsync(CancellationToken cancellationToken = default) =>
+        Task.WhenAll(_activeRuns.Keys).WaitAsync(cancellationToken);
 
     public BotScheduler(
         IBotService bots,
@@ -56,15 +110,57 @@ public sealed class BotScheduler : IDisposable
 
     public void Start()
     {
+        lock (_timerGate)
+        {
+            if (_disposed) return;
+            _started = true;
+        }
         foreach (var bot in _bots.Bots.ToList())
         {
             SyncBuiltIns(bot.Id);
         }
-        if (_timer is null)
+        SyncTimer();
+        if (HasActiveSchedules())
         {
-            _timer = HostDispatcher.StartPeriodic(TickInterval, TickAsync, _time);
+            _ = TickAsync();
         }
-        _ = TickAsync();
+    }
+
+    private bool HasActiveSchedules()
+    {
+        var bots = _bots.Bots;
+        for (var b = 0; b < bots.Count; b++)
+        {
+            var schedules = bots[b].Schedules;
+            for (var i = 0; i < schedules.Count; i++)
+            {
+                var s = schedules[i];
+                if (s.Enabled && !s.IsCompleted)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void SyncTimer()
+    {
+        IDisposable? toDispose = null;
+        lock (_timerGate)
+        {
+            if (_disposed || !_started) return;
+            if (HasActiveSchedules())
+            {
+                _timer ??= HostDispatcher.StartPeriodic(TickInterval, TickAsync, _time);
+            }
+            else if (_timer is { } timer)
+            {
+                _timer = null;
+                toDispose = timer;
+            }
+        }
+        toDispose?.Dispose();
     }
 
     /// <summary>Fires every schedule that is due. Safe to call at any time; overlapping calls do nothing.</summary>
@@ -517,38 +613,24 @@ public sealed class BotScheduler : IDisposable
             var target = host?.GetOrCreateConversationTarget(project, item);
             if (target is not null)
             {
-                var opId = $"sched_{schedule.Id}_{Guid.NewGuid():N}"[..20];
                 var deliverTarget = string.IsNullOrWhiteSpace(schedule.DeliverToChannel) ? null : schedule.DeliverToChannel;
                 var runtime = deliverTarget is not null ? _channelRuntime?.Invoke() : null;
-
-                void OnFinished(string finishedItemId, string? finishedOpId, string? finalMarkdown, bool aborted, string? turnError)
-                {
-                    if (!string.Equals(finishedOpId, opId, StringComparison.Ordinal)) return;
-                    target.TurnFinished -= OnFinished;
-
-                    var summary = SummarizeReply(finalMarkdown);
-                    if (!string.IsNullOrWhiteSpace(summary) || !string.IsNullOrWhiteSpace(turnError))
-                    {
-                        HostDispatcher.Post(() => RecordRunSummary(botId, schedule.Id, executedAt, summary, turnError));
-                    }
-
-                    if (deliverTarget is not null && runtime is not null && !string.IsNullOrWhiteSpace(finalMarkdown))
-                    {
-                        _ = Task.Run(async () =>
-                        {
-                            var (sent, err) = await runtime.SendProactiveMessageAsync(botId, finalMarkdown, deliverTarget).ConfigureAwait(false);
-                            if (!sent && !string.IsNullOrWhiteSpace(err))
-                            {
-                                HostDispatcher.Post(() => RecordFailure(botId, schedule, $"Channel push failed: {err}", executedAt));
-                            }
-                        });
-                    }
-                }
-
-                target.TurnFinished += OnFinished;
-                var accepted = await target.DeliverPromptAsync(text, attachments: null, opId: opId, permissionOverride: null, CancellationToken.None).ConfigureAwait(true);
-                if (!accepted) target.TurnFinished -= OnFinished;
-                return accepted ? (true, null) : (false, "The chat did not accept the prompt.");
+                var autoCompactEnabled = updated.AutoCompactEnabled;
+                var autoCompactThreshold = ClampAutoCompactThreshold(updated.AutoCompactThresholdPercent);
+                var runTask = ExecuteConversationScheduleAsync(
+                    botId,
+                    chatId,
+                    schedule,
+                    text,
+                    executedAt,
+                    target,
+                    autoCompactEnabled,
+                    autoCompactThreshold,
+                    deliverTarget,
+                    runtime);
+                _activeRuns[runTask] = 0;
+                _ = runTask.ContinueWith(static (t, state) => ((ConcurrentDictionary<Task, byte>)state!).TryRemove(t, out _), _activeRuns, TaskScheduler.Default);
+                return (true, null);
             }
 
             if (host?.GetOrCreateCollabBridge(project, item) is not ICollabSessionBridge session)
@@ -562,6 +644,218 @@ public sealed class BotScheduler : IDisposable
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return (false, ex.Message);
+        }
+    }
+
+    private readonly record struct ScheduledTurnOutcome(bool Accepted, bool TimedOut, bool Aborted, string? FinalMarkdown, string? Error);
+
+    private async Task ExecuteConversationScheduleAsync(
+        string botId,
+        string chatId,
+        BotSchedule schedule,
+        string text,
+        DateTimeOffset executedAt,
+        IAgentConversationTarget target,
+        bool autoCompactEnabled,
+        int autoCompactThresholdPercent,
+        string? deliverTarget,
+        Channels.BotChannelRuntime? channelRuntime)
+    {
+        var gateKey = $"{botId}:{chatId}";
+        var gate = _chatRunGates.GetOrAdd(gateKey, static _ => new SemaphoreSlim(1, 1));
+        var acquired = false;
+        try
+        {
+            acquired = await gate.WaitAsync(ScheduleTurnTimeout).ConfigureAwait(false);
+            if (!acquired)
+            {
+                HostDispatcher.Post(() => RecordRunSummary(botId, schedule.Id, executedAt, summary: null, error: "Previous scheduled run did not finish in time; skipped to avoid blocking future runs."));
+                return;
+            }
+
+            string? compactNote = null;
+            var compactedBeforeRun = false;
+
+            // 1. Proactive pre-check before starting the patrol turn (#351).
+            if (autoCompactEnabled)
+            {
+                var usageBefore = target.GetContextUsage();
+                if (usageBefore.UsagePercent is { } pct && pct >= autoCompactThresholdPercent)
+                {
+                    var (compactedOk, note, compactErr) = await TryCompactOrResetAsync(
+                        target,
+                        botId,
+                        schedule.Id,
+                        executedAt,
+                        usageBefore,
+                        $"threshold {pct.ToString("F0", CultureInfo.InvariantCulture)}% >= {autoCompactThresholdPercent}%").ConfigureAwait(false);
+                    compactedBeforeRun = compactedOk;
+                    compactNote = note;
+                    if (!compactedOk && !string.IsNullOrWhiteSpace(compactErr))
+                    {
+                        HostDispatcher.Post(() => RecordRunSummary(botId, schedule.Id, executedAt, summary: note, error: compactErr));
+                        return;
+                    }
+                }
+            }
+
+            // 2. Execute the patrol turn with a bounded timeout so hung runs never block subsequent ticks.
+            var outcome = await RunTurnWithTimeoutAsync(target, text, schedule.Id, "sched", ScheduleTurnTimeout).ConfigureAwait(false);
+
+            // 3. Emergency compaction + single retry if the agent reports a context-limit error (#351).
+            if (autoCompactEnabled && !compactedBeforeRun && !outcome.TimedOut && IsContextLimitError(outcome.Error))
+            {
+                var usageAtError = target.GetContextUsage();
+                var (recovered, note, compactErr) = await TryCompactOrResetAsync(
+                    target,
+                    botId,
+                    schedule.Id,
+                    executedAt,
+                    usageAtError,
+                    $"context-limit error: {outcome.Error}").ConfigureAwait(false);
+                compactNote = note;
+                if (!recovered)
+                {
+                    var combinedErr = string.IsNullOrWhiteSpace(compactErr)
+                        ? outcome.Error
+                        : $"上下文压缩失败 ({compactErr}); 原错误: {outcome.Error}";
+                    HostDispatcher.Post(() => RecordRunSummary(botId, schedule.Id, executedAt, summary: note, error: combinedErr));
+                    return;
+                }
+
+                outcome = await RunTurnWithTimeoutAsync(target, text, schedule.Id, "schedr", ScheduleTurnTimeout).ConfigureAwait(false);
+            }
+
+            if (!outcome.Accepted)
+            {
+                HostDispatcher.Post(() => RecordRunSummary(botId, schedule.Id, executedAt, summary: compactNote, error: "The chat did not accept the prompt."));
+                return;
+            }
+            if (outcome.TimedOut)
+            {
+                HostDispatcher.Post(() => RecordRunSummary(botId, schedule.Id, executedAt, summary: compactNote, error: $"Scheduled run timed out after {(int)Math.Max(1, Math.Ceiling(ScheduleTurnTimeout.TotalMinutes))}m and was cancelled so subsequent runs can continue."));
+                return;
+            }
+
+            var replySummary = SummarizeReply(outcome.FinalMarkdown);
+            var finalSummary = string.IsNullOrWhiteSpace(compactNote)
+                ? replySummary
+                : string.IsNullOrWhiteSpace(replySummary) ? compactNote : $"{compactNote} | {replySummary}";
+            if (!string.IsNullOrWhiteSpace(finalSummary) || !string.IsNullOrWhiteSpace(outcome.Error))
+            {
+                HostDispatcher.Post(() => RecordRunSummary(botId, schedule.Id, executedAt, finalSummary, outcome.Error));
+            }
+
+            if (deliverTarget is not null && channelRuntime is not null && !string.IsNullOrWhiteSpace(outcome.FinalMarkdown) && string.IsNullOrWhiteSpace(outcome.Error))
+            {
+                var (sent, err) = await channelRuntime.SendProactiveMessageAsync(botId, outcome.FinalMarkdown, deliverTarget).ConfigureAwait(false);
+                if (!sent && !string.IsNullOrWhiteSpace(err))
+                {
+                    HostDispatcher.Post(() => RecordFailure(botId, schedule, $"Channel push failed: {err}", executedAt));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            HostDispatcher.Post(() => RecordRunSummary(botId, schedule.Id, executedAt, summary: null, error: ex.Message));
+        }
+        finally
+        {
+            if (acquired) gate.Release();
+        }
+    }
+
+    private async Task<(bool Ok, string StatusNote, string? Error)> TryCompactOrResetAsync(
+        IAgentConversationTarget target,
+        string botId,
+        string scheduleId,
+        DateTimeOffset executedAt,
+        ConversationContextUsage usageBefore,
+        string reason)
+    {
+        Trace.TraceInformation($"[BotScheduler] compact:start bot={botId} schedule={scheduleId} used={usageBefore.Used} size={usageBefore.Size} supportsCompact={usageBefore.SupportsCompaction} reason={reason}");
+        HostDispatcher.Post(() => RecordRunSummary(botId, scheduleId, executedAt, summary: "正在压缩上下文…", error: null));
+
+        if (usageBefore.SupportsCompaction)
+        {
+            var compactOutcome = await RunTurnWithTimeoutAsync(target, AutoCompactPrompt, scheduleId, "cmpct", CompactTurnTimeout).ConfigureAwait(false);
+            if (compactOutcome.Accepted && !compactOutcome.TimedOut && !compactOutcome.Aborted && string.IsNullOrWhiteSpace(compactOutcome.Error))
+            {
+                var usageAfter = target.GetContextUsage();
+                Trace.TraceInformation($"[BotScheduler] compact:done bot={botId} schedule={scheduleId} before={usageBefore.Used}/{usageBefore.Size} after={usageAfter.Used}/{usageAfter.Size}");
+                var note = usageBefore.Size > 0
+                    ? $"[上下文已自动压缩: {usageBefore.Used}/{usageBefore.Size} → {usageAfter.Used}/{usageAfter.Size}]"
+                    : "[上下文已自动压缩]";
+                HostDispatcher.Post(() => RecordRunSummary(botId, scheduleId, executedAt, summary: note, error: null));
+                return (true, note, null);
+            }
+
+            var compactReason = compactOutcome.TimedOut
+                ? "compaction timed out"
+                : !compactOutcome.Accepted
+                    ? "compaction prompt rejected"
+                    : compactOutcome.Error ?? "compaction aborted";
+            Trace.TraceWarning($"[BotScheduler] compact:fallback-reset bot={botId} schedule={scheduleId} reason={compactReason}");
+        }
+
+        // Fallback when /compact is unsupported, fails, or times out: start a clean session so the patrol never wedges.
+        try
+        {
+            await target.PrepareFreshSessionRetryAsync().ConfigureAwait(false);
+            Trace.TraceInformation($"[BotScheduler] compact:reset-ok bot={botId} schedule={scheduleId}");
+            var resetNote = "[上下文压缩回退：已自动重置会话继续巡检]";
+            HostDispatcher.Post(() => RecordRunSummary(botId, scheduleId, executedAt, summary: resetNote, error: null));
+            return (true, resetNote, null);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Trace.TraceError($"[BotScheduler] compact:failed bot={botId} schedule={scheduleId} err={ex.Message}");
+            return (false, "[上下文压缩失败]", ex.Message);
+        }
+    }
+
+    private static async Task<ScheduledTurnOutcome> RunTurnWithTimeoutAsync(
+        IAgentConversationTarget target,
+        string prompt,
+        string scheduleId,
+        string prefix,
+        TimeSpan timeout)
+    {
+        var opId = $"{prefix}_{scheduleId}_{Guid.NewGuid():N}";
+        if (opId.Length > 24) opId = opId[..24];
+
+        var completion = new TaskCompletionSource<(string? FinalMarkdown, bool Aborted, string? Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void OnFinished(string finishedItemId, string? finishedOpId, string? finalMarkdown, bool aborted, string? turnError)
+        {
+            if (!string.Equals(finishedOpId, opId, StringComparison.Ordinal)) return;
+            completion.TrySetResult((finalMarkdown, aborted, turnError));
+        }
+
+        target.TurnFinished += OnFinished;
+        try
+        {
+            var accepted = await target.DeliverPromptAsync(prompt, attachments: null, opId: opId, permissionOverride: null, CancellationToken.None).ConfigureAwait(false);
+            if (!accepted)
+            {
+                return new ScheduledTurnOutcome(Accepted: false, TimedOut: false, Aborted: false, FinalMarkdown: null, Error: null);
+            }
+
+            using var timeoutCts = new CancellationTokenSource(timeout);
+            try
+            {
+                var (finalMarkdown, aborted, turnError) = await completion.Task.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+                return new ScheduledTurnOutcome(Accepted: true, TimedOut: false, Aborted: aborted, FinalMarkdown: finalMarkdown, Error: turnError);
+            }
+            catch (OperationCanceledException)
+            {
+                try { target.CancelActiveTurn(); } catch { }
+                return new ScheduledTurnOutcome(Accepted: true, TimedOut: true, Aborted: true, FinalMarkdown: null, Error: null);
+            }
+        }
+        finally
+        {
+            target.TurnFinished -= OnFinished;
         }
     }
 
@@ -579,6 +873,15 @@ public sealed class BotScheduler : IDisposable
             {
                 record.Summary = summary;
                 changed = true;
+            }
+            if (record.DurationMs is null)
+            {
+                var elapsed = (_time.GetUtcNow() - record.ExecutedAt).TotalMilliseconds;
+                if (elapsed >= 0)
+                {
+                    record.DurationMs = (int)Math.Min(elapsed, int.MaxValue);
+                    changed = true;
+                }
             }
             if (!string.IsNullOrWhiteSpace(error))
             {
@@ -675,14 +978,20 @@ public sealed class BotScheduler : IDisposable
     private void OnBotsChanged(object? sender, BotChangedEventArgs e)
     {
         // Settings toggles and new bots arrive as Bots changes; our own writes arrive as Schedules changes.
-        if (e.Kind != BotChangeKind.Bots) return;
-        if (e.Bot is { } bot)
+        if (e.Kind == BotChangeKind.Bots)
         {
-            SyncBuiltIns(bot.Id);
+            if (e.Bot is { } bot)
+            {
+                SyncBuiltIns(bot.Id);
+            }
+            else
+            {
+                foreach (var b in _bots.Bots.ToList()) SyncBuiltIns(b.Id);
+            }
         }
-        else
+        if (e.Kind is BotChangeKind.Bots or BotChangeKind.Schedules)
         {
-            foreach (var b in _bots.Bots.ToList()) SyncBuiltIns(b.Id);
+            SyncTimer();
         }
     }
 
@@ -755,8 +1064,15 @@ public sealed class BotScheduler : IDisposable
 
     public void Dispose()
     {
+        IDisposable? timer;
+        lock (_timerGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            timer = _timer;
+            _timer = null;
+        }
         _bots.Changed -= OnBotsChanged;
-        _timer?.Dispose();
-        _timer = null;
+        timer?.Dispose();
     }
 }

@@ -130,6 +130,9 @@ public interface IHostWorkspace
     Task<bool> ExistsAsync(string path);
     /// <summary>A piece of a file and the file's whole size.</summary>
     Task<(byte[] Data, long Size)> ReadAsync(string path, long offset, int length);
+    /// <summary>Opens a file once for sequential streaming reads; returns null when the host prefers chunked <see cref="ReadAsync"/>.</summary>
+    Task<(Stream Stream, long Size)?> OpenReadStreamAsync(string path, CancellationToken cancellationToken = default) =>
+        Task.FromResult<(Stream Stream, long Size)?>(null);
     /// <summary>One piece of a write; the file is replaced when <paramref name="last"/> arrives.</summary>
     Task WriteAsync(string path, string upload, byte[] data, bool last);
     /// <summary>Zero-copy overload for streaming writes backed by pooled buffers.</summary>
@@ -143,6 +146,11 @@ public interface IHostWorkspace
     Task DeleteAsync(string path, bool isDirectory);
     /// <summary>Calls <paramref name="changed"/> (on any thread) whenever something under the folder changes, until the result is disposed.</summary>
     Task<IDisposable> WatchAsync(string folder, Action changed);
+    /// <summary>
+    /// As <see cref="WatchAsync(string, Action)"/>, forwarding debounced changed paths when available (null on broad/overflowed bursts).
+    /// </summary>
+    Task<IDisposable> WatchAsync(string folder, Action<IReadOnlyList<string>?> changedWithPaths) =>
+        WatchAsync(folder, () => changedWithPaths(null));
     /// <summary>Lists folders anywhere on the host (directories only, no files) for choosing a project folder.</summary>
     Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request);
     /// <summary>Creates an empty folder inside <see cref="CreateBrowseFolderMessage.ParentPath"/> and returns its full path.</summary>
@@ -197,6 +205,15 @@ public interface IHostWorkspace
     Task ManageQueueAsync(AcpQueueActionMessage action) => throw NoConversations();
     /// <summary>Sessions and agents a prompt of the conversation may @-mention (<see cref="RemoteMethods.AcpMentionTargets"/>).</summary>
     Task<AcpMentionTargetsMessage> ListMentionTargetsAsync(AcpMentionTargetsRequestMessage request) => throw NoConversations();
+    /// <summary>Forks the active ACP conversation into a new conversation/chat.</summary>
+    Task<AcpForkResponseMessage> ForkConversationAsync(string itemId, CancellationToken cancellationToken = default) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Session fork is not supported by this host.");
+    /// <summary>Lists historical ACP sessions available to load in this conversation.</summary>
+    Task<AcpSessionListMessage> ListConversationSessionsAsync(string itemId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new AcpSessionListMessage { Supported = false });
+    /// <summary>Loads a historical ACP session into this conversation.</summary>
+    Task LoadConversationSessionAsync(AcpSessionLoadRequestMessage request, CancellationToken cancellationToken = default) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Session history loading is not supported by this host.");
     /// <summary>All unresolved permission / plan approval cards across open GUI conversations on this host.</summary>
     Task<IReadOnlyList<PendingApprovalMessage>> ListPendingApprovalsAsync() => Task.FromResult<IReadOnlyList<PendingApprovalMessage>>([]);
 
@@ -242,6 +259,29 @@ public interface IHostWorkspace
     Task<RemoteProcessRunResultMessage> RunProcessAsync(RemoteProcessRunMessage request, CancellationToken cancellationToken = default) =>
         throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote process execution is not supported by this host.");
 
+    // Remote Language Server Protocol stdio bridge (LspMessages.cs).
+    bool SupportsLsp => false;
+    Task<ILspProcessAttachment> StartLspAsync(
+        LspStartMessage request,
+        Action<ReadOnlyMemory<byte>> onStdout,
+        Action onClosed,
+        CancellationToken cancellationToken = default) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote language servers are not supported by this host.");
+    Task<ILspProcessAttachment> StartLspAsync(
+        LspStartMessage request,
+        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> onStdout,
+        Action onClosed,
+        CancellationToken cancellationToken = default) =>
+        StartLspAsync(
+            request,
+            data =>
+            {
+                var copy = data.ToArray();
+                _ = onStdout(copy, CancellationToken.None).AsTask();
+            },
+            onClosed,
+            cancellationToken);
+
     // Bots management & session lifecycle (BotMessages.cs).
     Task<IReadOnlyList<BotMessage>> ListBotsAsync() => Task.FromResult<IReadOnlyList<BotMessage>>([]);
     Task<ProjectIconMessage> GetBotAvatarAsync(string botId) => throw NoBots();
@@ -257,12 +297,40 @@ public interface IHostWorkspace
     Task CloseBotChatAsync(string botId, string chatId) => throw NoBots();
     Task RenameBotChatAsync(string botId, string chatId, string? title) => throw NoBots();
     Task DeleteBotChatAsync(string botId, string chatId) => throw NoBots();
+    Task<BotChatMessage> ContinueBotChatInTerminalAsync(string botId, string chatId) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Continue in terminal is not supported by this host.");
     Task<BotWorkItemMessage> CreateBotItemAsync(CreateBotItemMessage request) => throw NoBots();
     Task<BotWorkItemMessage> UpdateBotItemAsync(UpdateBotItemMessage request) => throw NoBots();
     Task DeleteBotItemAsync(DeleteBotItemMessage request) => throw NoBots();
     Task ResolveBotItemAsync(ResolveBotItemMessage request) => throw NoBots();
     Task ToggleBotConnectorAsync(ToggleBotConnectorMessage request) => throw NoBots();
     Task<BotMessage> ConfigureBotConnectorAsync(ConfigureBotConnectorMessage request) => throw NoBots();
+    Task<BotMessage> RemoveBotConnectorAsync(RemoveBotConnectorMessage request) => throw NoBots();
+    Task<ProbeBotConnectorResultMessage> ProbeBotConnectorAsync(ProbeBotConnectorMessage request, CancellationToken cancellationToken = default) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Connector probe is not supported by this host.");
+    Task<BotChannelProviderListMessage> ListBotChannelProvidersAsync(CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<VerifyBotChannelResultMessage> VerifyBotChannelAsync(VerifyBotChannelMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotChannelQrStartResultMessage> StartBotChannelQrAsync(StartBotChannelQrMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotChannelQrPollResultMessage> PollBotChannelQrAsync(PollBotChannelQrMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<CreateBotChannelResultMessage> CreateBotChannelAsync(CreateBotChannelMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotMessage> UpdateBotChannelAsync(UpdateBotChannelMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task ReconnectBotChannelAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotMessage> RemoveBotChannelAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotMessage> DecideBotChannelPairingAsync(DecideBotChannelPairingMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotChannelDetailMessage> GetBotChannelDetailAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+
+    private static RemoteException NoBotChannels() =>
+        new(RemoteProtocol.MethodNotFound, "Bot channels are not supported by this host.");
 
     // Bot Groups (multi-bot collaborative rooms, BotGroupMessages.cs).
     bool SupportsBotGroups => false;
@@ -343,4 +411,12 @@ public interface ISessionAttachment : IDisposable
     (bool Applied, int Columns, int Rows) Resize(int columns, int rows, bool claim);
     /// <summary>Gives up the say over the size while still looking; returns the size the terminal has afterwards.</summary>
     (int Columns, int Rows) ReleaseSize();
+}
+
+/// <summary>One running remote LSP stdio process managed on the host and bridged to a remote client channel.</summary>
+public interface ILspProcessAttachment : IAsyncDisposable
+{
+    string SessionId { get; }
+    string ExecutablePath { get; }
+    ValueTask WriteStdinAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default);
 }

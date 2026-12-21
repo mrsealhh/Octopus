@@ -1,0 +1,189 @@
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.Core.Bots
+
+@{
+    var bot = EffectiveBot;
+}
+
+<div class="octo-bots-workspace" data-slot="bot-detail-view" data-bot-id="@(bot?.Id ?? "")" data-lang="@LangVersion" data-rev="@Revision">
+    @if (bot is null)
+    {
+        <div class="octo-bots-workspace-empty" data-slot="bot-detail-empty">
+            <div class="octo-bots-empty-icon-box">
+                <Icon Document="@ArcIcons.Sparkles" Size="18px" />
+            </div>
+            <text style="font-size: 14px; font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotRightEmptyTitle)</text>
+            <text style="font-size: 12px; color: var(--arc-text-secondary); max-width: 300px;">
+                @AwBotUiHelpers.L(AppLangResourceKind.BotWorkspaceEmptyHint)
+            </text>
+        </div>
+    }
+    else
+    {
+        <div class="octo-bots-center">
+            <div class="octo-bots-topbar">
+                <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
+                    <div class="octo-bot-avatar-wrap">
+                        <div class="octo-bot-avatar" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(bot.Color)};")">
+                            @AwBotUiHelpers.GetInitial(bot.Name)
+                        </div>
+                        <div class="@($"octo-bot-status-dot {AwBotUiHelpers.GetBotStatusKind(bot)}")" />
+                    </div>
+                    <div class="octo-col" style="gap: 1px; min-width: 0;">
+                        <div class="octo-row-inline" style="gap: 6px;">
+                            <text style="font-size: 13.5px; font-weight: 600;">@bot.Name</text>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@bot.AgentId</AwA.Arc.Badge>
+                            @if (AwBotUiHelpers.IsRemote(bot))
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwBotUiHelpers.FormatHostLabel(bot.HostDeviceKey)</AwA.Arc.Badge>
+                            }
+                            @if (bot.IsPaused)
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwBotUiHelpers.L(AppLangResourceKind.BotPausedTag)</AwA.Arc.Badge>
+                            }
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(bot.WorkingDirectory))
+                        {
+                            <text class="octo-settings-mono">@bot.WorkingDirectory</text>
+                        }
+                    </div>
+                </div>
+                <div class="octo-row-inline" style="gap: 4px;">
+                    <div class="octo-bots-icon-btn" @onclick="@(() => OnShareRequested?.Invoke())">
+                        <Icon Document="@ArcIcons.Share2" Size="14px" />
+                    </div>
+                    <div class="@(ShowRightPanel ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
+                         @onclick="@(() => ShowRightPanel = !ShowRightPanel)">
+                        <Icon Document="@ArcIcons.PanelRight" Size="14px" />
+                    </div>
+                </div>
+            </div>
+
+            <div class="octo-bot-chat-stream">
+                @if (_messages.Count == 0)
+                {
+                    <div class="octo-bots-workspace-empty" data-slot="bot-chat-empty">
+                        <div class="octo-bot-avatar-lg" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(bot.Color)};")">
+                            @AwBotUiHelpers.GetInitial(bot.Name)
+                        </div>
+                        <text style="font-size: 14px; font-weight: 600;">@bot.Name</text>
+                        <text style="font-size: 12px; color: var(--arc-text-secondary); max-width: 340px;">
+                            @AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, bot.Name)
+                        </text>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var msg in _messages)
+                    {
+                        <div @key="@msg.Id" class="@(msg.Role == "user" ? "octo-bot-bubble user" : "octo-bot-bubble")">
+                            <div class="octo-row-between">
+                                <text style="font-weight: 600; font-size: var(--arc-type-xs);">@msg.SenderName</text>
+                                <text class="octo-settings-mono">@msg.Timestamp</text>
+                            </div>
+                            <text>@msg.Content</text>
+                        </div>
+                    }
+                }
+            </div>
+
+            <div class="octo-bot-composer">
+                <div style="flex: 1; min-width: 0;">
+                    <AwA.Arc.Input Value="@ComposerText"
+                                   ValueChanged="@(v => ComposerText = v)"
+                                   Placeholder="@AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, bot.Name)"
+                                   Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSend">
+                    <Icon Document="@ArcIcons.Send" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+        </div>
+
+        @if (ShowRightPanel)
+        {
+            <AwBotRightPanelView Bridge="@Bridge"
+                                 Bot="@bot"
+                                 Channels="@Channels"
+                                 SelectedChatId="@SelectedChatId"
+                                 AuthorizedRoots="@AuthorizedRoots"
+                                 OnAddWorkItem="@OnAddWorkItem"
+                                 OnAddChannel="@OnAddChannel"
+                                 OnSelectChannel="@OnSelectChannel"
+                                 OnOpenConnectorCatalog="@OnOpenConnectorCatalog"
+                                 OnOpenAuthorizedRoots="@OnOpenAuthorizedRoots"
+                                 OnShareRequested="@OnShareRequested"
+                                 OnOpenCalendar="@OnOpenCalendar"
+                                 OnDeleteBot="@OnDeleteBot"
+                                 OnSelectChat="@OnSelectChat"
+                                 OnNewChat="@OnNewChat"
+                                 OnCloseChat="@OnCloseChat"
+                                 OnOpenFile="@OnOpenFile" />
+        }
+    }
+</div>
+
+@code {
+    public AwBotRuntimeBridge? Bridge { get; set; }
+    public BotDefinition? Bot { get; set; }
+    public IReadOnlyList<AwBotChannelEntry> Channels { get; set; } = [];
+    public IReadOnlyList<AwBotAuthorizedRoot>? AuthorizedRoots { get; set; }
+    public string? SelectedChatId { get; set; }
+    public Action? OnAddWorkItem { get; set; }
+    public Action? OnAddChannel { get; set; }
+    public Action? OnShareRequested { get; set; }
+    public Action<AwBotChannelEntry>? OnSelectChannel { get; set; }
+    public Action? OnOpenConnectorCatalog { get; set; }
+    public Action? OnOpenAuthorizedRoots { get; set; }
+    public Action? OnOpenCalendar { get; set; }
+    public Action<string>? OnDeleteBot { get; set; }
+    public Action<string, string>? OnSelectChat { get; set; }
+    public Action<string>? OnNewChat { get; set; }
+    public Action<string, string>? OnCloseChat { get; set; }
+    public Action<string>? OnOpenFile { get; set; }
+
+    [State]
+    private bool _showRightPanel = true;
+
+    [State]
+    private string _composerText = "";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    private readonly List<AwBotMessageItem> _messages = [];
+
+    private BotDefinition? EffectiveBot => Bot ?? Bridge?.SelectedBot;
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnSend(global::AwAUI.UI.PointerEvent _)
+    {
+        var text = ComposerText.Trim();
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        _messages.Add(new AwBotMessageItem(
+            Guid.NewGuid().ToString("N"),
+            AwBotUiHelpers.IsZh ? "你" : "You",
+            "user",
+            text,
+            DateTime.Now.ToString("HH:mm", global::System.Globalization.CultureInfo.InvariantCulture)));
+        ComposerText = "";
+        Revision++;
+    }
+}

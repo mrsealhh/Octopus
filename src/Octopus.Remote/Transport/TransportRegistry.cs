@@ -83,6 +83,8 @@ public sealed class TransportRegistry
 /// </summary>
 public sealed class FramedStreamTransport(Stream stream, IAsyncDisposable? asyncOwner = null, IDisposable? owner = null) : IMessageTransport
 {
+    internal const int FrameHeaderBytes = 4;
+
     private readonly SemaphoreSlim _writeGate = new(1, 1);
     private int _disposed;
 
@@ -90,12 +92,12 @@ public sealed class FramedStreamTransport(Stream stream, IAsyncDisposable? async
     {
         if (Volatile.Read(ref _disposed) != 0) throw new IOException("The transport is closed.");
         await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        var buffer = ArrayPool<byte>.Shared.Rent(4 + message.Length);
+        var buffer = ArrayPool<byte>.Shared.Rent(FrameHeaderBytes + message.Length);
         try
         {
-            BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(0, 4), message.Length);
-            message.Span.CopyTo(buffer.AsSpan(4));
-            await stream.WriteAsync(buffer.AsMemory(0, 4 + message.Length), cancellationToken).ConfigureAwait(false);
+            BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(0, FrameHeaderBytes), message.Length);
+            message.Span.CopyTo(buffer.AsSpan(FrameHeaderBytes));
+            await stream.WriteAsync(buffer.AsMemory(0, FrameHeaderBytes + message.Length), cancellationToken).ConfigureAwait(false);
             await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e) when (e is not OperationCanceledException and not IOException)
@@ -109,38 +111,74 @@ public sealed class FramedStreamTransport(Stream stream, IAsyncDisposable? async
         }
     }
 
-    public async ValueTask<byte[]?> ReceiveAsync(int maxLength, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Sends a message already placed at offset <see cref="FrameHeaderBytes"/> inside <paramref name="bufferWithHeadroom"/>,
+    /// writing the 4-byte length prefix in-place at offset 0 to avoid renting and copying into a separate buffer.
+    /// </summary>
+    internal async ValueTask SendWithHeadroomAsync(Memory<byte> bufferWithHeadroom, CancellationToken cancellationToken = default)
     {
-        var header = ArrayPool<byte>.Shared.Rent(4);
+        if (Volatile.Read(ref _disposed) != 0) throw new IOException("The transport is closed.");
+        var messageLength = bufferWithHeadroom.Length - FrameHeaderBytes;
+        BinaryPrimitives.WriteInt32LittleEndian(bufferWithHeadroom.Span[..FrameHeaderBytes], messageLength);
+        await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!await ReadExactOrEofAsync(stream, header.AsMemory(0, 4), cancellationToken).ConfigureAwait(false))
+            await stream.WriteAsync(bufferWithHeadroom, cancellationToken).ConfigureAwait(false);
+            await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not IOException)
+        {
+            throw new IOException("The connection is closed.", e);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
+    }
+
+    public async ValueTask<byte[]?> ReceiveAsync(int maxLength, CancellationToken cancellationToken = default)
+    {
+        using var pooled = await ReceivePooledAsync(maxLength, cancellationToken).ConfigureAwait(false);
+        if (!pooled.HasValue) return null;
+        return pooled.Length == 0 ? [] : pooled.Span.ToArray();
+    }
+
+    public async ValueTask<RentedBuffer> ReceivePooledAsync(int maxLength, CancellationToken cancellationToken = default)
+    {
+        var header = ArrayPool<byte>.Shared.Rent(FrameHeaderBytes);
+        byte[]? payload = null;
+        var transferred = false;
+        try
+        {
+            if (!await ReadExactOrEofAsync(stream, header.AsMemory(0, FrameHeaderBytes), cancellationToken).ConfigureAwait(false))
             {
-                return null;
+                return RentedBuffer.None;
             }
-            var length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(0, 4));
+            var length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(0, FrameHeaderBytes));
             if (length < 0 || length > maxLength)
             {
                 throw new IOException($"A framed message of {length} bytes exceeds the limit of {maxLength}.");
             }
-            if (length == 0) return [];
-            var payload = new byte[length];
+            if (length == 0) return RentedBuffer.Empty;
+            payload = ArrayPool<byte>.Shared.Rent(length);
             var offset = 0;
             while (offset < length)
             {
                 var read = await stream.ReadAsync(payload.AsMemory(offset, length - offset), cancellationToken).ConfigureAwait(false);
-                if (read == 0) return null;
+                if (read == 0) return RentedBuffer.None;
                 offset += read;
             }
-            return payload;
+            transferred = true;
+            return RentedBuffer.FromPooled(payload, 0, length);
         }
         catch (Exception e) when (e is ObjectDisposedException or InvalidOperationException)
         {
-            return null;
+            return RentedBuffer.None;
         }
         finally
         {
             ArrayPool<byte>.Shared.Return(header);
+            if (!transferred && payload is not null) ArrayPool<byte>.Shared.Return(payload);
         }
     }
 

@@ -1,70 +1,158 @@
+using System.ComponentModel;
 using System.Diagnostics;
-using Avalonia;
+using System.Globalization;
+using AwA.Arc;
+using AwA.Arc.Fonts;
+using AwAUI;
+using AwAUI.Desktop;
+using AwAUI.DevTools;
+using AwAUI.Media.Desktop;
+using AwAUI.Platform;
+using AwAUI.UI;
+using Octopus.Mobile.Common;
+using Octopus.Mobile.Demo;
 using Octopus.Mobile.Remote;
 
 namespace Octopus.Mobile.Desktop;
 
+/// <summary>
+/// Phone-sized (390x844) desktop preview host for <see cref="MobileAwApplication"/> with F12 DevTools.
+/// Supports <c>--software</c>, <c>--devtools</c>, <c>--dark</c>, <c>--light</c>, <c>--demo</c>,
+/// <c>--width &lt;px&gt;</c>, and <c>--height &lt;px&gt;</c>.
+/// </summary>
 internal static class Program
 {
-    // Avalonia is not ready until Main runs: do not use any Avalonia or Arc API before BuildAvaloniaApp().
     [STAThread]
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
         var dataDirectory = ResolveDataDirectory();
-        DesktopDiagnosticsPlatform.Install(dataDirectory);
+        Directory.CreateDirectory(dataDirectory);
+        MobilePreferences.Current.Load(dataDirectory);
 
-        try
-        {
-            // "--demo": made-up computers and sessions, no network (what the app showed before it could talk to a host).
-            if (!args.Contains("--demo")) UseRealHosts(dataDirectory);
-            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
-        }
-        catch (Exception ex)
-        {
-            Diagnostics.MobileDiagnostics.RecordCrash("Desktop.Main", ex, isTerminating: true);
-            throw;
-        }
+        var openDevTools = HasFlag(args, "--devtools");
+        var forceDark = HasFlag(args, "--dark");
+        var forceLight = HasFlag(args, "--light");
+        var demoMode = HasFlag(args, "--demo") || MobileHost.IsDemoEnvironmentRequested();
+        var width = ParseDimension(args, "--width", (float)MobileAwApplication.PreviewWidth, min: 320, max: 1440);
+        var height = ParseDimension(args, "--height", (float)MobileAwApplication.PreviewHeight, min: 568, max: 2560);
+
+        ConfigurePreviewHost(dataDirectory, demoMode, forceDark, forceLight);
+
+        var application = new MobileAwApplication();
+
+        using var builder = AwAppBuilder.Create()
+            .ConfigureFonts(static fonts => fonts.UseArcFonts())
+            .UseMedia()
+            .UseAppId("dev.octopus.mobile.preview")
+            .UseShutdownMode(ShutdownMode.OnMainWindowClose)
+            .UseWindow(options =>
+            {
+                options.Title = "Octopus Mobile";
+                options.Size = new Size(width, height);
+                options.MinWidth = 320;
+                options.MinHeight = 568;
+                options.Resizable = true;
+                options.StartupLocation = WindowStartupLocation.CenterScreen;
+            })
+            .ConfigureHost((host, ctx) =>
+            {
+                host.Root.UseArcFonts();
+                ArcTheme.Attach(host.Root);
+
+                if (application.PlatformBridge is { } bridge)
+                {
+                    bridge.AttachWindow(host.Window);
+                    host.SafeAreaChanged += bridge.SafeArea.UpdateSafeArea;
+                }
+
+                // F12 toggles DevTools automatically once attached.
+                var panel = DevToolsPanel.Attach(host, ctx.Platform, ctx.Renderer, ctx.TextEngine);
+                if (openDevTools)
+                {
+                    panel.Open();
+                }
+            });
+
+        return builder.RunApplication(application, args);
     }
 
-    // Also used by the XAML previewer of your IDE. UseOctopusMobile() (MobileApp.cs) sets up the fonts and Arc.
-    public static AppBuilder BuildAvaloniaApp() =>
-        AppBuilder.Configure<MobileApp>()
-                  .UsePlatformDetect()
-                  .UseOctopusMobile()
-                  .AfterSetup(_ => Diagnostics.MobileDiagnostics.AttachDispatcher())
-                  .LogToTrace();
+    private static void ConfigurePreviewHost(string dataDirectory, bool demoMode, bool forceDark, bool forceLight)
+    {
+        if (forceDark)
+        {
+            MobilePreferences.Current.ThemeMode = MobileThemeMode.Dark;
+        }
+        else if (forceLight)
+        {
+            MobilePreferences.Current.ThemeMode = MobileThemeMode.Light;
+        }
+
+        MobileHost.DeviceName = $"{Environment.MachineName} (Mobile Preview)";
+        if (demoMode)
+        {
+            MobileHost.Workspace = new DemoWorkspace();
+            MobileHost.Account = new DemoAccount();
+        }
+        else
+        {
+            MobileHost.RemoteStore = new FileMobileRemoteStore(dataDirectory);
+        }
+
+        MobileHost.OpenBrowser = OpenBrowser;
+        MobileHost.SupportsAppleSignIn = false;
+        MobileHost.SupportsExternalTopUp = true;
+    }
 
     private static string ResolveDataDirectory() =>
         Environment.GetEnvironmentVariable("OCTOPUS_MOBILE_DATA_DIR") is { Length: > 0 } given
             ? given
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Octopus", "mobile-preview");
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Octopus", "mobile-awaui-preview");
 
-    /// <summary>
-    /// The preview as a phone of its own: its key, sign-in and paired hosts live in a folder of this computer
-    /// (OCTOPUS_MOBILE_DATA_DIR, else under the user's application data), apart from the desktop app's.
-    /// OCTOPUS_RELAY_URL is the official service "Sign in" goes to; it wins over the address the build was given
-    /// (OctopusServiceUrl in Directory.Build.props). With neither, "Sign in" asks for an address.
-    /// </summary>
-    private static void UseRealHosts(string directory)
+    private static bool HasFlag(string[] args, string flag)
     {
-        var remote = new MobileRemote(new FileMobileStore(directory), $"{Environment.MachineName} (phone preview)", Environment.GetEnvironmentVariable("OCTOPUS_RELAY_URL") is { Length: > 0 } official ? official : null);
-        remote.Load();
-        MobileHost.Workspace = remote.Workspace;
-        MobileHost.Account = remote.Account;
-        MobileHost.OpenBrowser = Open;
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
-    // Only ever a web address (the sign-in page), handed to the system's browser.
-    private static void Open(Uri address)
+    private static float ParseDimension(string[] args, string flag, float fallback, float min, float max)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase)
+                && float.TryParse(args[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                && float.IsFinite(parsed))
+            {
+                return Math.Clamp(parsed, min, max);
+            }
+        }
+        return fallback;
+    }
+
+    private static void OpenBrowser(Uri address)
     {
         if (address.Scheme is not ("https" or "http")) return;
         try
         {
-            if (OperatingSystem.IsMacOS()) Process.Start("open", [address.AbsoluteUri])?.Dispose();
-            else if (OperatingSystem.IsWindows()) Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true })?.Dispose();
-            else Process.Start("xdg-open", [address.AbsoluteUri])?.Dispose();
+            if (OperatingSystem.IsMacOS())
+            {
+                Process.Start("open", [address.AbsoluteUri])?.Dispose();
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+            }
+            else
+            {
+                Process.Start("xdg-open", [address.AbsoluteUri])?.Dispose();
+            }
         }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException)
         {
         }
     }

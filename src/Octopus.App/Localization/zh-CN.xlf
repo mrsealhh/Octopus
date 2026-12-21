@@ -103,12 +103,15 @@
     <unit id="SettingsSshFieldPort"><segment><source>Port</source><target state="translated">端口</target></segment></unit>
     <unit id="SettingsSshFieldIdentityFile"><segment><source>Identity file</source><target state="translated">密钥文件</target></segment></unit>
     <unit id="SettingsSshFieldProxyJump"><segment><source>Jump host</source><target state="translated">跳板机</target></segment></unit>
+    <unit id="SettingsSshFieldTestCommand"><segment><source>Test command (optional)</source><target state="translated">测试命令（可选）</target></segment></unit>
+    <unit id="SettingsSshFieldTestCommandHint"><segment><source>Remote command run by "Test connection" (default: exit 0). Useful for restricted accounts with forced commands.</source><target state="translated">“测试连接”时在远端执行的探测命令（默认 exit 0），用于兼容受限强制命令账号。</target></segment></unit>
     <unit id="SettingsSshProblemRequired"><segment><source>Required.</source><target state="translated">必须填写。</target></segment></unit>
     <unit id="SettingsSshProblemAliasFormat"><segment><source>Start with a letter or digit (any language); then letters, digits, dots, underscores and dashes.</source><target state="translated">以字母或数字（任何语言）开头，之后可以有字母、数字、点、下划线和短横线。</target></segment></unit>
     <unit id="SettingsSshProblemAliasExists"><segment><source>The file already has a host with this alias.</source><target state="translated">配置文件里已经有这个别名。</target></segment></unit>
     <unit id="SettingsSshProblemWord"><segment><source>No spaces, quotes, #, = or a leading dash.</source><target state="translated">不能含空格、引号、# 或 =，也不能以 - 开头。</target></segment></unit>
     <unit id="SettingsSshProblemPort"><segment><source>The port must be a number from 1 to 65535.</source><target state="translated">端口需为 1 到 65535 之间的数字。</target></segment></unit>
     <unit id="SettingsSshProblemKeyPath"><segment><source>The path cannot have quotes or line breaks.</source><target state="translated">路径里不能有引号或换行。</target></segment></unit>
+    <unit id="SettingsSshProblemTestCommand"><segment><source>Cannot contain line breaks or control characters.</source><target state="translated">不能包含换行或控制字符。</target></segment></unit>
     <unit id="SettingsSshWriteFailed"><segment><source>The config file could not be written: {0}</source><target state="translated">无法写入配置文件：{0}</target></segment></unit>
     <unit id="SettingsSshFieldProtocol"><segment><source>Protocol</source><target state="translated">连接协议</target></segment></unit>
     <unit id="SettingsSshProtocolHintSsh"><segment><source>The standard encrypted connection. Terminals, files and port forwards all work.</source><target state="translated">标准的加密连接。终端、文件和端口转发都可以使用。</target></segment></unit>
@@ -119,6 +122,7 @@
     <unit id="SettingsSshTestOk"><segment><source>Connected.</source><target state="translated">连接成功。</target></segment></unit>
     <unit id="SettingsSshTestAuth"><segment><source>The host answered, but it needs a password or another key. The terminal will ask for it.</source><target state="translated">主机有响应，但需要密码或其他密钥，打开终端时会询问。</target></segment></unit>
     <unit id="SettingsSshTestMoshMissing"><segment><source>Connected, but the host has no mosh-server program.</source><target state="translated">能连上，但主机上没有 mosh-server 程序。</target></segment></unit>
+    <unit id="SettingsSshTestCommandRejected"><segment><source>SSH connected, but the test command failed or was rejected: {0}</source><target state="translated">SSH 已连接并认证通过，但探测命令被拒绝或执行失败：{0}</target></segment></unit>
     <unit id="SettingsSshTestFailed"><segment><source>Could not connect: {0}</source><target state="translated">连接失败：{0}</target></segment></unit>
     <unit id="SettingsSshEdit"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
     <unit id="SettingsSshEditTitle"><segment><source>Edit host</source><target state="translated">编辑主机</target></segment></unit>
@@ -161,6 +165,18 @@
     <unit id="SettingsInstallAgentInstalling"><segment><source>Installing…</source><target state="translated">安装中…</target></segment></unit>
     <unit id="SettingsInstallAgentFailed"><segment><source>Install failed: {0}</source><target state="translated">安装失败：{0}</target></segment></unit>
     <unit id="SettingsInstallAgentNotFound"><segment><source>The install finished, but the agent was not found on PATH. Restart Octopus or rescan.</source><target state="translated">安装已完成，但未在 PATH 中找到该智能体。请重启 Octopus 或重新扫描。</target></segment></unit>
+    <unit id="SettingsUpdateAgent"><segment><source>Update</source><target state="translated">更新</target></segment></unit>
+    <unit id="SettingsUpdateAsAdmin"><segment><source>Update as administrator</source><target state="translated">以管理员身份更新</target></segment></unit>
+    <unit id="SettingsUpdateAgentTitle"><segment><source>Update {0}?</source><target state="translated">更新 {0}？</target></segment></unit>
+    <unit id="SettingsUpdateAgentUpdating"><segment><source>Updating…</source><target state="translated">更新中…</target></segment></unit>
+    <unit id="SettingsUpdateAgentFailed"><segment><source>Update failed: {0}</source><target state="translated">更新失败：{0}</target></segment></unit>
+    <unit id="SettingsUpdateTerminalTitle"><segment><source>Updating {0}</source><target state="translated">正在更新 {0}</target></segment></unit>
+    <unit id="SettingsUpdateAvailableBadge"><segment><source>Update to {0}</source><target state="translated">可更新到 {0}</target></segment></unit>
+    <unit id="SettingsUpdateCommandTip"><segment><source>Run: {0}</source><target state="translated">执行：{0}</target></segment></unit>
+    <unit id="SettingsUpdateSessionsNote"><segment><source>Running sessions and terminals will not be interrupted. The updated version will take effect in new sessions.</source><target state="translated">不会强制结束正在运行的会话或终端，新版本将在新会话中生效。</target></segment></unit>
+    <unit id="SettingsUpdateSessionsAndAdapterNote"><segment><source>Running sessions and terminals will not be interrupted. Cached ACP adapter files will also be cleared so new GUI sessions fetch the latest compatible adapter.</source><target state="translated">不会强制结束正在运行的会话或终端；更新完成后将同时清理已缓存的 ACP 适配器，下次新建 GUI 会话时自动拉取匹配的最新版本。</target></segment></unit>
+    <unit id="SettingsUpdateSucceeded"><segment><source>Updated ({0}). Running sessions are untouched; new sessions will use the updated version.</source><target state="translated">更新成功（{0}）。正在运行的会话不受影响，新版本将在新会话中生效。</target></segment></unit>
+    <unit id="SettingsUpdateSucceededWithAdapter"><segment><source>Updated ({0}) and refreshed ACP adapter cache. Start a new session to use the updated version.</source><target state="translated">更新成功（{0}），并已刷新 ACP 适配器缓存；新建会话即可生效。</target></segment></unit>
     <unit id="SettingsInstallAsAdmin"><segment><source>Install as administrator</source><target state="translated">以管理员身份安装</target></segment></unit>
     <unit id="SettingsInstallNeedsAdmin"><segment><source>Needs administrator rights. Click &quot;Install as administrator&quot; to try again.</source><target state="translated">需要管理员权限，请点击「以管理员身份安装」重试。</target></segment></unit>
     <unit id="SettingsInstallRunWithSudo"><segment><source>Needs administrator rights. Run this in a terminal: {0}</source><target state="translated">需要管理员权限，请在终端中运行：{0}</target></segment></unit>
@@ -193,6 +209,7 @@
     <unit id="SettingsEffortNone"><segment><source>None</source><target state="translated">无</target></segment></unit>
     <unit id="SettingsEffortMinimal"><segment><source>Minimal</source><target state="translated">极低</target></segment></unit>
     <unit id="SettingsEffortUltra"><segment><source>Ultra</source><target state="translated">超高</target></segment></unit>
+    <unit id="SettingsEffortPersistent"><segment><source>Persistent</source><target state="translated">持久</target></segment></unit>
     <unit id="SettingsPermDefault"><segment><source>Ask by default</source><target state="translated">默认询问</target></segment></unit>
     <unit id="SettingsPermAcceptEdits"><segment><source>Accept edits</source><target state="translated">自动接受编辑</target></segment></unit>
     <unit id="SettingsPermPlan"><segment><source>Plan mode</source><target state="translated">计划模式</target></segment></unit>
@@ -319,6 +336,8 @@
     <unit id="EffortHigh"><segment><source>High</source><target state="translated">高</target></segment></unit>
     <unit id="EffortXHigh"><segment><source>Extra high</source><target state="translated">极高</target></segment></unit>
     <unit id="EffortMax"><segment><source>Max</source><target state="translated">最大</target></segment></unit>
+    <unit id="EffortUltra"><segment><source>Ultra</source><target state="translated">超高</target></segment></unit>
+    <unit id="EffortPersistent"><segment><source>Persistent</source><target state="translated">持久</target></segment></unit>
     <unit id="EffortLabel"><segment><source>Effort</source><target state="translated">强度</target></segment></unit>
     <unit id="ReasoningEffortLabel"><segment><source>Reasoning effort</source><target state="translated">推理强度</target></segment></unit>
     <unit id="PermissionDefault"><segment><source>Default permissions</source><target state="translated">默认权限</target></segment></unit>
@@ -397,12 +416,27 @@
     <unit id="ExplorerNoProject"><segment><source>No project yet</source><target state="translated">还没有项目</target></segment></unit>
     <unit id="ExplorerNoProjectHint"><segment><source>Add a project to browse its files here.</source><target state="translated">添加一个项目后，这里会显示它的文件。</target></segment></unit>
     <unit id="ExplorerCollapseAll"><segment><source>Collapse all</source><target state="translated">全部折叠</target></segment></unit>
+    <unit id="ExplorerLocateActiveFile"><segment><source>Locate active file</source><target state="translated">定位当前文件</target></segment></unit>
+    <unit id="EditorGoToDefinition"><segment><source>Go to Definition</source><target state="translated">转到定义</target></segment></unit>
+    <unit id="EditorGoToDeclaration"><segment><source>Go to Declaration</source><target state="translated">转到声明</target></segment></unit>
+    <unit id="EditorGoToImplementation"><segment><source>Go to Implementation</source><target state="translated">转到实现</target></segment></unit>
+    <unit id="EditorGoToTypeDefinition"><segment><source>Go to Type Definition</source><target state="translated">转到类型定义</target></segment></unit>
+    <unit id="EditorFindReferences"><segment><source>Find All References</source><target state="translated">查找所有引用</target></segment></unit>
+    <unit id="EditorPeekDefinition"><segment><source>Peek Definition</source><target state="translated">速览定义</target></segment></unit>
+    <unit id="EditorPeekImplementation"><segment><source>Peek Implementation</source><target state="translated">速览实现</target></segment></unit>
+    <unit id="EditorRenameSymbol"><segment><source>Rename Symbol</source><target state="translated">重命名符号</target></segment></unit>
+    <unit id="EditorQuickFix"><segment><source>Quick Fix…</source><target state="translated">快速修复…</target></segment></unit>
+    <unit id="EditorFormatDocument"><segment><source>Format Document</source><target state="translated">格式化文档</target></segment></unit>
+    <unit id="EditorFormatSelection"><segment><source>Format Selection</source><target state="translated">格式化选中代码</target></segment></unit>
     <unit id="ExplorerRefresh"><segment><source>Refresh</source><target state="translated">刷新</target></segment></unit>
     <unit id="ExplorerMore"><segment><source>More</source><target state="translated">更多</target></segment></unit>
     <unit id="ExplorerShowHidden"><segment><source>Show hidden files</source><target state="translated">显示隐藏文件</target></segment></unit>
+    <unit id="ExplorerShowGitStatus"><segment><source>Show Git status</source><target state="translated">显示 Git 状态</target></segment></unit>
     <unit id="ExplorerRevealProject"><segment><source>Show project folder in file manager</source><target state="translated">在文件管理器中显示项目目录</target></segment></unit>
     <unit id="ExplorerReveal"><segment><source>Show in file manager</source><target state="translated">在文件管理器中显示</target></segment></unit>
     <unit id="ExplorerOpen"><segment><source>Open</source><target state="translated">打开</target></segment></unit>
+    <unit id="ExplorerShowDiff"><segment><source>Show diff</source><target state="translated">显示差异</target></segment></unit>
+    <unit id="ExplorerOpenSourceFile"><segment><source>Open source file</source><target state="translated">显示源文件</target></segment></unit>
     <unit id="ExplorerCopyPath"><segment><source>Copy path</source><target state="translated">复制路径</target></segment></unit>
     <unit id="ExplorerCopyRelativePath"><segment><source>Copy relative path</source><target state="translated">复制相对路径</target></segment></unit>
     <unit id="TextMenuCut"><segment><source>Cut</source><target state="translated">剪切</target></segment></unit>
@@ -535,6 +569,13 @@
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source><target state="translated">重启后保留侧边栏中打开的智能体列表；后台标签仅在切到时启动。</target></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source><target state="translated">重启时继续智能体会话</target></segment></unit>
     <unit id="SettingsResumeAgentsHint"><segment><source>Resume each restored agent from its previous session when supported, instead of starting fresh.</source><target state="translated">恢复智能体时自动续接它之前的会话（若支持），而不是开启新会话。</target></segment></unit>
+    <unit id="SettingsAutoResumeInterruptedTurns"><segment><source>Auto-continue interrupted turns</source><target state="translated">重启后自动继续被中断的轮次</target></segment></unit>
+    <unit id="SettingsAutoResumeInterruptedTurnsHint"><segment><source>When a restored agent was mid-turn before Octopus restarted, automatically continue it unless a tool call was still in flight or you already have input.</source><target state="translated">若恢复的智能体在重启前正处于执行中，自动发送续跑提示继续完成；当存在未完成的工具调用或输入框已有内容时，降级为手动确认条。</target></segment></unit>
+    <unit id="SettingsPreventSleep"><segment><source>Prevent computer sleep</source><target state="translated">防止电脑休眠</target></segment></unit>
+    <unit id="SettingsPreventSleepHint"><segment><source>Choose "On", "Agent", or "Off". "Agent" prevents idle sleep while an agent is working so long tasks can finish; closing the lid or sleeping manually still puts the computer to sleep.</source><target state="translated">选择“开启”、“智能体”或“关闭”。“智能体”模式会在智能体工作时防止空闲休眠，方便完成长时间任务；合上盖子或手动休眠仍会使电脑进入睡眠状态。</target></segment></unit>
+    <unit id="SettingsPreventSleepOn"><segment><source>On</source><target state="translated">开启</target></segment></unit>
+    <unit id="SettingsPreventSleepAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="SettingsPreventSleepOff"><segment><source>Off</source><target state="translated">关闭</target></segment></unit>
     <unit id="SettingsTrayShow"><segment><source>Show the tray icon</source><target state="translated">显示托盘图标</target></segment></unit>
     <unit id="SettingsTrayShowHint"><segment><source>An Octopus icon in the notification area (the menu bar on macOS) brings the window back and has a Quit command.</source><target state="translated">在通知区域（macOS 为菜单栏）显示 Octopus 图标，点击可以唤回窗口，右键菜单里有退出。</target></segment></unit>
     <unit id="SettingsTrayClose"><segment><source>Keep running in the tray when the window is closed</source><target state="translated">关闭窗口时保留在托盘</target></segment></unit>
@@ -586,6 +627,10 @@
     <unit id="SettingsUpdateChannelPreview"><segment><source>Previews</source><target state="translated">预览版</target></segment></unit>
     <unit id="SettingsUpdateDefer"><segment><source>Update delay</source><target state="translated">延迟更新</target></segment></unit>
     <unit id="SettingsUpdateDeferHint"><segment><source>Reduce how often automatic updates check and prompt. Manual checks always run immediately.</source><target state="translated">拉长自动检查与更新的间隔，避免更新过于频繁。仍可随时手动检查更新。</target></segment></unit>
+    <unit id="SettingsUpdateAllowRemote"><segment><source>Allow remote updates from web console</source><target state="translated">允许网页控制台下发远程更新</target></segment></unit>
+    <unit id="SettingsUpdateAllowRemoteHint"><segment><source>Disabled by default. When enabled, you can trigger a signed update check and download for this device from the octoterm.si Devices page.</source><target state="translated">默认关闭。开启后，可在 octoterm.si 控制台设备页触发本机检查并下载已签名的官方更新包。</target></segment></unit>
+    <unit id="SettingsUpdateAllowRemoteRestart"><segment><source>Allow automatic restart after remote update</source><target state="translated">远程更新就绪后允许自动重启</target></segment></unit>
+    <unit id="SettingsUpdateAllowRemoteRestartHint"><segment><source>Disabled by default. When enabled, a remote "install" command restarts Octopus automatically once the verified package is ready.</source><target state="translated">默认关闭。开启后，远程下发“更新并重启”指令将在安装包校验完成后自动重启应用。</target></segment></unit>
     <unit id="SettingsUpdateDeferImmediate"><segment><source>Immediately</source><target state="translated">立即更新（不延迟）</target></segment></unit>
     <unit id="SettingsUpdateDefer3Days"><segment><source>Every 3 days</source><target state="translated">每 3 天</target></segment></unit>
     <unit id="SettingsUpdateDefer7Days"><segment><source>Every 7 days</source><target state="translated">每 7 天</target></segment></unit>
@@ -941,6 +986,7 @@
     <unit id="AccountLoginOpenLink"><segment><source>Open sign-in link</source><target state="translated">打开授权链接</target></segment></unit>
     <unit id="AccountLoginCopyLink"><segment><source>Copy sign-in link</source><target state="translated">复制授权链接</target></segment></unit>
     <unit id="AccountLoginCopiedLink"><segment><source>Link copied</source><target state="translated">已复制链接</target></segment></unit>
+    <unit id="AccountLoginPasteTerminal"><segment><source>Paste into terminal</source><target state="translated">粘贴到终端</target></segment></unit>
     <unit id="AccountLoginRestart"><segment><source>Restart login command</source><target state="translated">重新运行登录命令</target></segment></unit>
     <unit id="AccountLoginRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
     <unit id="AccountLoginTerminalHint"><segment><source>{0}-click links to open · Type or paste directly in the terminal</source><target state="translated">按住 {0} 点击终端链接打开 · 可直接在终端中输入或粘贴</target></segment></unit>
@@ -1068,6 +1114,11 @@
     <unit id="AgentGuiContinueInTerminal"><segment><source>Continue in Terminal</source><target state="translated">在终端继续</target></segment></unit>
     <unit id="AgentGuiReconnect"><segment><source>Reconnect</source><target state="translated">重新连接</target></segment></unit>
     <unit id="AgentGuiConnectionLost"><segment><source>Connection lost</source><target state="translated">连接已断开</target></segment></unit>
+    <unit id="AgentGuiInterruptedTurnTitle"><segment><source>Previous turn was interrupted</source><target state="translated">上一轮执行被中断</target></segment></unit>
+    <unit id="AgentGuiInterruptedTurnMessage"><segment><source>Octopus restarted while this agent was still responding.</source><target state="translated">客户端重启时，智能体仍在响应中。</target></segment></unit>
+    <unit id="AgentGuiInterruptedTurnToolInFlightMessage"><segment><source>A tool call was still running when Octopus restarted. Review its state before continuing.</source><target state="translated">重启时仍有工具调用在执行中，请确认状态后再手动继续。</target></segment></unit>
+    <unit id="AgentGuiInterruptedTurnContinue"><segment><source>Continue turn</source><target state="translated">继续执行</target></segment></unit>
+    <unit id="AgentGuiInterruptedTurnResumePrompt"><segment><source>The previous turn was interrupted by a client restart. Please continue from where you left off.</source><target state="translated">上一轮执行因客户端重启而中断，请从刚才中断的地方继续完成。</target></segment></unit>
     <unit id="AgentGuiEmptyTitle"><segment><source>Start a conversation with {0}</source><target state="translated">开始与 {0} 对话</target></segment></unit>
     <unit id="AgentGuiEmptyHint"><segment><source>Messages, tool runs, inline diffs and approvals stream directly over ACP.</source><target state="translated">消息、工具执行、代码 Diff 与权限审批将通过 ACP 协议实时呈现。</target></segment></unit>
     <unit id="AgentGuiThinkingLabel"><segment><source>Thinking</source><target state="translated">思考过程</target></segment></unit>
@@ -1103,6 +1154,11 @@
     <unit id="AgentGuiToolDone"><segment><source>Done</source><target state="translated">完成</target></segment></unit>
     <unit id="AgentGuiToolFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
     <unit id="AgentGuiModeLabel"><segment><source>Mode</source><target state="translated">模式</target></segment></unit>
+    <unit id="AgentGuiCustomAgentsLabel"><segment><source>Custom Agents</source><target state="translated">自定义 Agent</target></segment></unit>
+    <unit id="AgentGuiConfigureCustomAgents"><segment><source>Configure Custom Agents...</source><target state="translated">配置自定义 Agent...</target></segment></unit>
+    <unit id="AgentGuiCreateCustomAgent"><segment><source>New Custom Agent</source><target state="translated">新建自定义 Agent</target></segment></unit>
+    <unit id="AgentGuiEditCustomAgent"><segment><source>Edit agent file</source><target state="translated">编辑 Agent 文件</target></segment></unit>
+    <unit id="AgentGuiCustomAgentUnreadable"><segment><source>Cannot use custom agent "{0}". Check that its file is readable, contains instructions, and is no larger than 256 KiB, then try again.</source><target state="translated">无法使用自定义 Agent“{0}”。请检查文件是否可读、包含指令且大小不超过 256 KiB，然后重试。</target></segment></unit>
     <unit id="AgentGuiPermissionLabel"><segment><source>Permission</source><target state="translated">权限</target></segment></unit>
     <unit id="AgentGuiModelLabel"><segment><source>Model</source><target state="translated">模型</target></segment></unit>
     <unit id="AgentGuiEffortLabel"><segment><source>Effort</source><target state="translated">深度</target></segment></unit>
@@ -1290,6 +1346,7 @@
     <unit id="AgentGuiActivityTrayTitleShells"><segment><source>Background Terminals</source><target state="translated">后台终端</target></segment></unit>
     <unit id="AgentGuiActivityTrayTitleTasks"><segment><source>Task List</source><target state="translated">任务清单</target></segment></unit>
     <unit id="AgentGuiActivityTrayTitleCollab"><segment><source>Collaboration</source><target state="translated">协作会话</target></segment></unit>
+    <unit id="AgentGuiActivityTrayTitleBackgroundTasks"><segment><source>Background Tasks</source><target state="translated">后台任务</target></segment></unit>
     <unit id="AgentGuiActivityTraySubagentsSummary"><segment><source>{0}/{1} SubAgents</source><target state="translated">{0}/{1} 子智能体</target></segment></unit>
     <unit id="AgentGuiActivityTrayShellsRunningSummary"><segment><source>{0} bg running</source><target state="translated">{0} 个后台运行中</target></segment></unit>
     <unit id="AgentGuiActivityTrayShellsCountSummary"><segment><source>{0} bg terminals</source><target state="translated">{0} 个后台终端</target></segment></unit>
@@ -1298,6 +1355,12 @@
     <unit id="AgentGuiActivityTrayCollabWaitingSummary"><segment><source>{0} awaiting approval · {1} collab</source><target state="translated">{0} 个待审批 · 共 {1} 个</target></segment></unit>
     <unit id="AgentGuiActivityTrayCollabCountSummary"><segment><source>{0}/{1} collab</source><target state="translated">{0}/{1} 协作</target></segment></unit>
     <unit id="AgentGuiActivityTrayCollabSectionTitle"><segment><source>Collaboration Sessions</source><target state="translated">协作会话</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksRunningSummary"><segment><source>{0} bg tasks running</source><target state="translated">{0} 个后台任务运行中</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksFailedSummary"><segment><source>{0} bg tasks failed</source><target state="translated">{0} 个后台任务失败</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksCountSummary"><segment><source>{0} bg tasks</source><target state="translated">{0} 个后台任务</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksClear"><segment><source>Clear</source><target state="translated">清空</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksClearTooltip"><segment><source>Clear all background tasks from the tray</source><target state="translated">清空托盘中的所有后台任务</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTaskDismissTooltip"><segment><source>Dismiss background task</source><target state="translated">关闭此后台任务</target></segment></unit>
     <unit id="AgentGuiActivityTrayToggle"><segment><source>Expand or collapse active runs</source><target state="translated">展开或收起后台运行托盘</target></segment></unit>
     <unit id="AgentGuiActivityTrayDetails"><segment><source>Details</source><target state="translated">详情</target></segment></unit>
     <unit id="AgentGuiComposerFooterCache"><segment><source>Cache {0}</source><target state="translated">缓存 {0}</target></segment></unit>
@@ -1570,6 +1633,8 @@
     <unit id="SettingsAcpClientTerminal"><segment><source>Client-hosted terminals (ACP terminal/*)</source><target state="translated">客户端托管终端执行（ACP terminal/*）</target></segment></unit>
     <unit id="SettingsAcpClientTerminalHint"><segment><source>Advertise terminal/* callbacks so ACP agents can spawn and monitor commands inside Octopus. Off by default.</source><target state="translated">声明 terminal/* 回调，允许 ACP 智能体通过 Octopus 创建与监控命令执行（默认关闭）。</target></segment></unit>
     <unit id="AgentGuiForkSession"><segment><source>Fork session</source><target state="translated">分叉会话</target></segment></unit>
+    <unit id="AgentGuiForkFromTurn"><segment><source>Fork new session from here</source><target state="translated">从此处分叉新会话</target></segment></unit>
+    <unit id="AgentGuiForkPendingBanner"><segment><source>Forked from an earlier turn — prior context will carry into your next message</source><target state="translated">已从此对话节点分叉 — 下条消息将自动携带此前的对话上下文</target></segment></unit>
     <unit id="AgentGuiQuoteReply"><segment><source>Quote reply</source><target state="translated">引用回复</target></segment></unit>
     <unit id="AgentGuiSideQuest"><segment><source>New session with selection</source><target state="translated">带着选中内容开新会话</target></segment></unit>
     <unit id="AgentGuiSessionHistory"><segment><source>ACP sessions</source><target state="translated">ACP 会话历史</target></segment></unit>
@@ -2745,58 +2810,22 @@
     <unit id="WebPreviewForward"><segment><source>Forward</source><target state="translated">前进</target></segment></unit>
     <unit id="WebPreviewReload"><segment><source>Reload</source><target state="translated">刷新</target></segment></unit>
     <unit id="WebPreviewOpenExternal"><segment><source>Open in External Browser</source><target state="translated">在外部浏览器中打开</target></segment></unit>
-    <unit id="WebPreviewAddressPlaceholder"><segment><source>Enter localhost URL (e.g. http://localhost:3000)…</source><target state="translated">输入本地预览地址（如 http://localhost:3000）…</target></segment></unit>
+    <unit id="WebPreviewAddressPlaceholder"><segment><source>Enter URL (http://, https://, or file://)…</source><target state="translated">输入网页地址（http://、https:// 或 file://）…</target></segment></unit>
     <unit id="WebPreviewViewportDesktop"><segment><source>Desktop</source><target state="translated">桌面</target></segment></unit>
     <unit id="WebPreviewViewportTablet"><segment><source>Tablet (768×1024)</source><target state="translated">平板 (768×1024)</target></segment></unit>
     <unit id="WebPreviewViewportMobile"><segment><source>Mobile (390×844)</source><target state="translated">手机 (390×844)</target></segment></unit>
     <unit id="WebPreviewUnavailableTitle"><segment><source>Built-in Web Preview unavailable</source><target state="translated">内置网页预览暂不可用</target></segment></unit>
     <unit id="WebPreviewLoadFailedTitle"><segment><source>Unable to load preview</source><target state="translated">无法加载预览页面</target></segment></unit>
-    <unit id="WebPreviewLoadFailedHint"><segment><source>Make sure your local dev server is running and reachable.</source><target state="translated">请确认本地开发服务器正在运行且端口可访问。</target></segment></unit>
+    <unit id="WebPreviewLoadFailedHint"><segment><source>Check that the address is reachable or the local file exists, then edit the address or retry.</source><target state="translated">请确认地址可访问或本地文件存在且可读，也可修改地址后重试。</target></segment></unit>
     <unit id="WebPreviewRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
     <unit id="WebPreviewEmptyTitle"><segment><source>Preview local web apps</source><target state="translated">预览本地 Web 应用</target></segment></unit>
-    <unit id="WebPreviewEmptyHint"><segment><source>Enter a localhost URL above (e.g. http://localhost:5173) or click Preview on an HTML file.</source><target state="translated">在上方地址栏输入本地服务地址（如 http://localhost:5173），或在 HTML 文件中点击预览。</target></segment></unit>
+    <unit id="WebPreviewEmptyHint"><segment><source>Enter an http://, https://, or file:// address above, or click Preview on an HTML file.</source><target state="translated">在上方地址栏输入 http://、https:// 或 file:// 地址，或在 HTML 文件中点击预览。</target></segment></unit>
     <unit id="WebPreviewPolicyBlockedTitle"><segment><source>URL blocked by preview policy</source><target state="translated">预览安全策略已拦截该地址</target></segment></unit>
     <unit id="WebPreviewHtmlButton"><segment><source>Preview</source><target state="translated">预览</target></segment></unit>
     <unit id="WebPreviewHtmlButtonTip"><segment><source>Preview HTML in split pane</source><target state="translated">在右侧分屏预览 HTML</target></segment></unit>
     <unit id="TunnelsPreview"><segment><source>Open in Web Preview</source><target state="translated">在内置预览中打开</target></segment></unit>
     <unit id="WebPreviewDeferredHint"><segment><source>Restored preview tab — click Load to connect.</source><target state="translated">已恢复的预览标签页 — 点击加载以连接。</target></segment></unit>
     <unit id="WebPreviewLoadNow"><segment><source>Load Preview</source><target state="translated">加载预览</target></segment></unit>
-    <unit id="SettingsExpDebugger"><segment><source>Integrated debugger (DAP)</source><target state="translated">集成调试器（DAP）</target></segment></unit>
-    <unit id="SettingsExpDebuggerHint"><segment><source>Enable local DAP debugging (netcoredbg) with editor gutter breakpoints, paused-line highlight, and the Debug panel.</source><target state="translated">启用本地 DAP 调试（netcoredbg），支持编辑器断点沟槽、暂停行高亮和调试侧栏面板。</target></segment></unit>
-    <unit id="ExplorerTabDebug"><segment><source>Debug</source><target state="translated">调试</target></segment></unit>
-    <unit id="DebugLaunchTargetLabel"><segment><source>Program / DLL</source><target state="translated">目标程序 / DLL</target></segment></unit>
-    <unit id="DebugLaunchTargetPlaceholder"><segment><source>bin/Debug/net10.0/App.dll</source><target state="translated">bin/Debug/net10.0/App.dll</target></segment></unit>
-    <unit id="DebugLaunchArgsLabel"><segment><source>Arguments</source><target state="translated">启动参数</target></segment></unit>
-    <unit id="DebugLaunchArgsPlaceholder"><segment><source>Optional arguments</source><target state="translated">可选命令行参数</target></segment></unit>
-    <unit id="DebugLaunchCwdLabel"><segment><source>Working directory</source><target state="translated">工作目录</target></segment></unit>
-    <unit id="DebugLaunchCwdPlaceholder"><segment><source>Project root</source><target state="translated">项目根目录</target></segment></unit>
-    <unit id="DebugBuildBeforeLaunch"><segment><source>Build before launch (dotnet build)</source><target state="translated">启动前构建（dotnet build）</target></segment></unit>
-    <unit id="DebugStart"><segment><source>Start debugging (F5)</source><target state="translated">开始调试 (F5)</target></segment></unit>
-    <unit id="DebugStop"><segment><source>Stop</source><target state="translated">停止</target></segment></unit>
-    <unit id="DebugContinue"><segment><source>Continue (F5)</source><target state="translated">继续 (F5)</target></segment></unit>
-    <unit id="DebugStepOver"><segment><source>Step over (F10)</source><target state="translated">单步跳过 (F10)</target></segment></unit>
-    <unit id="DebugStepIn"><segment><source>Step into (F11)</source><target state="translated">单步进入 (F11)</target></segment></unit>
-    <unit id="DebugStepOut"><segment><source>Step out (Shift+F11)</source><target state="translated">单步跳出 (Shift+F11)</target></segment></unit>
-    <unit id="DebugPause"><segment><source>Pause</source><target state="translated">暂停</target></segment></unit>
-    <unit id="DebugStatusIdle"><segment><source>Idle</source><target state="translated">空闲</target></segment></unit>
-    <unit id="DebugStatusStarting"><segment><source>Starting…</source><target state="translated">正在启动…</target></segment></unit>
-    <unit id="DebugStatusRunning"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
-    <unit id="DebugStatusPaused"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
-    <unit id="DebugStatusTerminated"><segment><source>Stopped</source><target state="translated">已停止</target></segment></unit>
-    <unit id="DebugStatusError"><segment><source>Error</source><target state="translated">错误</target></segment></unit>
-    <unit id="DebugAdapterMissingTitle"><segment><source>netcoredbg not found</source><target state="translated">未检测到 netcoredbg</target></segment></unit>
-    <unit id="DebugAdapterMissingBody"><segment><source>Install netcoredbg on PATH to debug .NET programs: {0}</source><target state="translated">请安装 netcoredbg 并加入 PATH 以调试 .NET 程序：{0}</target></segment></unit>
-    <unit id="DebugSectionCallStack"><segment><source>Call stack</source><target state="translated">调用栈</target></segment></unit>
-    <unit id="DebugSectionVariables"><segment><source>Variables</source><target state="translated">变量</target></segment></unit>
-    <unit id="DebugSectionConsole"><segment><source>Debug console</source><target state="translated">调试控制台</target></segment></unit>
-    <unit id="DebugCallStackEmpty"><segment><source>Not paused</source><target state="translated">未暂停</target></segment></unit>
-    <unit id="DebugVariablesEmpty"><segment><source>No locals in current frame</source><target state="translated">当前栈帧无局部变量</target></segment></unit>
-    <unit id="DebugConsolePlaceholder"><segment><source>Evaluate expression…</source><target state="translated">输入表达式求值…</target></segment></unit>
-    <unit id="DebugConsoleClear"><segment><source>Clear console</source><target state="translated">清空控制台</target></segment></unit>
-    <unit id="DebugConsoleEmpty"><segment><source>Debug output and expression results appear here.</source><target state="translated">调试输出与表达式求值结果将显示在这里。</target></segment></unit>
-    <unit id="DebugRescanAdapter"><segment><source>Rescan adapter</source><target state="translated">重新检测调试器</target></segment></unit>
-    <unit id="DebugRunConfigPicker"><segment><source>Run configuration</source><target state="translated">运行配置</target></segment></unit>
-    <unit id="DebugRunConfigNone"><segment><source>Custom target</source><target state="translated">自定义目标</target></segment></unit>
     <unit id="ExplorerUploadFilesMenu"><segment><source>Upload files…</source><target state="translated">上传文件…</target></segment></unit>
     <unit id="ExplorerUploadFoldersMenu"><segment><source>Upload folders…</source><target state="translated">上传文件夹…</target></segment></unit>
     <unit id="ExplorerUploadFilesTitle"><segment><source>Select files to upload</source><target state="translated">选择要上传的文件</target></segment></unit>
@@ -2867,6 +2896,16 @@
     <unit id="BotCalendarRemainingDays"><segment><source>{0}d left</source><target state="translated">剩 {0} 天</target></segment></unit>
     <unit id="BotCalendarUnscheduledBadge"><segment><source>Unscheduled</source><target state="translated">未排期</target></segment></unit>
     <unit id="BotCalendarOpenInCalendar"><segment><source>View in Calendar</source><target state="translated">在日历中查看</target></segment></unit>
+    <unit id="BotCalendarViewTasks"><segment><source>Tasks</source><target state="translated">任务看板</target></segment></unit>
+    <unit id="BotCalendarViewRoutines"><segment><source>Routines</source><target state="translated">周期例程</target></segment></unit>
+    <unit id="BotCalendarMoreMenu"><segment><source>More</source><target state="translated">更多</target></segment></unit>
+    <unit id="BotCalendarShowCompleted"><segment><source>Show completed</source><target state="translated">显示已完成</target></segment></unit>
+    <unit id="BotCalendarRoutinesEmptyTitle"><segment><source>No scheduled routines</source><target state="translated">暂无周期例程</target></segment></unit>
+    <unit id="BotCalendarRoutinesEmptyDescription"><segment><source>Ask a Bot to create a recurring schedule, or attach an auto follow-up to a work item.</source><target state="translated">在对话中让 Bot 创建定时任务，或给工作项绑定自动跟进后，会集中显示在这里。</target></segment></unit>
+    <unit id="BotCalendarInspectorDependenciesLabel"><segment><source>Dependencies</source><target state="translated">前置依赖</target></segment></unit>
+    <unit id="BotCalendarInspectorAddDependency"><segment><source>Add dependency</source><target state="translated">添加依赖</target></segment></unit>
+    <unit id="BotCalendarInspectorQuickPickHeading"><segment><source>Scheduled tasks</source><target state="translated">当前排期任务</target></segment></unit>
+    <unit id="BotCalendarInspectorOpenRoutines"><segment><source>Manage in Routines</source><target state="translated">在周期例程中管理</target></segment></unit>
     <unit id="BotWorkItemDialogStartLabel"><segment><source>Start date / time</source><target state="translated">开始日期 / 时间</target></segment></unit>
     <unit id="BotWorkItemDialogStartPlaceholder"><segment><source>e.g. 2026-12-10 or 2026-12-10 09:00</source><target state="translated">如 2026-12-10 或 2026-12-10 09:00</target></segment></unit>
     <unit id="BotWorkItemDialogDueLabel"><segment><source>Due / end date / time</source><target state="translated">截止 / 结束日期 / 时间</target></segment></unit>
@@ -2978,5 +3017,191 @@
     <unit id="PermissionAutoDesc"><segment><source>Automatically approve safe edits and commands.</source><target state="translated">自动批准安全的文件修改与命令。</target></segment></unit>
     <unit id="PermissionDontAskDesc"><segment><source>Proceed without interactive approval prompts.</source><target state="translated">不再弹出交互式审批确认。</target></segment></unit>
     <unit id="PermissionFullDesc"><segment><source>Unrestricted access to files and shell commands.</source><target state="translated">完全访问权限，无限制执行命令与文件修改。</target></segment></unit>
+    <unit id="VideoFileEmpty"><segment><source>This video file is empty.</source><target state="translated">该视频文件为空。</target></segment></unit>
+    <unit id="VideoLoopOn"><segment><source>Loop playback: on</source><target state="translated">循环播放：开启</target></segment></unit>
+    <unit id="VideoLoopOff"><segment><source>Loop playback: off</source><target state="translated">循环播放：关闭</target></segment></unit>
+    <unit id="MentionPickerHeaderTitle"><segment><source>Mention</source><target state="translated">引用上下文</target></segment></unit>
+    <unit id="MentionPickerSearchHeader"><segment><source>Search "@{0}"</source><target state="translated">搜索 "@{0}"</target></segment></unit>
+    <unit id="MentionPickerBackTip"><segment><source>Back to categories</source><target state="translated">返回分类目录</target></segment></unit>
+    <unit id="MentionPickerCategorySessions"><segment><source>Sessions</source><target state="translated">会话</target></segment></unit>
+    <unit id="MentionPickerCategoryFiles"><segment><source>Files</source><target state="translated">文件</target></segment></unit>
+    <unit id="MentionPickerCategoryAgents"><segment><source>Local Agents</source><target state="translated">本机智能体</target></segment></unit>
+    <unit id="MentionPickerCategoryDevices"><segment><source>Remote Devices</source><target state="translated">远程设备</target></segment></unit>
+    <unit id="MentionPickerCategoryPlugins"><segment><source>Plugins</source><target state="translated">插件上下文</target></segment></unit>
+    <unit id="MentionPickerBadgeSession"><segment><source>Session</source><target state="translated">会话</target></segment></unit>
+    <unit id="MentionPickerBadgeFile"><segment><source>File</source><target state="translated">文件</target></segment></unit>
+    <unit id="MentionPickerBadgeAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="MentionPickerBadgeDevice"><segment><source>Device</source><target state="translated">设备</target></segment></unit>
+    <unit id="MentionPickerBadgePlugin"><segment><source>Plugin</source><target state="translated">插件</target></segment></unit>
+    <unit id="MentionPickerSectionSuggested"><segment><source>Suggested</source><target state="translated">常用推荐</target></segment></unit>
+    <unit id="MentionPickerSectionBrowse"><segment><source>Browse</source><target state="translated">按类别浏览</target></segment></unit>
+    <unit id="MentionPickerDeviceNewBranchShort"><segment><source>New branch</source><target state="translated">新建分支</target></segment></unit>
+    <unit id="MentionPickerDeviceCountSummary"><segment><source>{0} devices · {1}</source><target state="translated">{0} 台设备 · {1}</target></segment></unit>
+    <unit id="MentionPickerItemCount"><segment><source>{0} items</source><target state="translated">共 {0} 项</target></segment></unit>
+    <unit id="MentionPickerEmptyCategory"><segment><source>No matches in this category</source><target state="translated">当前类别下没有匹配项</target></segment></unit>
+    <unit id="MentionPickerSearchAllAction"><segment><source>Search all categories</source><target state="translated">在全部类别中搜索</target></segment></unit>
+    <unit id="MentionPickerFooterRoot"><segment><source>↑↓ Navigate · Enter Insert or open · Type to search</source><target state="translated">↑↓ 选择 · Enter 插入或进入 · 直接输入全局搜索</target></segment></unit>
+    <unit id="MentionPickerFooterCategory"><segment><source>↑↓ Navigate · Enter Insert · ← Back · Esc Close</source><target state="translated">↑↓ 选择 · Enter 插入 · ← 返回 · Esc 关闭</target></segment></unit>
+    <unit id="MentionPickerFooterSearch"><segment><source>↑↓ Navigate · Enter Insert · Esc Close</source><target state="translated">↑↓ 选择 · Enter 插入 · Esc 关闭</target></segment></unit>
+    <unit id="BotSettingsAutoCompact"><segment><source>Auto-compact context</source><target state="translated">自动压缩上下文</target></segment></unit>
+    <unit id="BotSettingsAutoCompactThreshold"><segment><source>Auto-compact threshold</source><target state="translated">自动压缩阈值</target></segment></unit>
+    <unit id="ExplorerOpenExternal"><segment><source>Open with default app</source><target state="translated">使用外部程序打开</target></segment></unit>
+    <unit id="ExplorerOpenWebPreview"><segment><source>Open in Web Preview</source><target state="translated">在内置预览中打开</target></segment></unit>
+    <unit id="SettingsTerminalLineHeight"><segment><source>Line height</source><target state="translated">行间距</target></segment></unit>
+    <unit id="SettingsTerminalLineHeightHint"><segment><source>Cell height multiplier relative to font size (0.8–2.5).</source><target state="translated">终端单元格高度相对于字号的倍数（0.8–2.5）。</target></segment></unit>
+    <unit id="SettingsNotificationsGroup"><segment><source>Notifications</source><target state="translated">通知</target></segment></unit>
+    <unit id="SettingsSystemNotifications"><segment><source>System notifications</source><target state="translated">系统通知</target></segment></unit>
+    <unit id="SettingsSystemNotificationsHint"><segment><source>Send desktop system notifications when tasks finish or need your attention.</source><target state="translated">在任务完成或需要审批时发送操作系统桌面通知。</target></segment></unit>
+    <unit id="SettingsNotifyOnTaskComplete"><segment><source>Notify when tasks complete</source><target state="translated">任务完成时通知</target></segment></unit>
+    <unit id="SettingsNotifyOnTaskCompleteHint"><segment><source>Show a notification when an agent finishes a turn.</source><target state="translated">智能体完成一轮任务时提醒。</target></segment></unit>
+    <unit id="SettingsNotifyOnWaiting"><segment><source>Notify when waiting for input</source><target state="translated">等待审批或输入时通知</target></segment></unit>
+    <unit id="SettingsNotifyOnWaitingHint"><segment><source>Show a notification when an agent pauses for approval or input.</source><target state="translated">智能体暂停等待权限审批或回答问题时提醒。</target></segment></unit>
+    <unit id="SettingsNotifyOnlyWhenUnfocused"><segment><source>Only when window is unfocused</source><target state="translated">仅在窗口未聚焦时发送系统通知</target></segment></unit>
+    <unit id="SettingsNotifyOnlyWhenUnfocusedHint"><segment><source>Skip OS banners while you are actively working inside Octopus.</source><target state="translated">当前正在使用 Octopus 窗口时不弹出系统横幅。</target></segment></unit>
+    <unit id="SettingsNotifyPlaySound"><segment><source>Notification sound</source><target state="translated">通知提示音</target></segment></unit>
+    <unit id="SettingsNotifyPlaySoundHint"><segment><source>Play the default system sound with desktop notifications.</source><target state="translated">发送系统通知时播放默认提示音。</target></segment></unit>
+    <unit id="AgentCompletedToast"><segment><source>{0} finished its task</source><target state="translated">{0} 已完成任务</target></segment></unit>
+    <unit id="AgentGuiQuoteLabel"><segment><source>Quote</source><target state="translated">引用</target></segment></unit>
+    <unit id="AgentGuiQuoteCountHeader"><segment><source>{0} quotes</source><target state="translated">已引用 {0} 段内容</target></segment></unit>
+    <unit id="AgentGuiQuoteClearAll"><segment><source>Clear all</source><target state="translated">全部清空</target></segment></unit>
+    <unit id="AgentGuiQuoteLineCount"><segment><source>{0} lines</source><target state="translated">{0} 行</target></segment></unit>
+    <unit id="AgentGuiQuoteTruncated"><segment><source>Truncated</source><target state="translated">已截断</target></segment></unit>
+    <unit id="AgentGuiQuoteExpandTip"><segment><source>Expand quote</source><target state="translated">展开引用</target></segment></unit>
+    <unit id="AgentGuiQuoteCollapseTip"><segment><source>Collapse quote</source><target state="translated">收起引用</target></segment></unit>
+    <unit id="AgentGuiQuoteExpandLabel"><segment><source>Show more</source><target state="translated">展开</target></segment></unit>
+    <unit id="AgentGuiQuoteCollapseLabel"><segment><source>Show less</source><target state="translated">收起</target></segment></unit>
+    <unit id="AgentGuiQuoteComposerPlaceholder"><segment><source>Add a reply to the quoted text…</source><target state="translated">针对引用内容输入回复…</target></segment></unit>
+    <unit id="AgentGuiQuoteBadgeTip"><segment><source>{0} quoted excerpt(s)</source><target state="translated">包含 {0} 段引用</target></segment></unit>
+    <unit id="McpAssignSearchPlaceholder"><segment><source>Search agents…</source><target state="translated">搜索智能体…</target></segment></unit>
+    <unit id="McpAssignInstalledOnly"><segment><source>Installed only</source><target state="translated">仅显示已安装</target></segment></unit>
+    <unit id="McpAssignSelectAll"><segment><source>Select all</source><target state="translated">全选</target></segment></unit>
+    <unit id="McpAssignClearSelection"><segment><source>Clear</source><target state="translated">清空</target></segment></unit>
+    <unit id="McpAssignSelectedCount"><segment><source>{0} selected</source><target state="translated">已选 {0} 个</target></segment></unit>
+    <unit id="McpAssignInstalledBadge"><segment><source>Installed</source><target state="translated">已安装</target></segment></unit>
+    <unit id="McpAssignNoMatch"><segment><source>No matching agents</source><target state="translated">没有匹配的智能体</target></segment></unit>
+    <unit id="McpAssignNoneSelected"><segment><source>No agents assigned</source><target state="translated">未分配智能体</target></segment></unit>
+    <unit id="McpAssignUnknownIdsHint"><segment><source>Saved custom agent IDs:</source><target state="translated">已保留的自定义智能体 ID：</target></segment></unit>
+    <unit id="LaunchMcpHeading"><segment><source>MCP Servers</source><target state="translated">MCP 服务</target></segment></unit>
+    <unit id="LaunchMcpSummaryDefault"><segment><source>Default ({0}/{1})</source><target state="translated">默认 ({0}/{1})</target></segment></unit>
+    <unit id="LaunchMcpSummaryCustom"><segment><source>Custom ({0}/{1})</source><target state="translated">已自定义 ({0}/{1})</target></segment></unit>
+    <unit id="LaunchMcpSummaryDisabled"><segment><source>All disabled (0/{0})</source><target state="translated">已全部禁用 (0/{0})</target></segment></unit>
+    <unit id="LaunchMcpResetDefault"><segment><source>Reset to default</source><target state="translated">恢复默认</target></segment></unit>
+    <unit id="LaunchMcpSearchPlaceholder"><segment><source>Filter MCP servers…</source><target state="translated">筛选 MCP 服务…</target></segment></unit>
+    <unit id="LaunchMcpGloballyDisabledTag"><segment><source>Off globally</source><target state="translated">全局未启用</target></segment></unit>
+    <unit id="LaunchMcpUnassignedTag"><segment><source>Not default</source><target state="translated">未默认分配</target></segment></unit>
+    <unit id="LaunchMcpTeamTag"><segment><source>Team</source><target state="translated">团队</target></segment></unit>
+    <unit id="LaunchMcpTeamCloudTag"><segment><source>Team Cloud</source><target state="translated">团队云端</target></segment></unit>
+    <unit id="LaunchMcpAcpOnlyHint"><segment><source>Per-session MCP override applies to ACP GUI sessions; terminal launch uses this agent's own config.</source><target state="translated">按会话覆写 MCP 仅对 ACP GUI 模式生效，终端模式将使用智能体自身配置。</target></segment></unit>
+    <unit id="LaunchMcpManageLink"><segment><source>Manage MCP</source><target state="translated">管理 MCP</target></segment></unit>
+    <unit id="SessionMcpButtonTip"><segment><source>Session MCP servers</source><target state="translated">查看当前会话 MCP</target></segment></unit>
+    <unit id="SessionMcpTitle"><segment><source>Session MCP Servers</source><target state="translated">会话 MCP 详情</target></segment></unit>
+    <unit id="SessionMcpManage"><segment><source>Settings</source><target state="translated">管理设置</target></segment></unit>
+    <unit id="SessionMcpSummaryLoaded"><segment><source>{0} loaded</source><target state="translated">已加载 {0}</target></segment></unit>
+    <unit id="SessionMcpSummarySkipped"><segment><source>{0} skipped</source><target state="translated">跳过 {0}</target></segment></unit>
+    <unit id="SessionMcpSummaryFailed"><segment><source>{0} failed</source><target state="translated">失败 {0}</target></segment></unit>
+    <unit id="SessionMcpOverrideBadge"><segment><source>Session override</source><target state="translated">会话自定义</target></segment></unit>
+    <unit id="SessionMcpDefaultBadge"><segment><source>Default rules</source><target state="translated">默认规则</target></segment></unit>
+    <unit id="SessionMcpEmpty"><segment><source>No MCP servers are loaded for this session.</source><target state="translated">当前会话未加载任何 MCP 服务。</target></segment></unit>
+    <unit id="SessionMcpStateLoaded"><segment><source>Loaded</source><target state="translated">已加载</target></segment></unit>
+    <unit id="SessionMcpStateSkipped"><segment><source>Unsupported</source><target state="translated">不支持传输</target></segment></unit>
+    <unit id="SessionMcpStateInvalid"><segment><source>Invalid config</source><target state="translated">配置无效</target></segment></unit>
+    <unit id="SessionMcpStateFailed"><segment><source>Failed</source><target state="translated">启动失败</target></segment></unit>
+    <unit id="SessionMcpSourceUser"><segment><source>User</source><target state="translated">用户</target></segment></unit>
+    <unit id="SessionMcpSourceTeam"><segment><source>Team</source><target state="translated">团队</target></segment></unit>
+    <unit id="SessionMcpSourceTeamCloud"><segment><source>Team Cloud</source><target state="translated">团队云端</target></segment></unit>
+    <unit id="SessionMcpSourceLegacyAcp"><segment><source>Legacy ACP</source><target state="translated">ACP 配置</target></segment></unit>
+    <unit id="SessionMcpSourceBot"><segment><source>Bot</source><target state="translated">Bot 连接器</target></segment></unit>
+    <unit id="SessionMcpSourceBuiltIn"><segment><source>Built-in</source><target state="translated">内置</target></segment></unit>
+    <unit id="SessionMcpSourcePlugin"><segment><source>Plugin</source><target state="translated">插件</target></segment></unit>
+    <unit id="SessionMcpInspectTools"><segment><source>Tools</source><target state="translated">查看工具</target></segment></unit>
+    <unit id="SessionMcpInspectingTools"><segment><source>Probing…</source><target state="translated">探测中…</target></segment></unit>
+    <unit id="SessionMcpToolsCount"><segment><source>{0} tool(s)</source><target state="translated">{0} 个工具</target></segment></unit>
+    <unit id="SessionMcpNoTools"><segment><source>Connected, no tools exposed.</source><target state="translated">已连接，但未暴露工具。</target></segment></unit>
+    <unit id="SessionMcpAdjustSection"><segment><source>Customize for this session</source><target state="translated">调整本会话 MCP</target></segment></unit>
+    <unit id="SessionMcpPendingReconnectHint"><segment><source>Changes take effect after reconnecting the session.</source><target state="translated">更改将在重连会话后生效。</target></segment></unit>
+    <unit id="SessionMcpApplyAndReconnect"><segment><source>Apply &amp; Reconnect</source><target state="translated">应用并重连</target></segment></unit>
+    <unit id="SessionMcpTerminalReadOnlyHint"><segment><source>CLI terminal sessions inject MCP servers at launch. Start a new session to change them.</source><target state="translated">终端会话在启动时注入 MCP，如需调整请新建会话。</target></segment></unit>
+    <unit id="ExternalImportTitle"><segment><source>Import from Orca or T3 Code</source><target state="translated">从 Orca / T3 Code 一键导入</target></segment></unit>
+    <unit id="ExternalImportDescription"><segment><source>Bring over your projects, git worktrees, run scripts, recent 14-day agent sessions, and Orca bots in one click.</source><target state="translated">一键迁入项目、Git Worktree、运行脚本、近 14 天活跃 Agent 会话以及 Orca Bot。</target></segment></unit>
+    <unit id="ExternalImportAction"><segment><source>Import from Orca / T3 Code</source><target state="translated">从 Orca / T3 Code 导入</target></segment></unit>
+    <unit id="ExternalImportTooltip"><segment><source>Import from Orca / T3 Code</source><target state="translated">从 Orca / T3 Code 一键导入</target></segment></unit>
+    <unit id="ExternalImportSettingsHeader"><segment><source>Import from other tools</source><target state="translated">从其他工具导入</target></segment></unit>
+    <unit id="ExternalImportSettingsTip"><segment><source>Read-only one-click import of projects, worktrees, run scripts, recent 14-day agent sessions, and Orca bots without modifying the original tool.</source><target state="translated">只读一键导入 Orca / T3 Code 的项目、Worktree、运行脚本、近 14 天活跃会话与 Orca Bot，不会修改原工具任何数据。</target></segment></unit>
+    <unit id="ExternalImportFromOrca"><segment><source>Import from Orca…</source><target state="translated">从 Orca 导入…</target></segment></unit>
+    <unit id="ExternalImportFromT3Code"><segment><source>Import from T3 Code…</source><target state="translated">从 T3 Code 导入…</target></segment></unit>
+    <unit id="ExternalImportDetectedOrca"><segment><source>Orca detected</source><target state="translated">已检测到 Orca</target></segment></unit>
+    <unit id="ExternalImportDetectedT3Code"><segment><source>T3 Code detected</source><target state="translated">已检测到 T3 Code</target></segment></unit>
+    <unit id="ExternalImportRescan"><segment><source>Rescan</source><target state="translated">重新扫描</target></segment></unit>
+    <unit id="ExternalImportDataDirectory"><segment><source>Detected data directory</source><target state="translated">数据目录</target></segment></unit>
+    <unit id="ExternalImportPathNotDetected"><segment><source>Not detected automatically</source><target state="translated">未自动检测到</target></segment></unit>
+    <unit id="ExternalImportChooseFolder"><segment><source>Choose folder…</source><target state="translated">选择目录…</target></segment></unit>
+    <unit id="ExternalImportProfile"><segment><source>Profile</source><target state="translated">配置文件</target></segment></unit>
+    <unit id="ExternalImportReadOnlyNotice"><segment><source>Read-only import: Octopus never modifies or deletes Orca or T3 Code files, databases, or worktrees.</source><target state="translated">只读安全导入：Octopus 不会修改或删除 Orca / T3 Code 的任何文件、数据库或 Worktree 目录。</target></segment></unit>
+    <unit id="ExternalImportEmptyTitle"><segment><source>No importable data found</source><target state="translated">未找到可导入的数据</target></segment></unit>
+    <unit id="ExternalImportEmptyHint"><segment><source>Install or open Orca / T3 Code first, or choose a custom data directory above.</source><target state="translated">请确认本机已使用过 Orca / T3 Code，或在上方手动选择其数据目录。</target></segment></unit>
+    <unit id="ExternalImportCategoriesHeader"><segment><source>Include in import</source><target state="translated">导入内容</target></segment></unit>
+    <unit id="ExternalImportOptionGroups"><segment><source>Project groups ({0})</source><target state="translated">项目分组 ({0})</target></segment></unit>
+    <unit id="ExternalImportOptionWorktrees"><segment><source>Git worktrees ({0})</source><target state="translated">Git Worktree ({0})</target></segment></unit>
+    <unit id="ExternalImportOptionScripts"><segment><source>Run scripts ({0})</source><target state="translated">运行脚本 ({0})</target></segment></unit>
+    <unit id="ExternalImportOptionSessions"><segment><source>Active agent sessions ({0}, last {1}d)</source><target state="translated">活跃会话 ({0}，近 {1} 天)</target></segment></unit>
+    <unit id="ExternalImportOptionBots"><segment><source>Orca bots ({0})</source><target state="translated">Orca Bot ({0})</target></segment></unit>
+    <unit id="ExternalImportOptionSettings"><segment><source>Preferences (terminal, cleanup, CLI paths)</source><target state="translated">偏好设置（终端、清理策略、CLI 路径）</target></segment></unit>
+    <unit id="ExternalImportProjectsHeader"><segment><source>Projects ({0} on disk / {1} total)</source><target state="translated">项目（磁盘存在 {0} / 共 {1} 个）</target></segment></unit>
+    <unit id="ExternalImportBotsHeader"><segment><source>Bots (SOUL.md &amp; MEMORY.md)</source><target state="translated">Bot（含 SOUL.md 与 MEMORY.md）</target></segment></unit>
+    <unit id="ExternalImportSelectAll"><segment><source>Select all</source><target state="translated">全选</target></segment></unit>
+    <unit id="ExternalImportDeselectAll"><segment><source>Clear</source><target state="translated">清空</target></segment></unit>
+    <unit id="ExternalImportMetaWorktrees"><segment><source>{0} worktree(s)</source><target state="translated">{0} 个 Worktree</target></segment></unit>
+    <unit id="ExternalImportMetaScripts"><segment><source>{0} script(s)</source><target state="translated">{0} 个脚本</target></segment></unit>
+    <unit id="ExternalImportMetaSessions"><segment><source>{0} session(s)</source><target state="translated">{0} 个会话</target></segment></unit>
+    <unit id="ExternalImportStatusNew"><segment><source>New</source><target state="translated">新增</target></segment></unit>
+    <unit id="ExternalImportStatusExisting"><segment><source>Merge</source><target state="translated">已存在 · 合并</target></segment></unit>
+    <unit id="ExternalImportStatusMissing"><segment><source>Missing</source><target state="translated">目录缺失</target></segment></unit>
+    <unit id="ExternalImportConfirm"><segment><source>Import</source><target state="translated">开始导入</target></segment></unit>
+    <unit id="ExternalImportConfirmWithCount"><segment><source>Import ({0})</source><target state="translated">一键导入 ({0})</target></segment></unit>
+    <unit id="ExternalImportCompletedSummary"><segment><source>Imported from {0}: {1} project(s), {2} worktree(s), {3} session(s), {4} bot(s).</source><target state="translated">已从 {0} 导入：{1} 个项目、{2} 个 Worktree、{3} 个会话、{4} 个 Bot。</target></segment></unit>
+    <unit id="OnboardingProjectImportFromTools"><segment><source>One-click import from {0}</source><target state="translated">从 {0} 一键导入项目</target></segment></unit>
+    <unit id="SettingsStreamRevealGroup"><segment><source>Streaming text</source><target state="translated">流式文字入场</target></segment></unit>
+    <unit id="SettingsStreamRevealEffect"><segment><source>Entrance effect</source><target state="translated">出现效果</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectHint"><segment><source>Visual transition applied to newly streamed text in agent replies.</source><target state="translated">智能体流式回复末尾文字的入场视觉效果。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectNone"><segment><source>None</source><target state="translated">无动画</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectFade"><segment><source>Fade</source><target state="translated">渐显</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectSoftEdge"><segment><source>Soft edge</source><target state="translated">柔边渐色</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectDecode"><segment><source>Decode</source><target state="translated">解码闪烁</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectPixelTrail"><segment><source>Pixel trail</source><target state="translated">像素拖尾</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectBlurIn"><segment><source>Blur in</source><target state="translated">柔和聚焦</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectRise"><segment><source>Rise</source><target state="translated">微升浮现</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectNoneDesc"><segment><source>New text appears immediately with no transition.</source><target state="translated">新文字到达即完整显示，无过渡动画。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectFadeDesc"><segment><source>New text fades smoothly into full opacity.</source><target state="translated">新文字以柔和透明度渐显进入。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectSoftEdgeDesc"><segment><source>A soft colour gradient runs ahead of newly arrived text.</source><target state="translated">前沿带一抹彩色柔边渐变，自然过渡回正文色。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectDecodeDesc"><segment><source>Trailing letters flicker through faint coloured stand-ins before locking in.</source><target state="translated">末尾字符先以淡彩占位字形闪烁解码，再锁定为真字。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectPixelTrailDesc"><segment><source>New letters arrive as light pixels, shed a few particles, then sharpen.</source><target state="translated">新字符以浅色像素块浮现、飘散少量粒子后再锐化清晰。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectBlurInDesc"><segment><source>Each unit comes into focus where it lands. A quiet default.</source><target state="translated">每个新入场片段在原地从轻度模糊逐渐清晰聚焦。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectRiseDesc"><segment><source>Each unit rises gently into place with a light blur. Best with phrase granularity.</source><target state="translated">在轻度模糊淡入的同时向上微升落位，搭配逐句效果最佳。</target></segment></unit>
+    <unit id="SettingsStreamRevealUnit"><segment><source>Pacing granularity</source><target state="translated">入场粒度</target></segment></unit>
+    <unit id="SettingsStreamRevealUnitHint"><segment><source>Controls whether streamed replies reveal letter by letter, by word, or by phrase.</source><target state="translated">控制流式回复按逐字、逐词还是逐句放出，用于平衡模型输出快慢与阅读节奏。</target></segment></unit>
+    <unit id="SettingsStreamRevealUnitCharacter"><segment><source>Letter</source><target state="translated">逐字</target></segment></unit>
+    <unit id="SettingsStreamRevealUnitWord"><segment><source>Word</source><target state="translated">逐词</target></segment></unit>
+    <unit id="SettingsStreamRevealUnitPhrase"><segment><source>Phrase</source><target state="translated">逐句</target></segment></unit>
+    <unit id="SettingsStreamRevealPreview"><segment><source>Live preview</source><target state="translated">实时预览</target></segment></unit>
+    <unit id="SettingsStreamRevealReplay"><segment><source>Replay</source><target state="translated">重播</target></segment></unit>
+    <unit id="SettingsStreamRevealSampleText"><segment><source>The lighthouse had not been lit in forty years, yet every night at nine the keeper climbed the stairs. He wiped the glass, checked the brass, and watched the dark sea for a ship that never came. Tonight, far out, a light answered.</source><target state="translated">灯塔已经四十年没有点亮了，但每晚九点守塔人都会走上楼梯。他擦亮玻璃，检查铜器，凝望着漆黑的大海，等待一艘从未归来的船。今晚，在远处，一盏灯回应了。</target></segment></unit>
+    <unit id="AgentGuiClaudeScheduleWakeup"><segment><source>Schedule wakeup</source><target state="translated">安排唤醒</target></segment></unit>
+    <unit id="AgentGuiClaudeWorkflow"><segment><source>Run workflow</source><target state="translated">运行工作流</target></segment></unit>
+    <unit id="AgentGuiClaudeMonitor"><segment><source>Monitor</source><target state="translated">监控</target></segment></unit>
+    <unit id="AgentGuiClaudeCronCreate"><segment><source>Schedule task</source><target state="translated">创建定时任务</target></segment></unit>
+    <unit id="AgentGuiClaudeCronDelete"><segment><source>Cancel schedule</source><target state="translated">取消定时任务</target></segment></unit>
+    <unit id="AgentGuiClaudeCronList"><segment><source>List schedules</source><target state="translated">查看定时任务</target></segment></unit>
+    <unit id="AgentGuiClaudeAsyncTask"><segment><source>Background task</source><target state="translated">后台任务</target></segment></unit>
+    <unit id="AgentGuiClaudeAsyncStopped"><segment><source>Stopped</source><target state="translated">已停止</target></segment></unit>
+    <unit id="FileRefreshRemote"><segment><source>Refresh remote file</source><target state="translated">刷新远程文件</target></segment></unit>
+    <unit id="FileRefreshRemoteFailedTitle"><segment><source>Could not refresh remote file</source><target state="translated">刷新远程文件失败</target></segment></unit>
+    <unit id="ExplorerPluginOverflowTooltip"><segment><source>More plugin panels</source><target state="translated">更多插件面板</target></segment></unit>
+    <unit id="PluginPanelMoveToFront"><segment><source>Move to Front</source><target state="translated">移到最前</target></segment></unit>
+    <unit id="PluginPanelMoveEarlier"><segment><source>Move Earlier</source><target state="translated">向前移动</target></segment></unit>
+    <unit id="PluginPanelMoveLater"><segment><source>Move Later</source><target state="translated">向后移动</target></segment></unit>
+    <unit id="PluginPanelResetOrder"><segment><source>Reset Panel Order</source><target state="translated">恢复默认顺序</target></segment></unit>
+    <unit id="BotChannelsRemoteUnsupportedHint"><segment><source>This remote host version does not support managing messaging channels remotely. Update the host to add or configure channels.</source><target state="translated">当前远程主机/云主机版本暂不支持远程接入消息频道，请先升级主机后再添加或管理频道。</target></segment></unit>
+    <unit id="BotChannelsRemoteOfflineHint"><segment><source>The host is currently offline. Reconnect the host to add or manage messaging channels.</source><target state="translated">主机当前离线，请重新连接后再添加或管理消息频道。</target></segment></unit>
+    <unit id="BotChannelsRemoteReadOnlyHint"><segment><source>You have read-only access on this host and cannot add or modify messaging channels.</source><target state="translated">当前在该主机上只有只读权限，无法添加或修改消息频道。</target></segment></unit>
   </file>
 </xliff>

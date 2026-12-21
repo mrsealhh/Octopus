@@ -260,6 +260,13 @@ jobs:
           fi
           TAG="v${APP_VERSION}"
           SERVER="${OCTOPUS_RELEASE_SERVER%/}"
+          # Published releases on Octopus Releases are immutable; skip re-uploading if this asset already exists
+          # (e.g. when rebuilding the Cloud base image for an already-released octopus-host version).
+          EXISTING_CODE="$(curl -sS -I -o /dev/null -w '%{http_code}' "${SERVER}/releases/download/${TAG}/${BUNDLE_NAME}")"
+          if [ "${EXISTING_CODE}" = "200" ]; then
+            echo "Asset ${BUNDLE_NAME} already published on ${SERVER} under ${TAG}; skipping upload"
+            exit 0
+          fi
           # Ensure release record exists (idempotent whether draft or already published).
           curl -fsS --retry 5 --retry-all-errors -X PUT \
             -H "Authorization: Bearer ${OCTOPUS_RELEASE_TOKEN}" \

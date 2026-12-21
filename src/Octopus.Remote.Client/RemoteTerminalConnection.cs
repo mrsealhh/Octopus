@@ -33,12 +33,13 @@ internal sealed class RemoteTerminalConnection : ITerminalMirrorConnection
     private readonly Lock _sizeGate = new();
     private long _sizeCalls;
     private long _sizeApplied;
+    private int _resyncVersion;
     private int _disposed;
 
     private enum IncomingKind { Frame, Exited, Resync, Lost }
 
     /// <summary>What arrived for this terminal, in the order it arrived: a data frame, or one of the three ways the output ends or restarts.</summary>
-    private readonly record struct Incoming(IncomingKind Kind, FrameType Type = default, byte[]? Payload = null, int? ExitCode = null);
+    private readonly record struct Incoming(IncomingKind Kind, FrameType Type = default, byte[]? Payload = null, int? ExitCode = null, int ResyncVersion = 0);
 
     private readonly bool _claimOnAttach;
     private readonly bool _supportsClipboardWrite;
@@ -102,9 +103,17 @@ internal sealed class RemoteTerminalConnection : ITerminalMirrorConnection
 
     // ---- from the client's receiving thread: only queue ----
 
-    public void OnFrame(FrameType type, ReadOnlyMemory<byte> payload) => _incoming.Writer.TryWrite(new Incoming(IncomingKind.Frame, type, payload.ToArray()));
+    public void OnFrame(FrameType type, ReadOnlyMemory<byte> payload) =>
+        _incoming.Writer.TryWrite(new Incoming(IncomingKind.Frame, type, payload.ToArray(), ResyncVersion: Volatile.Read(ref _resyncVersion)));
+
     public void OnExited(int? exitCode) => _incoming.Writer.TryWrite(new Incoming(IncomingKind.Exited, ExitCode: exitCode));
-    public void OnResync() => _incoming.Writer.TryWrite(new Incoming(IncomingKind.Resync));
+
+    public void OnResync()
+    {
+        var version = Interlocked.Increment(ref _resyncVersion);
+        _incoming.Writer.TryWrite(new Incoming(IncomingKind.Resync, ResyncVersion: version));
+    }
+
     public void OnConnectionLost() => _incoming.Writer.TryWrite(new Incoming(IncomingKind.Lost));
 
     public TerminalMirrorEvent? TakeEvent()
@@ -159,6 +168,7 @@ internal sealed class RemoteTerminalConnection : ITerminalMirrorConnection
             if (item.Kind == IncomingKind.Lost) break;
             if (item.Kind == IncomingKind.Resync)
             {
+                if (item.ResyncVersion != Volatile.Read(ref _resyncVersion)) continue;
                 // The host stopped feeding this terminal because it fell behind: start over from a fresh snapshot (or ring delta if still within window).
                 // Not from the ring twice in a row: a replay that fell behind would fall behind again, and earlier hosts
                 // give up at once on any resume past their first megabyte of output.
@@ -184,6 +194,8 @@ internal sealed class RemoteTerminalConnection : ITerminalMirrorConnection
                 exit = new TerminalExit(item.ExitCode, null);
                 break;
             }
+            // Fast-drop stale frames queued before OnResync() so backlogged output never stalls TerminalCore or advances _lastPosition.
+            if (item.ResyncVersion != Volatile.Read(ref _resyncVersion)) continue;
             var payload = item.Payload ?? [];
             switch (item.Type)
             {

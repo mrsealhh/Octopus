@@ -8,6 +8,7 @@ public static class WindowsPlatformServiceCollectionExtensions
     public static IServiceCollection AddWindowsPlatform(this IServiceCollection services)
     {
         services.AddSingleton<IAppPaths>(_ => new WindowsAppPaths());
+        services.AddSingleton<IExternalToolPaths>(_ => new WindowsExternalToolPaths());
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<IShellCommandBuilder, ShellCommandBuilder>();
         services.AddSingleton<IExecutableLocator>(_ => new WindowsExecutableLocator());
@@ -15,12 +16,16 @@ public static class WindowsPlatformServiceCollectionExtensions
         services.AddSingleton<ILoginEnvironment, WindowsLoginEnvironment>();
         services.AddSingleton<ITerminalEnvironment>(_ => new WindowsTerminalEnvironment());
         services.AddSingleton<IFileOpener, WindowsFileOpener>();
+        services.AddSingleton<ISystemNotificationService, NoSystemNotificationService>();
         services.AddSingleton<IAppIcon, NoAppIcon>();
+        services.AddSingleton<ISystemAppearance>(_ => new WindowsSystemAppearance());
         services.AddSingleton<IWindowGlass, NoWindowGlass>();
-        services.AddSingleton<IWebViewFactory>(_ => new UnsupportedWebViewFactory(
-            "Built-in WebView preview is not yet available on Windows in this release. Use 'Open in External Browser' instead."));
+        services.AddSingleton<INativeViewRedraw, NoNativeViewRedraw>();
+        services.AddSingleton<IWebViewFactory>(sp => new WindowsWebViewFactory(sp.GetRequiredService<IAppPaths>()));
         services.AddSingleton<IMemoryTrimmer, WindowsMemoryTrimmer>();
         services.AddSingleton<IAutoStartService>(_ => new WindowsAutoStartService());
+        services.AddSingleton<ISleepInhibitor>(_ => new WindowsSleepInhibitor());
+        services.AddSingleton<IAppNapInhibitor, NoAppNapInhibitor>();
         services.AddSingleton<ISecretStore>(_ => new WindowsSecretStore());
         services.AddSingleton<ITrashService, WindowsTrashService>();
         services.AddSingleton<Updates.IUpdateInstaller>(_ => new WindowsUpdateInstaller());

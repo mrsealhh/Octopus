@@ -34,7 +34,10 @@ public sealed record NewBotRequest(
     string? WorkingDirectory = null,
     string? Group = null,
     string? Surface = null,
-    string? BackendRef = null);
+    string? BackendRef = null,
+    bool Activate = true,
+    bool LookAroundEnabled = true,
+    bool TidyUpMemoryEnabled = true);
 
 /// <summary>
 /// Manages Bots, Bot mode switching, home directories, chats, connectors, and backing projects for the workspace dock.
@@ -140,7 +143,8 @@ public interface IBotService
         DateTimeOffset? dueAt = null,
         bool isAllDay = false,
         BotWorkItemPriority priority = BotWorkItemPriority.Normal,
-        int? progress = null);
+        int? progress = null,
+        IReadOnlyList<string>? dependsOn = null);
     BotWorkItem? UpdateWorkItem(
         string botId,
         string itemId,
@@ -159,7 +163,9 @@ public interface IBotService
         bool? isAllDay = null,
         BotWorkItemPriority? priority = null,
         int? progress = null,
-        bool updateProgress = false);
+        bool updateProgress = false,
+        IReadOnlyList<string>? dependsOn = null,
+        bool updateDependsOn = false);
     BotWorkItem? SetWorkItemStatus(string botId, string itemId, BotWorkItemStatus status, string? meta = null, bool updateMeta = false);
     bool DeleteWorkItem(string botId, string itemId);
     void ResolveWorkItem(string botId, string itemId, string? chosenOption = null);

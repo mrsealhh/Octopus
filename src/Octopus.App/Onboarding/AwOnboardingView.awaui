@@ -1,0 +1,2208 @@
+@using global::AwA.Arc.Motion
+@using global::AwA.Arc.Special
+@using global::AwA.Arc.Special.Ai
+@using global::AwAUI.Platform
+@using global::Octopus.Agents
+@using global::Octopus.Agents.Providers
+@using global::Octopus.App.Appearance.Overlays
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Services
+@using global::Octopus.App.Shell
+@using global::Octopus.Core.Agents
+@using global::Octopus.Core.Projects
+@using global::Octopus.Core.Settings
+@using global::Octopus.Platform
+@using global::Octopus.Runtime.Import
+@using global::Octopus.Storage
+
+<div class="octo-onboarding-root"
+     tabindex="-1"
+     data-slot="onboarding-view"
+     data-step="@StepIndex"
+     data-lang="@LangVersion"
+     data-rev="@Revision"
+     @onpointermove="OnOnboardingPointerMove"
+     @onkeydown="OnOnboardingKeyDown">
+    <!-- Fullscreen Interactive Background Animation: Real Navier-Stokes InkFluid on Welcome, lens-reacting DotGrid on Steps 1..5 -->
+    @if (IsWelcomeStep)
+    {
+        <AwA.Arc.Special.InkFluid Intensity="0.48"
+                                  Tint="0.88"
+                                  Force="0.48"
+                                  IsAmbient="@(!IsMotionReduced)"
+                                  IsInteractive="@(!IsMotionReduced)"
+                                  Quality="InkFluidQuality.Medium"
+                                  MaxWidth="9999"
+                                  Class="@("octo-onb-fluid-layer")"
+                                  Style="@("position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; border: none; border-radius: 0; background-color: transparent;")"
+                                  Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-backdrop-fluid" })" />
+    }
+    else
+    {
+        <AwA.Arc.Special.DotGrid Gap="26"
+                                 DotSize="1.3"
+                                 Radius="148"
+                                 Strength="12"
+                                 IsRippleEnabled="@(!IsMotionReduced)"
+                                 IsFadeEnabled="true"
+                                 MaxWidth="9999"
+                                 Class="@("octo-onb-dotgrid-layer")"
+                                 Style="@("position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; border: none; border-radius: 0; background-color: transparent;")"
+                                 Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-backdrop-dotgrid" })" />
+    }
+
+    <!-- Living GPU Dual-Tone Radial Aurora + Ambient Smoke Plumes layered softly over InkFluid / DotGrid -->
+    <AwOnboardingBackdrop OnReady="@(b => _backdropRef = b)"
+                          IsWelcomeMode="@IsWelcomeStep"
+                          IsDarkTheme="@IsDarkThemeActive"
+                          ReduceMotion="@ReduceMotion" />
+
+    <div class="octo-onb-chrome-shell">
+        <!-- Top Chrome Band: clears macOS traffic lights via LeftInset, hosts Stepper + Lang/Theme/Skip -->
+        <AwWindowDragStrip Chrome="@Chrome" Class="@("octo-onboarding-header")" DataSlot="@("onboarding-header")">
+            <div class="octo-onb-header-left">
+                @if (LeftInset > 0)
+                {
+                    <div data-window-region="client" style="@($"width: {LeftInset}px; flex-shrink: 0;")"></div>
+                }
+                @if (IsWizardStep)
+                {
+                    <AwBrandLogoIcon Alt="@("Octopus")" Size="24f" />
+                    <text class="octo-onb-brand-wordmark">Octopus</text>
+                }
+            </div>
+
+            <div class="octo-onb-header-center" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
+                @if (IsWizardStep)
+                {
+                    <div class="octo-onb-stepper" data-slot="onboarding-stepper">
+                        @for (var i = 0; i < VisibleWizardSteps.Count; i++)
+                        {
+                            var stepDef = VisibleWizardSteps[i];
+                            var stepPos = i;
+                            var isDone = StepIndex > stepDef.StepIndex;
+                            var isActive = StepIndex == stepDef.StepIndex;
+                            var itemClass = isActive
+                                ? "octo-onb-step-item active"
+                                : (isDone ? "octo-onb-step-item done" : "octo-onb-step-item");
+                            @if (stepPos > 0)
+                            {
+                                <div @key="@($"{stepDef.Id}-line")"
+                                     class="@(StepIndex >= stepDef.StepIndex ? "octo-onb-step-line done" : "octo-onb-step-line")"></div>
+                            }
+                            <div @key="@stepDef.Id"
+                                 class="@itemClass"
+                                 data-slot="onboarding-step-pill"
+                                 data-step-id="@stepDef.Id"
+                                 @onclick="@(() => GoToStep(stepDef.StepIndex))">
+                                <div class="octo-onb-step-circle">
+                                    @if (isDone)
+                                    {
+                                        <Icon Document="@ArcIcons.Check" Size="13px" />
+                                    }
+                                    else
+                                    {
+                                        <text>@(stepPos + 1)</text>
+                                    }
+                                </div>
+                                <text class="octo-onb-step-label">@stepDef.Label</text>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+
+            <div class="octo-onb-header-right" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
+                <div class="octo-onb-lang-pill-group" data-slot="onboarding-lang-switch">
+                    <div class="@(IsChinese ? "octo-onb-lang-pill active" : "octo-onb-lang-pill")"
+                         data-slot="onboarding-lang-zh"
+                         @onclick="@(() => SelectLanguage("zh-CN"))">
+                        <text>中文</text>
+                    </div>
+                    <div class="@(!IsChinese ? "octo-onb-lang-pill active" : "octo-onb-lang-pill")"
+                         data-slot="onboarding-lang-en"
+                         @onclick="@(() => SelectLanguage("en-US"))">
+                        <text>EN</text>
+                    </div>
+                </div>
+
+                <AwA.Arc.ThemeSwitcher IsIconOnly="true"
+                                       Size="ControlSize.Small"
+                                       Transition="ThemeSwitcherVariant.Reveal"
+                                       Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-theme-toggle" })"
+                                       OnToggle="OnThemeSwitcherToggled" />
+
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-top-dismiss" })"
+                                OnClick="OnTopDismiss">
+                    @TopDismissText
+                </AwA.Arc.Button>
+            </div>
+        </AwWindowDragStrip>
+
+        <!-- Main Step Viewport (directional ArcSpring.Settle slide + fade transition on step change) -->
+        <div class="@(IsWelcomeStep ? "octo-onboarding-body" : "octo-onboarding-body wizard-scroll")"
+             style="@StepViewportTransitionStyle">
+            @if (IsWelcomeStep)
+            {
+                <!-- ======================== STAGE 0: FULLSCREEN WELCOME & QUICK TOUR ======================== -->
+                <div class="octo-onb-welcome-container" data-slot="onboarding-welcome-stage">
+                    <div class="octo-onb-hero-split">
+                        <div class="octo-onb-hero-copy">
+                            <div class="octo-onb-spark-pill">
+                                <span class="octo-onb-spark-icon">
+                                    <AwA.Arc.Special.Ai.AiSpark Status="AiSparkStatus.Idle"
+                                                                Size="16f"
+                                                                Tone="AiSparkTone.Accent"
+                                                                Twinkle="@(!IsMotionReduced)"
+                                                                IsPaused="@IsMotionReduced" />
+                                </span>
+                                <text class="octo-onb-spark-text">@AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeBadge)</text>
+                            </div>
+
+                            <div class="octo-onb-hero-headline" data-slot="onboarding-welcome-headline">
+                                <AwA.Arc.TextReveal Level="TextLevel.H1"
+                                                    MaxWidthInChars="0"
+                                                    ReplayKey="@WelcomeRevealKey"
+                                                    Text="@AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeHeadline)"
+                                                    Class="@("octo-onb-welcome-reveal")" />
+                            </div>
+
+                            <text class="octo-onb-hero-subtitle">
+                                @AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeSubtitle)
+                            </text>
+
+                            <div class="octo-onb-hero-ctas">
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                Size="ControlSize.Large"
+                                                Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-start-setup" })"
+                                                OnClick="OnStartSetup">
+                                    <span>@AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeStart)</span>
+                                    <Icon Document="@ArcIcons.ArrowRight" Size="15px" />
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                Size="ControlSize.Large"
+                                                Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-quick-enter" })"
+                                                OnClick="OnSkip">
+                                    @AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeQuickEnter)
+                                </AwA.Arc.Button>
+                            </div>
+
+                            <div class="octo-onb-trust-row">
+                                <Icon Document="@ArcIcons.ShieldCheck" Size="14px" />
+                                <text class="octo-onb-trust-text">@AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeTrust)</text>
+                            </div>
+                        </div>
+
+                        <div class="octo-onb-hero-visual">
+                            <AwAgentOrbitShowcase ReduceMotion="@ReduceMotion" />
+                        </div>
+                    </div>
+
+                    <!-- Built-in 3 Frosted Tutorial Cards -->
+                    <div class="octo-onb-tutorial-section">
+                        <div class="octo-onb-tutorial-header-row">
+                            <text class="octo-onb-section-label">@AppLangResources.Get(AppLangResourceKind.OnboardingTutorialHeader)</text>
+                            <text class="octo-onb-tutorial-hint">@AppLangResources.Get(AppLangResourceKind.OnboardingTutorialHint)</text>
+                        </div>
+
+                        <div class="octo-onb-tutorial-grid">
+                            <!-- Card 1: ACP GUI <-> Terminal (3D tilt + specular sheen GlassCard) -->
+                            <AwA.Arc.Special.GlassCard MaxTilt="@(IsMotionReduced ? 0.0 : 2.0)"
+                                                       SheenIntensity="@(IsMotionReduced ? 0.0 : 0.65)"
+                                                       CornerRadius="14"
+                                                       Class="@("octo-onb-glass-card-arc")">
+                                <div class="octo-onb-glass-card-inner">
+                                    <div class="octo-onb-card-head">
+                                        <div class="octo-onb-card-icon-box orange">
+                                            <Icon Document="@ArcIcons.Terminal" Size="15px" />
+                                        </div>
+                                        <text class="octo-onb-card-title">@AppLangResources.Get(AppLangResourceKind.OnboardingTutorialCard1Title)</text>
+                                    </div>
+                                    <text class="octo-onb-card-body">@AppLangResources.Get(AppLangResourceKind.OnboardingTutorialCard1Body)</text>
+                                </div>
+                            </AwA.Arc.Special.GlassCard>
+
+                            <!-- Card 2: Classic & Codex Dual Layouts -->
+                            <AwA.Arc.Special.GlassCard MaxTilt="@(IsMotionReduced ? 0.0 : 2.0)"
+                                                       SheenIntensity="@(IsMotionReduced ? 0.0 : 0.65)"
+                                                       CornerRadius="14"
+                                                       Class="@("octo-onb-glass-card-arc")">
+                                <div class="octo-onb-glass-card-inner">
+                                    <div class="octo-onb-card-head">
+                                        <div class="octo-onb-card-icon-box accent">
+                                            <Icon Document="@ArcIcons.Columns2" Size="15px" />
+                                        </div>
+                                        <text class="octo-onb-card-title">@AppLangResources.Get(AppLangResourceKind.OnboardingTutorialCard2Title)</text>
+                                    </div>
+                                    <text class="octo-onb-card-body">@AppLangResources.Get(AppLangResourceKind.OnboardingTutorialCard2Body)</text>
+                                </div>
+                            </AwA.Arc.Special.GlassCard>
+
+                            <!-- Card 3: 4 Essential Shortcuts -->
+                            <AwA.Arc.Special.GlassCard MaxTilt="@(IsMotionReduced ? 0.0 : 2.0)"
+                                                       SheenIntensity="@(IsMotionReduced ? 0.0 : 0.65)"
+                                                       CornerRadius="14"
+                                                       Class="@("octo-onb-glass-card-arc")">
+                                <div class="octo-onb-glass-card-inner">
+                                    <div class="octo-onb-card-head">
+                                        <div class="octo-onb-card-icon-box purple">
+                                            <Icon Document="@ArcIcons.Keyboard" Size="15px" />
+                                        </div>
+                                        <text class="octo-onb-card-title">@AppLangResources.Get(AppLangResourceKind.OnboardingTutorialCard3Title)</text>
+                                    </div>
+                                    <div class="octo-onb-shortcuts-2x2">
+                                        <div class="octo-onb-shortcuts-row">
+                                            <div class="octo-onb-shortcut-pair">
+                                                <span class="octo-onb-kbd-cap">@ShortcutTerminalKeys</span>
+                                                <text class="octo-onb-kbd-label">@AppLangResources.Get(AppLangResourceKind.OnboardingShortcutTerminal)</text>
+                                            </div>
+                                            <div class="octo-onb-shortcut-pair">
+                                                <span class="octo-onb-kbd-cap">@ShortcutDefaultAgentKeys</span>
+                                                <text class="octo-onb-kbd-label">@AppLangResources.Get(AppLangResourceKind.OnboardingShortcutDefaultAgent)</text>
+                                            </div>
+                                        </div>
+                                        <div class="octo-onb-shortcuts-row">
+                                            <div class="octo-onb-shortcut-pair">
+                                                <span class="octo-onb-kbd-cap">@ShortcutSplitRightKeys</span>
+                                                <text class="octo-onb-kbd-label">@AppLangResources.Get(AppLangResourceKind.OnboardingShortcutSplitRight)</text>
+                                            </div>
+                                            <div class="octo-onb-shortcut-pair">
+                                                <span class="octo-onb-kbd-cap">@ShortcutCommandPaletteKeys</span>
+                                                <text class="octo-onb-kbd-label">@AppLangResources.Get(AppLangResourceKind.OnboardingShortcutCommandPalette)</text>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </AwA.Arc.Special.GlassCard>
+                        </div>
+                    </div>
+                </div>
+            }
+            else if (IsLayoutStep)
+            {
+                <!-- ======================== STAGE 1: WORKBENCH LAYOUT (Classic vs Codex) ======================== -->
+                <div class="octo-onb-step-wrap wide" data-slot="onboarding-layout-stage">
+                    <div class="octo-onb-step-heading">
+                        <text class="octo-onb-step-title">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutTitle)</text>
+                        <text class="octo-onb-step-subtitle">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutBody)</text>
+                    </div>
+
+                    <div class="octo-onb-layout-grid">
+                        <!-- Classic Dual-Column Layout Card -->
+                        <div class="@(IsClassicLayoutSelected ? "octo-onb-layout-card selected" : "octo-onb-layout-card")"
+                             data-slot="onboarding-layout-classic"
+                             @onclick="@(() => SelectLayout(WorkbenchLayoutPresets.Classic))">
+                            <div class="octo-row-between">
+                                <div class="octo-row-inline" style="gap: 8px;">
+                                    <text style="font-size: 15.5px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutClassicName)</text>
+                                    <span class="octo-onb-coral-badge">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutClassicBadge)</span>
+                                </div>
+                                <div class="@(IsClassicLayoutSelected ? "octo-onb-radio-dot selected" : "octo-onb-radio-dot")">
+                                    @if (IsClassicLayoutSelected)
+                                    {
+                                        <div class="octo-onb-radio-dot-inner"></div>
+                                    }
+                                </div>
+                            </div>
+
+                            <!-- Miniature Classic IDE Wireframe -->
+                            <div class="octo-onb-wireframe">
+                                <div class="octo-onb-wf-titlebar">
+                                    <div class="octo-onb-wf-dots">
+                                        <span class="octo-onb-wf-dot red"></span>
+                                        <span class="octo-onb-wf-dot yellow"></span>
+                                        <span class="octo-onb-wf-dot green"></span>
+                                    </div>
+                                    <text class="octo-onb-wf-label">Classic · 54px Rail + Sidebar</text>
+                                </div>
+                                <div class="octo-onb-wf-body">
+                                    <div class="octo-onb-wf-rail">
+                                        <div style="width: 15px; height: 15px; border-radius: 999px; background-color: var(--arc-accent);"></div>
+                                        <div style="width: 15px; height: 15px; border-radius: 4px; background-color: #FF7A38;"></div>
+                                        <div style="width: 15px; height: 15px; border-radius: 4px; background-color: var(--arc-surface); border: 1px solid var(--arc-border);"></div>
+                                        <div style="width: 15px; height: 15px; border-radius: 4px; background-color: var(--arc-surface); border: 1px solid var(--arc-border);"></div>
+                                    </div>
+                                    <div class="octo-onb-wf-sidebar">
+                                        <div class="octo-onb-wf-bar" style="width: 46px;"></div>
+                                        <div class="octo-onb-wf-pill"></div>
+                                        <div class="octo-onb-wf-bar" style="width: 64px;"></div>
+                                        <div class="octo-onb-wf-bar" style="width: 50px;"></div>
+                                    </div>
+                                    <div class="octo-onb-wf-main">
+                                        <div class="octo-col" style="gap: 7px;">
+                                            <div class="octo-onb-wf-pill" style="width: 110px; align-self: flex-end;"></div>
+                                            <div style="padding: 8px; border-radius: 7px; background-color: var(--arc-surface); border: 1px solid var(--arc-border-subtle); display: flex; flex-direction: column; gap: 5px;">
+                                                <div class="octo-onb-wf-bar" style="width: 140px;"></div>
+                                                <div class="octo-onb-wf-bar" style="width: 96px;"></div>
+                                            </div>
+                                        </div>
+                                        <div style="height: 24px; border-radius: 7px; padding: 0 7px; background-color: var(--arc-surface); border: 1px solid var(--arc-border); display: flex; align-items: center; justify-content: space-between;">
+                                            <div class="octo-onb-wf-bar" style="width: 72px;"></div>
+                                            <div style="width: 14px; height: 14px; border-radius: 4px; background-color: var(--arc-foreground);"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <text class="octo-onb-card-body">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutClassicDesc)</text>
+                            <div class="octo-onb-tag-row">
+                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutClassicTag1)</span>
+                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutClassicTag2)</span>
+                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutClassicTag3)</span>
+                            </div>
+                        </div>
+
+                        <!-- Codex Single-Column Tree Layout Card -->
+                        <div class="@(IsCodexLayoutSelected ? "octo-onb-layout-card selected" : "octo-onb-layout-card")"
+                             data-slot="onboarding-layout-codex"
+                             @onclick="@(() => SelectLayout(WorkbenchLayoutPresets.Codex))">
+                            <div class="octo-row-between">
+                                <div class="octo-row-inline" style="gap: 8px;">
+                                    <text style="font-size: 15.5px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutCodexName)</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutCodexBadge)</AwA.Arc.Badge>
+                                </div>
+                                <div class="@(IsCodexLayoutSelected ? "octo-onb-radio-dot selected" : "octo-onb-radio-dot")">
+                                    @if (IsCodexLayoutSelected)
+                                    {
+                                        <div class="octo-onb-radio-dot-inner"></div>
+                                    }
+                                </div>
+                            </div>
+
+                            <!-- Miniature Codex Tree Wireframe -->
+                            <div class="octo-onb-wireframe">
+                                <div class="octo-onb-wf-titlebar">
+                                    <div class="octo-onb-wf-dots">
+                                        <span class="octo-onb-wf-dot red"></span>
+                                        <span class="octo-onb-wf-dot yellow"></span>
+                                        <span class="octo-onb-wf-dot green"></span>
+                                    </div>
+                                    <text class="octo-onb-wf-label">Codex · Single-Column Tree</text>
+                                </div>
+                                <div class="octo-onb-wf-body">
+                                    <div class="octo-onb-wf-sidebar wide">
+                                        <div style="height: 15px; border-radius: 5px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle);"></div>
+                                        <div class="octo-onb-wf-bar" style="width: 58px;"></div>
+                                        <div style="margin-left: 8px; padding-left: 7px; border-left: 1px solid var(--arc-border-subtle); display: flex; flex-direction: column; gap: 5px;">
+                                            <div class="octo-onb-wf-pill"></div>
+                                            <div class="octo-onb-wf-bar" style="width: 64px;"></div>
+                                        </div>
+                                        <div class="octo-onb-wf-bar" style="width: 48px;"></div>
+                                    </div>
+                                    <div class="octo-onb-wf-main">
+                                        <div class="octo-col" style="gap: 7px;">
+                                            <div class="octo-onb-wf-pill" style="width: 136px; align-self: flex-end;"></div>
+                                            <div style="padding: 8px; border-radius: 7px; background-color: var(--arc-surface); border: 1px solid var(--arc-border-subtle); display: flex; flex-direction: column; gap: 5px;">
+                                                <div class="octo-onb-wf-bar" style="width: 180px;"></div>
+                                                <div class="octo-onb-wf-bar" style="width: 140px;"></div>
+                                                <div class="octo-onb-wf-bar" style="width: 96px;"></div>
+                                            </div>
+                                        </div>
+                                        <div style="height: 24px; border-radius: 7px; padding: 0 7px; background-color: var(--arc-surface); border: 1px solid var(--arc-border); display: flex; align-items: center; justify-content: space-between;">
+                                            <div class="octo-onb-wf-bar" style="width: 96px;"></div>
+                                            <div style="width: 14px; height: 14px; border-radius: 4px; background-color: var(--arc-foreground);"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <text class="octo-onb-card-body">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutCodexDesc)</text>
+                            <div class="octo-onb-tag-row">
+                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutCodexTag1)</span>
+                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutCodexTag2)</span>
+                                <span class="octo-onb-tag-pill">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutCodexTag3)</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <text class="octo-onb-trust-text">@AppLangResources.Get(AppLangResourceKind.OnboardingLayoutTip)</text>
+                </div>
+            }
+            else if (IsProjectStep)
+            {
+                <!-- ======================== STAGE 2: LOCAL PROJECT FOLDER ======================== -->
+                <div class="octo-onb-step-wrap" data-slot="onboarding-project-stage">
+                    <div class="octo-onb-step-heading">
+                        <text class="octo-onb-step-title">@AppLangResources.Get(AppLangResourceKind.OnboardingProjectTitle)</text>
+                        <text class="octo-onb-step-subtitle">@AppLangResources.Get(AppLangResourceKind.OnboardingProjectBody)</text>
+                    </div>
+
+                    <div class="octo-onboarding-card">
+                        <div class="octo-row-between">
+                            <text class="octo-onb-section-label">@AppLangResources.Get(AppLangResourceKind.Projects)</text>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Outline">@_existingProjects.Count</AwA.Arc.Badge>
+                        </div>
+
+                        @if (_existingProjects.Count > 0)
+                        {
+                            <div class="octo-col" style="gap: 8px;" data-slot="onboarding-existing-projects">
+                                @foreach (var proj in _existingProjects)
+                                {
+                                    var captured = proj;
+                                    var isSelected = string.Equals(ProjectPath, captured.Path, StringComparison.OrdinalIgnoreCase);
+                                    <div @key="@captured.Id"
+                                         class="@(isSelected ? "octo-onb-choice selected" : "octo-onb-choice")"
+                                         data-slot="onboarding-project-row"
+                                         @onclick="@(() => SelectExistingProject(captured))">
+                                        <div class="octo-onb-choice-icon">
+                                            <Icon Document="@ArcIcons.Folder" Size="16px" />
+                                        </div>
+                                        <div class="octo-onb-choice-info">
+                                            <text class="octo-onb-choice-title">@captured.Name</text>
+                                            <text class="octo-onb-choice-path">@captured.Path</text>
+                                        </div>
+                                        @if (isSelected)
+                                        {
+                                            <Icon Document="@ArcIcons.Check" Size="16px" />
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+
+                        <div class="octo-onb-add-folder"
+                             data-slot="onboarding-browse-folder"
+                             @onclick="OnBrowseFolderDivClicked">
+                            <Icon Document="@ArcIcons.FolderOpen" Size="16px" />
+                            <text>@AppLangResources.Get(AppLangResourceKind.OnboardingProjectAdd)</text>
+                        </div>
+
+                        @if (HasDetectedExternalTools && OnOpenExternalImport is not null)
+                        {
+                            <div class="octo-onb-add-folder"
+                                 data-slot="onboarding-external-import"
+                                 @onclick="@(() => OnOpenExternalImport?.Invoke())">
+                                <Icon Document="@ArcIcons.Upload" Size="16px" />
+                                <text>@DetectedExternalToolsActionText</text>
+                            </div>
+                        }
+
+                        <!-- Optional manual path entry when typing a folder directly -->
+                        @if (ShowManualProjectInput || _existingProjects.Count == 0)
+                        {
+                            <div class="octo-row-inline" style="gap: 8px; width: 100%;">
+                                <div style="flex: 1; min-width: 0;">
+                                    <AwA.Arc.Input Value="@ProjectPath"
+                                                   ValueChanged="OnProjectPathChanged"
+                                                   Placeholder="@AppLangResources.Get(AppLangResourceKind.NewProjectFolderPlaceholder)"
+                                                   Size="ControlSize.Small" />
+                                </div>
+                                <div style="width: 180px; flex-shrink: 0;">
+                                    <AwA.Arc.Input Value="@ProjectName"
+                                                   ValueChanged="@(v => { ProjectName = v; StepError = string.Empty; })"
+                                                   Placeholder="@AppLangResources.Get(AppLangResourceKind.NewProjectName)"
+                                                   Size="ControlSize.Small" />
+                                </div>
+                            </div>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(StepError))
+                        {
+                            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@StepError" Dismissible="true" OnDismiss="@(() => StepError = string.Empty)" />
+                        }
+                    </div>
+                </div>
+            }
+            else if (IsAgentStep)
+            {
+                <!-- ======================== STAGE 3: AI AGENT DETECTION & 1-CLICK INSTALL ======================== -->
+                <div class="octo-onb-step-wrap" data-slot="onboarding-agent-stage">
+                    <div class="octo-onb-step-heading">
+                        <text class="octo-onb-step-title">@AppLangResources.Get(AppLangResourceKind.OnboardingAgentTitle)</text>
+                        <text class="octo-onb-step-subtitle">@AppLangResources.Get(AppLangResourceKind.OnboardingAgentBody)</text>
+                    </div>
+
+                    <div class="octo-onboarding-card">
+                        <!-- Live Scan Status Bar: MorphLoader + TextShimmer -->
+                        <div class="octo-onb-scan-bar">
+                            <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0;">
+                                @if (!IsScanningAgents && InstalledAgentRows.Count == 0)
+                                {
+                                    <span style="color: var(--arc-warning); display: flex; align-items: center;">
+                                        <Icon Document="@ArcIcons.TriangleAlert" Size="17px" />
+                                    </span>
+                                }
+                                else
+                                {
+                                    <AwA.Arc.Special.MorphLoader Status="@AgentScanLoaderStatus"
+                                                                 Variant="MorphLoaderVariant.Dots"
+                                                                 Size="18f"
+                                                                 IsDecorative="true" />
+                                }
+                                @if (IsScanningAgents)
+                                {
+                                    <AwA.Arc.TextShimmer IsActive="true"
+                                                         IsPaused="@IsMotionReduced"
+                                                         Text="@AgentScanSummaryText" />
+                                }
+                                else
+                                {
+                                    <text style="font-size: 13px; color: var(--arc-text-secondary);">@AgentScanSummaryText</text>
+                                }
+                            </div>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            IsLoading="@IsScanningAgents"
+                                            Disabled="@IsScanningAgents"
+                                            Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-rescan-agents" })"
+                                            OnClick="OnRescanAgentsClicked">
+                                <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                                <span>@AppLangResources.Get(AppLangResourceKind.OnboardingAgentRescan)</span>
+                            </AwA.Arc.Button>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(InstallError))
+                        {
+                            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@InstallError" Dismissible="true" OnDismiss="@(() => InstallError = string.Empty)" />
+                        }
+
+                        <!-- Installed Agents -->
+                        @if (InstalledAgentRows.Count > 0)
+                        {
+                            <text class="octo-onb-section-label">@AppLangResources.Get(AppLangResourceKind.OnboardingAgentInstalled)</text>
+                            <div class="octo-col" style="gap: 8px;" data-slot="onboarding-agent-grid">
+                                @foreach (var agent in InstalledAgentRows)
+                                {
+                                    var captured = agent;
+                                    var selected = string.Equals(SelectedAgentId, captured.Id, StringComparison.Ordinal);
+                                    <div @key="@captured.Id"
+                                         class="@(selected ? "octo-onb-choice selected" : "octo-onb-choice")"
+                                         data-slot="onboarding-agent-card"
+                                         data-agent-id="@captured.Id"
+                                         @onclick="@(() => SelectAgent(captured.Id))">
+                                        <div class="octo-onb-choice-icon">
+                                            <AgentIcon AgentId="@captured.Id" AgentName="@captured.Name" Size="20" />
+                                        </div>
+                                        <div class="octo-onb-choice-info">
+                                            <text class="octo-onb-choice-title">@captured.Name</text>
+                                            <text class="octo-onb-choice-path">@captured.Subtitle</text>
+                                        </div>
+                                        @if (captured.SupportsAcp)
+                                        {
+                                            <span class="octo-onb-acp-badge">ACP</span>
+                                        }
+                                        @if (selected)
+                                        {
+                                            <Icon Document="@ArcIcons.Check" Size="16px" />
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+
+                        <!-- Installable Agents with Copyable Command + 1-Click Install -->
+                        @if (InstallableAgentRows.Count > 0)
+                        {
+                            <text class="octo-onb-section-label" style="margin-top: 4px;">@AppLangResources.Get(AppLangResourceKind.OnboardingAgentInstallable)</text>
+                            <div class="octo-col" style="gap: 8px;" data-slot="onboarding-installable-agents">
+                                @foreach (var agent in InstallableAgentRows)
+                                {
+                                    var captured = agent;
+                                    var isInstalling = _installingAgentIds.Contains(captured.Id);
+                                    <div @key="@captured.Id" class="octo-onb-install-card" data-slot="onboarding-install-card" data-agent-id="@captured.Id">
+                                        <div class="octo-row-between" style="gap: 10px;">
+                                            <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0;">
+                                                <div class="octo-onb-choice-icon" style="width: 30px; height: 30px;">
+                                                    <AgentIcon AgentId="@captured.Id" AgentName="@captured.Name" Size="18" />
+                                                </div>
+                                                <text style="font-size: 13.5px; font-weight: 500;">@captured.Name</text>
+                                            </div>
+                                            <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                                                @if (!string.IsNullOrWhiteSpace(captured.Homepage))
+                                                {
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                                                    Size="ControlSize.Small"
+                                                                    OnClick="@(ev => OpenHomepage(captured.Homepage!))">
+                                                        <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                                                        <span>@AppLangResources.Get(AppLangResourceKind.OnboardingAgentHomepage)</span>
+                                                    </AwA.Arc.Button>
+                                                }
+                                                @if (captured.CanInstall && EffectiveAgentInstaller is not null)
+                                                {
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                                    Size="ControlSize.Small"
+                                                                    IsLoading="@isInstalling"
+                                                                    Disabled="@isInstalling"
+                                                                    Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-install-agent", ["data-agent-id"] = captured.Id })"
+                                                                    OnClick="@(ev => { _ = InstallAgentAsync(captured.Id); })">
+                                                        <Icon Document="@ArcIcons.Download" Size="12px" />
+                                                        <span>@AppLangResources.Get(isInstalling ? AppLangResourceKind.SettingsInstallAgentInstalling : AppLangResourceKind.SettingsInstallAgent)</span>
+                                                    </AwA.Arc.Button>
+                                                }
+                                            </div>
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(captured.InstallCommand))
+                                        {
+                                            <div class="octo-onb-cmd-box">
+                                                <text class="octo-onb-cmd-text">@captured.InstallCommand</text>
+                                                <CopyButton Text="@captured.InstallCommand" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                            <text class="octo-onb-trust-text">@AppLangResources.Get(AppLangResourceKind.OnboardingAgentManualHint)</text>
+                        }
+                    </div>
+                </div>
+            }
+            else if (IsBackendStep)
+            {
+                <!-- ======================== STAGE 4: MODEL CONNECTION (Built-in + NextCoWork + Custom BYOK) ======================== -->
+                <div class="octo-onb-step-wrap" data-slot="onboarding-backend-stage">
+                    <div class="octo-onb-step-heading">
+                        <text class="octo-onb-step-title">@BackendHeadingText</text>
+                        <text class="octo-onb-step-subtitle">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendBody)</text>
+                    </div>
+
+                    <div class="octo-onboarding-card">
+                        <!-- Option 1: Built-in Sign-In -->
+                        <div class="@(BackendChoice == "native" ? "octo-onb-choice selected" : "octo-onb-choice")"
+                             data-slot="onboarding-backend-native"
+                             @onclick="@(() => SelectBackendChoice("native"))">
+                            <div class="octo-onb-choice-icon" style="color: var(--arc-success);">
+                                <Icon Document="@ArcIcons.CircleCheck" Size="17px" />
+                            </div>
+                            <div class="octo-onb-choice-info">
+                                <div class="octo-row-inline" style="gap: 8px;">
+                                    <text class="octo-onb-choice-title">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwn)</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwnBadge)</AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-onb-choice-path">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwnHint)</text>
+                            </div>
+                            @if (BackendChoice == "native")
+                            {
+                                <Icon Document="@ArcIcons.Check" Size="16px" />
+                            }
+                        </div>
+
+                        <!-- Option 2: Featured NextCoWork Provider -->
+                        <div class="@(BackendChoice == "cowork" ? "octo-onb-cowork-card selected" : "octo-onb-cowork-card")"
+                             data-slot="onboarding-backend-cowork">
+                            <div class="octo-onb-cowork-head" @onclick="@(() => SelectBackendChoice("cowork"))">
+                                <div class="octo-onb-cowork-icon">
+                                    <Icon Document="@ArcIcons.Zap" Size="17px" />
+                                </div>
+                                <div class="octo-onb-choice-info">
+                                    <div class="octo-row-inline" style="gap: 7px; flex-wrap: wrap;">
+                                        <text class="octo-onb-choice-title">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkTitle)</text>
+                                        <span class="octo-onb-coral-badge">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkPriceBadge)</span>
+                                    </div>
+                                    <text class="octo-onb-choice-path">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkHint)</text>
+                                </div>
+                                @if (BackendChoice == "cowork")
+                                {
+                                    <span style="color: #FF7A38;">
+                                        <Icon Document="@ArcIcons.Check" Size="16px" />
+                                    </span>
+                                }
+                            </div>
+                            @if (BackendChoice == "cowork")
+                            {
+                                <div class="octo-onb-cowork-body">
+                                    <div class="octo-row-inline" style="gap: 14px; flex-wrap: wrap;">
+                                        <div class="octo-row-inline" style="gap: 5px;">
+                                            <span style="color: #FF7A38;"><Icon Document="@ArcIcons.Check" Size="13px" /></span>
+                                            <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkBenefit1)</text>
+                                        </div>
+                                        <div class="octo-row-inline" style="gap: 5px;">
+                                            <span style="color: #FF7A38;"><Icon Document="@ArcIcons.Check" Size="13px" /></span>
+                                            <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkBenefit2)</text>
+                                        </div>
+                                        <div class="octo-row-inline" style="gap: 5px;">
+                                            <span style="color: #FF7A38;"><Icon Document="@ArcIcons.Check" Size="13px" /></span>
+                                            <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkBenefit3)</text>
+                                        </div>
+                                    </div>
+                                    @if (OnOpenSignIn is not null)
+                                    {
+                                        <div class="octo-row-between" style="padding: 10px 12px; border-radius: 10px; background-color: var(--arc-surface); border: 1px solid var(--arc-border-subtle);">
+                                            <div class="octo-col" style="gap: 2px;">
+                                                <text style="font-size: 12.5px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkSignInTitle)</text>
+                                                <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkSignInSub)</text>
+                                            </div>
+                                            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnOpenSignIn?.Invoke())">
+                                                <Icon Document="@ArcIcons.User" Size="13px" />
+                                                <span>@AppLangResources.Get(AppLangResourceKind.OnboardingBackendCoWorkSignInAction)</span>
+                                            </AwA.Arc.Button>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        <!-- Option 3: Custom API Providers (BYOK) -->
+                        <text class="octo-onb-section-label" style="margin-top: 4px;">@AppLangResources.Get(AppLangResourceKind.OnboardingBackendProviders)</text>
+                        @if (_savedProviders.Count > 0)
+                        {
+                            <div class="octo-col" style="gap: 8px;" data-slot="onboarding-saved-providers">
+                                @foreach (var prov in _savedProviders)
+                                {
+                                    var captured = prov;
+                                    var provRef = AgentBackendRefs.Provider(captured.Id);
+                                    var isPicked = BackendChoice == "provider" && string.Equals(SelectedBackendRef, provRef, StringComparison.Ordinal);
+                                    <div @key="@captured.Id"
+                                         class="@(isPicked ? "octo-onb-choice selected" : "octo-onb-choice")"
+                                         @onclick="@(() => SelectExistingProvider(captured))">
+                                        <div class="octo-onb-choice-icon">
+                                            <Icon Document="@ArcIcons.Key" Size="16px" />
+                                        </div>
+                                        <div class="octo-onb-choice-info">
+                                            <text class="octo-onb-choice-title">@captured.Name</text>
+                                            <text class="octo-onb-choice-path">@ProviderProtocolNames.DisplayLabel(captured.Protocol)@(string.IsNullOrWhiteSpace(captured.BaseUrl) ? string.Empty : $" · {captured.BaseUrl}")</text>
+                                        </div>
+                                        @if (isPicked)
+                                        {
+                                            <Icon Document="@ArcIcons.Check" Size="16px" />
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+
+                        @if (!IsAddingProvider)
+                        {
+                            <div class="octo-row-inline" style="gap: 8px;">
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                Size="ControlSize.Small"
+                                                Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-add-provider-btn" })"
+                                                OnClick="@(_ => { IsAddingProvider = true; BackendChoice = "provider"; })">
+                                    <Icon Document="@ArcIcons.Key" Size="12px" />
+                                    <span>@AppLangResources.Get(AppLangResourceKind.OnboardingBackendAdd)</span>
+                                </AwA.Arc.Button>
+                                @if (OnOpenProvidersSettings is not null)
+                                {
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenProvidersSettings?.Invoke())">
+                                        @AppLangResources.Get(AppLangResourceKind.OnboardingBackendManage)
+                                    </AwA.Arc.Button>
+                                }
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="octo-col" style="gap: 10px; padding: 14px; border-radius: 12px; background-color: var(--arc-background); border: 1px solid var(--arc-border);">
+                                <div class="octo-row-inline" style="gap: 12px; width: 100%;">
+                                    <div class="octo-col" style="gap: 4px; flex: 1; min-width: 0;">
+                                        <text class="octo-onb-section-label">@AppLangResources.Get(AppLangResourceKind.AgentEditorName)</text>
+                                        <AwA.Arc.Input Value="@ProviderName"
+                                                       ValueChanged="@(v => ProviderName = v)"
+                                                       Placeholder="@AwSettingsText.Bi("例如：OpenRouter / 公司网关", "e.g. OpenRouter / Company Relay")"
+                                                       Size="ControlSize.Small" />
+                                    </div>
+                                    <div class="octo-col" style="gap: 4px; flex: 1; min-width: 0;">
+                                        <text class="octo-onb-section-label">@AppLangResources.Get(AppLangResourceKind.ProvidersProtocolLabel)</text>
+                                        <AwA.Arc.Select Value="@ProviderProtocolKey"
+                                                        ValueChanged="@(v => ProviderProtocolKey = v)"
+                                                        Options="@ProtocolOptions"
+                                                        Size="ControlSize.Small" />
+                                    </div>
+                                </div>
+                                @if (ProviderProtocolKey != nameof(ProviderProtocol.GeminiOfficialKey))
+                                {
+                                    <div class="octo-col" style="gap: 4px;">
+                                        <text class="octo-onb-section-label">@AppLangResources.Get(AppLangResourceKind.ProvidersBaseUrlLabel)</text>
+                                        <AwA.Arc.Input Value="@ProviderBaseUrl"
+                                                       ValueChanged="@(v => { ProviderBaseUrl = v; StepError = string.Empty; })"
+                                                       Placeholder="@BaseUrlPlaceholder"
+                                                       Size="ControlSize.Small" />
+                                    </div>
+                                }
+                                <div class="octo-col" style="gap: 4px;">
+                                    <text class="octo-onb-section-label">@AppLangResources.Get(AppLangResourceKind.ProvidersApiKeyLabel)</text>
+                                    <AwA.Arc.PasswordField Value="@ProviderApiKey"
+                                                           ValueChanged="@(v => { ProviderApiKey = v; StepError = string.Empty; })"
+                                                           Placeholder="sk-..."
+                                                           Size="ControlSize.Small" />
+                                </div>
+                                <text class="octo-onb-trust-text">@AppLangResources.Get(AppLangResourceKind.OnboardingProviderSaveHint)</text>
+                                <div class="octo-row-inline" style="justify-content: flex-end; gap: 8px;">
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsAddingProvider = false)">
+                                        @AppLangResources.Get(AppLangResourceKind.Cancel)
+                                    </AwA.Arc.Button>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                                    Size="ControlSize.Small"
+                                                    IsLoading="@IsSavingProvider"
+                                                    Disabled="@IsSavingProvider"
+                                                    Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-save-provider" })"
+                                                    OnClick="OnSaveProviderClicked">
+                                        @AppLangResources.Get(AppLangResourceKind.OnboardingProviderSave)
+                                    </AwA.Arc.Button>
+                                </div>
+                            </div>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(StepError))
+                        {
+                            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@StepError" Dismissible="true" OnDismiss="@(() => StepError = string.Empty)" />
+                        }
+                    </div>
+                </div>
+            }
+            else
+            {
+                <!-- ======================== STAGE 5: LAUNCH & SHORTCUTS ======================== -->
+                <div class="octo-onb-step-wrap" data-slot="onboarding-launch-stage">
+                    <div class="octo-onb-step-heading">
+                        <text class="octo-onb-step-title">@AppLangResources.Get(AppLangResourceKind.OnboardingLaunchTitle)</text>
+                        <text class="octo-onb-step-subtitle">@AppLangResources.Get(AppLangResourceKind.OnboardingLaunchBody)</text>
+                    </div>
+
+                    <div class="octo-onboarding-card">
+                        <!-- 4 Clickable Summary Tiles -->
+                        <div class="octo-onb-summary-grid">
+                            <div class="octo-onb-summary-tile" @onclick="@(() => GoToStep(StepLayout))">
+                                <text style="font-size: 11px; color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.OnboardingStepLayout)</text>
+                                <text style="font-size: 13px; font-weight: 600;">@SelectedLayoutLabel</text>
+                            </div>
+                            <div class="octo-onb-summary-tile" @onclick="@(() => GoToStep(StepProject))">
+                                <text style="font-size: 11px; color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.OnboardingStepProject)</text>
+                                <text style="font-size: 13px; font-weight: 600;">@EffectiveProjectDisplayName</text>
+                            </div>
+                            <div class="octo-onb-summary-tile" @onclick="@(() => GoToStep(StepAgent))">
+                                <text style="font-size: 11px; color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.OnboardingStepAgent)</text>
+                                <text style="font-size: 13px; font-weight: 600;">@SelectedAgentDisplayName</text>
+                            </div>
+                            <div class="octo-onb-summary-tile" @onclick="@(() => GoToStep(StepBackend))">
+                                <text style="font-size: 11px; color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.OnboardingStepBackend)</text>
+                                <text style="font-size: 13px; font-weight: 600;">@EffectiveBackendSummary</text>
+                            </div>
+                        </div>
+
+                        <!-- Surface Choice: GUI vs Terminal -->
+                        <text class="octo-onb-section-label">@AppLangResources.Get(AppLangResourceKind.OnboardingLaunchSurfaceTitle)</text>
+                        <div class="octo-onb-surface-grid">
+                            <div class="@(SelectedSurface == AgentSurface.Gui ? "octo-onb-choice selected" : "octo-onb-choice")"
+                                 style="flex: 1; flex-direction: column; align-items: stretch; gap: 4px;"
+                                 data-slot="onboarding-surface-gui"
+                                 @onclick="@(() => SelectSurface(AgentSurface.Gui))">
+                                <div class="octo-row-between">
+                                    <div class="octo-row-inline" style="gap: 7px;">
+                                        <Icon Document="@ArcIcons.MessageSquare" Size="15px" />
+                                        <text class="octo-onb-choice-title">@AppLangResources.Get(AppLangResourceKind.OnboardingSurfaceGui)</text>
+                                    </div>
+                                    @if (SelectedSurface == AgentSurface.Gui)
+                                    {
+                                        <Icon Document="@ArcIcons.Check" Size="15px" />
+                                    }
+                                </div>
+                                <text class="octo-onb-choice-path">@AppLangResources.Get(AppLangResourceKind.OnboardingSurfaceGuiHint)</text>
+                            </div>
+
+                            <div class="@(SelectedSurface == AgentSurface.Terminal ? "octo-onb-choice selected" : "octo-onb-choice")"
+                                 style="flex: 1; flex-direction: column; align-items: stretch; gap: 4px;"
+                                 data-slot="onboarding-surface-terminal"
+                                 @onclick="@(() => SelectSurface(AgentSurface.Terminal))">
+                                <div class="octo-row-between">
+                                    <div class="octo-row-inline" style="gap: 7px;">
+                                        <Icon Document="@ArcIcons.Terminal" Size="15px" />
+                                        <text class="octo-onb-choice-title">@AppLangResources.Get(AppLangResourceKind.OnboardingSurfaceTerminal)</text>
+                                    </div>
+                                    @if (SelectedSurface == AgentSurface.Terminal)
+                                    {
+                                        <Icon Document="@ArcIcons.Check" Size="15px" />
+                                    }
+                                </div>
+                                <text class="octo-onb-choice-path">@AppLangResources.Get(AppLangResourceKind.OnboardingSurfaceTerminalHint)</text>
+                            </div>
+                        </div>
+
+                        <AwA.Arc.Checkbox Checked="@MakeDefaultAgent"
+                                          CheckedChanged="@(v => MakeDefaultAgent = v)"
+                                          Label="@MakeDefaultText" />
+
+                        @if (!string.IsNullOrWhiteSpace(StepError))
+                        {
+                            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@StepError" Dismissible="true" OnDismiss="@(() => StepError = string.Empty)" />
+                        }
+
+                        <!-- 4 Quick-Start Shortcuts Tiles -->
+                        <text class="octo-onb-section-label" style="margin-top: 2px;">@AppLangResources.Get(AppLangResourceKind.OnboardingLaunchShortcutsTitle)</text>
+                        <div class="octo-onb-summary-grid">
+                            <div class="octo-onb-shortcut-tile">
+                                <span class="octo-onb-kbd-cap" style="align-self: flex-start;">@ShortcutTerminalKeys</span>
+                                <text class="octo-onb-kbd-label">@AppLangResources.Get(AppLangResourceKind.OnboardingShortcutTerminal)</text>
+                            </div>
+                            <div class="octo-onb-shortcut-tile">
+                                <span class="octo-onb-kbd-cap" style="align-self: flex-start;">@ShortcutDefaultAgentKeys</span>
+                                <text class="octo-onb-kbd-label">@AppLangResources.Get(AppLangResourceKind.OnboardingShortcutDefaultAgent)</text>
+                            </div>
+                            <div class="octo-onb-shortcut-tile">
+                                <span class="octo-onb-kbd-cap" style="align-self: flex-start;">@ShortcutSplitRightKeys</span>
+                                <text class="octo-onb-kbd-label">@AppLangResources.Get(AppLangResourceKind.OnboardingShortcutSplitRight)</text>
+                            </div>
+                            <div class="octo-onb-shortcut-tile">
+                                <span class="octo-onb-kbd-cap" style="align-self: flex-start;">@ShortcutCommandPaletteKeys</span>
+                                <text class="octo-onb-kbd-label">@AppLangResources.Get(AppLangResourceKind.OnboardingShortcutCommandPalette)</text>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+
+        <!-- Docked Full-Width Wizard Footer (visible on Steps 1..5) -->
+        @if (IsWizardStep)
+        {
+            <div class="octo-onboarding-footer" data-slot="onboarding-footer">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSkip">
+                    @AppLangResources.Get(AppLangResourceKind.OnboardingSkip)
+                </AwA.Arc.Button>
+
+                <div class="octo-row-inline" style="gap: 10px;">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnBack">
+                        @AppLangResources.Get(AppLangResourceKind.OnboardingBack)
+                    </AwA.Arc.Button>
+
+                    @if (!IsLaunchStep)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                        Size="ControlSize.Small"
+                                        Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-next-btn" })"
+                                        OnClick="OnNext">
+                            <span>@AppLangResources.Get(AppLangResourceKind.OnboardingNext)</span>
+                            <Icon Document="@ArcIcons.ArrowRight" Size="14px" />
+                        </AwA.Arc.Button>
+                    }
+                    else
+                    {
+                        <AwA.Arc.Special.CelebrateButton Label="@AppLangResources.Get(AppLangResourceKind.OnboardingLaunchStartButton)"
+                                                         PendingLabel="@AppLangResources.Get(AppLangResourceKind.OnboardingLaunchStartButton)"
+                                                         SuccessLabel="@AppLangResources.Get(AppLangResourceKind.OnboardingLaunchCelebrateSuccess)"
+                                                         ErrorLabel="@AppLangResources.Get(AppLangResourceKind.OnboardingLaunchStartButton)"
+                                                         Disabled="@IsLaunching"
+                                                         Action="HandleLaunchCelebrateAsync"
+                                                         Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-launch-btn" })" />
+                    }
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    public const int StepWelcome = 0;
+    public const int StepLayout = 1;
+    public const int StepProject = 2;
+    public const int StepAgent = 3;
+    public const int StepBackend = 4;
+    public const int StepLaunch = 5;
+
+    private sealed record WizardStepDef(string Id, int StepIndex, string Label);
+
+    private sealed record DetectedAgentRow(
+        string Id,
+        string Name,
+        string Subtitle,
+        bool Installed,
+        bool SupportsAcp,
+        bool CanInstall,
+        string? Homepage,
+        string? InstallCommand);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public AwThemeService? ThemeService { get; set; }
+
+    public LayoutCustomizerState? LayoutState { get; set; }
+
+    public IProjectService? ProjectService { get; set; }
+
+    public IAgentCatalog? AgentCatalog { get; set; }
+
+    public IAgentScanner? AgentScanner { get; set; }
+
+    public IAgentInstaller? AgentInstaller { get; set; }
+
+    public IProviderStore? ProviderStore { get; set; }
+
+    public ISecretStore? SecretStore { get; set; }
+
+    public IModelProviderService? ModelProviderService { get; set; }
+
+    public IExternalImportService? ExternalImportService { get; set; }
+
+    public AwPlatformServices? PlatformServices { get; set; }
+
+    public AwWindowChromeController? Chrome { get; set; }
+
+    public double LeftInset { get; set; }
+
+    public bool ReduceMotion { get; set; }
+
+    public Action<AwOnboardingLaunchRequest>? OnFirstSessionRequested { get; set; }
+
+    public Action? OnOpenSignIn { get; set; }
+
+    public Action? OnOpenExternalImport { get; set; }
+
+    public Action? OnOpenProvidersSettings { get; set; }
+
+    public Action? OnCompleted { get; set; }
+
+    public Action? OnSkipped { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _revision;
+
+    [State]
+    private int _stepIndex = StepWelcome;
+
+    [State]
+    private int _welcomeRevealKey = 1;
+
+    [State]
+    private double _stepProgress = 100.0;
+
+    [State]
+    private double _stepStartOffsetX;
+
+    [State]
+    private string _selectedLayoutPreset = WorkbenchLayoutPresets.Classic;
+
+    [State]
+    private string _projectPath = string.Empty;
+
+    [State]
+    private string _projectName = string.Empty;
+
+    [State]
+    private bool _showManualProjectInput;
+
+    [State]
+    private string _selectedAgentId = "claude";
+
+    [State]
+    private string _backendChoice = "native";
+
+    [State]
+    private string _selectedBackendRef = string.Empty;
+
+    [State]
+    private bool _isAddingProvider;
+
+    [State]
+    private string _providerProtocolKey = nameof(ProviderProtocol.Anthropic);
+
+    [State]
+    private string _providerName = string.Empty;
+
+    [State]
+    private string _providerBaseUrl = string.Empty;
+
+    [State]
+    private string _providerApiKey = string.Empty;
+
+    [State]
+    private AgentSurface _selectedSurface = AgentSurface.Gui;
+
+    [State]
+    private bool _makeDefaultAgent = true;
+
+    [State]
+    private bool _isScanningAgents;
+
+    [State]
+    private bool _isSavingProvider;
+
+    [State]
+    private bool _isLaunching;
+
+    [State]
+    private bool _launchSucceeded;
+
+    [State]
+    private string _installError = string.Empty;
+
+    [State]
+    private string _stepError = string.Empty;
+
+    private readonly List<Project> _existingProjects = [];
+    private readonly List<DetectedAgentRow> _agentRows = [];
+    private readonly List<ModelProviderRecord> _savedProviders = [];
+    private readonly HashSet<string> _installingAgentIds = new(StringComparer.Ordinal);
+    private IAgentScanner? _subscribedScanner;
+    private AwPanelSlide? _stepSlide;
+    private AwOnboardingBackdrop? _backdropRef;
+    private bool _hasDetectedExternalTools;
+    private string _detectedExternalToolsActionText = string.Empty;
+    private bool _mounted;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private AwThemeService? EffectiveThemeService => AwSettingsServices.Resolve(ThemeService);
+
+    private IProjectService? EffectiveProjectService => AwSettingsServices.Resolve(ProjectService);
+
+    private IAgentCatalog? EffectiveAgentCatalog => AwSettingsServices.Resolve(AgentCatalog);
+
+    private IAgentScanner? EffectiveAgentScanner => AwSettingsServices.Resolve(AgentScanner);
+
+    private IAgentInstaller? EffectiveAgentInstaller => AwSettingsServices.Resolve(AgentInstaller);
+
+    private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
+
+    private ISecretStore? EffectiveSecretStore => AwSettingsServices.Resolve(SecretStore);
+
+    private IModelProviderService? EffectiveModelProviderService => AwSettingsServices.Resolve(ModelProviderService);
+
+    private IExternalImportService? EffectiveExternalImportService => AwSettingsServices.Resolve(ExternalImportService);
+
+    private AwPlatformServices? EffectivePlatformServices => AwSettingsServices.Resolve(PlatformServices);
+
+    private bool IsWelcomeStep => StepIndex == StepWelcome;
+
+    private bool IsWizardStep => StepIndex > StepWelcome;
+
+    private bool IsLayoutStep => StepIndex == StepLayout;
+
+    private bool IsProjectStep => StepIndex == StepProject;
+
+    private bool IsAgentStep => StepIndex == StepAgent;
+
+    private bool IsBackendStep => StepIndex == StepBackend;
+
+    private bool IsLaunchStep => StepIndex == StepLaunch;
+
+    private bool IsChinese => AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsDarkThemeActive => EffectiveThemeService?.IsDark ?? (ArcThemeManager.Current.Appearance == ArcAppearance.Dark);
+
+    private bool IsMotionReduced => ReduceMotion || AwThemeEffectsState.Current.IsReduceMotionEnabled;
+
+    private MorphLoaderStatus AgentScanLoaderStatus => IsScanningAgents
+        ? MorphLoaderStatus.Loading
+        : MorphLoaderStatus.Success;
+
+    private string StepViewportTransitionStyle
+    {
+        get
+        {
+            if (IsMotionReduced || StepProgress >= 99.5)
+            {
+                return string.Empty;
+            }
+
+            var t = Math.Clamp(StepProgress / 100.0, 0.0, 1.0);
+            // Keep opacity >= 0.45 so step transitions glide smoothly without a dark/blank flash frame.
+            var opacity = 0.45 + 0.55 * t;
+            var offsetX = StepStartOffsetX * (1.0 - t);
+            return FormattableString.Invariant($"opacity: {opacity:0.###}; transform: translateX({offsetX:0.##}px);");
+        }
+    }
+
+    private bool IsClassicLayoutSelected =>
+        !string.Equals(SelectedLayoutPreset, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase);
+
+    private bool IsCodexLayoutSelected =>
+        string.Equals(SelectedLayoutPreset, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase);
+
+    private string SelectedLayoutLabel => AppLangResources.Get(
+        IsCodexLayoutSelected
+            ? AppLangResourceKind.OnboardingLayoutCodexName
+            : AppLangResourceKind.OnboardingLayoutClassicName);
+
+    private string TopDismissText => AppLangResources.Get(
+        IsWelcomeStep ? AppLangResourceKind.OnboardingSkip : AppLangResourceKind.OnboardingLater);
+
+    private bool HasDetectedExternalTools => _hasDetectedExternalTools;
+
+    private string DetectedExternalToolsActionText => _detectedExternalToolsActionText;
+
+    private string ShortcutTerminalKeys => OperatingSystem.IsMacOS() ? "⌘ T" : "Ctrl+T";
+
+    private string ShortcutDefaultAgentKeys => OperatingSystem.IsMacOS() ? "⌘ ⌥ T" : "Ctrl+Alt+T";
+
+    private string ShortcutSplitRightKeys => OperatingSystem.IsMacOS() ? "⌘ \\" : "Ctrl+\\";
+
+    private string ShortcutCommandPaletteKeys => OperatingSystem.IsMacOS() ? "⌘ P" : "Ctrl+P";
+
+    private IReadOnlyList<WizardStepDef> VisibleWizardSteps =>
+    [
+        new("layout", StepLayout, AppLangResources.Get(AppLangResourceKind.OnboardingStepLayout)),
+        new("project", StepProject, AppLangResources.Get(AppLangResourceKind.OnboardingStepProject)),
+        new("agent", StepAgent, AppLangResources.Get(AppLangResourceKind.OnboardingStepAgent)),
+        new("backend", StepBackend, AppLangResources.Get(AppLangResourceKind.OnboardingStepBackend)),
+        new("launch", StepLaunch, AppLangResources.Get(AppLangResourceKind.OnboardingStepLaunch)),
+    ];
+
+    private IReadOnlyList<DetectedAgentRow> InstalledAgentRows =>
+        _agentRows.Where(static a => a.Installed).ToList();
+
+    private IReadOnlyList<DetectedAgentRow> InstallableAgentRows =>
+        _agentRows.Where(static a => !a.Installed).Take(8).ToList();
+
+    private IReadOnlyList<SelectOption> ProtocolOptions =>
+    [
+        new(nameof(ProviderProtocol.Anthropic), ProviderProtocolNames.DisplayLabel(ProviderProtocol.Anthropic)),
+        new(nameof(ProviderProtocol.OpenAIResponses), ProviderProtocolNames.DisplayLabel(ProviderProtocol.OpenAIResponses)),
+        new(nameof(ProviderProtocol.OpenAIChat), ProviderProtocolNames.DisplayLabel(ProviderProtocol.OpenAIChat)),
+        new(nameof(ProviderProtocol.Gemini), ProviderProtocolNames.DisplayLabel(ProviderProtocol.Gemini)),
+        new(nameof(ProviderProtocol.GeminiOfficialKey), ProviderProtocolNames.DisplayLabel(ProviderProtocol.GeminiOfficialKey)),
+    ];
+
+    private string BaseUrlPlaceholder => ProviderProtocolKey switch
+    {
+        nameof(ProviderProtocol.OpenAIResponses) or nameof(ProviderProtocol.OpenAIChat) => "https://api.openai.com/v1",
+        nameof(ProviderProtocol.Gemini) => "https://generativelanguage.googleapis.com",
+        _ => "https://api.anthropic.com",
+    };
+
+    private string AgentScanSummaryText
+    {
+        get
+        {
+            if (IsScanningAgents)
+            {
+                return AppLangResources.Get(AppLangResourceKind.OnboardingAgentScanning);
+            }
+
+            var installedCount = _agentRows.Count(static a => a.Installed);
+            return installedCount > 0
+                ? AppLangResources.Format(AppLangResourceKind.OnboardingAgentFoundCount, [installedCount])
+                : AppLangResources.Get(AppLangResourceKind.OnboardingAgentNoneFound);
+        }
+    }
+
+    private string SelectedAgentDisplayName =>
+        _agentRows.FirstOrDefault(a => string.Equals(a.Id, SelectedAgentId, StringComparison.Ordinal))?.Name
+        ?? EffectiveAgentCatalog?.Find(SelectedAgentId)?.Name
+        ?? SelectedAgentId;
+
+    private string BackendHeadingText =>
+        AppLangResources.Format(AppLangResourceKind.OnboardingBackendTitle, [SelectedAgentDisplayName]);
+
+    private string MakeDefaultText =>
+        AppLangResources.Format(AppLangResourceKind.OnboardingMakeDefault, [SelectedAgentDisplayName]);
+
+    private string EffectiveProjectDisplayName
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(ProjectName))
+            {
+                return ProjectName.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(ProjectPath))
+            {
+                return InferFolderName(ProjectPath);
+            }
+
+            return AwSettingsText.Bi("未选择", "None");
+        }
+    }
+
+    private string EffectiveBackendSummary
+    {
+        get
+        {
+            if (BackendChoice == "cowork")
+            {
+                return "NextCoWork";
+            }
+
+            if (BackendChoice != "provider")
+            {
+                return AppLangResources.Get(AppLangResourceKind.OnboardingBackendOwn);
+            }
+
+            if (!string.IsNullOrWhiteSpace(SelectedBackendRef)
+                && AgentBackendRefs.TryParseProvider(SelectedBackendRef, out var providerId)
+                && _savedProviders.FirstOrDefault(p => string.Equals(p.Id, providerId, StringComparison.Ordinal)) is { } saved)
+            {
+                return saved.Name;
+            }
+
+            if (!string.IsNullOrWhiteSpace(ProviderName))
+            {
+                return ProviderName.Trim();
+            }
+
+            return AppLangResources.Get(AppLangResourceKind.OnboardingBackendProviders);
+        }
+    }
+
+    public int CurrentStepIndex => StepIndex;
+
+    public string CurrentProjectPath => ProjectPath;
+
+    public string CurrentSelectedAgentId => SelectedAgentId;
+
+    public string CurrentLayoutPreset => SelectedLayoutPreset;
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwOnboardingStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+
+        _stepSlide = new AwPanelSlide(
+            () => Root?.Clock,
+            () => IsMotionReduced ? ArcMotionLevel.Off : ArcMotionLevel.Full,
+            initial: 100.0,
+            spring: ArcSpring.Settle);
+        _stepSlide.Frame += value =>
+        {
+            if (_mounted)
+            {
+                StepProgress = value;
+            }
+        };
+        _stepSlide.Arrived += () =>
+        {
+            if (_mounted && _stepSlide is { Target: >= 99.0 })
+            {
+                StepProgress = 100.0;
+                StepStartOffsetX = 0.0;
+            }
+        };
+
+        var savedOnboarding = EffectiveSettings?.Current.Onboarding;
+        if (savedOnboarding is { Status: OnboardingStatus.InProgress })
+        {
+            StepIndex = MapSettingToStep(savedOnboarding.Step);
+        }
+
+        var savedLayout = savedOnboarding?.LayoutPreset ?? EffectiveSettings?.Current.Layout.Preset;
+        if (!string.IsNullOrWhiteSpace(savedLayout))
+        {
+            SelectedLayoutPreset = savedLayout;
+        }
+
+        LoadExistingProjects();
+        LoadSavedProviders();
+        RefreshExternalToolDetections();
+
+        _subscribedScanner = EffectiveAgentScanner;
+        if (_subscribedScanner is not null)
+        {
+            _subscribedScanner.Changed += OnScannerChanged;
+            IsScanningAgents = _subscribedScanner.IsScanning;
+        }
+
+        RebuildAgents();
+        if (StepIndex >= StepProject && _subscribedScanner is { IsScanning: false } scanner && scanner.Current.Installations.Count == 0)
+        {
+            _ = RescanAgentsAsync();
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        _stepSlide?.Dispose();
+        _stepSlide = null;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedScanner is not null)
+        {
+            _subscribedScanner.Changed -= OnScannerChanged;
+            _subscribedScanner = null;
+        }
+    }
+
+    public void GoToStep(int index)
+    {
+        var target = Math.Clamp(index, StepWelcome, StepLaunch);
+        var previous = StepIndex;
+        StepError = string.Empty;
+        if (target == StepWelcome && previous != StepWelcome)
+        {
+            WelcomeRevealKey++;
+        }
+
+        if (_mounted && previous != target)
+        {
+            if (target >= StepProject && _subscribedScanner is { IsScanning: false } scanner && scanner.Current.Installations.Count == 0)
+            {
+                _ = RescanAgentsAsync();
+            }
+
+            var direction = target > previous ? 1 : -1;
+            PrepareStepTransition(direction);
+            StepIndex = target;
+            StartStepTransition();
+            return;
+        }
+
+        StepIndex = target;
+    }
+
+    private void PrepareStepTransition(int direction)
+    {
+        if (IsMotionReduced || _stepSlide is null || Root?.Clock is null)
+        {
+            StepProgress = 100.0;
+            StepStartOffsetX = 0.0;
+            return;
+        }
+
+        StepStartOffsetX = direction * 18.0;
+        StepProgress = 0.0;
+    }
+
+    private void StartStepTransition()
+    {
+        if (IsMotionReduced || _stepSlide is null || Root?.Clock is null)
+        {
+            return;
+        }
+
+        _stepSlide.Jump(0.0);
+        _stepSlide.Slide(100.0);
+    }
+
+    public void SelectLayout(string preset)
+    {
+        var normalized = string.Equals(preset, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase)
+            ? WorkbenchLayoutPresets.Codex
+            : WorkbenchLayoutPresets.Classic;
+        SelectedLayoutPreset = normalized;
+        LayoutState?.ApplyPreset(normalized);
+        EffectiveSettings?.Update(s =>
+        {
+            s.Layout.Preset = normalized;
+            s.Layout.SidebarMode = string.Equals(normalized, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase)
+                ? SidebarLayoutModes.CodexTree
+                : SidebarLayoutModes.Classic;
+            s.Layout.ShowActivityBar = !string.Equals(normalized, WorkbenchLayoutPresets.Codex, StringComparison.OrdinalIgnoreCase);
+            s.Onboarding.LayoutPreset = normalized;
+        });
+    }
+
+    public async Task<string?> BrowseProjectFolderAsync(CancellationToken ct = default)
+    {
+        if (EffectivePlatformServices is not { StoragePicker.IsSupported: true } platform)
+        {
+            RunOnUiThread(() => ShowManualProjectInput = true);
+            return null;
+        }
+
+        var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+        {
+            Title = AppLangResources.Get(AppLangResourceKind.NewProjectFolder),
+        }, ct).ConfigureAwait(false);
+
+        var picked = folder?.Path;
+        if (string.IsNullOrWhiteSpace(picked))
+        {
+            return null;
+        }
+
+        RunOnUiThread(() =>
+        {
+            if (!_mounted)
+            {
+                return;
+            }
+
+            ProjectPath = picked;
+            ProjectName = InferFolderName(picked);
+            StepError = string.Empty;
+            if (EffectiveProjectService is { } projectService)
+            {
+                var existing = projectService.Projects.FirstOrDefault(p =>
+                    string.Equals(p.Path, picked, StringComparison.OrdinalIgnoreCase));
+                if (existing is null)
+                {
+                    _ = projectService.AddProject(picked, ProjectName);
+                    LoadExistingProjects();
+                }
+            }
+
+            Revision++;
+        });
+
+        return picked;
+    }
+
+    public async Task RescanAgentsAsync(CancellationToken ct = default)
+    {
+        if (EffectiveAgentScanner is not { } scanner || IsScanningAgents)
+        {
+            return;
+        }
+
+        RunOnUiThread(() => IsScanningAgents = true);
+        try
+        {
+            await scanner.ScanAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+        }
+        finally
+        {
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    IsScanningAgents = false;
+                    RebuildAgents();
+                }
+            });
+        }
+    }
+
+    public async Task<bool> InstallAgentAsync(string agentId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(agentId)
+            || EffectiveAgentInstaller is not { } installer
+            || EffectiveAgentCatalog?.Find(agentId) is not { } definition
+            || !_installingAgentIds.Add(agentId))
+        {
+            return false;
+        }
+
+        RunOnUiThread(() =>
+        {
+            InstallError = string.Empty;
+            Revision++;
+        });
+
+        try
+        {
+            var plan = await installer.PlanAsync(definition, ct).ConfigureAwait(false);
+            if (plan is null)
+            {
+                RunOnUiThread(() => InstallError = AppLangResources.Get(AppLangResourceKind.SettingsInstallAgentNotFound));
+                return false;
+            }
+
+            var result = await installer.InstallAsync(plan, ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                var detail = AppLangResources.Format(
+                    AppLangResourceKind.SettingsInstallAgentFailed,
+                    [string.IsNullOrWhiteSpace(result.Output) ? "Unknown error" : result.Output.Trim()]);
+                RunOnUiThread(() => InstallError = detail);
+                return false;
+            }
+
+            if (EffectiveAgentScanner is { } scanner)
+            {
+                await scanner.ScanAsync(ct).ConfigureAwait(false);
+            }
+
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    SelectedAgentId = agentId;
+                    RebuildAgents();
+                }
+            });
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            RunOnUiThread(() => InstallError = ex.Message);
+            return false;
+        }
+        finally
+        {
+            _installingAgentIds.Remove(agentId);
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    Revision++;
+                }
+            });
+        }
+    }
+
+    public async Task<ModelProviderRecord?> PersistManagedProviderAsync(CancellationToken ct = default)
+    {
+        if (IsSavingProvider)
+        {
+            return null;
+        }
+
+        if (!Enum.TryParse<ProviderProtocol>(ProviderProtocolKey, out var protocol))
+        {
+            protocol = ProviderProtocol.Anthropic;
+        }
+
+        var trimmedKey = ProviderApiKey.Trim();
+        var trimmedUrl = ProviderBaseUrl.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedKey))
+        {
+            StepError = AppLangResources.Get(AppLangResourceKind.OnboardingProviderMissingKey);
+            return null;
+        }
+
+        if (protocol != ProviderProtocol.GeminiOfficialKey && string.IsNullOrWhiteSpace(trimmedUrl))
+        {
+            StepError = AppLangResources.Get(AppLangResourceKind.OnboardingProviderMissingUrl);
+            return null;
+        }
+
+        var record = new ModelProviderRecord
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = string.IsNullOrWhiteSpace(ProviderName) ? ProviderProtocolNames.DisplayLabel(protocol) : ProviderName.Trim(),
+            Protocol = protocol,
+            BaseUrl = protocol == ProviderProtocol.GeminiOfficialKey ? string.Empty : trimmedUrl,
+            Enabled = true,
+            Source = "onboarding",
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+
+        IsSavingProvider = true;
+        StepError = string.Empty;
+        try
+        {
+            if (EffectiveModelProviderService is { } providerService)
+            {
+                record = await providerService.SaveAsync(record, trimmedKey, ct).ConfigureAwait(false);
+            }
+            else if (EffectiveProviderStore is { } store)
+            {
+                store.Update(doc => doc.Providers.Add(record));
+                if (EffectiveSecretStore is { } secrets)
+                {
+                    await secrets.SetAsync(global::Octopus.Agents.Providers.ModelProviderService.SecretServiceName, record.Id, trimmedKey, ct).ConfigureAwait(false);
+                }
+            }
+
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    BackendChoice = "provider";
+                    SelectedBackendRef = AgentBackendRefs.Provider(record.Id);
+                    ProviderApiKey = string.Empty;
+                    IsAddingProvider = false;
+                    LoadSavedProviders();
+                    Revision++;
+                }
+            });
+            return record;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            RunOnUiThread(() => StepError = ex.Message);
+            return null;
+        }
+        finally
+        {
+            RunOnUiThread(() => IsSavingProvider = false);
+        }
+    }
+
+    public Task<AwOnboardingLaunchRequest?> CompleteOnboardingAsync(CancellationToken ct = default) =>
+        CompleteOnboardingCoreAsync(dismissImmediately: true, ct);
+
+    private async Task HandleLaunchCelebrateAsync()
+    {
+        if (IsLaunching)
+        {
+            return;
+        }
+
+        var request = await CompleteOnboardingCoreAsync(dismissImmediately: IsMotionReduced).ConfigureAwait(false);
+        if (request is null)
+        {
+            throw new InvalidOperationException(string.IsNullOrWhiteSpace(StepError) ? "Launch failed." : StepError);
+        }
+
+        if (!IsMotionReduced)
+        {
+            // Let CelebrateButton kick and burst confetti visibly before closing onboarding, matching Avalonia.
+            await Task.Delay(580).ConfigureAwait(false);
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    OnCompleted?.Invoke();
+                }
+            });
+        }
+    }
+
+    private async Task<AwOnboardingLaunchRequest?> CompleteOnboardingCoreAsync(bool dismissImmediately, CancellationToken ct = default)
+    {
+        if (IsLaunching)
+        {
+            return null;
+        }
+
+        IsLaunching = true;
+        StepError = string.Empty;
+        try
+        {
+            string? backendRef = null;
+            if (BackendChoice == "provider")
+            {
+                if (!string.IsNullOrWhiteSpace(SelectedBackendRef))
+                {
+                    backendRef = SelectedBackendRef;
+                }
+                else if (!string.IsNullOrWhiteSpace(ProviderApiKey))
+                {
+                    var saved = await PersistManagedProviderAsync(ct).ConfigureAwait(false);
+                    if (saved is not null)
+                    {
+                        backendRef = AgentBackendRefs.Provider(saved.Id);
+                    }
+                }
+            }
+
+            string? projectId = null;
+            var trimmedPath = ProjectPath.Trim();
+            var trimmedName = string.IsNullOrWhiteSpace(ProjectName) ? InferFolderName(trimmedPath) : ProjectName.Trim();
+
+            if (!string.IsNullOrWhiteSpace(trimmedPath) && EffectiveProjectService is { } projectService)
+            {
+                var existing = projectService.Projects.FirstOrDefault(p =>
+                    string.Equals(p.Path, trimmedPath, StringComparison.OrdinalIgnoreCase));
+                if (existing is not null)
+                {
+                    projectId = existing.Id;
+                    trimmedName = existing.Name;
+                    projectService.SetCurrent(existing.Id);
+                }
+                else if (Directory.Exists(trimmedPath))
+                {
+                    var added = projectService.AddProject(trimmedPath, trimmedName);
+                    projectId = added.Id;
+                    trimmedName = added.Name;
+                    projectService.SetCurrent(added.Id);
+                }
+
+                if (!string.IsNullOrWhiteSpace(projectId) && !string.IsNullOrWhiteSpace(backendRef))
+                {
+                    projectService.SetProjectAgentBackend(
+                        projectId,
+                        string.IsNullOrWhiteSpace(SelectedAgentId) ? "claude" : SelectedAgentId,
+                        backendRef);
+                }
+            }
+
+            EffectiveSettings?.Update(s =>
+            {
+                s.Onboarding.Status = OnboardingStatus.Completed;
+                s.Onboarding.Step = global::Octopus.Core.Settings.OnboardingStep.Launch;
+                s.Onboarding.LayoutPreset = SelectedLayoutPreset;
+                s.Onboarding.ProjectId = projectId;
+                s.Onboarding.AgentId = string.IsNullOrWhiteSpace(SelectedAgentId) ? "claude" : SelectedAgentId;
+                s.Onboarding.BackendRef = backendRef;
+                s.Onboarding.Surface = SelectedSurface;
+                s.Onboarding.UpdatedUtc = DateTimeOffset.UtcNow;
+                s.Layout.Preset = SelectedLayoutPreset;
+                s.Layout.SidebarMode = IsCodexLayoutSelected ? SidebarLayoutModes.CodexTree : SidebarLayoutModes.Classic;
+                s.Layout.ShowActivityBar = !IsCodexLayoutSelected;
+                if (MakeDefaultAgent && !string.IsNullOrWhiteSpace(SelectedAgentId))
+                {
+                    s.Agents.DefaultAgentId = SelectedAgentId;
+                }
+            });
+
+            var request = new AwOnboardingLaunchRequest(
+                ProjectId: projectId,
+                ProjectPath: trimmedPath,
+                ProjectName: trimmedName,
+                AgentId: string.IsNullOrWhiteSpace(SelectedAgentId) ? "claude" : SelectedAgentId,
+                BackendRef: backendRef,
+                Surface: SelectedSurface,
+                MakeDefault: MakeDefaultAgent,
+                LayoutPreset: SelectedLayoutPreset);
+
+            RunOnUiThread(() =>
+            {
+                LaunchSucceeded = true;
+                OnFirstSessionRequested?.Invoke(request);
+                if (dismissImmediately)
+                {
+                    OnCompleted?.Invoke();
+                }
+            });
+
+            return request;
+        }
+        finally
+        {
+            RunOnUiThread(() => IsLaunching = false);
+        }
+    }
+
+    private void SelectLanguage(string language)
+    {
+        if (string.Equals(AppLangResources.CurrentLanguage, language, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        AppLangResources.SetLanguage(language);
+        EffectiveSettings?.Update(s => s.Appearance.Language = language);
+        RefreshExternalToolDetections();
+        LangVersion++;
+    }
+
+    private void OnOnboardingPointerMove(PointerEvent e)
+    {
+        if (IsWelcomeStep && !IsMotionReduced)
+        {
+            _backdropRef?.PushPointerSwirl(e.Position.X, e.Position.Y);
+        }
+    }
+
+    private void OnOnboardingKeyDown(KeyEvent e)
+    {
+        if (!IsLayoutStep)
+        {
+            return;
+        }
+
+        if (string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal))
+        {
+            SelectLayout(WorkbenchLayoutPresets.Classic);
+            e.PreventDefault();
+        }
+        else if (string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal))
+        {
+            SelectLayout(WorkbenchLayoutPresets.Codex);
+            e.PreventDefault();
+        }
+    }
+
+    private void OnThemeSwitcherToggled(bool isDark)
+    {
+        if (EffectiveThemeService is { } theme)
+        {
+            theme.SetTheme(isDark ? "dark" : "light");
+        }
+        else
+        {
+            ArcThemeManager.Apply(ArcThemeManager.Current with
+            {
+                Appearance = isDark ? ArcAppearance.Dark : ArcAppearance.Light,
+            });
+        }
+
+        Revision++;
+    }
+
+    private void OnStartSetup(PointerEvent e) => GoToStep(StepLayout);
+
+    private void OnTopDismiss(PointerEvent e)
+    {
+        if (IsWelcomeStep)
+        {
+            OnSkip(e);
+            return;
+        }
+
+        EffectiveSettings?.Update(s =>
+        {
+            s.Onboarding.Status = OnboardingStatus.InProgress;
+            s.Onboarding.Step = MapStepToSetting(StepIndex);
+            s.Onboarding.UpdatedUtc = DateTimeOffset.UtcNow;
+        });
+        OnSkipped?.Invoke();
+    }
+
+    private void OnSkip(PointerEvent e)
+    {
+        EffectiveSettings?.Update(s =>
+        {
+            s.Onboarding.Status = OnboardingStatus.Skipped;
+            s.Onboarding.UpdatedUtc = DateTimeOffset.UtcNow;
+        });
+        OnSkipped?.Invoke();
+    }
+
+    private void OnBack(PointerEvent e)
+    {
+        if (StepIndex > StepWelcome)
+        {
+            GoToStep(StepIndex - 1);
+        }
+    }
+
+    private void OnNext(PointerEvent e)
+    {
+        if (StepIndex < StepLaunch)
+        {
+            GoToStep(StepIndex + 1);
+        }
+    }
+
+    private void OnBrowseFolderDivClicked(PointerEvent e) => _ = BrowseProjectFolderAsync();
+
+    private void OnRescanAgentsClicked(PointerEvent e) => _ = RescanAgentsAsync();
+
+    private void OnSaveProviderClicked(PointerEvent e) => _ = PersistManagedProviderAsync();
+
+    private void OnProjectPathChanged(string value)
+    {
+        ProjectPath = value;
+        StepError = string.Empty;
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            ProjectName = InferFolderName(value);
+        }
+    }
+
+    private void SelectExistingProject(Project project)
+    {
+        ProjectPath = project.Path;
+        ProjectName = project.Name;
+        StepError = string.Empty;
+        Revision++;
+    }
+
+    private void SelectAgent(string agentId)
+    {
+        SelectedAgentId = agentId;
+        var row = _agentRows.FirstOrDefault(a => string.Equals(a.Id, agentId, StringComparison.Ordinal));
+        if (row is { SupportsAcp: false })
+        {
+            SelectedSurface = AgentSurface.Terminal;
+        }
+        else
+        {
+            SelectedSurface = AgentSurface.Gui;
+        }
+
+        StepError = string.Empty;
+        Revision++;
+    }
+
+    private void SelectBackendChoice(string choice)
+    {
+        BackendChoice = choice;
+        if (choice != "provider")
+        {
+            IsAddingProvider = false;
+        }
+
+        StepError = string.Empty;
+    }
+
+    private void SelectExistingProvider(ModelProviderRecord provider)
+    {
+        BackendChoice = "provider";
+        SelectedBackendRef = AgentBackendRefs.Provider(provider.Id);
+        ProviderName = provider.Name;
+        ProviderProtocolKey = provider.Protocol.ToString();
+        ProviderBaseUrl = provider.BaseUrl;
+        IsAddingProvider = false;
+        StepError = string.Empty;
+        Revision++;
+    }
+
+    private void SelectSurface(AgentSurface surface)
+    {
+        SelectedSurface = surface;
+        Revision++;
+    }
+
+    private void OpenHomepage(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            _ = EffectivePlatformServices?.Launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private void OnScannerChanged(object? sender, EventArgs e)
+    {
+        RunOnUiThread(() =>
+        {
+            if (!_mounted)
+            {
+                return;
+            }
+
+            IsScanningAgents = _subscribedScanner?.IsScanning ?? false;
+            RebuildAgents();
+        });
+    }
+
+    private void OnLanguageChanged(object? sender, string _)
+    {
+        RunOnUiThread(() =>
+        {
+            if (_mounted)
+            {
+                RefreshExternalToolDetections();
+                LangVersion++;
+            }
+        });
+    }
+
+    private void LoadExistingProjects()
+    {
+        _existingProjects.Clear();
+        if (EffectiveProjectService is { } projectService)
+        {
+            foreach (var p in projectService.Projects)
+            {
+                if (!p.IsHidden && string.IsNullOrWhiteSpace(p.RemoteHost))
+                {
+                    _existingProjects.Add(p);
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(ProjectPath) && _existingProjects.Count > 0)
+        {
+            var first = _existingProjects[0];
+            ProjectPath = first.Path;
+            ProjectName = first.Name;
+        }
+    }
+
+    private void LoadSavedProviders()
+    {
+        _savedProviders.Clear();
+        if (EffectiveProviderStore is { } store)
+        {
+            foreach (var p in store.Current.Providers)
+            {
+                if (p.Enabled)
+                {
+                    _savedProviders.Add(p);
+                }
+            }
+        }
+    }
+
+    private void RefreshExternalToolDetections()
+    {
+        if (EffectiveExternalImportService is not { } externalImport)
+        {
+            _hasDetectedExternalTools = false;
+            _detectedExternalToolsActionText = string.Empty;
+            return;
+        }
+
+        try
+        {
+            var detected = externalImport.DetectAll().Where(static d => d.IsDetected).ToList();
+            _hasDetectedExternalTools = detected.Count > 0;
+            _detectedExternalToolsActionText = detected.Count > 0
+                ? AppLangResources.Format(
+                    AppLangResourceKind.OnboardingProjectImportFromTools,
+                    [string.Join(" / ", detected.Select(static d => d.DisplayName))])
+                : string.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _hasDetectedExternalTools = false;
+            _detectedExternalToolsActionText = string.Empty;
+        }
+    }
+
+    private void RebuildAgents()
+    {
+        _agentRows.Clear();
+        var installations = EffectiveAgentScanner?.Current.Installations;
+        var definitions = EffectiveAgentCatalog?.Definitions;
+        if (definitions is not null && definitions.Count > 0)
+        {
+            var installedMap = new Dictionary<string, AgentInstallation>(StringComparer.Ordinal);
+            if (installations is not null)
+            {
+                foreach (var inst in installations)
+                {
+                    installedMap[inst.AgentId] = inst;
+                }
+            }
+
+            foreach (var def in definitions)
+            {
+                var found = installedMap.TryGetValue(def.Id, out var inst) && !string.IsNullOrWhiteSpace(inst.Path);
+                var subtitle = found
+                    ? (!string.IsNullOrWhiteSpace(inst!.Version) ? $"{inst.Version} · {inst.Path}" : inst.Path)
+                    : (def.SupportsAcp
+                        ? AwSettingsText.Bi("原生 ACP 图形界面", "Native ACP GUI")
+                        : AwSettingsText.Bi("终端智能体 CLI", "Terminal Agent CLI"));
+                var hints = def.Detect.InstallHints;
+                var canInstall = hints is { Count: > 0 };
+                var installCmd = hints?.FirstOrDefault(static h => !string.IsNullOrWhiteSpace(h.Command))?.Command;
+                _agentRows.Add(new DetectedAgentRow(
+                    def.Id,
+                    def.Name,
+                    subtitle,
+                    found,
+                    def.SupportsAcp,
+                    canInstall,
+                    def.Homepage,
+                    installCmd));
+            }
+        }
+
+        if (_agentRows.Count > 0 && !_agentRows.Any(a => string.Equals(a.Id, SelectedAgentId, StringComparison.Ordinal)))
+        {
+            var preferred = _agentRows.FirstOrDefault(static a => a.Installed) ?? _agentRows[0];
+            SelectedAgentId = preferred.Id;
+            SelectedSurface = preferred.SupportsAcp ? AgentSurface.Gui : AgentSurface.Terminal;
+        }
+
+        Revision++;
+    }
+
+    private void RunOnUiThread(Action action)
+    {
+        var dispatcher = EffectivePlatformServices?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+
+    private static int MapSettingToStep(global::Octopus.Core.Settings.OnboardingStep step) => step switch
+    {
+        global::Octopus.Core.Settings.OnboardingStep.Layout => StepLayout,
+        global::Octopus.Core.Settings.OnboardingStep.Project => StepProject,
+        global::Octopus.Core.Settings.OnboardingStep.Agent => StepAgent,
+        global::Octopus.Core.Settings.OnboardingStep.Backend => StepBackend,
+        global::Octopus.Core.Settings.OnboardingStep.Launch => StepLaunch,
+        _ => StepWelcome,
+    };
+
+    private static global::Octopus.Core.Settings.OnboardingStep MapStepToSetting(int stepIndex) => stepIndex switch
+    {
+        StepLayout => global::Octopus.Core.Settings.OnboardingStep.Layout,
+        StepProject => global::Octopus.Core.Settings.OnboardingStep.Project,
+        StepAgent => global::Octopus.Core.Settings.OnboardingStep.Agent,
+        StepBackend => global::Octopus.Core.Settings.OnboardingStep.Backend,
+        StepLaunch => global::Octopus.Core.Settings.OnboardingStep.Launch,
+        _ => global::Octopus.Core.Settings.OnboardingStep.Welcome,
+    };
+
+    private static string InferFolderName(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var name = Path.GetFileName(trimmed);
+        return string.IsNullOrWhiteSpace(name) ? trimmed : name;
+    }
+}

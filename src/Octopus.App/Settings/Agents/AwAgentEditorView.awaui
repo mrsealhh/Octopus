@@ -1,0 +1,880 @@
+@using global::AwAUI.Platform
+@using global::Octopus.Agents
+@using global::Octopus.Agents.Accounts
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Agents
+@using global::Octopus.Platform
+@using global::Octopus.Storage
+
+<div class="octo-settings-card" data-slot="agent-editor" data-rev="@Revision">
+    <div class="octo-row-between">
+        <div class="octo-row-inline">
+            <AgentIcon AgentId="@EffectiveAgentId" AgentName="@EffectiveDisplayName" Size="22" />
+            <text style="font-weight: 600; font-size: var(--arc-type-lg);">@EffectiveDisplayName</text>
+            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@EffectiveAgentId</AwA.Arc.Badge>
+            @if (IsCustomOrOverridden)
+            {
+                <AwA.Arc.Badge Variant="BadgeVariant.Accent">
+                    @(IsBuiltInAgent ? AwSettingsText.Bi("已覆盖内置", "Modified Built-in") : AwSettingsText.Bi("自定义", "Custom"))
+                </AwA.Arc.Badge>
+            }
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.ArrowLeft" Size="13px" />
+            <span>@AwSettingsText.Bi("返回列表", "Back")</span>
+        </AwA.Arc.Button>
+    </div>
+
+    @if (IsNewCustomAgent || !IsBuiltInAgent)
+    {
+        <AwSettingsGroup Header="@AwSettingsText.Bi("自定义智能体定义", "Custom Agent Definition")">
+            <AwSettingsRow Header="@AwSettingsText.Bi("显示名称", "Display Name")">
+                <div style="width: 260px;">
+                    <AwA.Arc.Input Value="@CustomDisplayName" ValueChanged="OnCustomNameChanged" Placeholder="My Custom Agent" Size="ControlSize.Small" />
+                </div>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AwSettingsText.Bi("智能体 ID", "Agent ID")">
+                <div style="width: 260px;">
+                    <AwA.Arc.Input Value="@CustomAgentId" ValueChanged="@(v => CustomAgentId = v)" Disabled="@(!IsNewCustomAgent)" Placeholder="my-custom-agent" Size="ControlSize.Small" />
+                </div>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AwSettingsText.Bi("主页链接（可选）", "Homepage (optional)")">
+                <div style="width: 260px;">
+                    <AwA.Arc.Input Value="@CustomHomepage" ValueChanged="@(v => CustomHomepage = v)" Placeholder="https://..." Size="ControlSize.Small" />
+                </div>
+            </AwSettingsRow>
+        </AwSettingsGroup>
+    }
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("启动与运行配置", "Launch & Runtime")">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFieldCommand)">
+            <div style="width: 260px;">
+                <AwA.Arc.Input Value="@Command" ValueChanged="@(v => Command = v)" Placeholder="@EffectiveAgentId" Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFieldArgs)">
+            <div style="width: 260px;">
+                <AwA.Arc.Input Value="@Args" ValueChanged="@(v => Args = v)" Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsArgsPlaceholder)" Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("默认打开方式", "Default Surface")">
+            <AwA.Arc.SegmentedControl Value="@Surface" ValueChanged="@(v => Surface = v)" Options="@SurfaceOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFieldPermission)">
+            <div style="width: 220px;">
+                <AwA.Arc.Select Value="@PermissionMode" ValueChanged="@(v => PermissionMode = v)" Options="@PermissionOptions" Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFieldModel)">
+            <div style="width: 260px;">
+                <AwA.Arc.Input Value="@DefaultModel" ValueChanged="@(v => DefaultModel = v)" Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsCustomModelPlaceholder)" Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <!-- Multi-account management backed by IAgentAccountService (EnvDir & GlobalKeyring) + IAccountStore fallback -->
+    @if (!IsNewCustomAgent)
+    {
+        <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountSectionLabel)" Card="true">
+            @if (IsGlobalKeyring)
+            {
+                <div style="padding: 10px 14px 4px 14px;">
+                    <AwA.Arc.Alert Tone="AlertTone.Warning"
+                                   Title="@AppLangResources.Get(AppLangResourceKind.AccountSectionGlobalWarningTitle)"
+                                   Description="@AppLangResources.Format(AppLangResourceKind.AccountSectionGlobalWarningBody, EffectiveDisplayName)" />
+                </div>
+            }
+            else if (!string.IsNullOrWhiteSpace(EnvDirHint))
+            {
+                <div style="padding: 8px 14px 0 14px;">
+                    <text class="octo-settings-row-desc">@EnvDirHint</text>
+                </div>
+            }
+
+            @if (_accounts.Count == 0)
+            {
+                <div class="octo-settings-empty" data-slot="agent-accounts-empty">
+                    <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SessionsDefaultAccount)</text>
+                </div>
+            }
+            else
+            {
+                @foreach (var acct in _accounts)
+                {
+                    var captured = acct;
+                    var isActive = IsGlobalKeyring
+                        ? string.Equals(ActiveGlobalAccountId, captured.Id, StringComparison.Ordinal)
+                        : string.Equals(ActiveAccountId, captured.Id, StringComparison.Ordinal);
+                    var isRenaming = string.Equals(RenamingAccountId, captured.Id, StringComparison.Ordinal);
+                    <div @key="@captured.Id" class="octo-settings-row" data-slot="agent-account-row">
+                        <div class="octo-settings-row-info">
+                            @if (isRenaming)
+                            {
+                                <div class="octo-row-inline">
+                                    <div style="width: 180px;">
+                                        <AwA.Arc.Input Value="@RenameAccountInput" ValueChanged="@(v => RenameAccountInput = v)" Size="ControlSize.Small" />
+                                    </div>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => CommitRenameAccount(captured.Id))">
+                                        @AppLangResources.Get(AppLangResourceKind.Save)
+                                    </AwA.Arc.Button>
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RenamingAccountId = "")">
+                                        @AppLangResources.Get(AppLangResourceKind.Cancel)
+                                    </AwA.Arc.Button>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                    <text style="font-weight: 500;">@captured.Label</text>
+                                    @if (isActive)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.AccountActiveBadge)</AwA.Arc.Badge>
+                                    }
+                                    @if (captured.IsDefault)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AppLangResources.Get(AppLangResourceKind.AccountDefaultBadge)</AwA.Arc.Badge>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(captured.Identity))
+                                    {
+                                        <text class="octo-settings-row-desc">@captured.Identity</text>
+                                    }
+                                </div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(captured.ConfigDir))
+                            {
+                                <text class="octo-settings-mono">@captured.ConfigDir</text>
+                            }
+                        </div>
+                        <div class="octo-settings-row-control" style="gap: 4px;">
+                            @if (IsGlobalKeyring)
+                            {
+                                @if (!isActive)
+                                {
+                                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@(BusyAccountId == captured.Id)" OnClick="@(_ => SwitchGlobalKeyringAccount(captured.Id))">
+                                        @AwSettingsText.Bi("切换快照", "Switch")
+                                    </AwA.Arc.Button>
+                                }
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@(BusyAccountId == captured.Id)" OnClick="@(_ => UpdateGlobalKeyringSnapshot(captured.Id, captured.Label))">
+                                    @AwSettingsText.Bi("更新快照", "Update")
+                                </AwA.Arc.Button>
+                            }
+                            else
+                            {
+                                @if (!isActive)
+                                {
+                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => SetActiveAccount(captured.Id))">
+                                        @AwSettingsText.Bi("设为默认", "Set Default")
+                                    </AwA.Arc.Button>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(captured.ConfigDir))
+                                {
+                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealAccountFolder(captured.ConfigDir))">
+                                        <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                    </AwA.Arc.Button>
+                                }
+                            }
+
+                            @if (!captured.IsDefault)
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => BeginRenameAccount(captured.Id, captured.Label))">
+                                    <Icon Document="@ArcIcons.Pencil" Size="12px" />
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveAccount(captured.Id))">
+                                    <Icon Document="@ArcIcons.Trash2" Size="12px" />
+                                </AwA.Arc.Button>
+                            }
+                        </div>
+                    </div>
+                }
+            }
+
+            <div class="octo-settings-row">
+                <div style="flex: 1;">
+                    <AwA.Arc.Input Value="@NewAccountLabel"
+                                   ValueChanged="@(v => NewAccountLabel = v)"
+                                   Placeholder="@(IsGlobalKeyring ? AwSettingsText.Bi("快照名称（如 Work / Personal）", "Snapshot name (e.g. Work / Personal)") : AppLangResources.Get(AppLangResourceKind.AccountAddDefaultLabel))"
+                                   Size="ControlSize.Small" />
+                </div>
+                <div class="octo-row-inline">
+                    @if (IsGlobalKeyring)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsAccountBusy" Disabled="@IsAccountBusy" OnClick="OnCaptureGlobalKeyringSnapshot">
+                            <Icon Document="@ArcIcons.Check" Size="13px" />
+                            <span>@AwSettingsText.Bi("保存当前登录快照", "Save Current Snapshot")</span>
+                        </AwA.Arc.Button>
+                    }
+                    else
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddAccount">
+                            <Icon Document="@ArcIcons.Plus" Size="13px" />
+                            <span>@AppLangResources.Get(AppLangResourceKind.AccountAdd)</span>
+                        </AwA.Arc.Button>
+                        @if (SupportsEnvDirImport)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnImportAccountFolder">
+                                <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                <span>@AwSettingsText.Bi("导入目录", "Import Folder")</span>
+                            </AwA.Arc.Button>
+                        }
+                    }
+                </div>
+            </div>
+        </AwSettingsGroup>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(ErrorText))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorText" Dismissible="true" OnDismiss="@(() => ErrorText = "")" />
+    }
+
+    @if (!string.IsNullOrWhiteSpace(Status))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Info" Title="@Status" Dismissible="true" OnDismiss="@(() => Status = "")" />
+    }
+
+    <div class="octo-row-between">
+        <div class="octo-row-inline">
+            @if (!IsNewCustomAgent && IsCustomOrOverridden && EffectiveDefinitionStore is not null)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="OnDeleteOrResetDefinition">
+                    <Icon Document="@(IsBuiltInAgent ? ArcIcons.RotateCcw : ArcIcons.Trash2)" Size="13px" />
+                    <span>@(IsBuiltInAgent ? AwSettingsText.Bi("恢复内置默认", "Reset to Built-in") : AwSettingsText.Bi("删除自定义智能体", "Delete Custom Agent"))</span>
+                </AwA.Arc.Button>
+            }
+        </div>
+        <div class="octo-row-inline">
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+                @AppLangResources.Get(AppLangResourceKind.Cancel)
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSave">
+                @AppLangResources.Get(AppLangResourceKind.Save)
+            </AwA.Arc.Button>
+        </div>
+    </div>
+</div>
+
+@code {
+    private sealed record AgentAccountRow(string Id, string Label, string ConfigDir, bool IsDefault, string? Identity);
+
+    public string AgentId { get; set; } = "claude";
+    public string DisplayName { get; set; } = "Claude Code";
+    public string InitialCommand { get; set; } = "";
+    public bool IsNewCustomAgent { get; set; }
+    public ISettingsStore? Settings { get; set; }
+    public IAccountStore? AccountStore { get; set; }
+    public IAgentAccountService? AccountService { get; set; }
+    public IAgentCatalog? Catalog { get; set; }
+    public IAgentDefinitionStore? DefinitionStore { get; set; }
+    public Action? OnClose { get; set; }
+    public Action<string, string, string>? OnSaved { get; set; }
+    public Action<string>? OnDefinitionDeleted { get; set; }
+
+    [State]
+    private string _customAgentId = "";
+
+    [State]
+    private string _customDisplayName = "";
+
+    [State]
+    private string _customHomepage = "";
+
+    [State]
+    private string _command = "";
+
+    [State]
+    private string _args = "";
+
+    [State]
+    private string _surface = "follow";
+
+    [State]
+    private string _permissionMode = PermissionModes.Default;
+
+    [State]
+    private string _defaultModel = "";
+
+    [State]
+    private string _activeAccountId = AgentAccountRecord.DefaultId;
+
+    [State]
+    private string _activeGlobalAccountId = "";
+
+    [State]
+    private string _newAccountLabel = "";
+
+    [State]
+    private string _renamingAccountId = "";
+
+    [State]
+    private string _renameAccountInput = "";
+
+    [State]
+    private bool _isAccountBusy;
+
+    [State]
+    private string _busyAccountId = "";
+
+    [State]
+    private string _status = "";
+
+    [State]
+    private string _errorText = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<AgentAccountRow> _accounts = [];
+    private AgentDefinition? _definition;
+    private bool _mounted;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IAccountStore? EffectiveAccountStore => AwSettingsServices.Resolve(AccountStore);
+
+    private IAgentAccountService? EffectiveAccountService => AwSettingsServices.Resolve(AccountService);
+
+    private IAgentCatalog? EffectiveCatalog => AwSettingsServices.Resolve(Catalog);
+
+    private IAgentDefinitionStore? EffectiveDefinitionStore => AwSettingsServices.Resolve(DefinitionStore);
+
+    private IFileOpener? EffectiveFileOpener => AwSettingsServices.Resolve<IFileOpener>(null);
+
+    private AwPlatformServices? EffectivePlatform => AwSettingsServices.Resolve<AwPlatformServices>(null);
+
+    private string EffectiveAgentId => IsNewCustomAgent
+        ? (string.IsNullOrWhiteSpace(CustomAgentId) ? AgentId : CustomAgentId.Trim())
+        : AgentId;
+
+    private string EffectiveDisplayName => IsNewCustomAgent || !IsBuiltInAgent
+        ? (string.IsNullOrWhiteSpace(CustomDisplayName) ? DisplayName : CustomDisplayName.Trim())
+        : DisplayName;
+
+    private bool IsBuiltInAgent => EffectiveDefinitionStore?.IsBuiltIn(AgentId) ?? (!IsNewCustomAgent && _definition is { IsCustom: false });
+
+    private bool IsCustomOrOverridden => !IsNewCustomAgent && (EffectiveDefinitionStore?.HasUserFile(AgentId) ?? (_definition?.IsCustom == true));
+
+    private bool IsGlobalKeyring =>
+        _definition?.Accounts is { } cap
+        && string.Equals(cap.Mode, AccountModes.GlobalKeyring, StringComparison.OrdinalIgnoreCase);
+
+    private bool SupportsEnvDirImport =>
+        EffectiveAccountService is not null
+        && _definition?.Accounts is { } cap
+        && string.Equals(cap.Mode, AccountModes.EnvDir, StringComparison.OrdinalIgnoreCase);
+
+    private string EnvDirHint =>
+        _definition?.Accounts is { Mode: AccountModes.EnvDir, Env.Length: > 0 } cap
+            ? AppLangResources.Format(AppLangResourceKind.AccountSectionEnvHint, cap.Env)
+            : "";
+
+    private IReadOnlyList<SegmentedOption> SurfaceOptions =>
+    [
+        new("follow", AppLangResources.Get(AppLangResourceKind.SettingsSurfaceFollow)),
+        new("gui", AppLangResources.Get(AppLangResourceKind.SettingsSurfaceGuiShort)),
+        new("terminal", AppLangResources.Get(AppLangResourceKind.SettingsSurfaceTerminalShort)),
+    ];
+
+    private IReadOnlyList<SelectOption> PermissionOptions =>
+    [
+        new(PermissionModes.Default, AppLangResources.Get(AppLangResourceKind.SettingsPermDefault)),
+        new(PermissionModes.AcceptEdits, AppLangResources.Get(AppLangResourceKind.SettingsPermAcceptEdits)),
+        new(PermissionModes.Auto, AppLangResources.Get(AppLangResourceKind.SettingsPermAuto)),
+        new(PermissionModes.Plan, AppLangResources.Get(AppLangResourceKind.SettingsPermPlan)),
+        new(PermissionModes.DontAsk, AppLangResources.Get(AppLangResourceKind.SettingsPermDontAsk)),
+        new(PermissionModes.Full, AppLangResources.Get(AppLangResourceKind.SettingsPermFull)),
+    ];
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        _definition = !IsNewCustomAgent ? EffectiveCatalog?.Find(AgentId) : null;
+        CustomAgentId = AgentId;
+        CustomDisplayName = DisplayName;
+        CustomHomepage = _definition?.Homepage ?? "";
+
+        var profile = !IsNewCustomAgent ? EffectiveSettings?.Current.Agents.ProfileOf(AgentId) : null;
+        Command = !string.IsNullOrWhiteSpace(profile?.Command)
+            ? profile!.Command!
+            : string.IsNullOrWhiteSpace(InitialCommand) ? (IsNewCustomAgent ? "" : AgentId) : InitialCommand;
+        Args = profile is { ExtraArgs.Count: > 0 } ? string.Join(' ', profile.ExtraArgs) : "";
+        DefaultModel = profile?.Model ?? "";
+        PermissionMode = string.IsNullOrWhiteSpace(profile?.Permission) ? PermissionModes.Default : profile!.Permission!;
+        Surface = profile?.Surface switch
+        {
+            AgentSurface.Gui => "gui",
+            AgentSurface.Terminal => "terminal",
+            _ => "follow",
+        };
+        ActiveAccountId = string.IsNullOrWhiteSpace(profile?.DefaultAccountId)
+            ? AgentAccountRecord.DefaultId
+            : profile!.DefaultAccountId!;
+
+        ReloadAccounts();
+    }
+
+    protected override void OnUnmount() => _mounted = false;
+
+    private void OnCustomNameChanged(string value)
+    {
+        CustomDisplayName = value;
+        if (IsNewCustomAgent && EffectiveDefinitionStore is { } store && !string.IsNullOrWhiteSpace(value))
+        {
+            CustomAgentId = store.SuggestId(value);
+        }
+    }
+
+    private void ReloadAccounts()
+    {
+        _accounts.Clear();
+        if (_definition is not null && EffectiveAccountService is { } svc)
+        {
+            ActiveGlobalAccountId = IsGlobalKeyring ? (svc.GetActiveGlobalAccountId(_definition.Id) ?? "") : "";
+            foreach (var acct in svc.GetAccounts(_definition))
+            {
+                var identity = !string.IsNullOrWhiteSpace(acct.Identity)
+                    ? (!string.IsNullOrWhiteSpace(acct.PlanTier) ? $"{acct.Identity} · {acct.PlanTier}" : acct.Identity)
+                    : null;
+                _accounts.Add(new AgentAccountRow(
+                    acct.Id,
+                    string.IsNullOrWhiteSpace(acct.Label) ? acct.Id : acct.Label,
+                    acct.Directory ?? "",
+                    acct.IsDefaultOrigin,
+                    identity));
+            }
+        }
+        else if (EffectiveAccountStore is { Current.Accounts: { } list })
+        {
+            foreach (var acct in list.Where(a => string.Equals(a.AgentId, AgentId, StringComparison.OrdinalIgnoreCase)))
+            {
+                _accounts.Add(new AgentAccountRow(
+                    acct.Id,
+                    string.IsNullOrWhiteSpace(acct.Label) ? acct.Id : acct.Label,
+                    acct.Directory ?? "",
+                    acct.IsDefaultOrigin,
+                    acct.Identity));
+            }
+        }
+
+        Revision++;
+    }
+
+    private void SetActiveAccount(string id)
+    {
+        ActiveAccountId = id;
+        EffectiveSettings?.Update(s =>
+        {
+            if (!s.Agents.Profiles.TryGetValue(AgentId, out var profile))
+            {
+                profile = new AgentProfile();
+                s.Agents.Profiles[AgentId] = profile;
+            }
+
+            profile.DefaultAccountId = string.Equals(id, AgentAccountRecord.DefaultId, StringComparison.Ordinal) ? null : id;
+        });
+        Revision++;
+    }
+
+    private void OnAddAccount(global::AwAUI.UI.PointerEvent _)
+    {
+        ErrorText = "";
+        var label = string.IsNullOrWhiteSpace(NewAccountLabel)
+            ? $"Account {_accounts.Count + 1}"
+            : NewAccountLabel.Trim();
+
+        if (_definition is not null && EffectiveAccountService is { } svc && _definition.Accounts is { Mode: AccountModes.EnvDir })
+        {
+            try
+            {
+                var created = svc.CreateManaged(_definition, label);
+                ReloadAccounts();
+                SetActiveAccount(created.Id);
+                NewAccountLabel = "";
+                Status = AwSettingsText.Bi($"已创建托管账户目录「{created.Label}」。", $"Created managed account '{created.Label}'.");
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+            {
+                ErrorText = ex.Message;
+                return;
+            }
+        }
+
+        var id = Guid.NewGuid().ToString("N")[..10];
+        var record = new AgentAccountRecord
+        {
+            Id = id,
+            AgentId = AgentId,
+            Label = label,
+            Origin = AccountOrigin.Managed,
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+
+        if (EffectiveAccountStore is { } store)
+        {
+            store.Update(doc => doc.Accounts.Add(record));
+            ReloadAccounts();
+        }
+        else
+        {
+            _accounts.Add(new AgentAccountRow(id, label, "", IsDefault: false, Identity: null));
+            Revision++;
+        }
+
+        SetActiveAccount(id);
+        NewAccountLabel = "";
+        Status = AwSettingsText.Bi($"已添加并切换至账户「{label}」。", $"Added and switched to account '{label}'.");
+    }
+
+    private void OnImportAccountFolder(global::AwAUI.UI.PointerEvent e) => _ = ImportAccountFolderAsync();
+
+    private async Task ImportAccountFolderAsync()
+    {
+        if (_definition is null || EffectiveAccountService is not { } svc)
+        {
+            return;
+        }
+
+        if (EffectivePlatform is not { StoragePicker.IsSupported: true } platform)
+        {
+            ErrorText = AwSettingsText.Bi("当前环境不支持系统目录选择器。", "Folder picker is unavailable in this environment.");
+            return;
+        }
+
+        try
+        {
+            var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+            {
+                Title = AwSettingsText.Bi("选择已有配置目录", "Choose existing config folder"),
+            }).ConfigureAwait(false);
+            if (folder is null || string.IsNullOrWhiteSpace(folder.Path))
+            {
+                return;
+            }
+
+            var label = string.IsNullOrWhiteSpace(NewAccountLabel) ? null : NewAccountLabel.Trim();
+            var imported = svc.ImportDirectory(_definition, folder.Path, label);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                NewAccountLabel = "";
+                ReloadAccounts();
+                SetActiveAccount(imported.Id);
+                Status = AwSettingsText.Bi($"已导入账户目录「{imported.Label}」。", $"Imported account folder '{imported.Label}'.");
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorText = ex.Message;
+                }
+            });
+        }
+    }
+
+    private void OnCaptureGlobalKeyringSnapshot(global::AwAUI.UI.PointerEvent e) => _ = CaptureGlobalKeyringAsync(overwriteId: null, explicitLabel: null);
+
+    private void UpdateGlobalKeyringSnapshot(string accountId, string label) => _ = CaptureGlobalKeyringAsync(accountId, label);
+
+    private async Task CaptureGlobalKeyringAsync(string? overwriteId, string? explicitLabel)
+    {
+        if (_definition is null || EffectiveAccountService is not { } svc || IsAccountBusy)
+        {
+            return;
+        }
+
+        var label = !string.IsNullOrWhiteSpace(explicitLabel)
+            ? explicitLabel
+            : string.IsNullOrWhiteSpace(NewAccountLabel)
+                ? $"Snapshot {_accounts.Count + 1}"
+                : NewAccountLabel.Trim();
+
+        IsAccountBusy = true;
+        BusyAccountId = overwriteId ?? "";
+        ErrorText = "";
+        try
+        {
+            var saved = await svc.CaptureLiveKeyringAsync(_definition, label, overwriteId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                NewAccountLabel = "";
+                ReloadAccounts();
+                Status = overwriteId is null
+                    ? AwSettingsText.Bi($"已保存凭据快照「{saved.Label}」。", $"Saved credential snapshot '{saved.Label}'.")
+                    : AwSettingsText.Bi($"已更新凭据快照「{saved.Label}」。", $"Updated credential snapshot '{saved.Label}'.");
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorText = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsAccountBusy = false;
+                    BusyAccountId = "";
+                }
+            });
+        }
+    }
+
+    private void SwitchGlobalKeyringAccount(string accountId) => _ = SwitchGlobalKeyringAsync(accountId);
+
+    private async Task SwitchGlobalKeyringAsync(string accountId)
+    {
+        if (_definition is null || EffectiveAccountService is not { } svc || IsAccountBusy)
+        {
+            return;
+        }
+
+        IsAccountBusy = true;
+        BusyAccountId = accountId;
+        ErrorText = "";
+        try
+        {
+            await svc.SwitchGlobalKeyringAsync(_definition, accountId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                ReloadAccounts();
+                Status = AwSettingsText.Bi("已切换全局凭据快照。", "Switched global keyring snapshot.");
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorText = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsAccountBusy = false;
+                    BusyAccountId = "";
+                }
+            });
+        }
+    }
+
+    private void BeginRenameAccount(string accountId, string currentLabel)
+    {
+        RenamingAccountId = accountId;
+        RenameAccountInput = currentLabel;
+    }
+
+    private void CommitRenameAccount(string accountId)
+    {
+        var next = RenameAccountInput.Trim();
+        if (next.Length == 0)
+        {
+            return;
+        }
+
+        if (EffectiveAccountService is { } svc)
+        {
+            svc.Rename(AgentId, accountId, next);
+        }
+        else if (EffectiveAccountStore is { } store)
+        {
+            store.Update(doc =>
+            {
+                var found = doc.Accounts.FirstOrDefault(a => string.Equals(a.Id, accountId, StringComparison.Ordinal));
+                if (found is not null)
+                {
+                    found.Label = next;
+                }
+            });
+        }
+
+        RenamingAccountId = "";
+        ReloadAccounts();
+    }
+
+    private void RevealAccountFolder(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(path);
+            EffectiveFileOpener?.Reveal(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorText = ex.Message;
+        }
+    }
+
+    private void RemoveAccount(string accountId) => _ = RemoveAccountAsync(accountId);
+
+    private async Task RemoveAccountAsync(string accountId)
+    {
+        ErrorText = "";
+        if (_definition is not null && EffectiveAccountService is { } svc)
+        {
+            try
+            {
+                await svc.RemoveAsync(_definition, accountId, deleteManagedFiles: true).ConfigureAwait(false);
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        ReloadAccounts();
+                        Status = AwSettingsText.Bi("已移除账户。", "Account removed.");
+                    }
+                });
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (_mounted)
+                    {
+                        ErrorText = ex.Message;
+                    }
+                });
+                return;
+            }
+        }
+
+        if (EffectiveAccountStore is { } store)
+        {
+            store.Update(doc => doc.Accounts.RemoveAll(a => string.Equals(a.Id, accountId, StringComparison.Ordinal)));
+            ReloadAccounts();
+        }
+    }
+
+    private void OnDeleteOrResetDefinition(global::AwAUI.UI.PointerEvent _)
+    {
+        if (EffectiveDefinitionStore is not { } store)
+        {
+            return;
+        }
+
+        try
+        {
+            store.Delete(AgentId);
+            OnDefinitionDeleted?.Invoke(AgentId);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorText = ex.Message;
+        }
+    }
+
+    private void OnSave(global::AwAUI.UI.PointerEvent _)
+    {
+        ErrorText = "";
+        var targetId = EffectiveAgentId;
+        var targetName = EffectiveDisplayName;
+
+        if (EffectiveDefinitionStore is { } defStore && (IsNewCustomAgent || !IsBuiltInAgent))
+        {
+            if (string.IsNullOrWhiteSpace(targetName) || string.IsNullOrWhiteSpace(Command))
+            {
+                ErrorText = AwSettingsText.Bi("请填写智能体名称与可执行命令。", "Display name and executable command are required.");
+                return;
+            }
+
+            if (!defStore.IsValidId(targetId))
+            {
+                ErrorText = AwSettingsText.Bi("智能体 ID 仅支持字母、数字、-、_ 和 .。", "Agent ID may only contain letters, digits, '-', '_' and '.'.");
+                return;
+            }
+
+            var definition = _definition is not null
+                ? defStore.Clone(_definition)
+                : new AgentDefinition
+                {
+                    Schema = 1,
+                    Id = targetId,
+                    Capabilities = new AgentCapabilities
+                    {
+                        ExtraArgs = true,
+                        Env = new EnvCapability { AllowCustom = true },
+                    },
+                };
+
+            definition.Id = targetId;
+            definition.Name = targetName;
+            definition.Homepage = string.IsNullOrWhiteSpace(CustomHomepage) ? null : CustomHomepage.Trim();
+            var exeName = Command.Trim();
+            if (!definition.Detect.Executables.Contains(exeName, StringComparer.OrdinalIgnoreCase))
+            {
+                definition.Detect.Executables.Insert(0, exeName);
+            }
+
+            try
+            {
+                defStore.Save(definition);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                ErrorText = ex.Message;
+                return;
+            }
+        }
+
+        EffectiveSettings?.Update(s =>
+        {
+            if (!s.Agents.Profiles.TryGetValue(targetId, out var profile))
+            {
+                profile = new AgentProfile();
+                s.Agents.Profiles[targetId] = profile;
+            }
+
+            profile.Command = string.IsNullOrWhiteSpace(Command) ? null : Command.Trim();
+            profile.ExtraArgs = string.IsNullOrWhiteSpace(Args)
+                ? []
+                : [.. Args.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+            profile.Model = string.IsNullOrWhiteSpace(DefaultModel) ? null : DefaultModel.Trim();
+            profile.Permission = string.Equals(PermissionMode, PermissionModes.Default, StringComparison.Ordinal) ? null : PermissionMode;
+            profile.Surface = Surface switch
+            {
+                "gui" => AgentSurface.Gui,
+                "terminal" => AgentSurface.Terminal,
+                _ => null,
+            };
+            profile.DefaultAccountId = string.Equals(ActiveAccountId, AgentAccountRecord.DefaultId, StringComparison.Ordinal) ? null : ActiveAccountId;
+        });
+
+        OnSaved?.Invoke(targetId, Command, DefaultModel);
+        Status = AwSettingsText.Bi("智能体配置已保存。", "Agent configuration saved.");
+    }
+}

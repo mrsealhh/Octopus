@@ -322,7 +322,7 @@ public sealed partial class ModelPriceCatalog : IDisposable
     [GeneratedRegex(@"-\d{8}$")]
     private static partial Regex DateSuffix();
 
-    [GeneratedRegex(@"-(?:low|medium|high|xhigh|max)$")]
+    [GeneratedRegex(@"-(?:low|medium|high|xhigh|max|ultra|persistent)$")]
     private static partial Regex EffortSuffix();
 
     [GeneratedRegex(@"-build(?:-fast)?$")]

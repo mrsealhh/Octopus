@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Octopus.Remote.Protocol;
@@ -182,6 +183,14 @@ public sealed class AcpSnapshotMessage
     public AcpComposerMessage Composer { get; set; } = new();
     /// <summary>Session-level workflow task list (<c>TodoWrite</c>, <c>TaskCreate</c>/<c>TaskUpdate</c>, <c>update_steps</c>, or ACP <c>plan</c>).</summary>
     public List<AcpWorkflowTaskMessage>? Tasks { get; set; }
+    /// <summary>Spawned subagents tracked by this conversation on the host; null when empty or from an older host.</summary>
+    public List<AcpSubagentMessage>? Subagents { get; set; }
+    /// <summary>Live token/context/cost/speed telemetry snapshot; null on older hosts.</summary>
+    public AcpTelemetryMessage? Telemetry { get; set; }
+    /// <summary>True when the active ACP session supports forking into a new conversation.</summary>
+    public bool CanFork { get; set; }
+    /// <summary>True when the active ACP session supports listing/loading historical sessions.</summary>
+    public bool CanListSessions { get; set; }
 }
 
 /// <summary>What changed since the last update. Entries are sent whole whenever anything in them changed.</summary>
@@ -224,6 +233,10 @@ public sealed class AcpUpdateMessage
     public AcpComposerMessage? Composer { get; set; }
     /// <summary>Set when the session-level task list changed (empty list means cleared; null means unchanged).</summary>
     public List<AcpWorkflowTaskMessage>? Tasks { get; set; }
+    /// <summary>Set when the conversation's subagent list or status changed (empty list means cleared; null means unchanged).</summary>
+    public List<AcpSubagentMessage>? Subagents { get; set; }
+    /// <summary>Set when live session telemetry (tokens, TPS, context window, cost) changed; null when unchanged.</summary>
+    public AcpTelemetryMessage? Telemetry { get; set; }
 }
 
 /// <summary>One entry of the timeline. Only the fields of its <see cref="Kind"/> are set.</summary>
@@ -427,6 +440,36 @@ public sealed class AcpWorkflowTaskMessage
     public List<string>? BlockedBy { get; set; }
 }
 
+/// <summary>One tool step executed inside a subagent, mirrored to remote ACP GUI tabs and right-panel Subagent inspector.</summary>
+public sealed class AcpSubagentStepMessage
+{
+    public string Id { get; set; } = "";
+    public string ToolName { get; set; } = "";
+    public string Kind { get; set; } = "other";
+    public string? Target { get; set; }
+    /// <summary><c>in_progress</c>, <c>completed</c>, or <c>failed</c>.</summary>
+    public string Status { get; set; } = "in_progress";
+}
+
+/// <summary>One spawned subagent tracked by a hosted ACP GUI conversation.</summary>
+public sealed class AcpSubagentMessage
+{
+    public string Id { get; set; } = "";
+    public string AgentType { get; set; } = "general-purpose";
+    public string? Description { get; set; }
+    public string? Prompt { get; set; }
+    public string? Model { get; set; }
+    public string? WorktreeIsolation { get; set; }
+    public bool IsBackground { get; set; }
+    /// <summary><c>running</c>, <c>done</c>, <c>failed</c>, or <c>interrupted</c>.</summary>
+    public string Status { get; set; } = "running";
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset? EndedAt { get; set; }
+    public string? LastAction { get; set; }
+    public string? Summary { get; set; }
+    public List<AcpSubagentStepMessage>? Steps { get; set; }
+}
+
 /// <summary>A permission card.</summary>
 public sealed class AcpPermissionMessage
 {
@@ -524,6 +567,9 @@ public sealed class AcpComposerMessage
     /// <summary>Slash commands and skills the agent currently offers; null when empty or from an older host.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<AcpSlashCommandMessage>? Commands { get; set; }
+    /// <summary>Inline follow-up prompt suggestion currently offered by the agent; null when none or from an older host.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PromptSuggestion { get; set; }
 }
 
 public sealed class AcpPromptMessage
@@ -758,6 +804,66 @@ public sealed class AcpQueueActionMessage
     public string? PromptId { get; set; }
 }
 
+/// <summary>Live session usage &amp; performance telemetry streamed from the host for the composer status bar and details card.</summary>
+public sealed class AcpTelemetryMessage
+{
+    public double? CurrentTps { get; set; }
+    public bool IsTpsEstimated { get; set; }
+    public double? AverageTps { get; set; }
+    public double? CacheHitRate { get; set; }
+    public double? SessionCacheHitRate { get; set; }
+    public bool IsStreaming { get; set; }
+    public int TurnCount { get; set; }
+    public long InputTokens { get; set; }
+    public long OutputTokens { get; set; }
+    public long CachedTokens { get; set; }
+    public long ThoughtTokens { get; set; }
+    public long TotalTokens { get; set; }
+    public double? LastTurnDurationSeconds { get; set; }
+    public long SessionDurationMs { get; set; }
+    public long? ContextUsed { get; set; }
+    public long? ContextSize { get; set; }
+    public decimal? CostAmount { get; set; }
+    public string? CostCurrency { get; set; }
+    public int ToolCalls { get; set; }
+    public int FailedToolCalls { get; set; }
+    public string? ModelId { get; set; }
+    public string? AgentName { get; set; }
+}
+
+/// <summary>Result of forking an active ACP conversation on the host.</summary>
+public sealed class AcpForkResponseMessage
+{
+    public string ItemId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string? BotId { get; set; }
+    public BotChatMessage? BotChat { get; set; }
+}
+
+/// <summary>One resumable historical ACP session reported by <c>acp/sessionList</c>.</summary>
+public sealed class AcpSessionSummaryMessage
+{
+    public string SessionId { get; set; } = "";
+    public string? Title { get; set; }
+    public string? Cwd { get; set; }
+    public string? UpdatedAt { get; set; }
+    public bool IsCurrent { get; set; }
+}
+
+/// <summary>Response to <c>acp/sessionList</c>.</summary>
+public sealed class AcpSessionListMessage
+{
+    public List<AcpSessionSummaryMessage> Sessions { get; set; } = [];
+    public bool Supported { get; set; }
+}
+
+/// <summary>Loads an existing historical ACP session into the attached item.</summary>
+public sealed class AcpSessionLoadRequestMessage
+{
+    public string ItemId { get; set; } = "";
+    public string SessionId { get; set; } = "";
+}
+
 /// <summary>How much of a conversation goes over the wire.</summary>
 public static class AcpLimits
 {
@@ -769,4 +875,31 @@ public static class AcpLimits
     public const int ComposerCommandNameChars = 128;
     public const int ComposerCommandDescriptionChars = 256;
     public const int ComposerCommandsUtf8Bytes = 32 * 1024;
+    public const int PromptSuggestionChars = 1000;
+}
+
+/// <summary>Validates wire prompt suggestions identically across host and remote clients.</summary>
+public static class AcpPromptSuggestionValidation
+{
+    public static string? Validate(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length > AcpLimits.PromptSuggestionChars)
+        {
+            return null;
+        }
+        var prompt = text.AsSpan().Trim();
+        if (prompt.Equals("NO_PREDICTION", StringComparison.OrdinalIgnoreCase)) return null;
+        if (prompt[0] is '{' or '[')
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                return null;
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        return text;
+    }
 }

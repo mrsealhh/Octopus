@@ -1,9 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- The phone app on iOS: starts the shared MobileApp (src/Octopus.Mobile) on the system's keychain
-         (design/12-远程操作.md §9.1). Needs the .NET 11 ios workload (see local global.json) and Xcode, so it is only in Octopus.Mobile.slnx.
-         Run from this directory so its .NET 11 global.json is selected:
-         Simulator:  dotnet build -t:Run -p:RuntimeIdentifier=iossimulator-arm64
-         A device needs a signing identity and provisioning profile (CodesignKey, CodesignProvision). -->
+    <!-- iOS phone host on AwAUI.iOS (AwAUIAppDelegate + AwAUISceneDelegate + SingleViewApplicationLifetime).
+         Links Info.plist, AppleSignIn.entitlements, Assets.xcassets, *.lproj, IosQrScanner.cs, and the Swift
+         WidgetKit / ActivityKit build script directly from src/Octopus.Mobile.iOS without duplicating resources. -->
     <PropertyGroup>
         <TargetFramework>net11.0-ios</TargetFramework>
         <OutputType>Exe</OutputType>
@@ -15,16 +13,14 @@
         <ApplicationVersion>13</ApplicationVersion>
         <ApplicationDisplayVersion>1.0.6</ApplicationDisplayVersion>
         <AppleAppManifest>Info.plist</AppleAppManifest>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <CodesignEntitlements Condition="'$(EnableCodeSigning)' != 'false' And '$(RuntimeIdentifier)' != '' And !$(RuntimeIdentifier.StartsWith('iossimulator'))">AppleSignIn.entitlements</CodesignEntitlements>
-        <!-- The .NET 11 SDK's optimized AOT publish drops Avalonia's compiled XAML (see Octopus.App.csproj). -->
-        <UseOptimizedPublish>false</UseOptimizedPublish>
         <IsPackable>false</IsPackable>
     </PropertyGroup>
 
-    <!-- On a device, iOS allows no JIT: the release build is NativeAOT, as every head of the phone app is (§9.2, item 6). -->
+    <!-- Release iOS builds use NativeAOT (iOS forbids JIT on physical devices). -->
     <PropertyGroup Condition="'$(Configuration)' == 'Release'">
         <PublishAot>true</PublishAot>
-        <!-- Optimize for runtime throughput rather than code size so Avalonia layout, Skia interop, and Markdown hot paths stay smooth at 120 Hz. -->
         <OptimizationPreference>Speed</OptimizationPreference>
         <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
         <StripSymbols>true</StripSymbols>
@@ -35,25 +31,50 @@
         <MetricsSupport>false</MetricsSupport>
         <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
         <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
-        <!-- Keep readable BCL exception messages in iOS crash reports instead of opaque resource keys. -->
         <UseSystemResourceKeys>false</UseSystemResourceKeys>
     </PropertyGroup>
-    <ItemGroup Condition="'$(PublishAot)' == 'true'">
-        <!-- The SVG library used by Mermaid diagrams looks up unit converters by reflection (TypeDescriptor); kept whole so trimming never drops one. -->
-        <TrimmerRootAssembly Include="Svg.Custom" />
-        <TrimmerRootAssembly Include="Svg.Model" />
-    </ItemGroup>
 
     <ItemGroup>
+        <!-- App icon assets and localized InfoPlist.strings. -->
         <ImageAsset Include="Assets.xcassets/**" />
         <BundleResource Include="*.lproj/**" />
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Avalonia.iOS" />
+        <PackageReference Include="AwAUI" />
+        <PackageReference Include="AwAUI.iOS" />
     </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="../Octopus.Mobile/Octopus.Mobile.csproj" />
     </ItemGroup>
+
+    <!-- Native Swift ActivityKit bridge (libOctopusLiveActivityBridge.a) + Dynamic Island Widget Extension (.appex). -->
+    <Target Name="BuildIosLiveActivity"
+            BeforeTargets="ResolveNativeReferences;_CompileToNative"
+            Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+        <PropertyGroup>
+            <IosLiveActivityRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</IosLiveActivityRid>
+            <IosLiveActivityRid Condition="'$(IosLiveActivityRid)' == ''">iossimulator-arm64</IosLiveActivityRid>
+            <IosLiveActivityOutDir>$(MSBuildProjectDirectory)/obj/liveactivity/$(IosLiveActivityRid)</IosLiveActivityOutDir>
+            <IosLiveActivityScript>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'Octopus.Mobile.iOS', 'LiveActivity', 'build-live-activity.sh'))</IosLiveActivityScript>
+        </PropertyGroup>
+        <Exec Command="bash &quot;$(IosLiveActivityScript)&quot; &quot;$(IosLiveActivityRid)&quot; &quot;$(IosLiveActivityOutDir)&quot;" />
+        <ItemGroup>
+            <NativeReference Include="$(IosLiveActivityOutDir)/libOctopusLiveActivityBridge.a">
+                <Kind>Static</Kind>
+                <SmartLink>False</SmartLink>
+                <ForceLoad>True</ForceLoad>
+                <WeakFrameworks>ActivityKit WidgetKit AppIntents</WeakFrameworks>
+            </NativeReference>
+        </ItemGroup>
+    </Target>
+
+    <Target Name="EmbedIosLiveActivityAppex"
+            AfterTargets="_CopyAppExtensionsToBundle"
+            BeforeTargets="_CodesignAppBundle"
+            Condition="$([MSBuild]::IsOSPlatform('OSX')) And '$(AppBundleDir)' != '' And Exists('$(MSBuildProjectDirectory)/obj/liveactivity/$(IosLiveActivityRid)/OctopusLiveActivity.appex')">
+        <MakeDir Directories="$(AppBundleDir)/PlugIns" />
+        <Exec Command="rm -rf &quot;$(AppBundleDir)/PlugIns/OctopusLiveActivity.appex&quot; &amp;&amp; cp -R &quot;$(MSBuildProjectDirectory)/obj/liveactivity/$(IosLiveActivityRid)/OctopusLiveActivity.appex&quot; &quot;$(AppBundleDir)/PlugIns/OctopusLiveActivity.appex&quot;" />
+    </Target>
 </Project>

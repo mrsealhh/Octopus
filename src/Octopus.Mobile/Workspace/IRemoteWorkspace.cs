@@ -1,379 +1,175 @@
 using System.Collections.ObjectModel;
+using Octopus.Mobile.Teams;
+using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
 using Octopus.Terminal;
 
 namespace Octopus.Mobile.Workspace;
 
-/// <summary>
-/// The hosts this phone knows and what runs on them: the one seam between the phone's pages and the remote protocol
-/// (design/12-远程操作.md §6). The pages only use this; <see cref="Demo.DemoWorkspace"/> stands in for the preview and
-/// the layout tests. Every collection and property changes on the UI thread.
-/// </summary>
-public partial interface IRemoteWorkspace
+/// <summary>Account session seam for sign-in, sign-out, OAuth, Apple Sign-In, custom relay server, and CoWork Wallet state.</summary>
+public interface IAccountSession
 {
-    /// <summary>
-    /// Paired hosts, and while signed in the account's other computers that are not paired yet. Without an account
-    /// (<see cref="IAccountSession.IsLocalOnly"/>) only the hosts this phone paired with itself.
-    /// </summary>
-    ObservableCollection<RemoteHost> Hosts { get; }
-
-    /// <summary>True when this phone is paired with a computer already, whether or not <see cref="Hosts"/> shows it right now.</summary>
-    bool HasPairedHosts => Hosts.Any(host => host.IsPaired);
-
-    /// <summary>
-    /// While signed in, the account's devices that are not computers to operate: phones, this one too
-    /// (<see cref="AccountDevice.IsCurrent"/>). Only shown, never connected to. Empty without an account.
-    /// </summary>
-    ObservableCollection<AccountDevice> OtherDevices { get; }
-
-    /// <summary>
-    /// Gets into a computer of the account this phone is not paired with, with the access password shown in that
-    /// computer's settings (design/16-账号设备与访问密码.md). Once it worked the computer is remembered like a paired
-    /// one (<see cref="RemoteHost.IsPaired"/>, and connected); the owner can revoke it there. Only through the
-    /// account's relay, so only while signed in. The password may be typed with spaces, dashes and any case.
-    /// </summary>
-    Task<AccessOutcome> AccessWithPasswordAsync(RemoteHost host, string password, CancellationToken cancellationToken = default);
-
-    /// <summary>Starts a terminal or agent in a project on its host; the new session is also added to the project.</summary>
-    Task<RemoteSession> CreateSessionAsync(RemoteProject project, NewSessionRequest request, CancellationToken cancellationToken = default);
-
-    /// <summary>Loads git branches and optional GitHub issues/PRs from the host for creating a new branch workspace.</summary>
-    Task<RemoteWorkspaceOptions> GetWorkspaceOptionsAsync(RemoteProject project, CancellationToken cancellationToken = default) =>
-        Task.FromResult(RemoteWorkspaceOptions.Empty);
-
-    /// <summary>Creates a new isolated git worktree workspace on the host and adds it to the project.</summary>
-    Task<RemoteBranchWorkspace> CreateWorkspaceAsync(RemoteProject project, CreateBranchWorkspaceRequest request, CancellationToken cancellationToken = default) =>
-        throw new IOException("Branch workspaces are not supported.");
-
-    /// <summary>Reads live git and session safety status for a branch workspace, or returns null when unsupported by an older host.</summary>
-    Task<RemoteWorkspaceStatus?> GetWorkspaceStatusAsync(RemoteProject project, RemoteBranchWorkspace workspace, CancellationToken cancellationToken = default) =>
-        Task.FromResult<RemoteWorkspaceStatus?>(null);
-
-    /// <summary>Removes a branch worktree workspace on the host (and its remote counterpart when hosted on another device).</summary>
-    Task RemoveWorkspaceAsync(RemoteProject project, RemoteBranchWorkspace workspace, bool force = false, bool deleteBranch = false, CancellationToken cancellationToken = default) =>
-        throw new IOException("Removing branch workspaces is not supported.");
-
-    /// <summary>Triggers the host to fetch commits from a cross-device worktree back into its local repository.</summary>
-    Task<RemoteWorkspaceFetchResult> FetchBackWorkspaceAsync(RemoteProject project, RemoteBranchWorkspace workspace, bool commitDirty = true, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new RemoteWorkspaceFetchResult(false, Error: "Fetching back branch workspaces is not supported."));
-
-    /// <summary>Gives a session another title on the host; null or empty goes back to the one it had by default.</summary>
-    Task RenameSessionAsync(RemoteSession session, string? title, CancellationToken cancellationToken = default) =>
-        throw new IOException("Renaming is not supported.");
-
-    /// <summary>Ends a session on the host (its program stops) and takes it out of its project.</summary>
-    Task CloseSessionAsync(RemoteSession session, CancellationToken cancellationToken = default) =>
-        throw new IOException("Closing is not supported.");
-
-    /// <summary>Starts a session's program again on the host; an open terminal page sees its screen cleared.</summary>
-    Task RestartSessionAsync(RemoteSession session, CancellationToken cancellationToken = default) =>
-        throw new IOException("Restarting is not supported.");
-
-    /// <summary>
-    /// Lists the folders of a host for picking a new project. Null starts at the host's home; empty is the list of
-    /// drives on Windows. Throws <see cref="IOException"/> (with words for the person) when the host cannot.
-    /// </summary>
-    Task<RemoteFolderListing> BrowseFolderAsync(RemoteHost host, string? path, CancellationToken cancellationToken = default) =>
-        throw new IOException("Browsing is not supported.");
-
-    /// <summary>Makes an empty folder while browsing; returns its full path on the host.</summary>
-    Task<string> CreateFolderAsync(RemoteHost host, string parentPath, string name, CancellationToken cancellationToken = default) =>
-        throw new IOException("Browsing is not supported.");
-
-    /// <summary>Makes a folder of the host a project there; it joins <see cref="RemoteHost.Projects"/>.</summary>
-    Task<RemoteProject> CreateProjectAsync(RemoteHost host, string path, CancellationToken cancellationToken = default) =>
-        throw new IOException("Creating projects is not supported.");
-
-    /// <summary>
-    /// What the terminal page starts its control with: a factory whose connection is the session on the host (its
-    /// output, this phone's input). The launch spec given to it is ignored, the host already runs the program.
-    /// </summary>
-    ITerminalConnectionFactory OpenTerminal(RemoteSession session);
-
-    /// <summary>Releases any state held for an open terminal page when the page closes.</summary>
-    void CloseTerminal(RemoteSession session) { }
-
-    /// <summary>
-    /// True when the terminals are those of another computer: the phone's terminal then only mirrors (it follows the
-    /// size and answers nothing to the program; design/12 §4.4).
-    /// </summary>
-    bool MirrorsTerminals { get; }
-
-    /// <summary>Makes this phone's view decide the session's size (design/12 §6.5).</summary>
-    Task ClaimSizeAsync(RemoteSession session, int columns, int rows);
-
-    /// <summary>Gives the size back to the view that had it.</summary>
-    Task ReleaseSizeAsync(RemoteSession session);
-
-    /// <summary>
-    /// Asks a host that is not paired to allow this phone; both sides then show the same number. The host has to be
-    /// accepting new devices (its settings, "Start pairing").
-    /// </summary>
-    PairingAttempt BeginPairing(RemoteHost host);
-
-    /// <summary>
-    /// Pairs with a computer the person names, with or without an account: its address on the local network
-    /// (<c>192.168.1.20:7420</c>; both sides then show the same number, as with <see cref="BeginPairing"/>), or a
-    /// pairing link copied from the computer (<c>octopus://pair?…</c>; no number, <see cref="PairingAttempt.Code"/>
-    /// never completes). The computer joins <see cref="Hosts"/> once it is paired.
-    /// </summary>
-    PairingAttempt AddHost(string target);
-
-    /// <summary>Reads the computers again (the account's, when signed in) and connects to the paired ones that are there. Cheap enough to call whenever the list is looked at.</summary>
-    Task RefreshAsync();
-
-    /// <summary>Refreshes the agents installed on <paramref name="host"/>; when <paramref name="rescan"/> is true, asks the host to re-scan first.</summary>
-    Task RefreshAgentsAsync(RemoteHost host, bool rescan = true, CancellationToken cancellationToken = default) => Task.CompletedTask;
-
-    /// <summary>True while background-to-foreground connection probe and snapshot recovery is in progress.</summary>
-    bool IsResuming => false;
-
-    /// <summary>Raised on the UI thread when <see cref="IsResuming"/> starts or completes.</summary>
-    event Action<bool>? ResumingChanged
-    {
-        add { }
-        remove { }
-    }
-
-    /// <summary>Called when the mobile app moves to the background so periodic network activity and live streams can quiet down.</summary>
-    void OnAppBackgrounded() { }
-
-    /// <summary>Called when the mobile app returns to the foreground: probes active links, evicts half-open sockets, and refreshes state.</summary>
-    void OnAppForegrounded() { }
-
-    /// <summary>
-    /// Raised on any thread when a known session's activity transitions (e.g. <c>Working -&gt; Waiting/Idle/Error</c>,
-    /// <c>Waiting -&gt; Working/Idle</c>) after initial host sync, without touching UI collections or the Avalonia dispatcher.
-    /// </summary>
-    event Action<Notifications.BackgroundSessionActivityEvent>? BackgroundActivityChanged
-    {
-        add { }
-        remove { }
-    }
-
-    /// <summary>True when the host supports syncing and managing Desktop project groups (<c>project.groups</c>).</summary>
-    bool SupportsProjectGroups(RemoteHost host) => false;
-
-    /// <summary>Creates a new project group on the host (syncs with Desktop ProjectGroup).</summary>
-    Task<RemoteProjectGroup> CreateProjectGroupAsync(RemoteHost host, string name, string? color = null, bool mergeWorkspaces = false, IReadOnlyList<string>? projectIds = null, CancellationToken cancellationToken = default) =>
-        throw new IOException("Project groups are not supported by this host.");
-
-    /// <summary>Updates a project group's name, color, or MergeWorkspaces setting on the host.</summary>
-    Task<RemoteProjectGroup> UpdateProjectGroupAsync(RemoteProjectGroup group, string? name = null, string? color = null, bool clearColor = false, bool? mergeWorkspaces = null, CancellationToken cancellationToken = default) =>
-        throw new IOException("Project groups are not supported by this host.");
-
-    /// <summary>Dissolves a project group on the host (projects remain ungrouped, never deleted).</summary>
-    Task DeleteProjectGroupAsync(RemoteProjectGroup group, CancellationToken cancellationToken = default) =>
-        throw new IOException("Project groups are not supported by this host.");
-
-    /// <summary>Moves a project into a group, or out of any group when <paramref name="groupId"/> is null.</summary>
-    Task SetProjectGroupAsync(RemoteProject project, string? groupId, CancellationToken cancellationToken = default) =>
-        throw new IOException("Project groups are not supported by this host.");
-
-    // ---- Octopus Cloud (design/cloud/01 §8.3, §15) ----
-
-    /// <summary>True when the signed-in server has Octopus Cloud enabled.</summary>
-    bool IsCloudEnabled => false;
-
-    /// <summary>Latest known snapshot of the account's primary Octopus Cloud machine, if provisioned.</summary>
-    MobileCloudMachine? CloudMachine => null;
-
-    /// <summary>
-    /// Cached server-configured defaults for auto-creating the default Octopus Bot on a Cloud machine
-    /// (defaults to <c>claude</c> + <c>gui</c> + <c>deepseek-v4.1-flash</c>, editable by server admins).
-    /// </summary>
-    CloudDefaultBotConfigInfo CloudDefaultBotConfig => CloudDefaultBotConfigInfo.Default;
-
-    /// <summary>Raised on the UI thread whenever <see cref="IsCloudEnabled"/> or <see cref="CloudMachine"/> changes.</summary>
-    event Action? CloudChanged
-    {
-        add { }
-        remove { }
-    }
-
-    /// <summary>Provisions a free Octopus Cloud computer for the signed-in account and tracks it until online.</summary>
-    Task<MobileCloudMachine?> ProvisionCloudAsync(string? name = null, CancellationToken cancellationToken = default) =>
-        throw new IOException("Octopus Cloud is not available on this server.");
-
-    /// <summary>Wakes a hibernated Octopus Cloud host, connects via account trust, and returns the ready host.</summary>
-    Task<RemoteHost?> WakeCloudAsync(RemoteHost? host = null, CancellationToken cancellationToken = default) =>
-        throw new IOException("Octopus Cloud is not available on this server.");
-
-    /// <summary>Hibernates a running Octopus Cloud machine.</summary>
-    Task StopCloudAsync(string machineId, CancellationToken cancellationToken = default) =>
-        throw new IOException("Octopus Cloud is not available on this server.");
-
-    /// <summary>Connects to an online Octopus Cloud host of the same account without requiring manual pairing.</summary>
-    Task<RemoteHost?> ConnectCloudHostAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
-        throw new IOException("Octopus Cloud is not available on this server.");
-
-    /// <summary>Creates a short-lived private preview URL for a listening port inside a running Octopus Cloud machine.</summary>
-    Task<MobileCloudPreview?> CreateCloudPreviewAsync(string machineId, int port, CancellationToken cancellationToken = default) =>
-        throw new IOException("Octopus Cloud is not available on this server.");
-
-    /// <summary>
-    /// Resolves the default CoWork provider and its model list when launching <paramref name="agentId"/> on an
-    /// Octopus Cloud host. Returns null for non-Cloud hosts or when CoWork is not bound.
-    /// </summary>
-    Task<MobileCloudProviderOption?> GetCloudCoWorkProviderAsync(RemoteHost host, string agentId, CancellationToken cancellationToken = default) =>
-        Task.FromResult<MobileCloudProviderOption?>(null);
-
-    /// <summary>Raised when the signed-in account's CoWork wallet status or balance changes.</summary>
-    event Action? WalletChanged { add { } remove { } }
-
-    /// <summary>Last fetched CoWork wallet/binding status for instant UI display, if any.</summary>
+    bool IsSignedIn { get; }
+    bool IsLocalOnly { get; }
+    string DisplayName { get; }
+    string? Email { get; }
+    string? Server { get; }
+    string WalletBalanceText { get; }
+    bool IsSigningIn => false;
+    string? PendingSignInCode => null;
+    Uri? PendingSignInUri => null;
+    string? LastSignInError => null;
     CoWorkIntegrationStatus? CachedCoWorkStatus => null;
 
-    /// <summary>Fetches live CoWork binding and wallet balance status for the signed-in device.</summary>
+    event Action? Changed;
+
+    Task SignInAsync(string? server = null, CancellationToken cancellationToken = default);
+    Task SignInWithKeyAsync(string server, string accessKey, CancellationToken cancellationToken = default) =>
+        SignInAsync(server, cancellationToken);
+    void UseLocalOnly();
+    Task SignOutAsync(CancellationToken cancellationToken = default);
+
     Task<CoWorkIntegrationStatus?> GetCoWorkStatusAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<CoWorkIntegrationStatus?>(null);
-
-    /// <summary>Lists selectable CoWork billing Teams for the bound account.</summary>
     Task<CoWorkTeamsInfo?> GetCoWorkTeamsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<CoWorkTeamsInfo?>(null);
-
-    /// <summary>Switches the active CoWork billing Team for the bound account.</summary>
     Task<(bool Succeeded, string? SelectedTeamId, string? SelectedTeamName, string? Error)> SelectCoWorkTeamAsync(
         string teamId,
         CancellationToken cancellationToken = default) =>
-        Task.FromResult<(bool, string?, string?, string?)>((false, null, null, "cowork_unavailable"));
-
-    /// <summary>Fetches CoWork wallet recharge tiers, currencies, and permission status.</summary>
+        Task.FromResult<(bool, string?, string?, string?)>((false, null, null, "unsupported"));
     Task<CoWorkRechargeOptionsResult> GetCoWorkRechargeOptionsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(new CoWorkRechargeOptionsResult(false, null, "cowork_unavailable"));
-
-    /// <summary>Creates a Stripe Checkout session to top up the active CoWork billing Team wallet.</summary>
+        Task.FromResult(new CoWorkRechargeOptionsResult(false, null, "unsupported"));
     Task<CoWorkRechargeCheckoutResult> CreateCoWorkRechargeCheckoutAsync(
         decimal amount,
         string? currency = null,
         CancellationToken cancellationToken = default) =>
-        Task.FromResult(new CoWorkRechargeCheckoutResult(false, null, "cowork_unavailable"));
-
-    /// <summary>Polls the payment/settlement status of a CoWork recharge order.</summary>
+        Task.FromResult(new CoWorkRechargeCheckoutResult(false, null, "unsupported"));
     Task<CoWorkRechargeOrderResult> GetCoWorkRechargeOrderAsync(
         string orderNo,
         CancellationToken cancellationToken = default) =>
-        Task.FromResult(new CoWorkRechargeOrderResult(false, null, "cowork_unavailable"));
-}
-
-public enum PairingOutcome
-{
-    Paired,
-    /// <summary>The person at the host refused, or did not answer in time.</summary>
-    Refused,
-    /// <summary>The host is not accepting new devices: pairing has to be started there first.</summary>
-    NotPairing,
-    /// <summary>The host could not be reached.</summary>
-    Unreachable,
-    Cancelled,
-    /// <summary>What was typed is neither an address nor a pairing link (<see cref="IRemoteWorkspace.AddHost"/> only).</summary>
-    NotAnAddress,
-    /// <summary>A valid pairing link was provided, but it contains no reachable LAN or relay address.</summary>
-    PairingLinkNoAddress,
-}
-
-/// <summary>How getting into a computer with its access password ended (<see cref="IRemoteWorkspace.AccessWithPasswordAsync"/>).</summary>
-public enum AccessOutcome
-{
-    /// <summary>The computer took the password: it is remembered and connected.</summary>
-    Granted,
-    /// <summary>Not the computer's access password.</summary>
-    WrongPassword,
-    /// <summary>Too many wrong passwords from this phone: the computer does not try its passwords for a while (about 15 minutes).</summary>
-    Locked,
-    /// <summary>Password access is off on that computer, or suspended after too many wrong passwords: pairing still works, or turning it on there.</summary>
-    PasswordOff,
-    /// <summary>The computer could not be reached (offline, or this phone is not signed in).</summary>
-    Unreachable,
-    /// <summary>What answered could not prove it knows the password: it may not be the person's computer.</summary>
-    NotConfirmed,
-    /// <summary>What was typed is not eight letters and digits.</summary>
-    NotAPassword,
-    Cancelled,
-}
-
-/// <summary>One request to pair with a host.</summary>
-/// <param name="Code">The six digits both sides show, once the host answered; cancelled when it never did.</param>
-/// <param name="Completion">How it ended.</param>
-/// <param name="Cancel">Cancels the pairing attempt.</param>
-/// <param name="ErrorDetail">Optional diagnostic detail recorded when the attempt could not reach the host.</param>
-public sealed record PairingAttempt(Task<string> Code, Task<PairingOutcome> Completion, Action Cancel, Func<string?>? ErrorDetail = null);
-
-public enum SignInOutcome
-{
-    SignedIn,
-    /// <summary>The person refused in the browser.</summary>
-    Denied,
-    /// <summary>Nobody confirmed in time.</summary>
-    Expired,
-    /// <summary>The account has reached its maximum device count.</summary>
-    DeviceLimit,
-    Cancelled,
-    /// <summary>The service could not be reached any more, or refused this phone.</summary>
-    Failed,
+        Task.FromResult(new CoWorkRechargeOrderResult(false, null, "unsupported"));
 }
 
 /// <summary>
-/// How this phone is used: signed in to a service (the official one, or one of the person's own), or without an
-/// account, with the computers it paired with on the local network (~/code/Octopus/design/mobile/01-登录与连接方式.md).
+/// Unified mobile remote workspace seam bridging pages/view models to real E2E remote hosts
+/// or <see cref="Demo.DemoWorkspace"/> for preview and deterministic headless tests.
 /// </summary>
-public interface IAccountSession
+public interface IRemoteWorkspace
 {
-    bool IsSignedIn { get; }
-    /// <summary>
-    /// Not signed in, and the person chose to use the app without an account: the host list shows the computers this
-    /// phone paired with itself. Kept across restarts until <see cref="LeaveLocalOnly"/>.
-    /// </summary>
-    bool IsLocalOnly { get; }
-    /// <summary>The account's name; null while signed out.</summary>
-    string? Name { get; }
-    /// <summary>The official service's address; null when this build has none (then "Sign in" asks for an address).</summary>
-    string? OfficialServer { get; }
-    /// <summary>The address of a service of the person's own, as they last typed it (what that page starts with); empty when they typed none.</summary>
-    string Server { get; }
-    /// <summary>The service ended this phone's sign-in (removed from the account, signed out everywhere) and nobody signed in since.</summary>
-    bool SignInEnded { get; }
-    /// <summary>Raised when <see cref="IsSignedIn"/> or <see cref="IsLocalOnly"/> changed, on any thread.</summary>
-    event EventHandler? Changed;
-    /// <summary>
-    /// Starts the device-code sign-in at a service: the app shows the code, the person confirms it in the browser.
-    /// Throws <see cref="IOException"/> (with words for the person) when the service cannot be reached or is none.
-    /// </summary>
-    Task<SignInChallenge> BeginSignInAsync(string server, CancellationToken cancellationToken = default);
-    /// <summary>
-    /// Signs this phone in directly at a self-hosted relay using its Access Key (no browser step).
-    /// Throws <see cref="IOException"/> when the address is invalid, the service cannot be reached, or the key is rejected.
-    /// </summary>
-    Task SignInWithKeyAsync(string server, string accessKey, CancellationToken cancellationToken = default) =>
-        throw new IOException("Access-key sign-in is not supported.");
-    /// <summary>Queries the sign-in methods currently enabled on the server (<c>GET /api/config</c>).</summary>
-    Task<RelayAuthProviders> GetAuthProvidersAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult(new RelayAuthProviders(Email: true, GitHub: true, Google: true, Apple: true));
-    /// <summary>Requests a 6-digit verification code to be sent to <paramref name="email"/>.</summary>
-    Task<RelayEmailStartResult> StartEmailSignInAsync(string email, CancellationToken cancellationToken = default) =>
-        throw new IOException("Email sign-in is not supported.");
-    /// <summary>Verifies the 6-digit email code and signs this phone in.</summary>
-    Task VerifyEmailSignInAsync(string email, string code, CancellationToken cancellationToken = default) =>
-        throw new IOException("Email sign-in is not supported.");
-    /// <summary>Starts a direct third-party OAuth sign-in flow (github, google, apple).</summary>
-    Task<RelayOAuthLogin> BeginOAuthSignInAsync(string provider, CancellationToken cancellationToken = default) =>
-        throw new IOException("Third-party sign-in is not supported.");
-    /// <summary>Completes a third-party OAuth sign-in flow, waking immediately when <paramref name="callbackSignal"/> completes.</summary>
-    Task<SignInOutcome> CompleteOAuthSignInAsync(RelayOAuthLogin login, Task? callbackSignal = null, CancellationToken cancellationToken = default) =>
-        Task.FromResult(SignInOutcome.Failed);
-    /// <summary>Signs this iOS phone in using a native Sign in with Apple credential.</summary>
-    Task SignInWithAppleAsync(string identityToken, string? authorizationCode, string? fullName, CancellationToken cancellationToken = default) =>
-        throw new IOException("Sign in with Apple is not supported.");
-    /// <summary>Permanently deletes the signed-in account and all associated sessions on the server.</summary>
-    Task DeleteAccountAsync(CancellationToken cancellationToken = default) =>
-        throw new IOException("Deleting account is not supported.");
-    void SignOut();
-    /// <summary>From now on the app is used without an account (until someone signs in, and again after they sign out).</summary>
-    void UseLocalOnly();
-    /// <summary>Back to choosing how to connect. The computers this phone is paired with stay paired.</summary>
-    void LeaveLocalOnly();
-}
+    ObservableCollection<RemoteHost> Hosts { get; }
+    ObservableCollection<AccountDevice> OtherDevices { get; }
+    ObservableCollection<PendingApproval> PendingApprovals { get; }
+    bool MirrorsTerminals { get; }
+    bool IsCloudEnabled => false;
+    MobileCloudMachine? CloudMachine => null;
 
-/// <param name="UserCode">The code to confirm in the browser.</param>
-/// <param name="Completion">How it ended.</param>
-public sealed record SignInChallenge(string UserCode, Uri VerificationUri, Task<SignInOutcome> Completion, Action Cancel);
+    event Action? Changed;
+
+    Task RefreshAsync(CancellationToken cancellationToken = default);
+    void OnAppBackgrounded();
+    void OnAppForegrounded();
+    void OnNetworkChanged();
+
+    Task<AccessOutcome> AccessWithPasswordAsync(RemoteHost host, string password, CancellationToken cancellationToken = default);
+    PairingAttempt BeginPairing(RemoteHost host);
+    PairingAttempt BeginPairingByTarget(string target);
+    Task<RemoteSession> CreateSessionAsync(RemoteProject project, NewSessionRequest request, CancellationToken cancellationToken = default);
+    Task RenameSessionAsync(RemoteSession session, string? title, CancellationToken cancellationToken = default);
+    Task RestartSessionAsync(RemoteSession session, CancellationToken cancellationToken = default);
+    Task CloseSessionAsync(RemoteSession session, CancellationToken cancellationToken = default);
+
+    ITerminalConnectionFactory OpenTerminal(RemoteSession session);
+    void CloseTerminal(RemoteSession session);
+    Task ClaimSizeAsync(RemoteSession session, int columns, int rows);
+    Task ReleaseSizeAsync(RemoteSession session);
+
+    IReadOnlyList<ConversationEntry> GetConversationEntries(RemoteSession session);
+    Task<IReadOnlyList<ConversationEntry>> AttachConversationAsync(RemoteSession session, CancellationToken cancellationToken = default);
+    Task DetachConversationAsync(RemoteSession session, CancellationToken cancellationToken = default);
+    Task<ConversationEntry> SendConversationMessageAsync(RemoteSession session, string text, CancellationToken cancellationToken = default);
+    Task CancelConversationAsync(RemoteSession session, CancellationToken cancellationToken = default);
+    Task AnswerQuestionAsync(
+        RemoteSession session,
+        string entryId,
+        IReadOnlyDictionary<string, List<string>>? answers,
+        IReadOnlyDictionary<string, string>? freeText = null,
+        CancellationToken cancellationToken = default);
+    Task ResolveApprovalAsync(PendingApproval approval, bool allow, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<RemoteFileEntry>> ListFilesAsync(RemoteProject project, string? folder = null, CancellationToken cancellationToken = default);
+    Task<RemoteFileContent> ReadFileAsync(RemoteProject project, string path, CancellationToken cancellationToken = default);
+    Task SaveFileAsync(RemoteProject project, string path, string text, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<RemoteChange>> GetChangesAsync(RemoteProject project, CancellationToken cancellationToken = default);
+
+    Task<RemoteBot> CreateBotAsync(RemoteHost host, string name, string agentId, string soul, CancellationToken cancellationToken = default);
+    Task ToggleScheduleAsync(BotCalendarEntry schedule, bool enabled, CancellationToken cancellationToken = default);
+
+    // Interactive Bot management
+    Task<RemoteSession> CreateBotChatAsync(RemoteBot bot, string? title = null, string? agentId = null, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Bot chat creation is not supported by this workspace.");
+    Task<RemoteSession> OpenBotChatAsync(RemoteBot bot, RemoteSession chat, CancellationToken cancellationToken = default) =>
+        Task.FromResult(chat);
+    Task<BotDocumentContent> ReadBotDocumentAsync(RemoteBot bot, string fileName, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new BotDocumentContent(fileName, string.Equals(fileName, "MEMORY.md", StringComparison.OrdinalIgnoreCase) ? bot.MemoryMarkdown : bot.SoulMarkdown, [], CanSave: true));
+    Task WriteBotDocumentAsync(RemoteBot bot, string fileName, byte[] expectedBytes, string content, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task SetBotPausedAsync(RemoteBot bot, bool isPaused, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task ToggleBotChannelAsync(RemoteBot bot, BotChannelBinding channel, bool enabled, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task ResolveBotWorkItemAsync(RemoteBot bot, RemoteBotWorkItem item, string? status = null, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    // Octopus Cloud Machines lifecycle
+    Task<MobileCloudMachine?> ProvisionCloudAsync(string? name = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult<MobileCloudMachine?>(null);
+    Task<RemoteHost?> WakeCloudAsync(RemoteHost? host = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult<RemoteHost?>(null);
+    Task StopCloudAsync(string machineId, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task<RemoteHost?> ConnectCloudHostAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        Task.FromResult<RemoteHost?>(host);
+
+    // Remote Platform Management (Usage, SSH Tunnels, Desktop Settings)
+    Task<RemoteUsageSummary> GetUsageSummaryAsync(RemoteHost host, bool forceRefresh = false, CancellationToken cancellationToken = default) =>
+        Task.FromResult(RemoteUsageSummary.Empty);
+    Task<IReadOnlyList<RemoteSshHost>> ListSshHostsAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<RemoteSshHost>>([]);
+    Task<RemoteSshTestResult> TestSshHostAsync(RemoteHost host, string alias, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new RemoteSshTestResult("unavailable", "Not supported"));
+    Task<IReadOnlyList<RemoteTunnel>> ListTunnelsAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<RemoteTunnel>>([]);
+    Task<RemoteTunnel> CreateTunnelAsync(RemoteHost host, CreateRemoteTunnelRequest request, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Tunnel creation is not supported by this workspace.");
+    Task<RemoteTunnel> StartTunnelAsync(RemoteHost host, string projectId, string tunnelId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Starting tunnels is not supported by this workspace.");
+    Task<RemoteTunnel> StopTunnelAsync(RemoteHost host, string projectId, string tunnelId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Stopping tunnels is not supported by this workspace.");
+    Task DeleteTunnelAsync(RemoteHost host, string projectId, string tunnelId, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task<RemoteHostSettings> GetHostSettingsAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Host settings are not supported by this workspace.");
+    Task<RemoteHostSettings> UpdateHostSettingsAsync(RemoteHost host, UpdateHostSettingsMessage update, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Updating host settings is not supported by this workspace.");
+    Task<RemoteCleanupResult> RunWorkspaceCleanupAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new RemoteCleanupResult(0, 0, "No candidates"));
+
+    // Per-host LAN preference
+    bool? GetLanPreference(string hostId) => null;
+    Task SetLanPreferenceAsync(string hostId, bool enabled, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    // Octopus Team spaces & shared machines
+    string? ActiveTeamId => null;
+    IReadOnlyList<MobileTeamSpace> Teams => [];
+    Task<IReadOnlyList<MobileTeamSpace>> ListTeamsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<MobileTeamSpace>>([]);
+    Task<IReadOnlyList<MobileTeamMachine>> ListTeamMachinesAsync(string teamId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<MobileTeamMachine>>([]);
+    Task<IReadOnlyList<MobileTeamSession>> ListTeamSessionsAsync(string teamId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<MobileTeamSession>>([]);
+    Task SetActiveTeamAsync(string? teamId, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task<RemoteHost?> OpenTeamMachineAsync(MobileTeamMachine machine, CancellationToken cancellationToken = default) =>
+        Task.FromResult<RemoteHost?>(null);
+}

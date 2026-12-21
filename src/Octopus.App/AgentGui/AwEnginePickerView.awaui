@@ -1,0 +1,759 @@
+@using System.Collections.Specialized
+@using System.ComponentModel
+@using AwAUI.Platform
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Localization
+
+<div class="aw-engine-picker" data-slot="engine-picker-view">
+    <!-- Section 1: Frameless top search bar with ONLY a subtle bottom hairline divider -->
+    <div class="aw-engine-search-bar" data-slot="engine-picker-search-bar">
+        <span class="aw-engine-search-icon">
+            <Icon Document="@ArcIcons.Search" Size="15px" />
+        </span>
+        <input class="aw-engine-search-input"
+               data-slot="engine-picker-search-input"
+               type="text"
+               value="@State.SearchQuery"
+               placeholder="@AppLangResources.Get(AppLangResourceKind.EnginePickerSearch)"
+               @oninput="HandleSearchInput"
+               @onkeydown="HandleSearchKeyDown" />
+        <span class="aw-engine-icon-action"
+              data-slot="engine-picker-refresh"
+              title="@AppLangResources.Get(AppLangResourceKind.EnginePickerRefresh)"
+              @onclick="@(_ => OnRefreshModels?.Invoke())">
+            <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+        </span>
+    </div>
+
+    <!-- Section 2: Horizontal category & agent icon bar (★ | Agent Icons... | +) -->
+    <div class="aw-engine-bar" data-slot="engine-picker-tabs">
+        <span class="@(State.IsFavoritesMode ? "aw-engine-tab selected" : "aw-engine-tab")"
+              data-slot="engine-picker-favorites"
+              title="@AppLangResources.Get(AppLangResourceKind.EnginePickerFavorites)"
+              @onclick="HandleToggleFavorites">
+            <Icon Document="@ArcIcons.Star" Size="16px" />
+        </span>
+
+        <div class="aw-engine-tabs">
+            @foreach (var engine in State.Engines)
+            {
+                var capturedEngine = engine;
+                var isSel = !State.IsFavoritesMode
+                    && string.Equals(capturedEngine.Id, State.SelectedEngineId, StringComparison.OrdinalIgnoreCase);
+                <div @key="@capturedEngine.Id"
+                     class="@(isSel ? "aw-engine-tab selected" : "aw-engine-tab")"
+                     data-slot="engine-picker-tab"
+                     data-engine-id="@capturedEngine.Id"
+                     data-selected="@(isSel ? "true" : "false")"
+                     title="@capturedEngine.Name"
+                     @onclick="@(_ => HandleSelectEngine(capturedEngine.Id))">
+                    <AgentIcon AgentId="@capturedEngine.AgentId" AgentName="@capturedEngine.Name" Size="18" />
+                    @if (capturedEngine.IsRunning)
+                    {
+                        <span class="aw-engine-running-dot"></span>
+                    }
+                </div>
+            }
+        </div>
+
+        <span class="aw-engine-icon-action"
+              data-slot="engine-picker-add-provider"
+              title="@AppLangResources.Get(AppLangResourceKind.EnginePickerAddProvider)"
+              @onclick="@(_ => OnAddProviderRequested?.Invoke())">
+            <Icon Document="@ArcIcons.Plus" Size="16px" />
+        </span>
+    </div>
+
+    <!-- Section 2b: Compact horizontal backend selector strip when >= 2 accounts / providers exist -->
+    @if (!State.IsFavoritesMode && State.Backends.Count >= 2)
+    {
+        <div class="aw-engine-backends-bar" data-slot="engine-picker-backends">
+            @foreach (var backend in State.Backends)
+            {
+                var capturedBackend = backend;
+                var isBackendSel = string.Equals(capturedBackend.BackendRef, State.SelectedBackendRef, StringComparison.Ordinal);
+                var backendIcon = capturedBackend.IsAccount
+                    ? ArcIcons.User
+                    : (capturedBackend.IsTunnel ? ArcIcons.Cloud : ArcIcons.Server);
+                <div @key="@capturedBackend.BackendRef"
+                     class="@(isBackendSel ? "aw-engine-backend-pill selected" : "aw-engine-backend-pill")"
+                     data-slot="engine-picker-backend-pill"
+                     data-backend-ref="@capturedBackend.BackendRef"
+                     data-selected="@(isBackendSel ? "true" : "false")"
+                     title="@capturedBackend.Label"
+                     @onclick="@(_ => HandleSelectBackend(capturedBackend.BackendRef))">
+                    <Icon Document="@backendIcon" Size="11.5px" />
+                    <text class="aw-engine-backend-label">@capturedBackend.Label</text>
+                    @if (!string.IsNullOrWhiteSpace(capturedBackend.Meta))
+                    {
+                        <text class="aw-engine-backend-meta">@capturedBackend.Meta</text>
+                    }
+                </div>
+            }
+        </div>
+    }
+
+    <!-- Section 3: Model list with hover-revealed inline effort bars, pin star, checkmark & keyboard highlight -->
+    @{
+        var models = FilteredModels;
+    }
+    @if (State.IsLoadingModels && models.Count == 0)
+    {
+        <div class="aw-engine-loading-row" data-slot="engine-picker-loading">
+            <ProgressRing Indeterminate="true" Size="13f" />
+            <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
+                @AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting)
+            </text>
+        </div>
+    }
+    else if (models.Count == 0)
+    {
+        <div style="padding: 18px 14px; display: flex; flex-direction: column; align-items: center; gap: 6px;" data-slot="engine-picker-empty">
+            <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
+                @AppLangResources.Get(State.IsFavoritesMode && string.IsNullOrWhiteSpace(State.SearchQuery)
+                    ? AppLangResourceKind.EnginePickerNoFavorites
+                    : AppLangResourceKind.EnginePickerNoModels)
+            </text>
+            @if (!string.IsNullOrWhiteSpace(State.SearchQuery))
+            {
+                <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleUseCustomModelQuery">
+                    <Icon Document="@ArcIcons.Plus" Size="12px" />
+                    <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@State.SearchQuery</text>
+                </ArcButton>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="aw-engine-model-scroll" data-slot="engine-picker-model-list">
+            @for (var i = 0; i < models.Count; i++)
+            {
+                var rowIndex = i;
+                var model = models[rowIndex];
+                var isKbFocused = State.HighlightedIndex == rowIndex;
+                var rowClass = isKbFocused
+                    ? (model.IsSelected ? "aw-engine-model-row selected kb-focus" : "aw-engine-model-row kb-focus")
+                    : (model.IsSelected ? "aw-engine-model-row selected" : "aw-engine-model-row");
+                var isHoveringInline = string.Equals(_hoveredInlineModelId, model.Id, StringComparison.Ordinal) && _hoveredInlineEffortIndex >= 0;
+                var displayedEffortIdx = isHoveringInline
+                    ? Math.Clamp(_hoveredInlineEffortIndex, 0, Math.Max(0, State.EffortLabels.Count - 1))
+                    : Math.Clamp(State.EffortIndex, 0, Math.Max(0, State.EffortLabels.Count - 1));
+                var displayedEffortLabel = State.EffortLabels.Count > 0 ? State.EffortLabels[displayedEffortIdx] : string.Empty;
+
+                <div @key="@($"{model.EngineId}:{model.Id}")"
+                     class="@rowClass"
+                     data-slot="engine-picker-model-row"
+                     data-model-id="@model.Id"
+                     data-selected="@(model.IsSelected ? "true" : "false")"
+                     data-kb-focused="@(isKbFocused ? "true" : "false")"
+                     @onclick="@(_ => HandleSelectModel(model))">
+                    <div class="aw-engine-model-left">
+                        <ModelIconView IconKey="@(model.ModelIconKey ?? ModelIcons.KeyFor(model.Id))" Size="16" />
+                        <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1;">
+                            <div style="display: flex; flex-direction: row; align-items: center; gap: 7px; min-width: 0;">
+                                <text class="aw-engine-model-label">@model.Label</text>
+                                @if (model.IsSelected)
+                                {
+                                    <span class="aw-engine-model-check" data-slot="engine-picker-model-check">
+                                        <Icon Document="@ArcIcons.Check" Size="13.5px" />
+                                    </span>
+                                }
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(model.Description))
+                            {
+                                <text class="aw-engine-model-desc">@model.Description</text>
+                            }
+                        </div>
+                    </div>
+
+                    <div class="aw-engine-model-trailing">
+                        @if (!string.IsNullOrWhiteSpace(model.Meta))
+                        {
+                            <div class="aw-engine-model-meta">
+                                <text>@model.Meta</text>
+                            </div>
+                        }
+
+                        @if (ShowInlineRowEffort)
+                        {
+                            var capturedModel = model;
+                            <div class="aw-inline-effort"
+                                 data-slot="engine-picker-inline-effort"
+                                 @onpointerleave="@(_ => ClearInlineEffortHover(capturedModel.Id))">
+                                <text class="@(isHoveringInline ? "aw-inline-effort-label bright" : "aw-inline-effort-label")">
+                                    @displayedEffortLabel
+                                </text>
+                                <div class="aw-inline-effort-bars">
+                                    @for (var b = 0; b < State.EffortLabels.Count; b++)
+                                    {
+                                        var barIndex = b;
+                                        var isLit = barIndex <= displayedEffortIdx;
+                                        var barHeight = InlineBarHeight(barIndex, State.EffortLabels.Count);
+                                        var barClass = isLit
+                                            ? (isHoveringInline ? "aw-inline-effort-bar on bright" : "aw-inline-effort-bar on")
+                                            : "aw-inline-effort-bar";
+                                        <span @key="@barIndex"
+                                              class="aw-inline-effort-hit"
+                                              @onpointerenter="@(_ => SetInlineEffortHover(capturedModel.Id, barIndex))"
+                                              @onclick="@(e => HandleInlineEffortPicked(e, capturedModel, barIndex))">
+                                            <span class="@barClass" style="@($"height:{barHeight}px;")"></span>
+                                        </span>
+                                    }
+                                </div>
+                            </div>
+                        }
+
+                        <span class="@(model.IsPinned ? "aw-engine-model-star pinned" : "aw-engine-model-star")"
+                              data-slot="engine-picker-model-star"
+                              data-pinned="@(model.IsPinned ? "true" : "false")"
+                              title="@AppLangResources.Get(AppLangResourceKind.CommonTogglePin)"
+                              @onclick="@(e => HandlePinClick(e, model.Id))">
+                            <Icon Document="@ArcIcons.Star" Size="13px" />
+                        </span>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+
+    <!-- Section 4: Reasoning effort slider -->
+    @if (ShowEffortSlider && State.EffortLabels.Count > 0)
+    {
+        <div class="aw-engine-effort-section" data-slot="engine-picker-effort">
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 7px;">
+                <span style="display: inline-flex; opacity: 0.85;">
+                    <ModelIconView IconKey="@EffortHeaderIconKey" Size="15" />
+                </span>
+                <text style="font-size: 12.5px; font-weight: 500; color: var(--arc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"
+                      data-slot="engine-picker-effort-label">
+                    @EffortHeaderLabel
+                </text>
+            </div>
+            <AwSteppedPillSlider Labels="@State.EffortLabels"
+                                 SelectedIndex="@State.EffortIndex"
+                                 EnableMaxAfterburner="true"
+                                 SelectedIndexChanged="HandleEffortChanged" />
+        </div>
+    }
+
+    <!-- Floating Permission segmented sub-overlay when expanded from footer -->
+    @if (IsPermissionsOpen && PermissionStops is { Count: > 0 })
+    {
+        <div class="aw-engine-sub-overlay" data-slot="engine-picker-permission-overlay">
+            <AwPermissionSegmentedPanel Stops="@PermissionStops"
+                                        SelectedId="@SelectedPermissionId"
+                                        SelectedIdChanged="HandlePermissionPicked" />
+        </div>
+    }
+
+    <!-- Section 5: Footer bar (Conditional Fast / Thinking toggles on left | Permission trigger on right) -->
+    @if (ShowFooterBar)
+    {
+        <div class="aw-engine-footer" data-slot="engine-picker-footer">
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap;">
+                @if (EffectiveShowFastToggle)
+                {
+                    <span class="@(State.FastMode ? "aw-engine-footer-pill fast-on" : "aw-engine-footer-pill")"
+                          data-slot="engine-picker-fast-toggle"
+                          @onclick="HandleToggleFast">
+                        <Icon Document="@ArcIcons.Zap" Size="12.5px" />
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiFastLabel)</text>
+                    </span>
+                }
+                @if (EffectiveShowThinkingToggle)
+                {
+                    <span class="@(State.ThinkingEnabled ? "aw-engine-footer-pill active" : "aw-engine-footer-pill")"
+                          data-slot="engine-picker-thinking-toggle"
+                          @onclick="HandleToggleThinking">
+                        <Icon Document="@ArcIcons.Brain" Size="12.5px" />
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiThinkingLabel)</text>
+                    </span>
+                }
+            </div>
+
+            @if (ShowPermissionSelector && PermissionStops is { Count: > 0 })
+            {
+                <span class="@PermissionBtnClass"
+                      data-slot="engine-picker-permission-trigger"
+                      data-danger="@(IsPermissionDanger ? "true" : "false")"
+                      @onclick="HandleTogglePermissions">
+                    <span style="@PermissionIconColorStyle">
+                        <Icon Document="@(IsPermissionDanger ? ArcIcons.TriangleAlert : ArcIcons.Lock)" Size="13.5px" />
+                    </span>
+                    <text style="@PermissionTextColorStyle">@SelectedPermissionLabel</text>
+                    <span class="@(IsPermissionsOpen ? "aw-chevron-popup open" : "aw-chevron-popup")">
+                        <Icon Document="@ArcIcons.ChevronUp" Size="11px" />
+                    </span>
+                </span>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    public AwEnginePickerState State { get; set; } = new();
+
+    public bool ShowEffortSlider { get; set; } = true;
+
+    public bool ShowFastToggle { get; set; } = true;
+
+    public bool ShowThinkingToggle { get; set; } = true;
+
+    public bool ShowPermissionSelector { get; set; } = true;
+
+    public IReadOnlyList<AwPermissionStop>? PermissionStops { get; set; }
+
+    public string SelectedPermissionId { get; set; } = "default";
+
+    public Action<string>? OnEngineTabSelected { get; set; }
+
+    public Action<string, string>? OnBackendSelected { get; set; }
+
+    public Action<AwEngineModelItem>? OnModelSelected { get; set; }
+
+    public Action<string>? OnCustomModelSelected { get; set; }
+
+    public Action<int>? OnEffortChanged { get; set; }
+
+    public Action<bool>? OnFastModeChanged { get; set; }
+
+    public Action<bool>? OnThinkingChanged { get; set; }
+
+    public Action<string>? OnPermissionSelected { get; set; }
+
+    public Action? OnRefreshModels { get; set; }
+
+    public Action? OnAddProviderRequested { get; set; }
+
+    [State]
+    private bool _isPermissionsOpen;
+
+    private AwEnginePickerState? _subscribedState;
+    private string? _hoveredInlineModelId;
+    private int _hoveredInlineEffortIndex = -1;
+
+    private List<AwEngineModelItem> FilteredModels => State.FilteredModels.ToList();
+
+    private bool EffectiveShowFastToggle => ShowFastToggle && State.SupportsFastMode;
+
+    private bool EffectiveShowThinkingToggle => ShowThinkingToggle && State.SupportsThinkingToggle;
+
+    private bool ShowInlineRowEffort => ShowEffortSlider && State.EffortLabels.Count > 1;
+
+    private bool ShowFooterBar =>
+        EffectiveShowFastToggle
+        || EffectiveShowThinkingToggle
+        || (ShowPermissionSelector && PermissionStops is { Count: > 0 });
+
+    private AwPermissionStop? CurrentPermissionStop =>
+        PermissionStops?.FirstOrDefault(p => string.Equals(p.Id, SelectedPermissionId, StringComparison.Ordinal))
+        ?? PermissionStops?.FirstOrDefault();
+
+    private bool IsPermissionDanger => CurrentPermissionStop?.IsDanger ?? false;
+
+    private string SelectedPermissionLabel =>
+        CurrentPermissionStop?.Label ?? AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermDefault);
+
+    private string PermissionBtnClass
+    {
+        get
+        {
+            if (IsPermissionDanger)
+            {
+                return IsPermissionsOpen ? "aw-engine-perm-btn danger open" : "aw-engine-perm-btn danger";
+            }
+
+            return IsPermissionsOpen ? "aw-engine-perm-btn open" : "aw-engine-perm-btn";
+        }
+    }
+
+    private string PermissionIconColorStyle =>
+        IsPermissionDanger
+            ? "display:inline-flex;color:#FF817A;"
+            : "display:inline-flex;color:#4CD676;";
+
+    private string PermissionTextColorStyle =>
+        IsPermissionDanger
+            ? "color:#FF817A;"
+            : "color:var(--arc-text-secondary);";
+
+    private string EffortHeaderLabel
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(State.PreviewEffortModelLabel))
+            {
+                return State.PreviewEffortModelLabel;
+            }
+
+            var engineModels = !string.IsNullOrWhiteSpace(State.SelectedEngineId)
+                ? State.Models.Where(m => string.Equals(m.EngineId, State.SelectedEngineId, StringComparison.OrdinalIgnoreCase)).ToList()
+                : State.Models.ToList();
+
+            var sel = engineModels.FirstOrDefault(m => m.IsSelected)
+                ?? engineModels.FirstOrDefault(m => string.Equals(m.Id, State.SelectedModelId, StringComparison.Ordinal))
+                ?? engineModels.FirstOrDefault();
+
+            if (sel is not null)
+            {
+                return sel.Label;
+            }
+
+            if (string.IsNullOrWhiteSpace(State.SelectedEngineId))
+            {
+                var fallback = State.Models.FirstOrDefault(m => m.IsSelected || string.Equals(m.Id, State.SelectedModelId, StringComparison.Ordinal));
+                if (fallback is not null)
+                {
+                    return fallback.Label;
+                }
+            }
+
+            var engineTab = State.Engines.FirstOrDefault(e => string.Equals(e.Id, State.SelectedEngineId, StringComparison.OrdinalIgnoreCase));
+            return engineTab?.Name ?? AppLangResources.Get(AppLangResourceKind.AgentGuiEffortLabel);
+        }
+    }
+
+    private string EffortHeaderIconKey
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(State.PreviewEffortModelIconKey))
+            {
+                return State.PreviewEffortModelIconKey;
+            }
+
+            var engineModels = !string.IsNullOrWhiteSpace(State.SelectedEngineId)
+                ? State.Models.Where(m => string.Equals(m.EngineId, State.SelectedEngineId, StringComparison.OrdinalIgnoreCase)).ToList()
+                : State.Models.ToList();
+
+            var sel = engineModels.FirstOrDefault(m => m.IsSelected)
+                ?? engineModels.FirstOrDefault(m => string.Equals(m.Id, State.SelectedModelId, StringComparison.Ordinal))
+                ?? engineModels.FirstOrDefault();
+
+            if (sel is not null)
+            {
+                return sel.ModelIconKey ?? ModelIcons.KeyFor(sel.Id) ?? string.Empty;
+            }
+
+            return !string.IsNullOrWhiteSpace(State.SelectedEngineId)
+                ? ModelIcons.KeyFor(State.SelectedEngineId) ?? string.Empty
+                : ModelIcons.KeyFor(State.SelectedModelId) ?? string.Empty;
+        }
+    }
+
+    public bool MoveHighlight(int delta)
+    {
+        var count = FilteredModels.Count;
+        if (count == 0)
+        {
+            State.HighlightedIndex = -1;
+            return false;
+        }
+
+        if (State.HighlightedIndex < 0)
+        {
+            State.HighlightedIndex = delta >= 0 ? 0 : count - 1;
+        }
+        else
+        {
+            State.HighlightedIndex = Math.Clamp(State.HighlightedIndex + delta, 0, count - 1);
+        }
+
+        Invalidate();
+        return true;
+    }
+
+    public bool CommitHighlighted()
+    {
+        var models = FilteredModels;
+        if (models.Count == 0)
+        {
+            return false;
+        }
+
+        var idx = State.HighlightedIndex >= 0 && State.HighlightedIndex < models.Count
+            ? State.HighlightedIndex
+            : 0;
+        HandleSelectModel(models[idx]);
+        return true;
+    }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        SyncStateSubscription();
+    }
+
+    protected override void OnUnmount()
+    {
+        UnsubscribeState();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwEnginePickerView)other;
+        State = next.State;
+        ShowEffortSlider = next.ShowEffortSlider;
+        ShowFastToggle = next.ShowFastToggle;
+        ShowThinkingToggle = next.ShowThinkingToggle;
+        ShowPermissionSelector = next.ShowPermissionSelector;
+        PermissionStops = next.PermissionStops;
+        SelectedPermissionId = next.SelectedPermissionId;
+        OnEngineTabSelected = next.OnEngineTabSelected;
+        OnBackendSelected = next.OnBackendSelected;
+        OnModelSelected = next.OnModelSelected;
+        OnCustomModelSelected = next.OnCustomModelSelected;
+        OnEffortChanged = next.OnEffortChanged;
+        OnFastModeChanged = next.OnFastModeChanged;
+        OnThinkingChanged = next.OnThinkingChanged;
+        OnPermissionSelected = next.OnPermissionSelected;
+        OnRefreshModels = next.OnRefreshModels;
+        OnAddProviderRequested = next.OnAddProviderRequested;
+        if (IsMounted)
+        {
+            SyncStateSubscription();
+        }
+    }
+
+    private void SyncStateSubscription()
+    {
+        if (ReferenceEquals(_subscribedState, State))
+        {
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = State;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.Engines.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.Backends.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.Models.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.EffortLabels.CollectionChanged += HandleCollectionChanged;
+    }
+
+    private void UnsubscribeState()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.Engines.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.Backends.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.Models.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.EffortLabels.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState = null;
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleSearchInput(global::AwAUI.UI.InputEvent e)
+    {
+        State.SearchQuery = e.Value ?? string.Empty;
+        State.HighlightedIndex = FilteredModels.Count > 0 ? 0 : -1;
+        Invalidate();
+    }
+
+    private void HandleSearchKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+        {
+            if (IsPermissionsOpen)
+            {
+                IsPermissionsOpen = false;
+                e.PreventDefault();
+                e.StopPropagation();
+                Invalidate();
+            }
+
+            return;
+        }
+
+        if (e.PhysicalKey == PhysicalKey.ArrowUp || string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal))
+        {
+            if (MoveHighlight(-1))
+            {
+                e.PreventDefault();
+            }
+
+            return;
+        }
+
+        if (e.PhysicalKey == PhysicalKey.ArrowDown || string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal))
+        {
+            if (MoveHighlight(1))
+            {
+                e.PreventDefault();
+            }
+
+            return;
+        }
+
+        if (e.PhysicalKey is PhysicalKey.Enter or PhysicalKey.NumpadEnter || string.Equals(e.Key, "Enter", StringComparison.Ordinal))
+        {
+            if (CommitHighlighted())
+            {
+                e.PreventDefault();
+            }
+
+            return;
+        }
+
+        if ((e.PhysicalKey is PhysicalKey.ArrowLeft or PhysicalKey.ArrowRight
+             || string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal)
+             || string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal))
+            && string.IsNullOrEmpty(State.SearchQuery)
+            && ShowEffortSlider
+            && State.EffortLabels.Count > 1)
+        {
+            var delta = (e.PhysicalKey == PhysicalKey.ArrowRight || string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal)) ? 1 : -1;
+            var next = Math.Clamp(State.EffortIndex + delta, 0, State.EffortLabels.Count - 1);
+            if (next != State.EffortIndex)
+            {
+                HandleEffortChanged(next);
+                e.PreventDefault();
+            }
+        }
+    }
+
+    private void HandleToggleFavorites(global::AwAUI.UI.PointerEvent e)
+    {
+        State.ToggleFavorites();
+        State.HighlightedIndex = -1;
+        Invalidate();
+    }
+
+    private void HandleSelectEngine(string engineId)
+    {
+        State.IsFavoritesMode = false;
+        State.SearchQuery = string.Empty;
+        State.SelectedEngineId = engineId;
+        State.HighlightedIndex = -1;
+        OnEngineTabSelected?.Invoke(engineId);
+        Invalidate();
+    }
+
+    private void HandleSelectBackend(string backendRef)
+    {
+        State.SelectedBackendRef = backendRef;
+        OnBackendSelected?.Invoke(State.SelectedEngineId, backendRef);
+        Invalidate();
+    }
+
+    private void HandleSelectModel(AwEngineModelItem model)
+    {
+        if (!string.IsNullOrWhiteSpace(model.EngineId))
+        {
+            State.IsFavoritesMode = false;
+            State.SelectedEngineId = model.EngineId;
+        }
+
+        State.SelectModel(model.Id);
+        OnModelSelected?.Invoke(model);
+        Invalidate();
+    }
+
+    private void HandleInlineEffortPicked(global::AwAUI.UI.PointerEvent e, AwEngineModelItem model, int effortIndex)
+    {
+        e.StopPropagation();
+        State.EffortIndex = effortIndex;
+        OnEffortChanged?.Invoke(effortIndex);
+        if (!string.IsNullOrWhiteSpace(model.EngineId))
+        {
+            State.IsFavoritesMode = false;
+            State.SelectedEngineId = model.EngineId;
+        }
+
+        State.SelectModel(model.Id);
+        OnModelSelected?.Invoke(model);
+        Invalidate();
+    }
+
+    private void SetInlineEffortHover(string modelId, int effortIndex)
+    {
+        if (!string.Equals(_hoveredInlineModelId, modelId, StringComparison.Ordinal) || _hoveredInlineEffortIndex != effortIndex)
+        {
+            _hoveredInlineModelId = modelId;
+            _hoveredInlineEffortIndex = effortIndex;
+            Invalidate();
+        }
+    }
+
+    private void ClearInlineEffortHover(string modelId)
+    {
+        if (string.Equals(_hoveredInlineModelId, modelId, StringComparison.Ordinal))
+        {
+            _hoveredInlineModelId = null;
+            _hoveredInlineEffortIndex = -1;
+            Invalidate();
+        }
+    }
+
+    private void HandlePinClick(global::AwAUI.UI.PointerEvent e, string modelId)
+    {
+        e.StopPropagation();
+        State.TogglePin(modelId);
+        Invalidate();
+    }
+
+    private void HandleUseCustomModelQuery(global::AwAUI.UI.PointerEvent e)
+    {
+        var query = State.SearchQuery.Trim();
+        if (!string.IsNullOrEmpty(query))
+        {
+            State.SelectedModelId = query;
+            OnCustomModelSelected?.Invoke(query);
+            Invalidate();
+        }
+    }
+
+    private void HandleEffortChanged(int index)
+    {
+        State.EffortIndex = index;
+        OnEffortChanged?.Invoke(index);
+        Invalidate();
+    }
+
+    private void HandleToggleFast(global::AwAUI.UI.PointerEvent e)
+    {
+        State.FastMode = !State.FastMode;
+        OnFastModeChanged?.Invoke(State.FastMode);
+        Invalidate();
+    }
+
+    private void HandleToggleThinking(global::AwAUI.UI.PointerEvent e)
+    {
+        State.ThinkingEnabled = !State.ThinkingEnabled;
+        OnThinkingChanged?.Invoke(State.ThinkingEnabled);
+        Invalidate();
+    }
+
+    private void HandleTogglePermissions(global::AwAUI.UI.PointerEvent e)
+    {
+        IsPermissionsOpen = !IsPermissionsOpen;
+        Invalidate();
+    }
+
+    private void HandlePermissionPicked(string permissionId)
+    {
+        SelectedPermissionId = permissionId;
+        OnPermissionSelected?.Invoke(permissionId);
+        Invalidate();
+    }
+
+    private static string InlineBarHeight(int index, int count)
+    {
+        var t = count <= 1 ? 1.0 : index / (double)(count - 1);
+        var h = 4.5 + (13.5 - 4.5) * t;
+        return h.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+    }
+}

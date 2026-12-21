@@ -16,7 +16,7 @@ public sealed class RemoteIdentityProvider(IAppPaths paths, ISecretStore secrets
 
     /// <summary>Where the paired devices and hosts are kept.</summary>
     internal string? LoadedDeviceId => _identity?.Id;
-    public string Folder => Path.Combine(paths.DataDirectory, "remote");
+    public string Folder => paths.RemoteDirectory;
 
     public async Task<DeviceIdentity> GetAsync()
     {

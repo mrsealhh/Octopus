@@ -15,11 +15,11 @@ public static partial class PluginManifestReader
     private static readonly string[] KnownTopLevel =
     [
         "$schema", "schema", "id", "name", "version", "description", "publisher", "icon", "homepage", "license", "engines",
-        "main", "unsafeEval", "builtin", "activation", "permissions", "contributes", "localized",
+        "main", "unsafeEval", "builtin", "activation", "extensionDependencies", "permissions", "contributes", "localized",
     ];
 
-    private static readonly string[] PlainActivations = ["onStartup", "onProject", "onTerminal", "onComposer", "onTimeline"];
-    private static readonly string[] PrefixActivations = ["onProject:contains:", "onAgent:", "onAgentInstalled:", "onFile:", "onChannel:", "onIndicator:", "onPanel:", "onView:"];
+    private static readonly string[] PlainActivations = ["onStartup", "onProject", "onTerminal", "onComposer", "onTimeline", "onEditor"];
+    private static readonly string[] PrefixActivations = ["onProject:contains:", "onAgent:", "onAgentInstalled:", "onFile:", "onLanguage:", "onChannel:", "onIndicator:", "onPanel:", "onView:", "onSlot:"];
 
     [GeneratedRegex("^[a-z0-9]+(?:-[a-z0-9]+)*(?:\\.[a-z0-9]+(?:-[a-z0-9]+)*)+$", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();
@@ -142,6 +142,7 @@ public static partial class PluginManifestReader
         }
         var unsafeEval = m.Bool("unsafeEval");
         var activation = ReadActivation(m);
+        var extensionDependencies = ReadExtensionDependencies(m, id);
         var permissions = PermissionReader.Read(m.Object("permissions"), unsafeEval);
         var contributes = id is null
             ? PluginContributions.Empty
@@ -171,6 +172,7 @@ public static partial class PluginManifestReader
             UnsafeEval = unsafeEval,
             Builtin = builtin,
             Activation = activation,
+            ExtensionDependencies = extensionDependencies,
             Permissions = permissions,
             Contributes = contributes,
             Localized = m.Localized(),
@@ -225,5 +227,27 @@ public static partial class PluginManifestReader
             else m.Log.Warn(m.At("activation"), $"\"{activation}\" is not an activation event known to this version of Octopus; ignored");
         }
         return events;
+    }
+
+    private static IReadOnlyList<string> ReadExtensionDependencies(ManifestObject m, string? selfId)
+    {
+        var deps = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var raw in m.Strings("extensionDependencies"))
+        {
+            var dep = raw.Trim();
+            if (dep.Length == 0 || dep.Length > MaxIdLength || !IdPattern().IsMatch(dep))
+            {
+                m.Log.Error(m.At("extensionDependencies"), $"\"{raw}\" is not a valid plugin id");
+                continue;
+            }
+            if (selfId is not null && string.Equals(dep, selfId, StringComparison.Ordinal))
+            {
+                m.Log.Error(m.At("extensionDependencies"), $"\"{dep}\" cannot depend on itself");
+                continue;
+            }
+            if (seen.Add(dep)) deps.Add(dep);
+        }
+        return deps;
     }
 }

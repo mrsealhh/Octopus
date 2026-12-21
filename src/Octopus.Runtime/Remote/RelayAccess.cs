@@ -97,7 +97,7 @@ public sealed class RelayAccess : IRelayGate
 
     private sealed class Keystore(ISecretStore secrets, IAppPaths paths) : IRelaySessionStore
     {
-        private string File => Path.Combine(paths.DataDirectory, "remote", "relay.session");
+        private string File => Path.Combine(paths.RemoteDirectory, "relay.session");
 
         public async Task<string?> LoadAsync()
         {

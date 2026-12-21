@@ -12,6 +12,7 @@ public sealed partial class OwnedProcess
     {
         private const int PosixSpawnSetProcessGroup = 0x0002;
         private const int PosixSpawnSetSigDefault = 0x0004;
+        private const int PosixSpawnSetSigMask = 0x0008;
         private const int PosixSpawnCloexecDefault = 0x4000;
         private const int EIntr = 4;
         private const int EPERM = 1;
@@ -214,6 +215,7 @@ public sealed partial class OwnedProcess
                 using var argv = NativeStringArray.Create(argvValues);
                 using var envp = NativeStringArray.Create(environment);
                 using var defaultSignals = NativeSignalSet.CreateWithSingleSignal(SigPipe);
+                using var emptySignalMask = NativeSignalSet.CreateEmpty();
 
                 if (!string.IsNullOrWhiteSpace(startInfo.WorkingDirectory))
                 {
@@ -230,7 +232,8 @@ public sealed partial class OwnedProcess
 
                 CheckSpawnResult(PosixSpawnAttrSetProcessGroup(attributes.Pointer, 0), "set process group");
                 CheckSpawnResult(PosixSpawnAttrSetSigDefault(attributes.Pointer, defaultSignals.Pointer), "set default signals");
-                var spawnFlags = PosixSpawnSetProcessGroup | PosixSpawnSetSigDefault;
+                CheckSpawnResult(PosixSpawnAttrSetSigMask(attributes.Pointer, emptySignalMask.Pointer), "set signal mask");
+                var spawnFlags = PosixSpawnSetProcessGroup | PosixSpawnSetSigDefault | PosixSpawnSetSigMask;
                 if (OperatingSystem.IsMacOS())
                 {
                     spawnFlags |= PosixSpawnCloexecDefault;
@@ -440,6 +443,7 @@ public sealed partial class OwnedProcess
                     "posix_spawnattr_setpgroup",
                     "posix_spawnattr_setflags",
                     "posix_spawnattr_setsigdefault",
+                    "posix_spawnattr_setsigmask",
                     "sigemptyset",
                     "sigaddset",
                     "posix_spawn_file_actions_init",
@@ -676,14 +680,21 @@ public sealed partial class OwnedProcess
 
             public IntPtr Pointer { get; }
 
-            public static NativeSignalSet CreateWithSingleSignal(int signal)
+            public static NativeSignalSet CreateEmpty() => Create(signal: null);
+
+            public static NativeSignalSet CreateWithSingleSignal(int signal) => Create(signal);
+
+            private static NativeSignalSet Create(int? signal)
             {
                 var size = OperatingSystem.IsMacOS() ? 8 : 128;
                 var pointer = AllocateZeroed(size);
                 try
                 {
                     CheckSigsetResult(SigEmptySet(pointer), "sigemptyset");
-                    CheckSigsetResult(SigAddSet(pointer, signal), "sigaddset");
+                    if (signal is { } value)
+                    {
+                        CheckSigsetResult(SigAddSet(pointer, value), "sigaddset");
+                    }
                     return new NativeSignalSet(pointer);
                 }
                 catch
@@ -868,6 +879,9 @@ public sealed partial class OwnedProcess
 
         [LibraryImport("libc", EntryPoint = "posix_spawnattr_setsigdefault")]
         private static partial int PosixSpawnAttrSetSigDefault(IntPtr attributes, IntPtr signalSet);
+
+        [LibraryImport("libc", EntryPoint = "posix_spawnattr_setsigmask")]
+        private static partial int PosixSpawnAttrSetSigMask(IntPtr attributes, IntPtr signalSet);
 
         [LibraryImport("libc", EntryPoint = "sigemptyset", SetLastError = true)]
         private static partial int SigEmptySet(IntPtr signalSet);

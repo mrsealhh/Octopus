@@ -108,6 +108,7 @@ let pricePollAttempts = 0;
 let progress = { done: 0, total: 0 };
 let skipped = 0;
 let lastScan;
+let openHistoryViews = 0;
 const listeners = new Set();
 
 const SOURCES = [
@@ -835,6 +836,7 @@ async function ensureLoaded() {
           if (parsed.meta && typeof parsed.meta === 'object') snapshotMeta = parsed.meta;
           if (typeof parsed.skipped === 'number' && Number.isFinite(parsed.skipped)) skipped = parsed.skipped;
           if (typeof parsed.lastFullListing === 'number') lastFullListing = parsed.lastFullListing;
+          const toLoad = [];
           for (const entry of parsed.segs) {
             if (!Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'number') continue;
             const [day, gen] = entry;
@@ -844,10 +846,26 @@ async function ensureLoaded() {
               manifestDirty = true;
               continue;
             }
-            try {
-              loadSegment(day, await fs.readText(dataFile(STORE_DIR, `${day}.${gen}.json`)));
-            } catch {
-              // A segment that can't be read loses only its own day.
+            toLoad.push([day, gen]);
+          }
+          const loadBatchSize = 8;
+          for (let i = 0; i < toLoad.length; i += loadBatchSize) {
+            const batch = toLoad.slice(i, i + loadBatchSize);
+            const texts = await Promise.all(batch.map(async ([day, gen]) => {
+              try {
+                return await fs.readText(dataFile(STORE_DIR, `${day}.${gen}.json`));
+              } catch {
+                // A segment that can't be read loses only its own day.
+                return undefined;
+              }
+            }));
+            for (let j = 0; j < batch.length; j++) {
+              if (texts[j] === undefined) continue;
+              try {
+                loadSegment(batch[j][0], texts[j]);
+              } catch {
+                // A segment that can't be read loses only its own day.
+              }
             }
           }
           storeKnown = true;
@@ -1255,6 +1273,51 @@ export function budgetSpendSummary() {
   return { today, week, month, perAgentToday, perProjectToday };
 }
 
+/**
+ * Estimated spend & token totals for one project path (or every known project when omitted) over today / 7d / 30d.
+ */
+export function projectSpendSummary(projectPath) {
+  const monthDays = lastDays(30);
+  const weekSet = new Set(monthDays.slice(-7));
+  const todayDay = monthDays[monthDays.length - 1];
+  const targetKey = typeof projectPath === 'string' && projectPath.trim().length > 0 ? projectKeyOf(projectPath) : null;
+  const byProject = new Map();
+  forEachRow(monthDays, row => {
+    const key = projectKeyOf(row.cwd);
+    if (targetKey && key !== targetKey) return;
+    let entry = byProject.get(key);
+    if (!entry) {
+      entry = { project: key, label: projectLabelOf(key), today: 0, week: 0, month: 0, tokensToday: 0, tokensWeek: 0, tokensMonth: 0 };
+      byProject.set(key, entry);
+    }
+    const c = Number.isFinite(row.cost) ? row.cost : 0;
+    const tok = Number.isFinite(row.total) ? row.total : 0;
+    entry.month += c;
+    entry.tokensMonth += tok;
+    if (weekSet.has(row.day)) {
+      entry.week += c;
+      entry.tokensWeek += tok;
+    }
+    if (row.day === todayDay) {
+      entry.today += c;
+      entry.tokensToday += tok;
+    }
+  });
+  if (targetKey) {
+    return byProject.get(targetKey) ?? {
+      project: targetKey,
+      label: projectLabelOf(targetKey),
+      today: 0,
+      week: 0,
+      month: 0,
+      tokensToday: 0,
+      tokensWeek: 0,
+      tokensMonth: 0,
+    };
+  }
+  return [...byProject.values()].sort((a, b) => b.month - a.month || b.tokensMonth - a.tokensMonth);
+}
+
 /** Explicitly re-estimates all historical rows at current cached/host prices and locks a new snapshot version. */
 export async function reestimateAtCurrentPrices() {
   if (scanning || reestimating) return;
@@ -1282,6 +1345,34 @@ export async function reestimateAtCurrentPrices() {
     reestimating = false;
     changed();
   }
+}
+
+export function hasOpenHistoryView() {
+  return openHistoryViews > 0;
+}
+
+export function hasActiveBudget() {
+  let budget;
+  try {
+    budget = agents.budget?.();
+  } catch {
+    return false;
+  }
+  if (!budget || !budget.enabled) return false;
+  if ((typeof budget.dailyLimitUsd === 'number' && budget.dailyLimitUsd > 0)
+    || (typeof budget.weeklyLimitUsd === 'number' && budget.weeklyLimitUsd > 0)
+    || (typeof budget.monthlyLimitUsd === 'number' && budget.monthlyLimitUsd > 0)) {
+    return true;
+  }
+  if (budget.perAgentDailyLimits && typeof budget.perAgentDailyLimits === 'object'
+    && Object.values(budget.perAgentDailyLimits).some(v => typeof v === 'number' && v > 0)) {
+    return true;
+  }
+  if (budget.perProjectDailyLimits && typeof budget.perProjectDailyLimits === 'object'
+    && Object.values(budget.perProjectDailyLimits).some(v => typeof v === 'number' && v > 0)) {
+    return true;
+  }
+  return false;
 }
 
 export function ensureScanned() {
@@ -1487,6 +1578,7 @@ export function scan({ refreshPrices = false } = {}) {
 
 export class HistoryView {
   constructor(ctx) {
+    openHistoryViews += 1;
     this.ctx = ctx;
     this.groupBy = ctx.state?.groupBy ?? 'model';
     this.days = ctx.state?.days ?? 14;
@@ -1499,6 +1591,11 @@ export class HistoryView {
     } catch {
       this.budgetSub = undefined;
     }
+    try {
+      this.langSub = env.onDidChangeLanguage?.(() => ctx.invalidate());
+    } catch {
+      this.langSub = undefined;
+    }
     if (!lastScan || Date.now() - lastScan > 5 * 60_000) scan();
     else if (!snapshotLoaded) ensureLoaded().then(() => changed());
   }
@@ -1508,8 +1605,10 @@ export class HistoryView {
   }
 
   dispose() {
+    openHistoryViews = Math.max(0, openHistoryViews - 1);
     listeners.delete(this.listener);
     this.budgetSub?.dispose?.();
+    this.langSub?.dispose?.();
   }
 
   set(field, value) {
@@ -1628,11 +1727,16 @@ export class HistoryView {
         : `${agent}|${model}`;
       const g = groups.get(group) ?? {
         key: group, agent, model: this.groupBy === 'model' ? model : undefined,
-        input: 0, output: 0, cache: 0, total: 0, cost: 0, unpriced: 0, currentCost: 0, currentUnpriced: 0,
+        requests: 0, input: 0, output: 0, cache: 0, total: 0, cost: 0, unpriced: 0, currentCost: 0, currentUnpriced: 0,
+        dailyCost: new Array(days.length).fill(0),
+        dailyTokens: new Array(days.length).fill(0),
       };
+      g.requests += row.requests;
       g.input += row.input; g.output += row.output; g.cache += row.cache; g.total += row.total;
       g.cost += row.cost; g.unpriced += row.unpriced;
       g.currentCost += curRow.cost; g.currentUnpriced += curRow.unpriced;
+      g.dailyCost[index] += row.cost;
+      g.dailyTokens[index] += row.total;
       groups.set(group, g);
       sum += row.total;
       cost += row.cost;
@@ -1686,11 +1790,27 @@ export class HistoryView {
         periodCostDetails.push(t(`另有 ${compact(unpriced)} tokens 无价格`, `plus ${compact(unpriced)} tokens without a price`));
       }
       // Four figures in one row: what the period cost, what a working day costs, today, and the tokens behind it.
+      const costSeries = costPerDay.map(round2);
+      const recentCostSeries = costSeries.slice(-7);
+      const avgPerActiveDay = activeDays ? cost / activeDays : 0;
+      const hasTrend = days.length >= 2;
       body.push(ui.grid({ columns: 4, gap: 3 }, [
-        ui.card({}, [ui.stat({ label: t(`${this.days} 天费用（API 估算）`, `${this.days}-day cost (API est.)`), value: usd(cost), detail: periodCostDetails.length > 0 ? periodCostDetails.join(' · ') : undefined })]),
-        ui.card({}, [ui.stat({ label: t('活跃日均费用', 'Per active day'), value: usd(activeDays ? cost / activeDays : 0), detail: t(`${activeDays} 天有用量`, `${activeDays} active days`) })]),
-        ui.card({}, [ui.stat({ label: t('今天', 'Today'), value: usd(costPerDay[todayIndex] ?? 0), detail: `${compact(tokensPerDay[todayIndex] ?? 0)} tokens` })]),
-        ui.card({}, [ui.stat({ label: t(`${this.days} 天 token`, `${this.days}-day tokens`), value: compact(sum), detail: t(`缓存占 ${percent(sumOf(groups, 'cache'), sum)}`, `${percent(sumOf(groups, 'cache'), sum)} from cache`) })]),
+        ui.card({}, [
+          ui.stat({ label: t(`${this.days} 天费用（API 估算）`, `${this.days}-day cost (API est.)`), value: usd(cost), detail: periodCostDetails.length > 0 ? periodCostDetails.join(' · ') : undefined }),
+          hasTrend && cost > 0 ? ui.sparkline({ values: costSeries, unit: 'USD', area: true, height: 28, interactive: false, level: 'accent' }) : null,
+        ]),
+        ui.card({}, [
+          ui.stat({ label: t('活跃日均费用', 'Per active day'), value: usd(avgPerActiveDay), detail: t(`${activeDays} 天有用量`, `${activeDays} active days`) }),
+          hasTrend && activeDays > 0 ? ui.sparkline({ values: costSeries, threshold: round2(avgPerActiveDay), unit: 'USD', area: false, height: 28, interactive: false, level: 'default' }) : null,
+        ]),
+        ui.card({}, [
+          ui.stat({ label: t('今天', 'Today'), value: usd(costPerDay[todayIndex] ?? 0), detail: `${compact(tokensPerDay[todayIndex] ?? 0)} tokens` }),
+          recentCostSeries.length >= 2 && recentCostSeries.some(v => v > 0) ? ui.sparkline({ values: recentCostSeries, unit: 'USD', area: true, height: 28, interactive: false, level: 'warning' }) : null,
+        ]),
+        ui.card({}, [
+          ui.stat({ label: t(`${this.days} 天 token`, `${this.days}-day tokens`), value: compact(sum), detail: t(`缓存占 ${percent(sumOf(groups, 'cache'), sum)}`, `${percent(sumOf(groups, 'cache'), sum)} from cache`) }),
+          hasTrend && sum > 0 ? ui.sparkline({ values: tokensPerDay, unit: 'tok', area: true, height: 28, interactive: false, level: 'success' }) : null,
+        ]),
       ]));
 
       // Period-over-period (环比) comparison summary vs previous N-day period.
@@ -1774,6 +1894,7 @@ export class HistoryView {
       ]));
       const byAgent = this.groupBy === 'agent';
       const byProject = this.groupBy === 'project';
+      const groupByRowId = new Map();
       // Keep columns 0..7 in their exact positions; append current-price columns only after `total` when prices changed.
       const rows = [...groups.values()].filter(g => g.total > 0).sort((a, b) => b.cost - a.cost || b.total - a.total).map(g => {
         const baseCells = [
@@ -1786,8 +1907,10 @@ export class HistoryView {
             signedMoney(g.currentCost - g.cost),
           );
         }
+        const rowId = byProject ? `project|${g.key}` : `${g.agent}|${g.model ?? ''}`;
+        groupByRowId.set(rowId, g);
         return {
-          id: byProject ? `project|${g.key}` : `${g.agent}|${g.model ?? ''}`,
+          id: rowId,
           cells: baseCells,
         };
       });
@@ -1807,6 +1930,16 @@ export class HistoryView {
           { id: 'delta', title: t('差额', 'Delta'), align: 'end', width: 86 },
         );
       }
+      const openGroupDetail = rowId => {
+        const g = groupByRowId.get(String(rowId ?? ''));
+        if (!g) return;
+        openBreakdownDialog(g, {
+          groupBy: this.groupBy,
+          days,
+          periodCost: cost,
+          hasPriceChange,
+        });
+      };
       body.push(ui.card({ title: byProject ? t('按项目', 'By project') : byAgent ? t('按智能体', 'By agent') : t('按模型', 'By model') }, [
         ui.table({
           key: `${this.groupBy}:${hasPriceChange ? 'delta' : 'snap'}`,
@@ -1814,6 +1947,8 @@ export class HistoryView {
           rows,
           minWidth: hasPriceChange ? 820 : (byAgent || byProject ? 580 : 660),
           cellPadding: 8,
+          activateOnClick: true,
+          onActivate: openGroupDetail,
         }),
       ]));
     }
@@ -1826,6 +1961,106 @@ export class HistoryView {
     for (const note of notes) body.push(ui.text(note, { variant: 'caption', color: 'muted' }));
     return ui.scroll({}, ui.column({ gap: 4, padding: 6 }, body));
   }
+}
+
+function openBreakdownDialog(g, { groupBy, days, periodCost, hasPriceChange }) {
+  const title = groupBy === 'project'
+    ? projectLabelOf(g.key)
+    : groupBy === 'agent'
+      ? agentDisplayName(g.agent)
+      : (g.model ?? g.key);
+  const subtitle = groupBy === 'project'
+    ? (g.key === UNKNOWN_PROJECT ? t('未归属目录', 'Unattributed directory') : g.key)
+    : groupBy === 'agent'
+      ? `${days[0]} – ${days[days.length - 1]}`
+      : `${agentDisplayName(g.agent)} · ${days[0]} – ${days[days.length - 1]}`;
+  const promptTokens = g.input + g.cache;
+  const cacheHitPct = promptTokens > 0 ? Math.round((g.cache / promptTokens) * 100) : 0;
+  const cacheLevel = cacheHitPct >= 70 ? 'success' : cacheHitPct >= 30 ? 'accent' : 'warning';
+  const dayLabels = days.map(d => d.slice(5));
+  const dailyCost = (g.dailyCost ?? []).map(round2);
+  const dailyTokens = g.dailyTokens ?? [];
+
+  ui.showDialog({
+    title,
+    width: 520,
+    maxHeight: 520,
+    render: ({ close }) => {
+      const children = [
+        ui.text(subtitle, { variant: 'caption', color: 'muted', truncate: true }),
+        ui.row({ gap: 3, align: 'center', padding: [1, 0] }, [
+          ui.column({ gap: 0.5, align: 'center' }, [
+            ui.ring({
+              value: cacheHitPct,
+              max: 100,
+              label: `${cacheHitPct}%`,
+              detail: t('缓存', 'Cache'),
+              level: cacheLevel,
+              size: 72,
+            }),
+            ui.text(t('提示词缓存命中', 'Prompt cache hit'), { variant: 'caption', color: 'muted' }),
+          ]),
+          ui.grid({ columns: 2, gap: 2, grow: 1 }, [
+            ui.stat({
+              label: t('周期费用', 'Period cost'),
+              value: g.unpriced > 0 && g.cost === 0 ? '—' : usd(g.cost),
+              detail: t(`占总费用 ${percent(g.cost, periodCost)}`, `${percent(g.cost, periodCost)} of total`),
+            }),
+            ui.stat({
+              label: t('总 Token', 'Total tokens'),
+              value: compact(g.total),
+              detail: t(`${g.requests} 次请求`, `${g.requests} requests`),
+            }),
+          ]),
+        ]),
+      ];
+
+      if (dailyCost.length >= 2 && dailyCost.some(v => v > 0)) {
+        children.push(
+          ui.column({ gap: 1 }, [
+            ui.text(t('每日费用趋势 (USD)', 'Daily cost trend (USD)'), { variant: 'caption', color: 'muted' }),
+            ui.sparkline({ values: dailyCost, labels: dayLabels, unit: 'USD', area: true, height: 52, level: 'accent' }),
+          ]),
+        );
+      }
+
+      if (dailyTokens.length >= 2 && dailyTokens.some(v => v > 0)) {
+        children.push(
+          ui.column({ gap: 1 }, [
+            ui.text(t('每日 Token 趋势', 'Daily token trend'), { variant: 'caption', color: 'muted' }),
+            ui.sparkline({ values: dailyTokens, labels: dayLabels, unit: 'tok', area: true, height: 44, level: 'success' }),
+          ]),
+        );
+      }
+
+      const detailRow = (label, value, color) => ui.row({ gap: 2, align: 'center' }, [
+        ui.text(label, { variant: 'caption', color: 'muted', grow: 1 }),
+        ui.text(value, { variant: 'caption', color: color ?? 'default' }),
+      ]);
+
+      children.push(
+        ui.divider(),
+        detailRow(t('输入 Input', 'Input'), compact(g.input)),
+        detailRow(t('输出 Output', 'Output'), compact(g.output)),
+        detailRow(t('缓存 Cache', 'Cache'), `${compact(g.cache)} (${percent(g.cache, g.total)})`, g.cache > 0 ? 'success' : 'muted'),
+      );
+      if (hasPriceChange) {
+        children.push(
+          detailRow(
+            t('按当前价格估算', 'At current prices'),
+            `${g.currentUnpriced > 0 && g.currentCost === 0 ? '—' : usd(g.currentCost)} (${signedMoney(g.currentCost - g.cost)})`,
+          ),
+        );
+      }
+      children.push(
+        ui.row({ justify: 'end', padding: [1, 0] }, [
+          ui.button({ label: t('关闭', 'Close'), onClick: () => close() }),
+        ]),
+      );
+
+      return ui.scroll({}, ui.column({ gap: 2, padding: 2 }, children));
+    },
+  }).catch(() => {});
 }
 
 let cachedSnapshotNoteKey;

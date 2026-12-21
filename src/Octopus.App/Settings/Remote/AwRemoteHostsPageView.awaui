@@ -1,0 +1,496 @@
+@using global::Octopus.App.Remote
+@using global::Octopus.Remote.Client
+@using global::Octopus.Remote.Protocol
+@using global::Octopus.Remote.Security
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-remote-hosts-page" data-lang="@LangVersion" data-rev="@Revision" data-host-count="@_hosts.Count">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsSubtitle)" />
+    </div>
+
+    <!-- Pairing with another host matching 08-18-settings-remote-hosts.dark.png -->
+    <div class="octo-col" style="gap: 8px;">
+        <div class="octo-row-inline" style="gap: 5px;">
+            <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsAdd)</text>
+            <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsAddHint)" />
+        </div>
+        <div class="octo-settings-card" style="gap: 10px;" data-slot="remote-hosts-pairing-card">
+            <div class="octo-row-inline" style="gap: 8px;">
+                <div style="flex: 1; min-width: 0;">
+                    <AwA.Arc.Input Value="@PairingUriInput"
+                                   ValueChanged="@(v => PairingUriInput = v)"
+                                   Disabled="@IsPairing"
+                                   Placeholder="@AwSettingsText.Bi("host:47600 或 octopus://pair?…", "host:47600 or octopus://pair?…")"
+                                   Size="ControlSize.Small" />
+                </div>
+                @if (!IsPairing)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnPairHost">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsPair)
+                    </AwA.Arc.Button>
+                }
+                else
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnCancelPairing">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsCancel)
+                    </AwA.Arc.Button>
+                }
+            </div>
+
+            @if (IsPairing && string.IsNullOrWhiteSpace(SasCode))
+            {
+                <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsConnecting)</text>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(SasCode))
+            {
+                <div class="octo-settings-card-muted" data-slot="remote-hosts-sas-card">
+                    <div class="octo-row-between">
+                        <text class="octo-settings-row-desc" style="flex: 1;">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsCompare)</text>
+                        <text class="octo-settings-mono" style="font-size: 24px; font-weight: 700; color: var(--arc-foreground); letter-spacing: 2px;">@SasCode</text>
+                    </div>
+                </div>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(ErrorBanner))
+            {
+                <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorBanner" Dismissible="true" OnDismiss="@(() => ErrorBanner = "")" />
+            }
+        </div>
+    </div>
+
+    <!-- Paired hosts list matching 08-18-settings-remote-hosts.dark.png -->
+    @if (_hosts.Count == 0)
+    {
+        <text class="octo-settings-row-desc" style="padding-left: 2px;" data-slot="remote-hosts-empty-state">
+            @AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsNone)
+        </text>
+    }
+    else
+    {
+        <AwSettingsGroup>
+            @foreach (var h in _hosts)
+            {
+                var captured = h;
+                <div @key="@captured.Id" class="octo-settings-row" data-slot="remote-host-row" data-host-id="@captured.Id">
+                    <div class="octo-row-inline" style="gap: 12px; flex: 1; min-width: 0;">
+                        <Icon Document="@(captured.IsCloud ? ArcIcons.Cloud : ArcIcons.Monitor)" Size="16px" />
+                        <div class="octo-settings-row-info">
+                            <div class="octo-row-inline" style="flex-wrap: wrap;">
+                                <text style="font-weight: 600;">@captured.Name</text>
+                                <AwA.Arc.Badge Variant="@(captured.Online ? BadgeVariant.Success : captured.Connecting ? BadgeVariant.Warning : BadgeVariant.Outline)">
+                                    @(captured.Online
+                                        ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnected)
+                                        : captured.Connecting
+                                            ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnecting)
+                                            : AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateOffline))
+                                </AwA.Arc.Badge>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(captured.RouteSummary))
+                            {
+                                <text class="octo-settings-mono">@captured.RouteSummary</text>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(captured.Error))
+                            {
+                                <text style="font-size: var(--arc-type-xs); color: var(--arc-danger);">@captured.Error</text>
+                            }
+                        </div>
+                    </div>
+                    <div class="octo-settings-row-control">
+                        @if (OnConfigureHost is not null)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnConfigureHost?.Invoke(captured.Id))">
+                                @AwSettingsText.Bi("配置主机", "Configure")
+                            </AwA.Arc.Button>
+                        }
+                        @if (!captured.Online && !captured.Connecting)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => ConnectHost(captured.Id))">
+                                @AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsConnect)
+                            </AwA.Arc.Button>
+                        }
+                        else
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => DisconnectHost(captured.Id))">
+                                @AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsDisconnect)
+                            </AwA.Arc.Button>
+                        }
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => RemoveHost(captured.Id))">
+                            @AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsRemove)
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            }
+        </AwSettingsGroup>
+    }
+</div>
+
+@code {
+    public sealed record RemoteHostRow(
+        string Id,
+        string Name,
+        string RouteSummary,
+        bool IsCloud,
+        bool Online,
+        bool Connecting,
+        string? Error = null);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public AwRemoteHostBridge? RemoteHostBridge { get; set; }
+
+    public RemoteClientRuntime? RemoteClientRuntime { get; set; }
+
+    public Action<string>? OnConfigureHost { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _isPairing;
+
+    [State]
+    private string _pairingUriInput = "";
+
+    [State]
+    private string _sasCode = "";
+
+    [State]
+    private string _errorBanner = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<RemoteHostRow> _hosts = [];
+    private AwRemoteHostBridge? _subscribedBridge;
+    private RemoteClientRuntime? _subscribedClient;
+    private CancellationTokenSource? _pairCts;
+    private bool _mounted;
+
+    public IReadOnlyList<RemoteHostRow> Hosts => _hosts;
+
+    public int HostCount => _hosts.Count;
+
+    private AwRemoteHostBridge? EffectiveBridge => AwSettingsServices.Resolve(RemoteHostBridge);
+
+    private RemoteClientRuntime? EffectiveClientRuntime =>
+        AwSettingsServices.Resolve(RemoteClientRuntime) ?? EffectiveBridge?.ClientRuntime;
+
+    protected override void OnMount()
+    {
+        _mounted = true;
+        AwSettingsStyles.EnsureRegistered();
+        _subscribedBridge = EffectiveBridge;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed += OnBridgeChanged;
+        }
+
+        _subscribedClient = EffectiveClientRuntime;
+        if (_subscribedClient is not null)
+        {
+            _subscribedClient.StateChanged += OnClientStateChanged;
+            _subscribedClient.Hosts.Changed += OnClientHostsChanged;
+        }
+
+        ReloadHosts();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        CancelPairingCore();
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed -= OnBridgeChanged;
+            _subscribedBridge = null;
+        }
+
+        if (_subscribedClient is not null)
+        {
+            _subscribedClient.StateChanged -= OnClientStateChanged;
+            _subscribedClient.Hosts.Changed -= OnClientHostsChanged;
+            _subscribedClient = null;
+        }
+    }
+
+    public void ReloadHosts()
+    {
+        _hosts.Clear();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        if (EffectiveClientRuntime is { } client)
+        {
+            foreach (var peer in client.Hosts.Peers)
+            {
+                if (!seen.Add(peer.Id))
+                {
+                    continue;
+                }
+
+                var state = client.StateOf(peer.Id);
+                var isCloud = peer.Kind == DeviceKind.Cloud || string.Equals(peer.Via, PairedVia.Account, StringComparison.Ordinal);
+                var route = peer.Addresses.FirstOrDefault() ?? (isCloud ? "Octopus Relay" : peer.Kind.ToString());
+                _hosts.Add(new RemoteHostRow(
+                    peer.Id,
+                    string.IsNullOrWhiteSpace(peer.Name) ? peer.Id : peer.Name,
+                    route,
+                    isCloud,
+                    Online: state == RemoteHostState.Connected,
+                    Connecting: state == RemoteHostState.Connecting,
+                    Error: client.ErrorOf(peer.Id)));
+            }
+        }
+        else if (EffectiveBridge is { } bridge)
+        {
+            foreach (var peer in bridge.PairedDevices.Where(static p => p.IsHostConnection))
+            {
+                if (!seen.Add(peer.DeviceId))
+                {
+                    continue;
+                }
+
+                var isCloud = peer.Kind == DeviceKind.Cloud || string.Equals(peer.Via, PairedVia.Account, StringComparison.Ordinal);
+                _hosts.Add(new RemoteHostRow(
+                    peer.DeviceId,
+                    peer.Name,
+                    isCloud ? "Octopus Cloud" : peer.Kind.ToString(),
+                    isCloud,
+                    Online: peer.IsOnline,
+                    Connecting: peer.IsConnecting));
+            }
+        }
+
+        Revision++;
+    }
+
+    private void OnBridgeChanged(object? sender, EventArgs e) => ReloadHosts();
+
+    private void OnClientStateChanged(string _) => ReloadHosts();
+
+    private void OnClientHostsChanged() => ReloadHosts();
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnPairHost(global::AwAUI.UI.PointerEvent e)
+    {
+        ErrorBanner = "";
+        SasCode = "";
+        var target = PairingUriInput.Trim();
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            ErrorBanner = AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsBadAddress);
+            return;
+        }
+
+        if (EffectiveClientRuntime is not { } client)
+        {
+            ErrorBanner = AwSettingsText.Bi("远端客户端运行时未初始化。", "Remote client runtime is not available.");
+            return;
+        }
+
+        _ = PairAsync(client, target);
+    }
+
+    private void OnCancelPairing(global::AwAUI.UI.PointerEvent _) => CancelPairingCore();
+
+    private void CancelPairingCore()
+    {
+        try
+        {
+            _pairCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        _pairCts?.Dispose();
+        _pairCts = null;
+        IsPairing = false;
+        SasCode = "";
+    }
+
+    private async Task PairAsync(RemoteClientRuntime client, string target)
+    {
+        if (IsPairing)
+        {
+            return;
+        }
+
+        _pairCts?.Dispose();
+        _pairCts = new CancellationTokenSource();
+        var ct = _pairCts.Token;
+
+        IsPairing = true;
+        try
+        {
+            await client.PairAsync(target, digits =>
+            {
+                if (_mounted)
+                {
+                    SasCode = digits.Length == 6 ? digits[..3] + " " + digits[3..] : digits;
+                }
+            }, ct).ConfigureAwait(false);
+            if (_mounted)
+            {
+                PairingUriInput = "";
+                SasCode = "";
+                ReloadHosts();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (FormatException)
+        {
+            if (_mounted)
+            {
+                ErrorBanner = AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsBadAddress);
+            }
+        }
+        catch (HandshakeException ex) when (ex.Status == HandshakeStatus.PairingClosed)
+        {
+            if (_mounted)
+            {
+                ErrorBanner = AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsNotPairing);
+            }
+        }
+        catch (HandshakeException ex) when (ex.Failure == HandshakeFailure.Rejected)
+        {
+            if (_mounted)
+            {
+                ErrorBanner = AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsRefused);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HandshakeException or RemoteException
+            or System.Net.WebSockets.WebSocketException or System.Net.Sockets.SocketException)
+        {
+            if (_mounted)
+            {
+                ErrorBanner = AppLangResources.Format(AppLangResourceKind.SettingsRemoteHostsUnreachable, (object)ex.Message);
+            }
+        }
+        finally
+        {
+            if (_mounted)
+            {
+                IsPairing = false;
+            }
+        }
+    }
+
+    private void ConnectHost(string hostId)
+    {
+        if (EffectiveClientRuntime is { } client)
+        {
+            _ = ConnectViaClientAsync(client, hostId);
+        }
+    }
+
+    private async Task ConnectViaClientAsync(RemoteClientRuntime client, string hostId)
+    {
+        try
+        {
+            await client.ConnectAsync(hostId).ConfigureAwait(false);
+            if (_mounted)
+            {
+                ReloadHosts();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HandshakeException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            if (_mounted)
+            {
+                ErrorBanner = ex.Message;
+                ReloadHosts();
+            }
+        }
+    }
+
+    private void DisconnectHost(string hostId)
+    {
+        if (EffectiveClientRuntime is { } client)
+        {
+            _ = DisconnectViaClientAsync(client, hostId);
+        }
+    }
+
+    private async Task DisconnectViaClientAsync(RemoteClientRuntime client, string hostId)
+    {
+        try
+        {
+            await client.DisconnectAsync(hostId).ConfigureAwait(false);
+            if (_mounted)
+            {
+                ReloadHosts();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or RemoteException)
+        {
+            if (_mounted)
+            {
+                ErrorBanner = ex.Message;
+            }
+        }
+    }
+
+    private void RemoveHost(string hostId)
+    {
+        if (EffectiveClientRuntime is { } client)
+        {
+            _ = RemoveViaClientAsync(client, hostId);
+            return;
+        }
+
+        if (EffectiveBridge is { } bridge)
+        {
+            _ = RemoveViaBridgeAsync(bridge, hostId);
+            return;
+        }
+
+        _hosts.RemoveAll(h => string.Equals(h.Id, hostId, StringComparison.Ordinal));
+        Revision++;
+    }
+
+    private async Task RemoveViaClientAsync(RemoteClientRuntime client, string hostId)
+    {
+        try
+        {
+            await client.RemoveHostAsync(hostId).ConfigureAwait(false);
+            if (_mounted)
+            {
+                ReloadHosts();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or RemoteException)
+        {
+            if (_mounted)
+            {
+                ErrorBanner = ex.Message;
+            }
+        }
+    }
+
+    private async Task RemoveViaBridgeAsync(AwRemoteHostBridge bridge, string hostId)
+    {
+        try
+        {
+            await bridge.RevokePeerAsync(hostId).ConfigureAwait(false);
+            if (_mounted)
+            {
+                ReloadHosts();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or RemoteException)
+        {
+            if (_mounted)
+            {
+                ErrorBanner = ex.Message;
+            }
+        }
+    }
+}

@@ -3,7 +3,7 @@ using Octopus.Remote.Relay;
 
 namespace Octopus.Cli.Commands;
 
-internal static class TeamCommands
+internal static partial class TeamCommands
 {
     internal const int DefaultUsageDays = 7;
     internal const int DefaultAuditLimit = 20;
@@ -50,6 +50,13 @@ internal static class TeamCommands
         {
             "list" or "ls" => await RunListAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
             "machines" => await RunMachinesAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
+            "hosts" => await RunHostsAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
+            "roles" => await RunRolesAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
+            "groups" => await RunGroupsAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
+            "presence" => await RunPresenceAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
+            "sessions" => await RunSessionsAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
+            "approvals" => await RunApprovalsAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
+            "activity" => await RunActivityAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
             "usage" => await RunUsageAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
             "audit" => await RunAuditAsync(output, getEndpoint, subArgs, httpClient, ct).ConfigureAwait(false),
             _ => UnknownSubcommand(output, sub),
@@ -513,10 +520,17 @@ internal static class TeamCommands
             Usage: octopus team <subcommand> [arguments]
 
             Subcommands:
-              list                              List teams and your role
-              machines <team-id>                List shared cloud machines and access levels
-              usage <team-id> [--days 7]        Show team and member usage summary
-              audit <team-id> [--limit 20]      Show recent team audit events
+              list                                       List teams and your role
+              machines <team-id>                         List shared cloud machines and access levels
+              hosts <team-id>                            List self-hosted team hosts
+              roles <team-id>                            List built-in and custom team roles
+              groups <team-id>                           List team member groups
+              presence <team-id>                         Show online team members and active hosts
+              sessions <team-id>                         List shared team sessions
+              approvals <team-id> [--approve|--deny ID]  List or resolve pending tool approvals
+              activity <team-id> [--severity SEV]        Show unified control/execution/usage activity
+              usage <team-id> [--days 7]                 Show team and member usage summary
+              audit <team-id> [--limit 20]               Show recent team audit events
             """);
     }
 }

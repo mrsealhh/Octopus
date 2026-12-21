@@ -479,6 +479,12 @@ public interface ICollabSessionBridge
     /// <summary>The backend reference the live connection actually resolved at start. Null when unknown.</summary>
     string? LaunchedBackendRef => null;
 
+    /// <summary>The model id currently active on this live session (composer selection or confirmed/desired model). Null when unknown.</summary>
+    string? ActiveModelId => null;
+
+    /// <summary>The reasoning effort id currently active on this live session. Null when unknown.</summary>
+    string? ActiveEffortId => null;
+
     /// <summary>
     /// All launch facts of the live connection as one snapshot, or null when the connection is not live or its
     /// evidence belongs to an older generation. Preferred over reading the four properties separately.
@@ -591,7 +597,9 @@ public sealed record CollabPeerInfo(
     string? Host = null,
     string? ModelVendor = null,
     string? ModelVendorSource = null,
-    string? BackendRefKind = null);
+    string? BackendRefKind = null,
+    string? ProjectId = null,
+    string? ProjectName = null);
 
 /// <summary>Read-only descriptor for one installed agent definition that can be spawned for delegation.</summary>
 public sealed record CollabAvailableAgentInfo(

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Octopus.Remote.Protocol;
 
 /// <summary>The methods and events of a host's workspace (design/12-远程操作.md §6.2). The device calls, the host answers; events go from the host.</summary>
@@ -100,9 +102,20 @@ public static class RemoteMethods
     public const string SystemSignalProcess = "system/signalProcess";
     public const string ProcessRun = "process/run";
 
+    // Remote Language Server Protocol (stdio bridged over a binary stream channel).
+    public const string LspStart = "lsp/start";
+    public const string LspStop = "lsp/stop";
+
     // Team authentication & short-lived ticket renewal inside the encrypted E2E channel (design/team/02 §5).
     public const string TeamAuthenticate = "team/authenticate";
     public const string TeamRefreshTicket = "team/refreshTicket";
+
+    // Team M2 session collaboration: ownership, live spectate presence, sharing, and single-driver handoff (design/team/05 §3).
+    public const string TeamSessionMeta = "team/sessionMeta";
+    public const string TeamSessionShareUpdate = "team/sessionShareUpdate";
+    public const string TeamSessionPresence = "team/sessionPresence";
+    public const string TeamSessionHandoffRequest = "team/sessionHandoffRequest";
+    public const string TeamSessionHandoffRespond = "team/sessionHandoffRespond";
 
     // Bots management & multi-chat sessions.
     public const string BotList = "bot/list";
@@ -118,12 +131,25 @@ public static class RemoteMethods
     public const string BotChatClose = "bot/chat/close";
     public const string BotChatRename = "bot/chat/rename";
     public const string BotChatDelete = "bot/chat/delete";
+    public const string BotChatContinueInTerminal = "bot/chat/continueInTerminal";
     public const string BotItemCreate = "bot/item/create";
     public const string BotItemUpdate = "bot/item/update";
     public const string BotItemDelete = "bot/item/delete";
     public const string BotItemResolve = "bot/item/resolve";
     public const string BotConnectorToggle = "bot/connector/toggle";
     public const string BotConnectorConfigure = "bot/connector/configure";
+    public const string BotConnectorRemove = "bot/connector/remove";
+    public const string BotConnectorProbe = "bot/connector/probe";
+    public const string BotChannelProviders = "bot/channel/providers";
+    public const string BotChannelVerify = "bot/channel/verify";
+    public const string BotChannelQrStart = "bot/channel/qr/start";
+    public const string BotChannelQrPoll = "bot/channel/qr/poll";
+    public const string BotChannelCreate = "bot/channel/create";
+    public const string BotChannelUpdate = "bot/channel/update";
+    public const string BotChannelReconnect = "bot/channel/reconnect";
+    public const string BotChannelRemove = "bot/channel/remove";
+    public const string BotChannelPairingDecide = "bot/channel/pairing/decide";
+    public const string BotChannelDetailGet = "bot/channel/detail";
 
     // Bot Groups (multi-bot collaborative rooms).
     public const string BotGroupCandidates = "botGroup/candidates";
@@ -149,6 +175,9 @@ public static class RemoteMethods
     public const string AcpRespond = "acp/respond";
     public const string AcpSetOption = "acp/setOption";
     public const string AcpSwitchAgent = "acp/switchAgent";
+    public const string AcpFork = "acp/fork";
+    public const string AcpSessionList = "acp/sessionList";
+    public const string AcpSessionLoad = "acp/sessionLoad";
     public const string AcpQueueAction = "acp/queueAction";
     public const string AcpMentionTargets = "acp/mentionTargets";
     /// <summary>Enumerates all unresolved permission/plan approval cards across open GUI conversations on this host.</summary>
@@ -240,6 +269,8 @@ public static class RemoteMethods
     public const string CapabilitySystemSignal = "system.signal";
     /// <summary>The host answers <see cref="ProcessRun"/>.</summary>
     public const string CapabilityProcessRun = "process.run";
+    /// <summary>The host bridges stdio Language Server Protocol sessions over binary stream channels (<c>lsp/*</c>).</summary>
+    public const string CapabilityLsp = "lsp";
     /// <summary>The peer speaks protocol v2 extensions (negotiation, ping/pong, priority frames).</summary>
     public const string CapabilityProtocolV2 = "protocol.v2";
     /// <summary>The peer supports adaptive frame payload compression (<see cref="FrameFlags.Compressed"/>).</summary>
@@ -266,6 +297,8 @@ public static class RemoteMethods
     public const string CapabilityConditionalBotFileWrite = "bot.file.write-conditional";
     /// <summary>The host supports creating, editing, status-changing, and deleting Bot work items (<c>bot/item/*</c>).</summary>
     public const string CapabilityBotWorkItems = "bot.items";
+    /// <summary>The host supports discovering, creating, configuring, pairing, and managing IM Bot channels (<c>bot/channel/*</c>).</summary>
+    public const string CapabilityBotChannels = "bot.channels";
     /// <summary>The host exposes multi-bot Group Rooms (<c>botGroup/*</c>).</summary>
     public const string CapabilityCrossHostBotGroups = "bot.groups.crossHost";
     public const string CapabilityBotGroups = "bot.groups";
@@ -281,6 +314,8 @@ public static class RemoteMethods
     public const string CapabilityTeamAuth = "team.auth";
     /// <summary>The host exposes remote Desktop settings &amp; workspace cleanup controls (<c>host/settings/*</c>).</summary>
     public const string CapabilityHostSettings = "host.settings";
+    /// <summary>The host exposes spawned subagent runs on items (<see cref="ItemMessage.Subagents"/>) and ACP snapshots/updates (<see cref="AcpSnapshotMessage.Subagents"/>).</summary>
+    public const string CapabilitySubagents = "acp.subagents";
     /// <summary>The host accepts selective secret-free configuration snapshot uploads, previews, and applies (<c>host/config/*</c>).</summary>
     public const string CapabilityHostConfigSync = "host.configSync";
 
@@ -796,6 +831,24 @@ public sealed class ItemMessage
     public DateTimeOffset? LastCompletedAt { get; set; }
     /// <summary>One of <see cref="ItemOutcomes"/>; null when never finished or from older hosts.</summary>
     public string? LastOutcome { get; set; }
+    /// <summary>Subagents tracked for this session on the host (ACP GUI subagents or terminal hook subagents); null when empty or from older hosts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ItemSubagentMessage>? Subagents { get; set; }
+}
+
+/// <summary>Compact sidebar/status summary of one subagent running under a session item on the host.</summary>
+public sealed class ItemSubagentMessage
+{
+    public string Id { get; set; } = "";
+    public string Type { get; set; } = "general-purpose";
+    public string? Description { get; set; }
+    /// <summary><c>running</c>, <c>done</c>, <c>failed</c>, or <c>interrupted</c>.</summary>
+    public string Status { get; set; } = "running";
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset? EndedAt { get; set; }
+    public int ToolCount { get; set; }
+    public string? LastAction { get; set; }
+    public bool IsBackground { get; set; }
 }
 
 public sealed class ItemListMessage
@@ -1009,6 +1062,11 @@ public sealed class ExitedMessage
 public sealed class PathMessage
 {
     public string Path { get; set; } = "";
+    /// <summary>
+    /// Optional debounced list of changed paths under <see cref="Path"/> carried by <c>fs/changed</c>.
+    /// Null on legacy hosts or when bursts exceeded tracking limits (broad change).
+    /// </summary>
+    public List<string>? ChangedPaths { get; set; }
 }
 
 public sealed class ResolvedMessage

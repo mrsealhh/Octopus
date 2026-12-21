@@ -69,6 +69,8 @@ public sealed class PluginContributions
     public IReadOnlyList<TimelineActionContribution> TimelineActions { get; init; } = [];
     /// <summary>Inline declarative cards contributed below Agent GUI timeline turns (<c>contributes.timelineCards</c>).</summary>
     public IReadOnlyList<TimelineCardContribution> TimelineCards { get; init; } = [];
+    /// <summary>Lightweight UI fragments injected into named workbench slots (<c>contributes.slots</c>).</summary>
+    public IReadOnlyList<SlotContribution> Slots { get; init; } = [];
 
     /// <summary>True when the plugin has nothing that needs its code to run.</summary>
     public bool IsDeclarativeOnly =>
@@ -77,7 +79,7 @@ public sealed class PluginContributions
         && Indicators.Count == 0 && UsageProviders.Count == 0 && TaskProviders.Count == 0 && StatusProviders.Count == 0
         && McpTools.Count == 0 && ContextProviders.Count == 0 && LaunchContributors.Count == 0 && ApprovalHooks.Count == 0
         && Channels.Count == 0 && ComposerActions.Count == 0 && SlashCommands.Count == 0
-        && TimelineActions.Count == 0 && TimelineCards.Count == 0
+        && TimelineActions.Count == 0 && TimelineCards.Count == 0 && Slots.Count == 0
         && !McpServers.Any(s => s.Dynamic);
 }
 
@@ -166,8 +168,25 @@ public enum ViewSingleton
     App,
 }
 
+public enum ViewRendererKind
+{
+    /// <summary>Declarative <c>octopus.ui</c> tree rendered natively with Avalonia.</summary>
+    Ui,
+    /// <summary>Sandboxed HTML/JS/CSS page served from the plugin package and hosted in a native WebView.</summary>
+    Webview,
+}
+
 /// <summary>A plugin tab type (design/plugins/06-标签与渲染.md §3).</summary>
-public sealed record ViewContribution(string Id, string Title, string? Icon, bool Launcher, ViewSingleton Singleton, bool Restore, PluginLocalized Localized);
+public sealed record ViewContribution(
+    string Id,
+    string Title,
+    string? Icon,
+    bool Launcher,
+    ViewSingleton Singleton,
+    bool Restore,
+    PluginLocalized Localized,
+    ViewRendererKind Renderer = ViewRendererKind.Ui,
+    string? Entry = null);
 
 public enum EditorPriority
 {
@@ -194,7 +213,9 @@ public sealed record EditorContribution(
     FileAccessKind Access,
     long? MaxSize,
     bool Binary,
-    PluginLocalized Localized);
+    PluginLocalized Localized,
+    ViewRendererKind Renderer = ViewRendererKind.Ui,
+    string? Entry = null);
 
 /// <summary>When a right-panel tab contributed by a plugin is eligible to appear.</summary>
 public enum PanelScope
@@ -215,7 +236,9 @@ public sealed record PanelContribution(
     PanelScope Scope,
     string? When,
     int Order,
-    PluginLocalized Localized);
+    PluginLocalized Localized,
+    ViewRendererKind Renderer = ViewRendererKind.Ui,
+    string? Entry = null);
 
 /// <summary>A contribution that only needs an id, a title and an icon in the manifest (indicators, providers…).</summary>
 public sealed record NamedContribution(string Id, string? Title, string? Icon, PluginLocalized Localized);
@@ -406,5 +429,13 @@ public sealed record TimelineCardContribution(
     string Title,
     string? Icon,
     TimelineActionRole Role,
+    int Order,
+    PluginLocalized Localized);
+
+/// <summary>A lightweight UI fragment injected into a named workbench slot (<c>contributes.slots</c>).</summary>
+public sealed record SlotContribution(
+    string Id,
+    string Slot,
+    string? When,
     int Order,
     PluginLocalized Localized);

@@ -54,6 +54,20 @@ public interface IAgentInstaller
     /// <summary>Like the other overload, for any list of hints (language servers use it).</summary>
     Task<AgentInstallPlan?> PlanAsync(string id, IReadOnlyList<AgentInstallHint> hints, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Plans an upgrade command for an already-installed agent, preferring the package manager that matches
+    /// <paramref name="installation"/> when known and rewriting install commands into upgrade commands.
+    /// </summary>
+    Task<AgentInstallPlan?> PlanUpgradeAsync(AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default) =>
+        PlanAsync(definition.Id, AgentUpgradePlanner.BuildUpgradeHints(definition.Detect.InstallHints, installation?.Path), cancellationToken);
+
+    /// <summary>
+    /// Queries the upstream registry (when supported, e.g. npm) for the latest published version of <paramref name="definition"/>.
+    /// Returns null when version lookup is unsupported, offline, or fails.
+    /// </summary>
+    Task<string?> CheckLatestVersionAsync(AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult<string?>(null);
+
     /// <summary>Runs the plan in the background, without elevation. Never throws for a failing installer.</summary>
     Task<AgentInstallResult> InstallAsync(AgentInstallPlan plan, CancellationToken cancellationToken = default);
 
@@ -134,6 +148,51 @@ public sealed class AgentInstaller : IAgentInstaller
 
     public Task<AgentInstallPlan?> PlanAsync(AgentDefinition definition, CancellationToken cancellationToken = default) =>
         PlanAsync(definition.Id, definition.Detect.InstallHints, cancellationToken);
+
+    public Task<AgentInstallPlan?> PlanUpgradeAsync(AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default) =>
+        PlanAsync(definition.Id, AgentUpgradePlanner.BuildUpgradeHints(definition.Detect.InstallHints, installation?.Path), cancellationToken);
+
+    public async Task<string?> CheckLatestVersionAsync(AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default)
+    {
+        var npmPackage = AgentUpgradePlanner.TryExtractNpmPackage(definition.Detect.InstallHints);
+        if (npmPackage is null)
+        {
+            return null;
+        }
+
+        var path = await SearchPathAsync(cancellationToken).ConfigureAwait(false);
+        var npmTool = _isWindows ? "npm.cmd" : "npm";
+        var npmPath = _locator.FindAll(npmTool, path).FirstOrDefault()
+            ?? (_isWindows ? _locator.FindAll("npm", path).FirstOrDefault() : null);
+        if (npmPath is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var env = await InstallEnvironmentAsync(cancellationToken).ConfigureAwait(false);
+            var result = await _runner.RunAsync(
+                npmPath,
+                ["view", npmPackage, "version"],
+                env,
+                workingDirectory: null,
+                timeout: TimeSpan.FromSeconds(6),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                return null;
+            }
+            var candidate = result.StandardOutput
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .LastOrDefault();
+            return AgentUpgradePlanner.TryParseSemver(candidate, out _) ? candidate : null;
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
+        {
+            return null;
+        }
+    }
 
     public async Task<AgentInstallPlan?> PlanAsync(string id, IReadOnlyList<AgentInstallHint> hints, CancellationToken cancellationToken = default)
     {

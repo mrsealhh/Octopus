@@ -1,9 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- The phone app on Android: starts the shared MobileApp (src/Octopus.Mobile) on the system's keystore
-         (design/12-远程操作.md §9.1). Needs the .NET 11 android workload (see local global.json), so it is only in Octopus.Mobile.slnx.
-         Run from this directory so its .NET 11 global.json is selected:
-         Emulator or device attached:  dotnet build -t:Run
-         An APK to install by hand:    dotnet publish -c Release -->
+    <!-- Android phone host on AwAUI.Android (AwAUIAndroidActivity + SingleViewApplicationLifetime).
+         Reuses AndroidManifest.xml, Resources/** (including ca_roots.pem), and AndroidUpdatePlatform.cs directly
+         from src/Octopus.Mobile.Android without duplicating assets. -->
     <PropertyGroup>
         <TargetFramework>net11.0-android</TargetFramework>
         <OutputType>Exe</OutputType>
@@ -18,10 +16,11 @@
         <AndroidPackageFormat>apk</AndroidPackageFormat>
         <UseNativeHttpHandler>true</UseNativeHttpHandler>
         <UseSystemResourceKeys>false</UseSystemResourceKeys>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <IsPackable>false</IsPackable>
     </PropertyGroup>
 
-    <!-- Release APKs target arm64-v8a by default instead of bundling x86_64 (~16 MB saved); override with -p:RuntimeIdentifiers=... if needed. -->
+    <!-- Release APKs target arm64-v8a by default; override with -p:RuntimeIdentifiers=... if needed. -->
     <PropertyGroup Condition="'$(Configuration)' == 'Release'">
         <RuntimeIdentifiers Condition="'$(RuntimeIdentifiers)' == ''">android-arm64</RuntimeIdentifiers>
         <AndroidLinkTool>r8</AndroidLinkTool>
@@ -36,18 +35,17 @@
         <AndroidIncludeDebugSymbols>false</AndroidIncludeDebugSymbols>
         <PublishReadyToRunEmitSymbols>false</PublishReadyToRunEmitSymbols>
     </PropertyGroup>
-    <ItemGroup Condition="'$(Configuration)' == 'Release'">
-        <!-- The SVG library used by Mermaid diagrams looks up unit converters by reflection (TypeDescriptor); kept whole so ILLink never drops one. -->
-        <TrimmerRootAssembly Include="Svg.Custom" />
-        <TrimmerRootAssembly Include="Svg.Model" />
-    </ItemGroup>
 
     <ItemGroup>
+        <!-- Link all Android resources (icons, widgets, network_security_config, update_paths, ca_roots.pem) without duplicating files. -->
         <AndroidResource Include="Resources/**" />
+        <!-- Link pure Android FileProvider APK update installer directly from Octopus.Mobile.Android. -->
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Avalonia.Android" />
+        <PackageReference Include="AwAUI" />
+        <PackageReference Include="AwAUI.Android" />
+        <!-- Bundled on-device Google ML Kit barcode scanner (native C++ libbarhopper_v3, offline, zero GMS dependency). -->
         <PackageReference Include="Xamarin.Google.MLKit.BarcodeScanning" />
     </ItemGroup>
 

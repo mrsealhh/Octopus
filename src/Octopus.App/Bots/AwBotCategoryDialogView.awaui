@@ -1,0 +1,52 @@
+<div class="octo-bot-dialog-card compact" data-slot="bot-category-dialog" data-lang="@LangVersion">
+    <div class="octo-bot-form-header">
+        <div class="octo-bot-form-header-copy">
+            <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotCategoryDialogCreateTitle)</text>
+            <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotCategoryDialogCreateDescription)</text>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+    <div class="octo-bot-form-body">
+        <div class="octo-bot-form-field">
+            <AwA.Arc.Input Value="@CategoryName"
+                           ValueChanged="@(v => CategoryName = v)"
+                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotCategoryDialogNamePlaceholder)"
+                           Size="ControlSize.Small" />
+            <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotCategoryDialogHint)</text>
+        </div>
+    </div>
+    <div class="octo-bot-form-footer">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnConfirm?.Invoke(CategoryName.Trim()))">
+            @AwBotUiHelpers.L(AppLangResourceKind.BotCategoryDialogCreate)
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public string InitialCategory { get; set; } = "";
+    public Action<string>? OnConfirm { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _categoryName = "";
+
+    [State]
+    private int _langVersion;
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        CategoryName = InitialCategory;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+}

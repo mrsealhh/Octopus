@@ -23,10 +23,12 @@ internal sealed class HeadlessHostRuntime(
     private readonly SemaphoreSlim _gate = new(1, 1);
     private RemoteHostService? _service;
     private RelayHostLink? _relayLink;
+    private (string Url, string AccountId)? _relayLinkFor;
     private PairedPeerStore? _devices;
     private string? _accessPassword;
     private string? _listenError;
     private bool _trustAccountDevices;
+    private int _monitorsStarted;
 
     public RemoteHostService? Service => _service;
     public PairedPeerStore? Devices => _devices;
@@ -61,6 +63,7 @@ internal sealed class HeadlessHostRuntime(
             RemoteMethods.CapabilityAcpV2,
             RemoteMethods.CapabilityAcpHistory,
             RemoteMethods.CapabilityAcpInbox,
+            RemoteMethods.CapabilitySubagents,
             RemoteMethods.CapabilityHostSettings,
             RemoteMethods.CapabilityHostConfigSync,
         ],
@@ -138,9 +141,20 @@ internal sealed class HeadlessHostRuntime(
 
         // Standing relay host link
         await relay.LoadAsync().ConfigureAwait(false);
-        var shouldConnectRelay = settings.Current.Remote.RelayHostEnabled && await relay.IsUsableAsync().ConfigureAwait(false);
-        if (shouldConnectRelay)
+        (string Url, string AccountId)? wanted = settings.Current.Remote.RelayHostEnabled
+            && await relay.IsUsableAsync().ConfigureAwait(false)
+            && relay.Account is { } account
+            ? (relay.Url, account.Id)
+            : null;
+        if (_relayLink is { } existing && wanted != _relayLinkFor)
         {
+            _relayLink = null;
+            _relayLinkFor = null;
+            await existing.DisposeAsync().ConfigureAwait(false);
+        }
+        if (wanted is not null)
+        {
+            EnsureMonitorsStarted();
             if (_relayLink is null)
             {
                 var id = await identity.GetAsync().ConfigureAwait(false);
@@ -148,15 +162,42 @@ internal sealed class HeadlessHostRuntime(
                     (fresh, ct) => relay.GetAsync(fresh, ct),
                     id,
                     () => DeviceName,
-                    transport => service.ServeAsync(transport));
+                    transport => service.ServeAsync(transport))
+                {
+                    Features = () =>
+                    {
+                        var features = new List<string>(2) { RelayHostFeatures.ProtocolV2 };
+                        if (_service?.AcceptsPassword == true) features.Add(RelayHostFeatures.PasswordAccess);
+                        return features;
+                    },
+                };
+                _relayLinkFor = wanted;
                 _relayLink.Start();
             }
         }
-        else if (_relayLink is not null)
+    }
+
+    private void EnsureMonitorsStarted()
+    {
+        if (Interlocked.Exchange(ref _monitorsStarted, 1) != 0) return;
+        relay.Changed += OnRelayChanged;
+        try
         {
-            await _relayLink.DisposeAsync().ConfigureAwait(false);
-            _relayLink = null;
+            NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+            NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
         }
+        catch (Exception e) when (e is NetworkInformationException or PlatformNotSupportedException or NotSupportedException)
+        {
+        }
+    }
+
+    private void OnRelayChanged() => _ = Task.Run(() => ApplyAsync());
+
+    private void OnNetworkChanged(object? sender, EventArgs e) => _relayLink?.NudgeReconnect();
+
+    private void OnNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
+    {
+        if (e.IsAvailable) _relayLink?.NudgeReconnect();
     }
 
     public async Task<string> GetAccessPasswordAsync(CancellationToken cancellationToken = default)
@@ -222,10 +263,23 @@ internal sealed class HeadlessHostRuntime(
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _monitorsStarted, 0) == 1)
+        {
+            relay.Changed -= OnRelayChanged;
+            try
+            {
+                NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+                NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+            }
+            catch (Exception e) when (e is NetworkInformationException or PlatformNotSupportedException or NotSupportedException)
+            {
+            }
+        }
         if (_relayLink is not null)
         {
             await _relayLink.DisposeAsync().ConfigureAwait(false);
             _relayLink = null;
+            _relayLinkFor = null;
         }
         if (_service is not null)
         {

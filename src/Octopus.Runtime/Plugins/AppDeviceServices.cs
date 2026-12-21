@@ -95,7 +95,8 @@ public sealed class AppDeviceContext : IPluginDeviceContext
             Name: localName,
             Target: null,
             Status: "local",
-            Capabilities: ["system.metrics", "system.signal", "process.run"]);
+            Capabilities: ["system.metrics", "system.signal", "process.run", "plugin.tools"],
+            SupportsPluginTools: true);
         list.Add(local);
 
         // 2. Paired remote Octopus hosts
@@ -130,7 +131,7 @@ public sealed class AppDeviceContext : IPluginDeviceContext
                 if (client.SupportsSystemSignal) caps.Add("system.signal");
                 if (client.SupportsProcessRun) caps.Add("process.run");
             }
-            list.Add(new PluginDeviceInfo(DeviceKeys.Remote(hostId), "remote", name, hostId, status, caps));
+            list.Add(new PluginDeviceInfo(DeviceKeys.Remote(hostId), "remote", name, hostId, status, caps, SupportsPluginTools: false));
         }
 
         // 3. SSH hosts
@@ -151,7 +152,8 @@ public sealed class AppDeviceContext : IPluginDeviceContext
                 Name: alias,
                 Target: alias,
                 Status: "unknown",
-                Capabilities: ["system.metrics", "system.signal", "process.run"]));
+                Capabilities: ["system.metrics", "system.signal", "process.run"],
+                SupportsPluginTools: false));
         }
 
         var current = list.FirstOrDefault(d => string.Equals(d.Key, activeKey, StringComparison.Ordinal)) ?? local;
@@ -351,5 +353,77 @@ public sealed class AppPluginSystemService(
             TimeoutMs = (int)Math.Clamp(timeout.TotalMilliseconds, 100, 600_000),
         }, ct).ConfigureAwait(false);
         return new ProcessResult(res.ExitCode, res.StandardOutput, res.StandardError, res.TimedOut);
+    }
+}
+
+/// <summary>Queries available agents on paired remote/cloud Octopus hosts for <c>agents.list({ device | projectId })</c>.</summary>
+public sealed class AppRemoteAgentCatalog(
+    RemoteClientRuntime? remote = null,
+    IProjectService? projects = null) : IPluginRemoteAgentCatalog
+{
+    public async Task<IReadOnlyList<PluginRemoteAgentInfo>> ListAgentsAsync(
+        string hostId,
+        bool refresh = false,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(hostId))
+        {
+            throw new KeyNotFoundException("Remote device id is empty.");
+        }
+        if (remote is null)
+        {
+            throw new InvalidOperationException("Remote hosts are not available.");
+        }
+
+        IReadOnlyList<AgentMessage> hostAgents;
+        var isConnected = remote.ClientOf(hostId) is not null;
+        if (isConnected)
+        {
+            var cached = remote.AgentsOf(hostId);
+            hostAgents = !refresh && cached.Count > 0 && !remote.IsRefreshingAgents(hostId)
+                ? cached
+                : await remote.RefreshAgentsAsync(hostId, rescan: refresh, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            var cached = remote.AgentsOf(hostId);
+            if (!refresh && cached.Count > 0)
+            {
+                hostAgents = cached;
+            }
+            else if (IsKnownRemoteHost(hostId))
+            {
+                throw new InvalidOperationException($"Remote host \"{hostId}\" is not connected.");
+            }
+            else
+            {
+                throw new KeyNotFoundException($"Remote device \"{hostId}\" was not found.");
+            }
+        }
+
+        List<PluginRemoteAgentInfo> result = [with(capacity: hostAgents.Count)];
+        foreach (var agent in hostAgents)
+        {
+            result.Add(new PluginRemoteAgentInfo(
+                Id: agent.Id,
+                Name: agent.Name,
+                Installed: true,
+                Version: null,
+                SupportsAcp: agent.SupportsAcp,
+                DefaultSurface: agent.DefaultSurface,
+                SupportsPluginTools: false));
+        }
+        return result;
+    }
+
+    private bool IsKnownRemoteHost(string hostId)
+    {
+        if (remote is not null && (remote.Hosts.Find(hostId) is not null || remote.IsCloudHost(hostId) || remote.IsTeamHost(hostId)))
+        {
+            return true;
+        }
+        return projects is not null && projects.Projects.Any(p =>
+            string.Equals(p.RemoteHost, hostId, StringComparison.Ordinal)
+            || p.Workspaces.Any(w => string.Equals(w.Device?.HostId, hostId, StringComparison.Ordinal)));
     }
 }

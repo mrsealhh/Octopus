@@ -44,7 +44,7 @@ RUN --mount=type=cache,id=octopus-nuget-${TARGETARCH},target=/root/.nuget/packag
 FROM ${RUNTIME_BASE_IMAGE} AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
 ARG APP_VERSION=1.0.0
-ARG BASE_IMAGE_VERSION=2026.12.04
+ARG BASE_IMAGE_VERSION=2026.12.14
 
 LABEL org.octopus.base-image-version="${BASE_IMAGE_VERSION}"
 
@@ -97,8 +97,21 @@ RUN mkdir -p "${FNM_DIR}" "${NPM_CONFIG_PREFIX}" "${UV_PYTHON_INSTALL_DIR}" \
     && ln -sf "${PY_BIN}/python3" /usr/local/bin/python \
     && ln -sf "${PY_BIN}/pip3" /usr/local/bin/pip3 \
     && ln -sf "${PY_BIN}/pip3" /usr/local/bin/pip \
-    && npm install -g @anthropic-ai/claude-code @openai/codex @agentclientprotocol/claude-agent-acp @agentclientprotocol/codex-acp \
     && chown -R octo:octo /usr/local/share/octo-tools
+
+# Install coding agent CLIs and ACP adapters in a dedicated layer with pinned versions
+# so version bumps deterministically invalidate BuildKit cache without reinstalling Node/Python.
+ARG CLAUDE_CODE_VERSION=2.1.346
+ARG CODEX_VERSION=0.177.4
+ARG CLAUDE_AGENT_ACP_VERSION=0.117.1
+ARG CODEX_ACP_VERSION=2.14.1
+RUN npm install -g \
+        "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+        "@openai/codex@${CODEX_VERSION}" \
+        "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
+        "@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}" \
+    && npm cache clean --force \
+    && chown -R octo:octo "${NPM_CONFIG_PREFIX}"
 
 COPY --from=build /out/host /opt/octopus-host
 COPY deploy/cloud-host/octopus-supervisor.sh /usr/local/bin/octopus-supervisor
@@ -113,7 +126,8 @@ RUN printf '%s\n' "${APP_VERSION}" > /opt/octopus-host/version.txt \
 ENV HOME=/home/octo \
     LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8 \
-    OCTOPUS_DATA_DIR=/var/lib/octopus \
+    OCTOPUS_DATA_DIR=/home/octo/.octopus \
+    OCTOPUS_STATE_DIR=/var/lib/octopus \
     OCTOPUS_RUNTIME_DIR=/var/lib/octopus/runtime \
     PATH="/usr/local/share/octo-tools/npm/bin:/home/octo/.local/bin:/home/octo/.local/share/fnm/aliases/default/bin:${PATH}"
 

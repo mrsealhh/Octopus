@@ -1,0 +1,24 @@
+@using Octopus.App.Localization
+
+<div class="aw-paste-preview" data-slot="terminal-paste-preview">
+    <div class="aw-paste-preview-box">
+        <text>@PreviewLines</text>
+    </div>
+    @if (RemainingLineCount > 0)
+    {
+        <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
+            @AppLangResources.Format(AppLangResourceKind.TerminalPasteMore, RemainingLineCount)
+        </text>
+    }
+</div>
+
+@code {
+    public string PreviewLines { get; set; } = string.Empty;
+
+    public int RemainingLineCount { get; set; }
+
+    protected override void OnMount()
+    {
+        AwTerminalStyles.EnsureRegistered();
+    }
+}

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="octopus_dispatch"
+        android:enabled="true"
+        android:icon="@mipmap/octopus"
+        android:shortcutShortLabel="@string/shortcut_dispatch_short"
+        android:shortcutLongLabel="@string/shortcut_dispatch_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aidotnet.octopus.mobile"
+            android:data="octopus://dispatch" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="octopus_voice_dispatch"
+        android:enabled="true"
+        android:icon="@mipmap/octopus"
+        android:shortcutShortLabel="@string/shortcut_voice_short"
+        android:shortcutLongLabel="@string/shortcut_voice_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aidotnet.octopus.mobile"
+            android:data="octopus://dispatch?mode=voice" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="octopus_scan_qr"
+        android:enabled="true"
+        android:icon="@mipmap/octopus"
+        android:shortcutShortLabel="@string/shortcut_scan_short"
+        android:shortcutLongLabel="@string/shortcut_scan_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aidotnet.octopus.mobile"
+            android:data="octopus://scan" />
+    </shortcut>
+</shortcuts>

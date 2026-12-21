@@ -13,6 +13,7 @@ namespace Octopus.Storage;
 
 /// <summary>Source-generated JSON metadata for the files Octopus writes. Use <see cref="FileOptions"/> to (de)serialize.</summary>
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     WriteIndented = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -24,7 +25,6 @@ namespace Octopus.Storage;
 [JsonSerializable(typeof(ProjectSchedulesDocument))]
 [JsonSerializable(typeof(AppSettingsModel))]
 [JsonSerializable(typeof(InlineAiSettings))]
-[JsonSerializable(typeof(DebugBreakpointsDocument))]
 [JsonSerializable(typeof(PluginsDocument))]
 [JsonSerializable(typeof(AccountsDocument))]
 [JsonSerializable(typeof(ProvidersDocument))]
@@ -161,6 +161,7 @@ public sealed partial class OctopusJsonContext : JsonSerializerContext
 
 /// <summary>Case-insensitive JSON context matching <c>AgentJsonContext</c> for reading/writing user <c>agents/*.json</c> files.</summary>
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     ReadCommentHandling = JsonCommentHandling.Skip,
@@ -169,5 +170,4 @@ public sealed partial class OctopusJsonContext : JsonSerializerContext
     UseStringEnumConverter = true,
     WriteIndented = true)]
 [JsonSerializable(typeof(AgentDefinition))]
-[JsonSerializable(typeof(BackupAgentsDocument))]
 internal sealed partial class BackupAgentJsonContext : JsonSerializerContext;

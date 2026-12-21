@@ -3,11 +3,11 @@
 // collects (signals, probes); this plugin converts, decides when to ask, warns at thresholds and shows the results
 // (an indicator with a tabbed popover, and a history tab).
 
-import { agents, app, commands, config, env, indicators, notifications, permissions, scheduler, secrets, ui, views, workspace } from 'octopus';
+import { agents, app, commands, config, context, env, indicators, notifications, permissions, scheduler, secrets, ui, views, workspace } from 'octopus';
 import * as adapters from './adapters.js';
 import { API_TAB, renderPopover } from './popover.js';
 import { PROVIDERS, providerById } from './providers.js';
-import { HistoryView, budgetSpendSummary, ensureScanned, onChange as onHistoryChange } from './history.js';
+import { HistoryView, budgetSpendSummary, costSummary, ensureScanned, hasActiveBudget, hasOpenHistoryView, onChange as onHistoryChange, projectSpendSummary } from './history.js';
 
 const AGENTS = ['claude', 'codex', 'agy', 'copilot', 'grok', 'cursor', 'opencode', 'devin'];
 const CODEX_INTERVAL = 5 * 60_000;
@@ -36,6 +36,8 @@ let indicator;
 let invalidatePopover = () => {};
 let providers = {};
 let lastUsed = {};          // agentId → ms of the latest activity we heard of
+let activeAgentId;          // cached agentId of workspace.activeItem (kept out of render)
+const lastContextValues = new Map();
 // The popover's tab: what the user picked, and the agent of the active tab at that moment. Switching to another
 // agent's terminal makes that agent the default again.
 let picked = { tab: undefined, active: undefined };
@@ -149,15 +151,20 @@ export async function activate(ctx) {
   ctx.subscriptions.push(scheduler.every(API_INTERVAL, () => refreshProviders(), { whenVisible: true, runOnWake: true, jitter: 0.2 }));
 
   // The indicator follows the agent of the active tab.
-  ctx.subscriptions.push(workspace.onDidChangeActiveItem(() => updateIndicator()));
+  activeAgentId = workspace.activeItem?.agentId;
+  ctx.subscriptions.push(workspace.onDidChangeActiveItem(() => {
+    activeAgentId = workspace.activeItem?.agentId;
+    updateIndicator();
+  }));
   // Countdowns pass their reset time: a minute tick drops stale windows and fires "reset" notes.
-  ctx.subscriptions.push(scheduler.every(60_000, () => { checkResets(); updateIndicator(); }));
+  ctx.subscriptions.push(scheduler.every(60_000, () => { checkResets(); updateIndicator(); }, { whenVisible: true }));
 
   // Settings → Plugins edits the thresholds, the hidden agents and Claude's source: show the change at once.
   ctx.subscriptions.push(config.onDidChange(key => {
     if (typeof key === 'string' && key.startsWith('octopus.agent-usage.claude.')) switchClaudeSource();
     refreshViews();
   }));
+  ctx.subscriptions.push(env.onDidChangeLanguage(() => refreshViews()));
   ctx.subscriptions.push(commands.register('octopus.agent-usage.refresh', () => refreshAll()));
   ctx.subscriptions.push(views.register('octopus.agent-usage.history', { open: viewContext => new HistoryView(viewContext) }));
 
@@ -168,12 +175,38 @@ export async function activate(ctx) {
     } catch {
       // Host may not support reportSpend in older builds; ignore quietly.
     }
+    syncBudgetContext();
+  };
+  const syncHistoryIfNeeded = () => {
+    if (!hasActiveBudget() && !hasOpenHistoryView()) return;
+    ensureScanned();
+    publishBudgetSpend();
   };
   ctx.subscriptions.push(onHistoryChange(publishBudgetSpend));
-  setTimeout(() => { ensureScanned(); publishBudgetSpend(); }, 2_000);
-  ctx.subscriptions.push(scheduler.every(2 * 60_000, () => { ensureScanned(); publishBudgetSpend(); }));
+  try {
+    const budgetSub = agents.onDidChangeBudget?.(() => {
+      syncBudgetContext();
+      if (hasActiveBudget()) {
+        ensureScanned();
+        publishBudgetSpend();
+      }
+    });
+    if (budgetSub) ctx.subscriptions.push(budgetSub);
+  } catch {
+    // Host may not support onDidChangeBudget in older builds; ignore quietly.
+  }
+  const historyStartTimer = setTimeout(syncHistoryIfNeeded, 2_000);
+  ctx.subscriptions.push({ dispose: () => clearTimeout(historyStartTimer) });
+  ctx.subscriptions.push(scheduler.every(2 * 60_000, syncHistoryIfNeeded, { whenVisible: true }));
 
+  syncBudgetContext();
   updateIndicator();
+
+  return {
+    getUsageSummary,
+    getSpendSummary,
+    getProjectSpend,
+  };
 }
 
 export function deactivate() {
@@ -588,8 +621,20 @@ function warn(agentId, account, previous, snapshot) {
     if (rec?.at && now - rec.at < noticeGapMs()) continue;
     notices.set(key, { level: crossed, at: now, resetsAt: w.resetsAt, sent: true });
     changed = true;
-    notify(t(`${name}：${w.label}窗口已用 ${Math.round(w.usedPercent)}%`, `${name}: ${Math.round(w.usedPercent)}% of the ${w.label} window used`),
-      w.resetsAt ? t(`${formatReset(w.resetsAt)}重置`, `Resets ${formatReset(w.resetsAt)}`) : undefined);
+    const notifId = `usage:${agentId}:${account || 'default'}:${w.id}`;
+    notify(
+      t(`${name}：${w.label}窗口已用 ${Math.round(w.usedPercent)}%`, `${name}: ${Math.round(w.usedPercent)}% of the ${w.label} window used`),
+      w.resetsAt ? t(`${formatReset(w.resetsAt)}重置`, `Resets ${formatReset(w.resetsAt)}`) : undefined,
+      {
+        id: notifId,
+        kind: crossed >= 95 ? 'danger' : 'warning',
+        duration: crossed >= 95 ? 0 : 12000,
+        actions: [{
+          label: t('查看用量历史', 'View usage history'),
+          onClick: () => commands.execute('octopus.agent-usage.history.open'),
+        }],
+      }
+    );
   }
   if (changed) saveNotices();
 }
@@ -605,9 +650,21 @@ function checkResets() {
         const key = `${agentId}:${account}:${w.id}`;
         const rec = notices.get(key);
         if (!rec) continue;
+        const notifId = `usage:${agentId}:${account || 'default'}:${w.id}`;
+        const dismissOld = async () => {
+          if (permissions.has('notifications')) {
+            try { await notifications.dismiss(notifId); } catch { /* ignore */ }
+          }
+        };
         // Only a window the user was really warned about is worth a "reset" note.
         if (rec.sent && config.get('octopus.agent-usage.notifyOnReset') !== false) {
-          notify(t(`${entry.name}：${w.label}窗口已重置`, `${entry.name}: the ${w.label} window has reset`));
+          dismissOld().then(() => notify(
+            t(`${entry.name}：${w.label}窗口已重置`, `${entry.name}: the ${w.label} window has reset`),
+            undefined,
+            { id: notifId, kind: 'success', duration: 8000 }
+          ));
+        } else {
+          dismissOld();
         }
         notices.delete(key);
         changed = true;
@@ -617,11 +674,17 @@ function checkResets() {
   if (changed) saveNotices();
 }
 
-async function notify(title, body) {
+async function notify(title, body, options = {}) {
   if (permissions.has('notifications')) {
-    try { await notifications.show(title, body); return; } catch { /* falls back to a toast */ }
+    try { await notifications.show(title, body, options); return; } catch { /* falls back to a toast */ }
   }
-  ui.toast(body ? `${title} · ${body}` : title, { kind: 'warning' });
+  ui.toast(body ? `${title} · ${body}` : title, {
+    kind: options.kind ?? 'warning',
+    id: options.id,
+    persistent: options.duration === 0,
+    durationMs: options.duration > 0 ? options.duration : undefined,
+    actions: options.actions,
+  });
 }
 
 export function formatReset(ms) {
@@ -843,14 +906,27 @@ function popoverModel() {
   if (api.available && !hidden().includes('api')) {
     tabs.push({ id: API_TAB, name: t('API 余额', 'API balance'), percent: highest(api.providers.filter(p => p.snapshot)) });
   }
-  const active = workspace.activeItem?.agentId;
+  const active = activeAgentId;
   const keep = tabs.some(tab => tab.id === picked.tab) && (picked.active === active || !tabs.some(tab => tab.id === active));
   const selected = keep ? picked.tab
     : tabs.find(tab => tab.id === active)?.id ?? tabs.find(tab => tab.percent !== undefined)?.id ?? tabs[0]?.id;
+  const byAgent = costSummary();
+  const agentSpend = selected && selected !== API_TAB ? byAgent.get(selected) : undefined;
+  let totalToday = 0;
+  let totalWeek = 0;
+  for (const entry of byAgent.values()) {
+    totalToday += entry.today ?? 0;
+    totalWeek += entry.week ?? 0;
+  }
+  const spend = agentSpend && (agentSpend.today > 0 || agentSpend.week > 0)
+    ? { scope: 'agent', today: agentSpend.today, week: agentSpend.week }
+    : (totalToday > 0 || totalWeek > 0)
+      ? { scope: 'all', today: totalToday, week: totalWeek }
+      : undefined;
   return {
     // Compact unless the user chose comfortable (Settings → Plugins → Agent Usage).
     style: config.get('octopus.agent-usage.style') === 'comfortable' ? 'comfortable' : 'compact',
-    tabs, selected, api, t,
+    tabs, selected, api, spend, t,
     agent: id => rows.find(r => r.id === id),
     select: id => {
       if (id === 'agy') refreshAgy();
@@ -871,12 +947,93 @@ function withoutPassed(snapshot) {
   };
 }
 
+function safeSetContext(key, value) {
+  if (lastContextValues.get(key) === value) return;
+  lastContextValues.set(key, value);
+  try {
+    context.set(key, value);
+  } catch {
+    // Ignore on hosts without context.set.
+  }
+}
+
+function syncBudgetContext() {
+  let tripped = false;
+  try {
+    tripped = Boolean(agents.budget?.()?.status?.isTripped);
+  } catch {
+    tripped = false;
+  }
+  safeSetContext('octopus.agent-usage.budgetTripped', tripped);
+}
+
+function computeHighestPercent() {
+  const hide = hidden();
+  let best = 0;
+  for (const id of AGENTS) {
+    const entry = state.get(id);
+    if (!entry?.installed || hide.includes(id)) continue;
+    for (const { snapshot } of entry.snapshots.values()) {
+      const w = adapters.tightest(withoutPassed(snapshot));
+      if (w && w.usedPercent > best) best = w.usedPercent;
+    }
+  }
+  return Math.round(best);
+}
+
+function getUsageSummary() {
+  const rows = agentRows();
+  return {
+    updatedAt: Date.now(),
+    highestPercent: computeHighestPercent(),
+    agents: rows.map(r => ({
+      id: r.id,
+      name: r.name,
+      highestPercent: highest(r.snapshots) ?? null,
+      accounts: r.snapshots.map(s => ({
+        account: s.account || null,
+        label: s.label ?? null,
+        plan: s.snapshot?.plan ?? null,
+        updatedAt: s.updatedAt ?? null,
+        windows: (s.snapshot?.windows ?? []).map(w => ({
+          id: w.id,
+          label: w.label,
+          usedPercent: w.usedPercent,
+          resetsAt: w.resetsAt ?? null,
+          stale: !!w.stale,
+        })),
+      })),
+    })),
+    apiProviders: apiIds.map(id => {
+      const provider = providerById(id);
+      const entry = state.get(`api:${id}`);
+      const val = entry?.snapshots.get('');
+      const snap = val ? withoutPassed(val.snapshot) : undefined;
+      return {
+        id,
+        name: provider?.name ?? id,
+        updatedAt: val?.updatedAt ?? null,
+        windows: snap?.windows ?? [],
+        balances: snap?.balances ?? [],
+      };
+    }),
+  };
+}
+
+function getSpendSummary() {
+  return budgetSpendSummary();
+}
+
+function getProjectSpend(projectPath) {
+  return projectSpendSummary(projectPath);
+}
+
 function updateIndicator() {
   if (!indicator) return;
-  const active = workspace.activeItem;
   const hide = hidden();
+  safeSetContext('octopus.agent-usage.highestPercent', computeHighestPercent());
   // The active tab's agent first; otherwise the most used window of any agent.
-  const order = active?.agentId && AGENTS.includes(active.agentId) ? [active.agentId, ...AGENTS.filter(a => a !== active.agentId)] : AGENTS;
+  const order = activeAgentId && AGENTS.includes(activeAgentId) ? [activeAgentId, ...AGENTS.filter(a => a !== activeAgentId)] : AGENTS;
   let shown;
   for (const id of order) {
     const entry = state.get(id);
@@ -887,7 +1044,7 @@ function updateIndicator() {
         shown = { id, name: entry.name, window: w };
       }
     }
-    if (shown?.id === order[0] && active?.agentId === id) break;
+    if (shown?.id === order[0] && activeAgentId === id) break;
   }
   if (shown) {
     const p = Math.round(shown.window.usedPercent);

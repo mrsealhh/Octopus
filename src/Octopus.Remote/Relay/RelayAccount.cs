@@ -442,7 +442,10 @@ internal sealed class RelayCloudMachineEnvelope
     public RelayCloudMachineBody? Machine { get; set; }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(RelayInfoResponse))]
 [JsonSerializable(typeof(RelayKeyChallengeResponse))]
 [JsonSerializable(typeof(RelayKeyLoginRequest))]

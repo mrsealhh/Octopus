@@ -104,9 +104,16 @@ public sealed class McpServerRecord
     [JsonIgnore]
     public bool IsTeamSourced => string.Equals(Origin, ConfigOrigins.Team, StringComparison.OrdinalIgnoreCase);
 
-    public bool AppliesTo(string agentId, string? projectPath)
+    [JsonIgnore]
+    public bool IsTeamCloudSourced => string.Equals(Origin, ConfigOrigins.TeamCloud, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether this server record has a valid name and matches the target project scope (independent of
+    /// <see cref="Enabled"/> and per-agent assignment).
+    /// </summary>
+    public bool MatchesScope(string? projectPath)
     {
-        if (!Enabled || string.IsNullOrWhiteSpace(Name)) return false;
+        if (string.IsNullOrWhiteSpace(Name)) return false;
 
         if (McpScopes.Normalize(Scope) == McpScopes.Project)
         {
@@ -120,6 +127,13 @@ public sealed class McpServerRecord
                 return false;
             }
         }
+
+        return true;
+    }
+
+    public bool AppliesTo(string agentId, string? projectPath)
+    {
+        if (!Enabled || !MatchesScope(projectPath)) return false;
 
         if (McpAssignModes.Normalize(AssignMode) == McpAssignModes.Selected)
         {
@@ -200,6 +214,47 @@ public sealed record McpToolCallResult(
     string RequestJson,
     string ResponseJson,
     string? Error = null);
+
+/// <summary>
+/// A scope-eligible MCP server candidate that can be toggled on or off for a single session.
+/// </summary>
+public sealed record SessionMcpCandidate(
+    string NormalizedName,
+    McpServerRecord Record,
+    bool IsDefaultEnabled,
+    bool IsGloballyEnabled,
+    bool IsAssignedToAgent);
+
+/// <summary>Origin category of an MCP server attached to an agent session.</summary>
+public enum SessionMcpSourceKind
+{
+    User,
+    Team,
+    TeamCloud,
+    LegacyAcp,
+    BotConnector,
+    BuiltIn,
+    Plugin,
+}
+
+/// <summary>Effective attachment status of an MCP server in a live or launched session.</summary>
+public enum SessionMcpLoadState
+{
+    Loaded,
+    SkippedUnsupportedTransport,
+    SkippedInvalidConfig,
+    FailedAndDropped,
+}
+
+/// <summary>Runtime summary of one MCP server attached (or skipped/dropped) in a session.</summary>
+public sealed record SessionMcpEntry(
+    string Name,
+    string Transport,
+    string? EndpointSummary,
+    SessionMcpSourceKind Source,
+    SessionMcpLoadState State,
+    string? Reason = null,
+    McpServerRecord? ProbeRecord = null);
 
 /// <summary>Built-in common MCP templates plus bridge helpers to reuse <see cref="BotCatalog.ConnectorApps"/>.</summary>
 public static class McpTemplateCatalog

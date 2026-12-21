@@ -1,12 +1,19 @@
 <Solution>
-  <!-- The phone app alone: its shared part, the iOS and Android heads, the desktop preview and the tests. The heads are
-       here and only here: they need workloads the desktop build must not depend on (design/12-远程操作.md §9.1). -->
+  <!-- Phone app: shared core plus the Desktop preview, Android, iOS and HarmonyOS heads. The heads need their workloads. -->
   <Folder Name="/src/">
-    <Project Path="src/Octopus.Mobile.Android/Octopus.Mobile.Android.csproj" />
+    <Project Path="src/Octopus.Core/Octopus.Core.csproj" />
+    <Project Path="src/Octopus.Platform/Octopus.Platform.csproj" />
+    <Project Path="src/Octopus.Remote/Octopus.Remote.csproj" />
+    <Project Path="src/Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
+    <Project Path="src/Octopus.Terminal/Octopus.Terminal.csproj" />
+    <Project Path="src/Octopus.Terminal.AwAUI/Octopus.Terminal.AwAUI.csproj" />
+    <Project Path="src/Octopus.Updates/Octopus.Updates.csproj" />
+    <Project Path="src/Octopus.Localization.Generator/Octopus.Localization.Generator.csproj" />
+    <Project Path="src/Octopus.Mobile/Octopus.Mobile.csproj" />
     <Project Path="src/Octopus.Mobile.Desktop/Octopus.Mobile.Desktop.csproj" />
+    <Project Path="src/Octopus.Mobile.Android/Octopus.Mobile.Android.csproj" />
     <Project Path="src/Octopus.Mobile.iOS/Octopus.Mobile.iOS.csproj" />
     <Project Path="src/Octopus.Mobile.Ohos/Octopus.Mobile.Ohos.csproj" />
-    <Project Path="src/Octopus.Mobile/Octopus.Mobile.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Octopus.Mobile.Tests/Octopus.Mobile.Tests.csproj" />

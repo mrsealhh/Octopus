@@ -39,6 +39,11 @@ internal sealed class HostConnection : IAsyncDisposable
     private readonly HostTeamAuthenticator? _teamAuthenticator;
     private readonly TeamGatewayLoopbackProxy? _teamProxy;
     private readonly Action<string, string?>? _onPolicyHashObserved;
+    private readonly TeamSessionCoordinator? _teamSessions;
+    private readonly HostAuditCollector? _auditCollector;
+    private readonly ConcurrentDictionary<string, IDisposable> _sessionPresenceSubs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, LspSession> _lspBySession = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<uint, LspSession> _lspByChannel = new();
     private readonly Action? _onUserInput;
     private readonly Lock _workspaceNotifyLock = new();
     private readonly Lock _ticketTimerLock = new();
@@ -61,7 +66,9 @@ internal sealed class HostConnection : IAsyncDisposable
         Action? onUserInput = null,
         HostTeamAuthenticator? teamAuthenticator = null,
         TeamGatewayLoopbackProxy? teamProxy = null,
-        Action<string, string?>? onPolicyHashObserved = null)
+        Action<string, string?>? onPolicyHashObserved = null,
+        TeamSessionCoordinator? teamSessions = null,
+        HostAuditCollector? auditCollector = null)
     {
         _connection = connection;
         _workspace = workspace;
@@ -72,6 +79,8 @@ internal sealed class HostConnection : IAsyncDisposable
         _teamAuthenticator = teamAuthenticator;
         _teamProxy = teamProxy;
         _onPolicyHashObserved = onPolicyHashObserved;
+        _teamSessions = teamSessions;
+        _auditCollector = auditCollector;
     }
 
     public RemoteConnection Connection => _connection;
@@ -116,6 +125,53 @@ internal sealed class HostConnection : IAsyncDisposable
                 (request, ct) => AuthenticateTeamAsync(request, ct));
             _connection.Handle(RemoteMethods.TeamRefreshTicket, json.TeamAuthenticateMessage, json.TeamAuthenticateResultMessage,
                 (request, ct) => AuthenticateTeamAsync(request, ct));
+            _connection.Handle(RemoteMethods.TeamSessionMeta, json.TeamSessionRefMessage, json.TeamSessionMetaMessage,
+                (request, _) => Task.FromResult(_teamSessions?.GetMeta(request.ItemId) ?? new TeamSessionMetaMessage { ItemId = request.ItemId }));
+            _connection.Handle(RemoteMethods.TeamSessionShareUpdate, json.TeamSessionShareUpdateMessage, json.TeamSessionMetaMessage,
+                (request, _) =>
+                {
+                    if (_teamSessions is null || _principal is not { } p)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, "team_auth_required");
+                    }
+                    var (allowed, reason, snap) = _teamSessions.UpdateVisibility(request.ItemId, p, request.Visibility);
+                    if (!allowed || snap is null)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "session_share_denied");
+                    }
+                    _auditCollector?.Record(p, "session.share_updated", "medium", $"Visibility -> {snap.Visibility}", sessionId: request.ItemId);
+                    return Task.FromResult(snap);
+                });
+            _connection.Handle(RemoteMethods.TeamSessionHandoffRequest, json.TeamSessionHandoffRequestMessage, json.TeamSessionMetaMessage,
+                (request, _) =>
+                {
+                    if (_teamSessions is null || _principal is not { } p)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, "team_auth_required");
+                    }
+                    var (allowed, reason, snap) = _teamSessions.RequestHandoff(request.ItemId, p, request.Reason, request.Force);
+                    if (!allowed || snap is null)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "handoff_denied");
+                    }
+                    _auditCollector?.Record(p, "session.handoff_requested", "medium", $"Handoff requested (force={request.Force})", sessionId: request.ItemId);
+                    return Task.FromResult(snap);
+                });
+            _connection.Handle(RemoteMethods.TeamSessionHandoffRespond, json.TeamSessionHandoffRespondMessage, json.TeamSessionMetaMessage,
+                (request, _) =>
+                {
+                    if (_teamSessions is null || _principal is not { } p)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, "team_auth_required");
+                    }
+                    var (allowed, reason, snap) = _teamSessions.RespondHandoff(request.ItemId, p, request.RequesterAccountId, request.Approve);
+                    if (!allowed || snap is null)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "handoff_response_denied");
+                    }
+                    _auditCollector?.Record(p, "session.handoff", "medium", $"Handoff {(request.Approve ? "approved" : "denied")} for {request.RequesterAccountId}", sessionId: request.ItemId);
+                    return Task.FromResult(snap);
+                });
             lock (_ticketTimerLock)
             {
                 if (!_released)
@@ -197,6 +253,11 @@ internal sealed class HostConnection : IAsyncDisposable
                 if (teamProxyCtx is not null && !string.IsNullOrWhiteSpace(created.Id))
                 {
                     _teamProxy?.BindGrantToItem(created.Id, teamProxyCtx.GrantToken);
+                }
+                if (_teamAuthenticator is not null && _principal is { } ownerPrincipal && !string.IsNullOrWhiteSpace(created.Id))
+                {
+                    _teamSessions?.RegisterSession(created.Id, ownerPrincipal);
+                    _auditCollector?.Record(ownerPrincipal, "session.started", "info", $"Started {request.Kind} session {created.Title}", sessionId: created.Id, agentId: request.AgentId, model: request.Model);
                 }
                 return created;
             }
@@ -330,7 +391,17 @@ internal sealed class HostConnection : IAsyncDisposable
         _connection.Handle(RemoteMethods.SystemSignalProcess, json.SignalProcessMessage, json.SignalProcessResultMessage,
             async (request, ct) => new SignalProcessResultMessage { Ok = await _workspace.SignalProcessAsync(request, ct).ConfigureAwait(false) });
         _connection.Handle(RemoteMethods.ProcessRun, json.RemoteProcessRunMessage, json.RemoteProcessRunResultMessage,
-            (request, ct) => _workspace.RunProcessAsync(request, ct));
+            async (request, ct) =>
+            {
+                var result = await _workspace.RunProcessAsync(request, ct).ConfigureAwait(false);
+                if (_teamAuthenticator is not null)
+                {
+                    _auditCollector?.Record(_principal, "shell.exec", "high", $"{request.Command} {string.Join(' ', request.Args)}".Trim(), outcome: result.ExitCode == 0 ? "ok" : "error");
+                }
+                return result;
+            });
+        _connection.Handle(RemoteMethods.LspStart, json.LspStartMessage, json.LspStartResultMessage, StartLspSessionAsync);
+        _connection.Handle(RemoteMethods.LspStop, json.LspStopMessage, json.Nothing, StopLspSessionAsync);
         if (_onP2pHandshake is { } p2p)
         {
             _connection.Handle(RemoteMethods.TransportP2pHandshake, json.P2pHandshakeMessage, json.P2pHandshakeMessage,
@@ -357,6 +428,22 @@ internal sealed class HostConnection : IAsyncDisposable
             _released = true;
             _ticketExpiryTimer?.Dispose();
             _ticketExpiryTimer = null;
+        }
+        _teamSessions?.LeaveAllSpectators(_uploadScope);
+        foreach (var kv in _sessionPresenceSubs)
+        {
+            if (_sessionPresenceSubs.TryRemove(kv.Key, out var sub))
+            {
+                sub.Dispose();
+            }
+        }
+        foreach (var kv in _lspBySession)
+        {
+            if (_lspBySession.TryRemove(kv.Key, out var lsp))
+            {
+                _lspByChannel.TryRemove(lsp.Channel, out _);
+                _ = DisposeQuietlyAsync(lsp);
+            }
         }
         lock (_workspaceNotifyLock)
         {
@@ -457,7 +544,14 @@ internal sealed class HostConnection : IAsyncDisposable
             try
             {
                 await _workspace.WriteAsync(request.Path, scopedUpload, data, request.Last).ConfigureAwait(false);
-                if (request.Last) _activeV1Writes.TryRemove(scopedUpload, out _);
+                if (request.Last)
+                {
+                    _activeV1Writes.TryRemove(scopedUpload, out _);
+                    if (_teamAuthenticator is not null)
+                    {
+                        _auditCollector?.Record(_principal, "fs.write", "medium", $"Wrote file {request.Path}");
+                    }
+                }
             }
             catch
             {
@@ -523,8 +617,21 @@ internal sealed class HostConnection : IAsyncDisposable
             var folder = request.Path;
             if (!_watches.ContainsKey(folder))
             {
-                var watch = await _workspace.WatchAsync(folder, () => Forget(NotifyAsync(RemoteMethods.FsChanged, new PathMessage { Path = folder }, RemoteJsonContext.Default.PathMessage))).ConfigureAwait(false);
-                if (!_watches.TryAdd(folder, watch)) watch.Dispose();
+                var throttle = new FsWatchThrottle(paths => Forget(NotifyAsync(
+                    RemoteMethods.FsChanged,
+                    new PathMessage { Path = folder, ChangedPaths = paths },
+                    RemoteJsonContext.Default.PathMessage)));
+                try
+                {
+                    var watch = await _workspace.WatchAsync(folder, throttle.Report).ConfigureAwait(false);
+                    var registration = new CompositeDisposable(watch, throttle);
+                    if (!_watches.TryAdd(folder, registration)) registration.Dispose();
+                }
+                catch
+                {
+                    throttle.Dispose();
+                    throw;
+                }
             }
             return new Nothing();
         });
@@ -549,7 +656,8 @@ internal sealed class HostConnection : IAsyncDisposable
             }
             return new CallResultMessage { Result = await _workspace.GitAsync(request.Method, request.Arguments).ConfigureAwait(false) };
         });
-        _connection.Handle(RemoteMethods.FsReadStream, json.ReadStreamMessage, json.ReadStreamReadyMessage, (request, _) => StartReadStreamAsync(request));
+        _connection.Handle(RemoteMethods.FsReadStream, json.ReadStreamMessage, json.ReadStreamReadyMessage,
+            (request, ct) => StartReadStreamAsync(request, ct));
         _connection.Handle(RemoteMethods.FsWriteStream, json.WriteStreamMessage, json.Nothing, (request, _) => StartWriteStreamAsync(request));
         _connection.Handle(RemoteMethods.FsWriteFinish, json.ChannelMessage, json.Nothing, (request, _) => FinishWriteStreamAsync(request.Channel));
         _connection.Handle(RemoteMethods.FsUploadStream, json.UploadStreamMessage, json.Nothing, (request, _) => StartUploadStreamAsync(request));
@@ -558,11 +666,30 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private void RegisterConversations(RemoteJsonContext json)
     {
-        _connection.Handle(RemoteMethods.AcpAttach, json.AcpAttachMessage, json.AcpSnapshotMessage, (request, _) =>
+        _connection.Handle(RemoteMethods.AcpAttach, json.AcpAttachMessage, json.AcpSnapshotMessage, (request, ct) =>
         {
             // In team mode, attaching viewers/co-operators must NEVER overwrite the session's LLM billing attribution.
             var effectiveTunnel = _teamAuthenticator is not null ? null : request.TunnelProvider;
             PrepareTunnelProvider(effectiveTunnel);
+            if (_teamAuthenticator is not null && _teamSessions is not null && _principal is { } specPrincipal)
+            {
+                if (!_released && !_sessionPresenceSubs.ContainsKey(request.ItemId))
+                {
+                    var sub = _teamSessions.Subscribe(request.ItemId, meta =>
+                    {
+                        _ = NotifyAsync(RemoteMethods.TeamSessionPresence, meta, RemoteJsonContext.Default.TeamSessionMetaMessage);
+                    });
+                    if (_released || !_sessionPresenceSubs.TryAdd(request.ItemId, sub))
+                    {
+                        sub.Dispose();
+                    }
+                    else if (_released && _sessionPresenceSubs.TryRemove(request.ItemId, out var raced))
+                    {
+                        raced.Dispose();
+                    }
+                }
+                _teamSessions.JoinSpectator(request.ItemId, _uploadScope, specPrincipal);
+            }
             return AttachConversationAsync(request.ItemId, effectiveTunnel, request.Reconnect);
         });
         _connection.Handle(RemoteMethods.AcpHistory, json.AcpHistoryRequestMessage, json.AcpHistoryMessage,
@@ -570,10 +697,25 @@ internal sealed class HostConnection : IAsyncDisposable
         _connection.Handle(RemoteMethods.AcpDetach, json.AcpRefMessage, json.Nothing, (request, _) =>
         {
             StopConversation(request.ItemId);
+            if (_sessionPresenceSubs.TryRemove(request.ItemId, out var sub))
+            {
+                sub.Dispose();
+            }
+            _teamSessions?.LeaveSpectator(request.ItemId, _uploadScope);
             return Task.FromResult(new Nothing());
         });
         _connection.Handle(RemoteMethods.AcpPrompt, json.AcpPromptMessage, json.Nothing, async (request, _) =>
         {
+            if (_teamAuthenticator is not null && _teamSessions is not null)
+            {
+                var (_, driverId, vis) = _teamSessions.GetOwnership(request.ItemId);
+                var (allowed, reason) = HostRpcAccessPolicy.CheckSessionDriverWrite(_principal, driverId, vis);
+                if (!allowed)
+                {
+                    _auditCollector?.Record(_principal, "security.rpc_denied", "critical", $"AcpPrompt blocked: {reason}", outcome: "denied", sessionId: request.ItemId);
+                    throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "session_driver_lease_required");
+                }
+            }
             _onUserInput?.Invoke();
             var peer = _connection.PeerDescription;
             var sender = new PromptSenderContext(_connection.Peer.DeviceId, peer.Name);
@@ -582,11 +724,37 @@ internal sealed class HostConnection : IAsyncDisposable
         });
         _connection.Handle(RemoteMethods.AcpCancel, json.AcpCancelMessage, json.Nothing, async (request, _) =>
         {
+            if (_teamAuthenticator is not null && _teamSessions is not null)
+            {
+                var (_, driverId, vis) = _teamSessions.GetOwnership(request.ItemId);
+                var (allowed, reason) = HostRpcAccessPolicy.CheckSessionDriverWrite(_principal, driverId, vis);
+                if (!allowed)
+                {
+                    throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "session_driver_lease_required");
+                }
+            }
             await _workspace.CancelTurnAsync(request).ConfigureAwait(false);
             return new Nothing();
         });
         _connection.Handle(RemoteMethods.AcpRespond, json.AcpRespondMessage, json.Nothing, async (request, _) =>
         {
+            if (_teamAuthenticator is not null)
+            {
+                var (ownerId, driverId, _) = _teamSessions?.GetOwnership(request.ItemId) ?? (null, null, null);
+                var (allowed, reason, isTeamApproval) = HostRpcAccessPolicy.CheckSessionApproval(_principal, ownerId, driverId);
+                if (!allowed)
+                {
+                    _auditCollector?.Record(_principal, "security.rpc_denied", "critical", $"AcpRespond blocked: {reason}", outcome: "denied", sessionId: request.ItemId);
+                    throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "session_approve_denied");
+                }
+                _auditCollector?.Record(
+                    _principal,
+                    string.IsNullOrWhiteSpace(request.OptionId) ? "tool.denied" : "tool.approved",
+                    isTeamApproval ? "high" : "medium",
+                    $"Approval {(isTeamApproval ? "team" : "own")} decision option={request.OptionId ?? "cancel"}",
+                    sessionId: request.ItemId,
+                    approverAccountId: _principal?.AccountId);
+            }
             await _workspace.RespondAsync(request).ConfigureAwait(false);
             return new Nothing();
         });
@@ -607,6 +775,15 @@ internal sealed class HostConnection : IAsyncDisposable
         });
         _connection.Handle(RemoteMethods.AcpMentionTargets, json.AcpMentionTargetsRequestMessage, json.AcpMentionTargetsMessage,
             (request, _) => _workspace.ListMentionTargetsAsync(request));
+        _connection.Handle(RemoteMethods.AcpFork, json.AcpRefMessage, json.AcpForkResponseMessage,
+            (request, ct) => _workspace.ForkConversationAsync(request.ItemId, ct));
+        _connection.Handle(RemoteMethods.AcpSessionList, json.AcpRefMessage, json.AcpSessionListMessage,
+            (request, ct) => _workspace.ListConversationSessionsAsync(request.ItemId, ct));
+        _connection.Handle(RemoteMethods.AcpSessionLoad, json.AcpSessionLoadRequestMessage, json.Nothing, async (request, ct) =>
+        {
+            await _workspace.LoadConversationSessionAsync(request, ct).ConfigureAwait(false);
+            return new Nothing();
+        });
     }
 
     private void RegisterBots(RemoteJsonContext json)
@@ -652,6 +829,8 @@ internal sealed class HostConnection : IAsyncDisposable
             await _workspace.DeleteBotChatAsync(request.BotId, request.ChatId).ConfigureAwait(false);
             return new Nothing();
         });
+        _connection.Handle(RemoteMethods.BotChatContinueInTerminal, json.BotContinueInTerminalMessage, json.BotChatMessage,
+            (request, _) => _workspace.ContinueBotChatInTerminalAsync(request.BotId, request.ChatId));
         _connection.Handle(RemoteMethods.BotItemCreate, json.CreateBotItemMessage, json.BotWorkItemMessage,
             (request, _) => _workspace.CreateBotItemAsync(request));
         _connection.Handle(RemoteMethods.BotItemUpdate, json.UpdateBotItemMessage, json.BotWorkItemMessage,
@@ -673,6 +852,33 @@ internal sealed class HostConnection : IAsyncDisposable
             await _workspace.ToggleBotConnectorAsync(request).ConfigureAwait(false);
             return new Nothing();
         });
+        _connection.Handle(RemoteMethods.BotConnectorRemove, json.RemoveBotConnectorMessage, json.BotMessage,
+            (request, _) => _workspace.RemoveBotConnectorAsync(request));
+        _connection.Handle(RemoteMethods.BotConnectorProbe, json.ProbeBotConnectorMessage, json.ProbeBotConnectorResultMessage,
+            (request, ct) => _workspace.ProbeBotConnectorAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelProviders, json.Nothing, json.BotChannelProviderListMessage,
+            (_, ct) => _workspace.ListBotChannelProvidersAsync(ct));
+        _connection.Handle(RemoteMethods.BotChannelVerify, json.VerifyBotChannelMessage, json.VerifyBotChannelResultMessage,
+            (request, ct) => _workspace.VerifyBotChannelAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelQrStart, json.StartBotChannelQrMessage, json.BotChannelQrStartResultMessage,
+            (request, ct) => _workspace.StartBotChannelQrAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelQrPoll, json.PollBotChannelQrMessage, json.BotChannelQrPollResultMessage,
+            (request, ct) => _workspace.PollBotChannelQrAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelCreate, json.CreateBotChannelMessage, json.CreateBotChannelResultMessage,
+            (request, ct) => _workspace.CreateBotChannelAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelUpdate, json.UpdateBotChannelMessage, json.BotMessage,
+            (request, ct) => _workspace.UpdateBotChannelAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelReconnect, json.BotChannelRefMessage, json.Nothing, async (request, ct) =>
+        {
+            await _workspace.ReconnectBotChannelAsync(request, ct).ConfigureAwait(false);
+            return new Nothing();
+        });
+        _connection.Handle(RemoteMethods.BotChannelRemove, json.BotChannelRefMessage, json.BotMessage,
+            (request, ct) => _workspace.RemoveBotChannelAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelPairingDecide, json.DecideBotChannelPairingMessage, json.BotMessage,
+            (request, ct) => _workspace.DecideBotChannelPairingAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelDetailGet, json.BotChannelRefMessage, json.BotChannelDetailMessage,
+            (request, ct) => _workspace.GetBotChannelDetailAsync(request, ct));
     }
 
     private void RegisterBotGroups(RemoteJsonContext json)
@@ -915,6 +1121,7 @@ internal sealed class HostConnection : IAsyncDisposable
             QueuedPrompts = raw.QueuedPrompts,
             Composer = raw.Composer,
             Tasks = raw.Tasks,
+            Subagents = raw.Subagents,
         };
 
         private static AcpUpdateMessage AdaptUpdateForPeer(AcpUpdateMessage update, string itemId, long sequence, bool supportsV2)
@@ -939,6 +1146,7 @@ internal sealed class HostConnection : IAsyncDisposable
                     QueuedPrompts = update.QueuedPrompts,
                     Composer = update.Composer,
                     Tasks = update.Tasks,
+                    Subagents = update.Subagents,
                 };
             }
 
@@ -979,6 +1187,7 @@ internal sealed class HostConnection : IAsyncDisposable
                 QueuedPrompts = update.QueuedPrompts,
                 Composer = update.Composer,
                 Tasks = update.Tasks,
+                Subagents = update.Subagents,
             };
         }
 
@@ -1086,6 +1295,21 @@ internal sealed class HostConnection : IAsyncDisposable
             case FrameType.StreamWindow when payload.Length >= 8 && _streamSenders.TryGetValue(header.Channel, out var sender):
                 sender.Advance(BinaryPrimitives.ReadUInt64LittleEndian(payload.Span));
                 break;
+            case FrameType.StreamData when _lspByChannel.TryGetValue(header.Channel, out var lsp):
+                if (!lsp.EnqueueStdin(payload.ToArray()))
+                {
+                    if (_lspByChannel.TryRemove(header.Channel, out var overflowed))
+                    {
+                        _lspBySession.TryRemove(overflowed.SessionId, out _);
+                        _ = DisposeQuietlyAsync(overflowed);
+                        if (!_released) _ = SendLspEndAsync(header.Channel);
+                    }
+                }
+                break;
+            case FrameType.StreamEnd when _lspByChannel.TryRemove(header.Channel, out var endedLsp):
+                _lspBySession.TryRemove(endedLsp.SessionId, out _);
+                _ = DisposeQuietlyAsync(endedLsp);
+                break;
             case FrameType.StreamData when _streamReceivers.TryGetValue(header.Channel, out var receiver):
                 receiver.OnData(payload);
                 break;
@@ -1101,44 +1325,91 @@ internal sealed class HostConnection : IAsyncDisposable
         }
     }
 
-    private async Task<ReadStreamReadyMessage> StartReadStreamAsync(ReadStreamMessage request)
+    private async Task<ReadStreamReadyMessage> StartReadStreamAsync(ReadStreamMessage request, CancellationToken cancellationToken)
     {
         if (request.Channel == 0) throw new RemoteException(RemoteProtocol.InvalidParams, "A stream channel is needed.");
         var window = new StreamSendWindow();
         if (!_streamSenders.TryAdd(request.Channel, window)) throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
+        Stream? openedStream = null;
         try
         {
-            var (firstChunk, size) = await _workspace.ReadAsync(request.Path, 0, 0).ConfigureAwait(false);
-            _ = firstChunk;
+            long size;
+            var opened = await _workspace.OpenReadStreamAsync(request.Path, cancellationToken).ConfigureAwait(false);
+            if (opened is { } streamInfo)
+            {
+                openedStream = streamInfo.Stream;
+                size = streamInfo.Size;
+            }
+            else
+            {
+                var (firstChunk, fileSize) = await _workspace.ReadAsync(request.Path, 0, 0).ConfigureAwait(false);
+                _ = firstChunk;
+                size = fileSize;
+            }
             if (request.MaxBytes > 0 && size > request.MaxBytes)
             {
+                if (openedStream is not null)
+                {
+                    await openedStream.DisposeAsync().ConfigureAwait(false);
+                    openedStream = null;
+                }
                 _streamSenders.TryRemove(request.Channel, out _);
                 return new ReadStreamReadyMessage { Size = size };
             }
-            _ = Task.Run(() => PumpReadStreamAsync(request.Path, request.Channel, size, window));
+            var streamForPump = openedStream;
+            openedStream = null;
+            _ = Task.Run(() => PumpReadStreamAsync(request.Path, request.Channel, size, window, streamForPump));
             return new ReadStreamReadyMessage { Size = size };
         }
         catch
         {
+            if (openedStream is not null)
+            {
+                await openedStream.DisposeAsync().ConfigureAwait(false);
+            }
             _streamSenders.TryRemove(request.Channel, out _);
             throw;
         }
     }
 
-    private async Task PumpReadStreamAsync(string path, uint channel, long size, StreamSendWindow window)
+    private async Task PumpReadStreamAsync(string path, uint channel, long size, StreamSendWindow window, Stream? openedStream)
     {
         try
         {
             var chunkSize = Math.Clamp(_connection.MaxChunkBytes, 16 * 1024, RemoteMethods.FilePieceBytes);
-            long offset = 0;
-            while (offset < size && !window.IsAborted)
+            var offset = 0L;
+            if (openedStream is not null)
             {
-                var length = (int)Math.Min(chunkSize, size - offset);
-                if (!await window.WaitForCreditAsync((ulong)offset, length).ConfigureAwait(false)) return;
-                var (data, _) = await _workspace.ReadAsync(path, offset, length).ConfigureAwait(false);
-                if (data.Length == 0) break;
-                await _connection.SendDataAsync(FrameType.StreamData, channel, (ReadOnlyMemory<byte>)data).ConfigureAwait(false);
-                offset += data.Length;
+                await using var stream = openedStream;
+                var buffer = ArrayPool<byte>.Shared.Rent(chunkSize);
+                try
+                {
+                    while (offset < size && !window.IsAborted)
+                    {
+                        var length = (int)Math.Min(chunkSize, size - offset);
+                        if (!await window.WaitForCreditAsync((ulong)offset, length).ConfigureAwait(false)) return;
+                        var read = await stream.ReadAsync(buffer.AsMemory(0, length)).ConfigureAwait(false);
+                        if (read == 0) break;
+                        await _connection.SendDataAsync(FrameType.StreamData, channel, buffer.AsMemory(0, read)).ConfigureAwait(false);
+                        offset += read;
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+            }
+            else
+            {
+                while (offset < size && !window.IsAborted)
+                {
+                    var length = (int)Math.Min(chunkSize, size - offset);
+                    if (!await window.WaitForCreditAsync((ulong)offset, length).ConfigureAwait(false)) return;
+                    var (data, _) = await _workspace.ReadAsync(path, offset, length).ConfigureAwait(false);
+                    if (data.Length == 0) break;
+                    await _connection.SendDataAsync(FrameType.StreamData, channel, (ReadOnlyMemory<byte>)data).ConfigureAwait(false);
+                    offset += data.Length;
+                }
             }
             await _connection.SendDataAsync(FrameType.StreamEnd, channel, new byte[] { 0 }).ConfigureAwait(false);
         }
@@ -1790,7 +2061,12 @@ internal sealed class HostConnection : IAsyncDisposable
         }
 
         var (allowed, reason) = HostRpcAccessPolicy.CheckRpc(principal, method);
-        return allowed ? null : new RemoteException(RemoteMethods.NotAllowed, reason ?? "permission_denied");
+        if (!allowed)
+        {
+            _auditCollector?.Record(principal, "security.rpc_denied", "critical", $"RPC {method} denied: {reason}", outcome: "denied");
+            return new RemoteException(RemoteMethods.NotAllowed, reason ?? "permission_denied");
+        }
+        return null;
     }
 
     private async Task<TeamAuthenticateResultMessage> AuthenticateTeamAsync(TeamAuthenticateMessage request, CancellationToken cancellationToken)
@@ -2108,4 +2384,291 @@ internal sealed class HostConnection : IAsyncDisposable
 
     /// <summary>The v1 downgrade for a peer without ACP 2.0 blocks; exposed for the compatibility test.</summary>
     internal static AcpEntryMessage StripBlocksForV1(AcpEntryMessage entry) => ConversationSubscriber.StripBlocks(entry);
+
+    private async Task<LspStartResultMessage> StartLspSessionAsync(LspStartMessage request, CancellationToken cancellationToken)
+    {
+        if (request.Channel == 0) throw new RemoteException(RemoteProtocol.InvalidParams, "A stream channel is needed.");
+        if (_lspByChannel.ContainsKey(request.Channel)) throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
+        var channel = request.Channel;
+        string? sessionId = null;
+        var closedEarly = false;
+        var attachment = await _workspace.StartLspAsync(
+            request,
+            onStdout: (data, ct) => _released
+                ? ValueTask.CompletedTask
+                : _connection.SendDataAsync(FrameType.StreamData, channel, data, ct),
+            onClosed: () =>
+            {
+                Volatile.Write(ref closedEarly, true);
+                var sid = Volatile.Read(ref sessionId);
+                if (sid is not null && _lspBySession.TryRemove(sid, out var removed))
+                {
+                    _lspByChannel.TryRemove(channel, out _);
+                    removed.CompleteStdin();
+                }
+                else if (_lspByChannel.TryRemove(channel, out var removedByChannel))
+                {
+                    removedByChannel.CompleteStdin();
+                }
+                if (!_released) _ = SendLspEndAsync(channel);
+            },
+            cancellationToken).ConfigureAwait(false);
+        Volatile.Write(ref sessionId, attachment.SessionId);
+        var session = new LspSession(this, attachment.SessionId, channel, attachment);
+        if (!_lspByChannel.TryAdd(channel, session))
+        {
+            await DisposeQuietlyAsync(session).ConfigureAwait(false);
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
+        }
+        _lspBySession[attachment.SessionId] = session;
+        if (_released || Volatile.Read(ref closedEarly))
+        {
+            if (_lspByChannel.TryRemove(channel, out _))
+            {
+                _lspBySession.TryRemove(attachment.SessionId, out _);
+                await DisposeQuietlyAsync(session).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            session.Start();
+        }
+        return new LspStartResultMessage
+        {
+            SessionId = attachment.SessionId,
+            ExecutablePath = attachment.ExecutablePath,
+        };
+    }
+
+    private async Task<Nothing> StopLspSessionAsync(LspStopMessage request, CancellationToken cancellationToken)
+    {
+        _ = cancellationToken;
+        if (!string.IsNullOrWhiteSpace(request.SessionId) && _lspBySession.TryRemove(request.SessionId, out var lsp))
+        {
+            _lspByChannel.TryRemove(lsp.Channel, out _);
+            await DisposeQuietlyAsync(lsp).ConfigureAwait(false);
+        }
+        return new Nothing();
+    }
+
+    private async Task SendLspEndAsync(uint channel)
+    {
+        try
+        {
+            await _connection.SendDataAsync(FrameType.StreamEnd, channel, new byte[] { 0 }).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private static async Task DisposeQuietlyAsync(IAsyncDisposable disposable)
+    {
+        try { await disposable.DisposeAsync().ConfigureAwait(false); }
+        catch (Exception) { }
+    }
+
+    /// <summary>
+    /// Per-LSP stdin pump preserving strict FIFO ordering into <see cref="ILspProcessAttachment.WriteStdinAsync"/>
+    /// so concurrent remote frames can never interleave and corrupt JSON-RPC <c>Content-Length</c> framing.
+    /// </summary>
+    private sealed class LspSession(HostConnection owner, string sessionId, uint channel, ILspProcessAttachment process) : IAsyncDisposable
+    {
+        private const int StdinQueueCapacity = 64;
+        private const int MaxOverflowWrites = 128;
+
+        private readonly Channel<byte[]> _stdin = System.Threading.Channels.Channel.CreateBounded<byte[]>(
+            new BoundedChannelOptions(StdinQueueCapacity)
+            {
+                SingleReader = true,
+                FullMode = BoundedChannelFullMode.Wait,
+            });
+        private Task _pendingWrite = Task.CompletedTask;
+        private int _overflowCount;
+        private int _disposed;
+
+        public string SessionId => sessionId;
+        public uint Channel => channel;
+
+        public void Start() => _ = Task.Run(DrainStdinAsync);
+
+        public bool EnqueueStdin(byte[] data)
+        {
+            if (Volatile.Read(ref _disposed) != 0) return false;
+            if (_pendingWrite.IsCompleted && _stdin.Writer.TryWrite(data))
+            {
+                return true;
+            }
+            if (Interlocked.Increment(ref _overflowCount) > MaxOverflowWrites)
+            {
+                Interlocked.Decrement(ref _overflowCount);
+                return false;
+            }
+            var previous = _pendingWrite;
+            _pendingWrite = EnqueueSlowAsync(previous, data);
+            return true;
+        }
+
+        public void CompleteStdin() => _stdin.Writer.TryComplete();
+
+        private async Task EnqueueSlowAsync(Task previous, byte[] data)
+        {
+            try
+            {
+                await previous.ConfigureAwait(false);
+                await _stdin.Writer.WriteAsync(data).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _overflowCount);
+            }
+        }
+
+        private async Task DrainStdinAsync()
+        {
+            try
+            {
+                await foreach (var chunk in _stdin.Reader.ReadAllAsync().ConfigureAwait(false))
+                {
+                    await process.WriteStdinAsync(chunk).ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+                owner._lspBySession.TryRemove(sessionId, out _);
+                owner._lspByChannel.TryRemove(channel, out _);
+                await DisposeAsync().ConfigureAwait(false);
+                if (!owner._released) await owner.SendLspEndAsync(channel).ConfigureAwait(false);
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            _stdin.Writer.TryComplete();
+            await DisposeQuietlyAsync(process).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class CompositeDisposable(IDisposable primary, IDisposable secondary) : IDisposable
+    {
+        public void Dispose()
+        {
+            primary.Dispose();
+            secondary.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Coalesces and rate-limits <c>fs/changed</c> pushes per watched root so burst builds or package installs cannot
+    /// flood the encrypted control channel. Merges changed paths up to <see cref="MaxMergedPaths"/> before degrading
+    /// to <c>null</c> (broad change).
+    /// </summary>
+    private sealed class FsWatchThrottle : IDisposable
+    {
+        private const int MaxMergedPaths = 64;
+        private static readonly TimeSpan MinInterval = TimeSpan.FromMilliseconds(500);
+
+        private readonly Action<List<string>?> _emit;
+        private readonly Lock _gate = new();
+        private readonly Timer _timer;
+        private long _lastEmitTick = Environment.TickCount64 - (long)MinInterval.TotalMilliseconds - 1;
+        private bool _hasPending;
+        private bool _overflowed;
+        private HashSet<string>? _paths;
+        private bool _disposed;
+
+        public FsWatchThrottle(Action<List<string>?> emit)
+        {
+            _emit = emit;
+            _timer = new Timer(static s => ((FsWatchThrottle)s!).Flush(), this, Timeout.Infinite, Timeout.Infinite);
+        }
+
+        public void Report(IReadOnlyList<string>? paths)
+        {
+            List<string>? immediatePaths = null;
+            var emitImmediate = false;
+
+            lock (_gate)
+            {
+                if (_disposed) return;
+
+                if (paths is null || paths.Count == 0)
+                {
+                    _overflowed = true;
+                    _paths?.Clear();
+                }
+                else if (!_overflowed)
+                {
+                    _paths ??= new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var p in paths)
+                    {
+                        if (string.IsNullOrWhiteSpace(p)) continue;
+                        if (_paths.Count >= MaxMergedPaths)
+                        {
+                            _overflowed = true;
+                            _paths.Clear();
+                            break;
+                        }
+                        _paths.Add(p);
+                    }
+                }
+
+                var elapsedMs = Environment.TickCount64 - _lastEmitTick;
+                if (!_hasPending && elapsedMs >= MinInterval.TotalMilliseconds)
+                {
+                    emitImmediate = true;
+                    immediatePaths = DrainLocked();
+                    _lastEmitTick = Environment.TickCount64;
+                }
+                else if (!_hasPending)
+                {
+                    _hasPending = true;
+                    var remainingMs = Math.Max(50, (int)Math.Ceiling(MinInterval.TotalMilliseconds - Math.Max(0, elapsedMs)));
+                    _timer.Change(remainingMs, Timeout.Infinite);
+                }
+            }
+
+            if (emitImmediate)
+            {
+                _emit(immediatePaths);
+            }
+        }
+
+        private void Flush()
+        {
+            List<string>? batch;
+            lock (_gate)
+            {
+                if (_disposed || !_hasPending) return;
+                _hasPending = false;
+                batch = DrainLocked();
+                _lastEmitTick = Environment.TickCount64;
+            }
+            _emit(batch);
+        }
+
+        private List<string>? DrainLocked()
+        {
+            var result = !_overflowed && _paths is { Count: > 0 } ? new List<string>(_paths) : null;
+            _overflowed = false;
+            _paths?.Clear();
+            return result;
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _hasPending = false;
+                _paths?.Clear();
+            }
+            _timer.Dispose();
+        }
+    }
 }

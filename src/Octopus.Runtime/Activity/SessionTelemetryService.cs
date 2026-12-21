@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Octopus.Acp.Protocol;
 using Octopus.App.Services;
@@ -88,6 +87,8 @@ public interface ISessionTelemetryService
     void RegisterSession(string itemId, string agentId, string agentName, string? modelId);
     void RecordTurnStart(string itemId, string agentId, string agentName, string? modelId);
     void RecordStreamChunk(string itemId, string text, bool isThought);
+    /// <summary>Tracks active tool execution windows so tool-wait wall time does not deflate generation TPS.</summary>
+    void RecordToolCallState(string itemId, string toolCallId, bool isRunning) { }
     void RecordTurnComplete(string itemId, string agentId, string agentName, string? modelId, AcpUsage? usage, double elapsedSeconds);
     void RecordTurnCancelled(string itemId);
     void RecordContextUsage(string itemId, long used, long size, double? costAmount, string? costCurrency);
@@ -99,6 +100,8 @@ public interface ISessionTelemetryService
 public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposable
 {
     private const double StreamEmitIntervalMs = 250.0;
+    private const double MaxIntraBurstGapSeconds = 2.0;
+    private const double MinBurstDurationSeconds = 0.20;
 
     private sealed class SessionState
     {
@@ -110,8 +113,15 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
         public bool IsStreaming { get; set; }
         public long TurnStartTimestamp { get; set; }
         public long FirstChunkTimestamp { get; set; }
+        public long BurstStartTimestamp { get; set; }
+        public long LastChunkTimestamp { get; set; }
         public long LastStreamEmitTimestamp { get; set; }
         public double EstimatedStreamTokens { get; set; }
+        public double BurstEstimatedTokens { get; set; }
+        public double ActiveStreamSeconds { get; set; }
+        public HashSet<string> ActiveToolCallIds { get; } = new(StringComparer.Ordinal);
+        public long ToolWaitStartTimestamp { get; set; }
+        public double TurnToolExecutionSeconds { get; set; }
         public double CurrentTps { get; set; }
         public bool IsTpsEstimated { get; set; }
 
@@ -140,11 +150,13 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
         public long ReportedThoughtTokens { get; set; }
         public long ReportedCachedReadTokens { get; set; }
         public long ReportedCachedWriteTokens { get; set; }
+        public long ReportedTotalTokens { get; set; }
         public long TurnStartReportedInputTokens { get; set; }
         public long TurnStartReportedOutputTokens { get; set; }
         public long TurnStartReportedThoughtTokens { get; set; }
         public long TurnStartReportedCachedReadTokens { get; set; }
         public long TurnStartReportedCachedWriteTokens { get; set; }
+        public long TurnStartReportedTotalTokens { get; set; }
 
         public long ContextUsed { get; set; }
         public long ContextSize { get; set; }
@@ -204,12 +216,14 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
     private readonly object _gate = new();
     private readonly Dictionary<string, SessionState> _sessions = new(StringComparer.Ordinal);
     private readonly IProjectService? _projects;
+    private readonly TimeProvider _time;
     private string? _activeItemId;
     private volatile SessionTelemetrySnapshot? _active;
 
-    public SessionTelemetryService(IProjectService? projects = null)
+    public SessionTelemetryService(IProjectService? projects = null, TimeProvider? timeProvider = null)
     {
         _projects = projects;
+        _time = timeProvider ?? TimeProvider.System;
         if (_projects is not null)
         {
             _projects.Changed += OnProjectsChanged;
@@ -258,22 +272,30 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
     {
         if (string.IsNullOrEmpty(itemId)) return;
         SessionTelemetrySnapshot? toEmit = null;
-        var now = Stopwatch.GetTimestamp();
+        var now = _time.GetTimestamp();
         lock (_gate)
         {
             var state = GetOrCreateLocked(itemId, agentId, agentName, modelId);
             state.IsStreaming = true;
             state.TurnStartTimestamp = now;
             state.FirstChunkTimestamp = 0;
+            state.BurstStartTimestamp = 0;
+            state.LastChunkTimestamp = 0;
             state.LastStreamEmitTimestamp = 0;
             state.EstimatedStreamTokens = 0;
+            state.BurstEstimatedTokens = 0;
+            state.ActiveStreamSeconds = 0;
+            state.ActiveToolCallIds.Clear();
+            state.ToolWaitStartTimestamp = 0;
+            state.TurnToolExecutionSeconds = 0;
             state.IsTpsEstimated = true;
             state.TurnStartReportedInputTokens = state.ReportedInputTokens;
             state.TurnStartReportedOutputTokens = state.ReportedOutputTokens;
             state.TurnStartReportedThoughtTokens = state.ReportedThoughtTokens;
             state.TurnStartReportedCachedReadTokens = state.ReportedCachedReadTokens;
             state.TurnStartReportedCachedWriteTokens = state.ReportedCachedWriteTokens;
-            state.UpdatedAt = DateTimeOffset.UtcNow;
+            state.TurnStartReportedTotalTokens = state.ReportedTotalTokens;
+            state.UpdatedAt = _time.GetUtcNow();
             if (IsActiveLocked(itemId))
             {
                 _active = state.ToSnapshot();
@@ -283,6 +305,28 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
         if (toEmit is not null) Changed?.Invoke(this, toEmit);
     }
 
+    public void RecordToolCallState(string itemId, string toolCallId, bool isRunning)
+    {
+        if (string.IsNullOrEmpty(itemId) || string.IsNullOrWhiteSpace(toolCallId)) return;
+        var now = _time.GetTimestamp();
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(itemId, out var state) || !state.IsStreaming) return;
+            if (isRunning)
+            {
+                if (state.ActiveToolCallIds.Add(toolCallId) && state.ActiveToolCallIds.Count == 1)
+                {
+                    state.ToolWaitStartTimestamp = now;
+                }
+            }
+            else if (state.ActiveToolCallIds.Remove(toolCallId) && state.ActiveToolCallIds.Count == 0 && state.ToolWaitStartTimestamp != 0)
+            {
+                state.TurnToolExecutionSeconds += Math.Max(0, _time.GetElapsedTime(state.ToolWaitStartTimestamp, now).TotalSeconds);
+                state.ToolWaitStartTimestamp = 0;
+            }
+        }
+    }
+
     public void RecordStreamChunk(string itemId, string text, bool isThought)
     {
         if (string.IsNullOrEmpty(itemId) || string.IsNullOrEmpty(text)) return;
@@ -290,7 +334,7 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
         if (addedTokens <= 0) return;
 
         SessionTelemetrySnapshot? toEmit = null;
-        var now = Stopwatch.GetTimestamp();
+        var now = _time.GetTimestamp();
         lock (_gate)
         {
             if (!_sessions.TryGetValue(itemId, out var state)) return;
@@ -298,20 +342,62 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
             {
                 state.IsStreaming = true;
                 state.TurnStartTimestamp = now;
+                state.FirstChunkTimestamp = 0;
+                state.BurstStartTimestamp = 0;
+                state.LastChunkTimestamp = 0;
                 state.EstimatedStreamTokens = 0;
+                state.BurstEstimatedTokens = 0;
+                state.ActiveStreamSeconds = 0;
+                state.ActiveToolCallIds.Clear();
+                state.ToolWaitStartTimestamp = 0;
+                state.TurnToolExecutionSeconds = 0;
             }
+
             if (state.FirstChunkTimestamp == 0)
             {
                 state.FirstChunkTimestamp = now;
             }
+
+            // Isolate active text-streaming bursts from multi-second tool-execution / silent-reasoning gaps
+            // so agentic turns do not collapse live TPS to ~1 tok/s.
+            if (state.LastChunkTimestamp == 0)
+            {
+                state.BurstStartTimestamp = now;
+                state.BurstEstimatedTokens = addedTokens;
+                state.LastChunkTimestamp = now;
+            }
+            else
+            {
+                var gapSeconds = Math.Max(0, _time.GetElapsedTime(state.LastChunkTimestamp, now).TotalSeconds);
+                if (gapSeconds > MaxIntraBurstGapSeconds)
+                {
+                    state.BurstStartTimestamp = now;
+                    state.BurstEstimatedTokens = addedTokens;
+                }
+                else
+                {
+                    state.ActiveStreamSeconds += gapSeconds;
+                    state.BurstEstimatedTokens += addedTokens;
+                }
+                state.LastChunkTimestamp = now;
+            }
+
             state.EstimatedStreamTokens += addedTokens;
-            var elapsedSec = Math.Max(0.25, Stopwatch.GetElapsedTime(state.FirstChunkTimestamp, now).TotalSeconds);
-            state.CurrentTps = state.EstimatedStreamTokens / elapsedSec;
-            state.IsTpsEstimated = true;
-            state.UpdatedAt = DateTimeOffset.UtcNow;
+            var burstElapsed = Math.Max(0, _time.GetElapsedTime(state.BurstStartTimestamp, now).TotalSeconds);
+            if (burstElapsed >= MinBurstDurationSeconds)
+            {
+                state.CurrentTps = state.BurstEstimatedTokens / burstElapsed;
+                state.IsTpsEstimated = true;
+            }
+            else if (state.CurrentTps <= 0 && state.BurstEstimatedTokens >= 4.0)
+            {
+                state.CurrentTps = state.BurstEstimatedTokens / Math.Max(0.25, burstElapsed);
+                state.IsTpsEstimated = true;
+            }
+            state.UpdatedAt = _time.GetUtcNow();
 
             var shouldEmit = state.LastStreamEmitTimestamp == 0
-                || Stopwatch.GetElapsedTime(state.LastStreamEmitTimestamp, now).TotalMilliseconds >= StreamEmitIntervalMs;
+                || _time.GetElapsedTime(state.LastStreamEmitTimestamp, now).TotalMilliseconds >= StreamEmitIntervalMs;
             if (shouldEmit && IsActiveLocked(itemId))
             {
                 state.LastStreamEmitTimestamp = now;
@@ -326,14 +412,36 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
     {
         if (string.IsNullOrEmpty(itemId)) return;
         SessionTelemetrySnapshot? toEmit = null;
-        var now = Stopwatch.GetTimestamp();
+        var now = _time.GetTimestamp();
         lock (_gate)
         {
             var state = GetOrCreateLocked(itemId, agentId, agentName, modelId);
+            if (state.ToolWaitStartTimestamp != 0)
+            {
+                state.TurnToolExecutionSeconds += Math.Max(0, _time.GetElapsedTime(state.ToolWaitStartTimestamp, now).TotalSeconds);
+                state.ToolWaitStartTimestamp = 0;
+            }
+            state.ActiveToolCallIds.Clear();
+
             var streamElapsed = state.FirstChunkTimestamp > 0
-                ? Stopwatch.GetElapsedTime(state.FirstChunkTimestamp, now).TotalSeconds
+                ? _time.GetElapsedTime(state.FirstChunkTimestamp, now).TotalSeconds
                 : elapsedSeconds;
-            var effectiveDuration = streamElapsed > 0.05 ? streamElapsed : Math.Max(0.05, elapsedSeconds);
+            double effectiveDuration;
+            if (state.TurnToolExecutionSeconds > 0)
+            {
+                var turnElapsed = state.TurnStartTimestamp > 0
+                    ? _time.GetElapsedTime(state.TurnStartTimestamp, now).TotalSeconds
+                    : elapsedSeconds;
+                var totalWall = turnElapsed > 0.05 ? turnElapsed : Math.Max(0.05, elapsedSeconds);
+                var activeModelDuration = totalWall - state.TurnToolExecutionSeconds;
+                effectiveDuration = activeModelDuration > 0.05
+                    ? Math.Max(activeModelDuration, state.ActiveStreamSeconds)
+                    : Math.Max(state.ActiveStreamSeconds, 0.05);
+            }
+            else
+            {
+                effectiveDuration = streamElapsed > 0.05 ? streamElapsed : Math.Max(0.05, elapsedSeconds);
+            }
             state.IsStreaming = false;
             state.LastTurnDurationSeconds = Math.Max(0, elapsedSeconds);
             state.TurnCount++;
@@ -350,8 +458,11 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
                 : null;
             if (reportedDelta is { } delta)
             {
-                delta.TotalTokens = delta.InputTokens + delta.OutputTokens
-                    + (delta.ThoughtTokens ?? 0) + (delta.CachedReadTokens ?? 0) + (delta.CachedWriteTokens ?? 0);
+                var reportedTotalDelta = state.ReportedTotalTokens - state.TurnStartReportedTotalTokens;
+                delta.TotalTokens = reportedTotalDelta > 0
+                    ? reportedTotalDelta
+                    : delta.InputTokens + delta.OutputTokens
+                        + (delta.ThoughtTokens ?? 0) + (delta.CachedReadTokens ?? 0) + (delta.CachedWriteTokens ?? 0);
             }
 
             var hasPromptUsage = usage is not null && (usage.InputTokens > 0 || usage.OutputTokens > 0 || usage.TotalTokens > 0);
@@ -385,9 +496,12 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
                 var effectiveOutput = output > 0 ? output : (long)Math.Round(state.EstimatedStreamTokens);
                 if (effectiveOutput > 0)
                 {
-                    state.CurrentTps = effectiveOutput / effectiveDuration;
+                    var tpsDuration = output > 0
+                        ? effectiveDuration
+                        : state.ActiveStreamSeconds >= 0.15 ? state.ActiveStreamSeconds : effectiveDuration;
+                    state.CurrentTps = effectiveOutput / tpsDuration;
                     state.IsTpsEstimated = output == 0;
-                    state.TotalGenerationSeconds += effectiveDuration;
+                    state.TotalGenerationSeconds += tpsDuration;
                 }
 
                 var (hitRate, cacheDenominator) = ComputeCacheHitRate(input, output, cachedRead, cachedWrite, total, effectiveUsage.CachedReadTokens.HasValue);
@@ -406,12 +520,13 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
                     state.TotalOutputTokens += est;
                     state.TotalTokens += est;
                 }
-                state.CurrentTps = state.EstimatedStreamTokens / effectiveDuration;
+                var tpsDuration = state.ActiveStreamSeconds >= 0.15 ? state.ActiveStreamSeconds : effectiveDuration;
+                state.CurrentTps = state.EstimatedStreamTokens / tpsDuration;
                 state.IsTpsEstimated = true;
-                state.TotalGenerationSeconds += effectiveDuration;
+                state.TotalGenerationSeconds += tpsDuration;
             }
 
-            state.UpdatedAt = DateTimeOffset.UtcNow;
+            state.UpdatedAt = _time.GetUtcNow();
             if (IsActiveLocked(itemId))
             {
                 _active = state.ToSnapshot();
@@ -429,7 +544,9 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
         {
             if (!_sessions.TryGetValue(itemId, out var state)) return;
             state.IsStreaming = false;
-            state.UpdatedAt = DateTimeOffset.UtcNow;
+            state.ActiveToolCallIds.Clear();
+            state.ToolWaitStartTimestamp = 0;
+            state.UpdatedAt = _time.GetUtcNow();
             if (IsActiveLocked(itemId))
             {
                 _active = state.ToSnapshot();
@@ -455,7 +572,7 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
             state.ContextSize = size;
             state.CostAmount = costAmount;
             state.CostCurrency = costCurrency;
-            state.UpdatedAt = DateTimeOffset.UtcNow;
+            state.UpdatedAt = _time.GetUtcNow();
             if (IsActiveLocked(itemId))
             {
                 _active = state.ToSnapshot();
@@ -478,15 +595,18 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
             state.ReportedThoughtTokens = Math.Max(0, usage.ThoughtTokens ?? 0);
             state.ReportedCachedReadTokens = Math.Max(0, usage.CachedReadTokens ?? 0);
             state.ReportedCachedWriteTokens = Math.Max(0, usage.CachedWriteTokens ?? 0);
+            state.ReportedTotalTokens = usage.TotalTokens > 0
+                ? usage.TotalTokens
+                : state.ReportedInputTokens + state.ReportedOutputTokens + state.ReportedThoughtTokens
+                    + state.ReportedCachedReadTokens + state.ReportedCachedWriteTokens;
 
             state.TotalInputTokens = state.ReportedInputTokens;
             state.TotalOutputTokens = state.ReportedOutputTokens;
             state.TotalThoughtTokens = state.ReportedThoughtTokens;
             state.TotalCachedReadTokens = state.ReportedCachedReadTokens;
             state.TotalCachedWriteTokens = state.ReportedCachedWriteTokens;
-            state.TotalTokens = state.TotalInputTokens + state.TotalOutputTokens + state.TotalThoughtTokens
-                + state.TotalCachedReadTokens + state.TotalCachedWriteTokens;
-            state.UpdatedAt = DateTimeOffset.UtcNow;
+            state.TotalTokens = state.ReportedTotalTokens;
+            state.UpdatedAt = _time.GetUtcNow();
             if (IsActiveLocked(itemId))
             {
                 _active = state.ToSnapshot();

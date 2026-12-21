@@ -25,9 +25,24 @@ public static class PluginApi
     /// <item><c>2.2.0</c>: Host-managed external binaries (<c>contributes.binaries</c>, <c>process.binaries</c>), supervised long-lived child processes (<c>process.spawn</c>), and <c>ui.qrCode</c>/<c>ui.image</c> components.</item>
     /// <item><c>2.3.0</c>: Notification replacement/persistence options and <c>notifications.dismiss</c>.</item>
     /// <item><c>2.4.0</c>: Dialog sizing options (<c>width</c>, <c>height</c>, <c>maxHeight</c>) on <c>ui.showDialog</c>.</item>
+    /// <item><c>2.5.0</c>: Built-in code editor primitives (<c>textEditor</c> documents, decorations, gutter markers, ViewZones),
+    /// Git structured hunks/object reader/change events (<c>git.show</c>, <c>git.diffHunks</c>, <c>git.onDidChange</c>, <c>octopus.git.stageHunk</c>),
+    /// and workspace <c>decorations.*</c> host integration.</item>
+    /// <item><c>2.6.0</c>: Sandboxed <c>webview</c> renderer for views/panels/editors, interactive <c>ui.canvas</c> and layout props,
+    /// unified workbench <c>slots</c> (<c>contributes.slots</c>), custom file editors (<c>editors.register</c> + <c>document.*</c>),
+    /// and live <c>terminals.*</c> host integration.</item>
+    /// <item><c>2.7.0</c>: Built-in <c>octopus.*</c> command catalog, <c>context.*</c> keys and <c>contributes.keybindings</c>,
+    /// circuit-broken pipeline interceptors (<c>textEditor.onWillSave</c>, <c>composer.onWillSendPrompt</c>, <c>agents.registerToolMiddleware</c>),
+    /// and cross-plugin service interop (<c>plugins.exports</c> + <c>extensionDependencies</c>).</item>
+    /// <item><c>2.8.0</c>: Reactive <c>context.*</c> keys in <c>contributes.panels[].when</c>, reserved clickable editor gutter columns
+    /// (<c>gutter.reserveColumn</c> + <c>arrow</c> shape + empty-line <c>onDidClickGutter</c>), <c>workspace.openFile</c> line/column navigation,
+    /// project <c>runConfigurations</c>, and rich <c>ui.tree</c> (icons, detail, badges, <c>onExpand</c>).</item>
+    /// <item><c>2.9.0</c>: Background project creation within pre-authorized writable roots (<c>projects.authorizedRoots</c>,
+    /// <c>projects.createInAuthorizedRoot</c>) and independent-permission project-bound Bot templates/binding (<c>bots.templates</c>,
+    /// <c>bots.bindProject</c> requiring <c>bots: "write"</c> + <c>projectAdmin</c>).</item>
     /// </list>
     /// </summary>
-    public static readonly SemanticVersion CurrentEngineVersion = new(2, 4, 0);
+    public static readonly SemanticVersion CurrentEngineVersion = new(2, 9, 0);
 
     /// <summary>The oldest plugin engine version still supported.</summary>
     public static readonly SemanticVersion MinimumEngineVersion = new(1, 0, 0);

@@ -1458,6 +1458,8 @@ public sealed class ConfigBackupService : IConfigBackupService
         current.Updates.Channel ??= incoming.Updates.Channel;
         if (current.Updates.DeferDays == Octopus.Core.Updates.UpdateSettingValues.DeferImmediate)
             current.Updates.DeferDays = incoming.Updates.DeferDays;
+        if (current.Power.EffectivePreventSleep() == PreventSleepModes.Off)
+            current.Power.PreventSleep = incoming.Power.EffectivePreventSleep();
         current.Workspaces.RootDirectory ??= incoming.Workspaces.RootDirectory;
         current.Remote.DeviceName ??= incoming.Remote.DeviceName;
         current.Remote.RelayUrl ??= incoming.Remote.RelayUrl;
@@ -1735,6 +1737,7 @@ public sealed class ConfigBackupService : IConfigBackupService
         target.Updates = source.Updates;
         target.Tray = source.Tray;
         target.Startup = source.Startup;
+        target.Power = source.Power;
         target.Remote = source.Remote;
         target.Workspaces = source.Workspaces;
         target.WorkspaceCleanup = source.WorkspaceCleanup;

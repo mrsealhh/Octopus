@@ -135,7 +135,7 @@ internal sealed class CloudSecretStore(IAppPaths paths) : ISecretStore
             _ => null,
         };
 
-        return fileName is null ? null : Path.Combine(paths.DataDirectory, "remote", fileName);
+        return fileName is null ? null : Path.Combine(paths.RemoteDirectory, fileName);
     }
 
     private static bool ShouldTrim(string name) => name is DeviceKeyName or AccessPasswordName;

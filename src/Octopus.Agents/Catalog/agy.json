@@ -146,8 +146,7 @@
       "default": "default",
       "acceptEdits": "accept-edits",
       "auto": "auto",
-      "plan": "plan",
-      "full": "auto"
+      "plan": "plan"
     }
   }
 }

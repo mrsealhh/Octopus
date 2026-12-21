@@ -48,7 +48,10 @@ public sealed record MarketplacePluginDetail(
     string? ReadmeMd,
     IReadOnlyList<MarketplacePluginVersion> Versions);
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(MarketplaceCatalogPage))]
 [JsonSerializable(typeof(MarketplaceCatalogEntry))]
 [JsonSerializable(typeof(MarketplacePluginSummary))]

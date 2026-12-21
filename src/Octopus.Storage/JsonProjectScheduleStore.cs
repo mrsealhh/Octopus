@@ -27,6 +27,7 @@ public sealed class JsonProjectScheduleStore : IProjectScheduleStore, IDisposabl
     private const string LockFileName = "schedules.json.lock";
 
     private readonly IAppPaths _paths;
+    private readonly bool _enableWatcher;
     private readonly Lock _gate = new();
     private ProjectSchedulesDocument _current = new();
     private bool _loaded;
@@ -39,10 +40,7 @@ public sealed class JsonProjectScheduleStore : IProjectScheduleStore, IDisposabl
     public JsonProjectScheduleStore(IAppPaths paths, bool enableWatcher = true)
     {
         _paths = paths;
-        if (enableWatcher)
-        {
-            TryStartWatcher();
-        }
+        _enableWatcher = enableWatcher;
     }
 
     public string FilePath => Path.Combine(_paths.DataDirectory, FileName);
@@ -71,6 +69,10 @@ public sealed class JsonProjectScheduleStore : IProjectScheduleStore, IDisposabl
             _lastKnownWriteUtc = writeUtc;
             _lastKnownLength = length;
         }
+        if (length >= 0)
+        {
+            EnsureWatcherStarted();
+        }
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -88,22 +90,36 @@ public sealed class JsonProjectScheduleStore : IProjectScheduleStore, IDisposabl
     {
         ArgumentNullException.ThrowIfNull(mutate);
         var changed = false;
-        using var fileLock = AcquireProcessLock();
-        lock (_gate)
+        var shouldWatch = false;
+        using (AcquireProcessLock())
         {
-            // Reload from disk if not loaded yet or if another process (e.g. CLI) wrote a newer copy.
-            if (!_loaded || HasDiskChangedUnsafe())
+            lock (_gate)
             {
-                _current = ReadFromDiskUnsafe(out _lastKnownWriteUtc, out _lastKnownLength);
-                _loaded = true;
-            }
+                // Reload from disk if not loaded yet or if another process (e.g. CLI) wrote a newer copy.
+                if (!_loaded || HasDiskChangedUnsafe())
+                {
+                    _current = ReadFromDiskUnsafe(out _lastKnownWriteUtc, out _lastKnownLength);
+                    _loaded = true;
+                }
 
-            if (mutate(_current))
-            {
-                _current = Normalize(_current);
-                WriteToDiskUnsafe(_current);
-                changed = true;
+                if (_lastKnownLength >= 0)
+                {
+                    shouldWatch = true;
+                }
+
+                if (mutate(_current))
+                {
+                    _current = Normalize(_current);
+                    WriteToDiskUnsafe(_current);
+                    changed = true;
+                    shouldWatch = true;
+                }
             }
+        }
+
+        if (shouldWatch)
+        {
+            EnsureWatcherStarted();
         }
 
         if (changed)
@@ -124,13 +140,20 @@ public sealed class JsonProjectScheduleStore : IProjectScheduleStore, IDisposabl
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        _watchDebounce?.Dispose();
-        _watchDebounce = null;
-        if (_watcher is { } watcher)
+        FileSystemWatcher? watcher;
+        Timer? debounce;
+        lock (_gate)
         {
+            if (_disposed) return;
+            _disposed = true;
+            debounce = _watchDebounce;
+            _watchDebounce = null;
+            watcher = _watcher;
             _watcher = null;
+        }
+        debounce?.Dispose();
+        if (watcher is not null)
+        {
             watcher.EnableRaisingEvents = false;
             watcher.Dispose();
         }
@@ -143,6 +166,22 @@ public sealed class JsonProjectScheduleStore : IProjectScheduleStore, IDisposabl
             if (_loaded) return;
         }
         Load();
+    }
+
+    private void EnsureWatcherStarted()
+    {
+        if (!_enableWatcher || _disposed || _watcher is not null)
+        {
+            return;
+        }
+        lock (_gate)
+        {
+            if (!_enableWatcher || _disposed || _watcher is not null)
+            {
+                return;
+            }
+            TryStartWatcher();
+        }
     }
 
     private void TryStartWatcher()
@@ -239,6 +278,8 @@ public sealed class JsonProjectScheduleStore : IProjectScheduleStore, IDisposabl
             if (e is JsonException)
             {
                 AtomicFile.Quarantine(FilePath);
+                writeUtc = DateTime.MinValue;
+                length = -1;
             }
             return new ProjectSchedulesDocument();
         }

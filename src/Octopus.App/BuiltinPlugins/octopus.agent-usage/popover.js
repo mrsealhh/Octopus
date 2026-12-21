@@ -51,6 +51,7 @@ export function renderPopover(model) {
     ]);
   }
   const content = model.selected === API_TAB ? apiTab(model.api, s, t) : agentTab(model.agent(model.selected), s, t);
+  const footer = spendFooter(model.spend, s, t);
   return ui.column({ gap: s.gap, width: s.width }, [
     header,
     ui.tabs({
@@ -58,7 +59,25 @@ export function renderPopover(model) {
       selected: model.selected,
       onSelect: id => model.select(id),
     }, ui.column({ gap: s.sectionGap, margin: [s.gap, 0], key: `tab:${model.selected}` }, content)),
+    footer,
     s.compact ? null : ui.text(note, { variant: 'caption', color: 'muted' }),
+  ]);
+}
+
+function spendFooter(spend, s, t) {
+  if (!spend || !(spend.today > 0 || spend.week > 0)) return null;
+  const label = spend.scope === 'agent'
+    ? t('估算消费', 'Est. spend')
+    : t('总估算消费', 'Total est. spend');
+  return ui.column({ gap: 0.5 }, [
+    ui.divider(),
+    ui.row({ gap: s.cellGap, align: 'center', padding: [0.5, 0] }, [
+      ui.text(label, { variant: 'caption', color: 'muted', grow: 1 }),
+      ui.text(
+        t(`今日 ${money(spend.today, 'USD')} · 7天 ${money(spend.week, 'USD')}`, `Today ${money(spend.today, 'USD')} · 7d ${money(spend.week, 'USD')}`),
+        { variant: 'caption', color: 'secondary' }
+      ),
+    ]),
   ]);
 }
 
@@ -101,7 +120,8 @@ function accountBlock(entry, several, row, s, t) {
     updatedAt,
     busy: row.busy,
   }, s)];
-  for (const w of snapshot?.windows ?? []) children.push(...windowRows(w, s, t));
+  const windows = snapshot?.windows ?? [];
+  windows.forEach((w, index) => children.push(...windowRows(w, s, t, !s.compact && index === 0)));
   if (snapshot?.credits) {
     children.push(factRow(t('余额', 'Credits'), snapshot.credits.unlimited ? t('不限', 'Unlimited') : String(snapshot.credits.balance ?? '—'), undefined, s));
   }
@@ -134,19 +154,61 @@ function hintRow(unavailable, t) {
 
 // ───────────────────────── a window ─────────────────────────
 
+// Plain text on purpose: ui.countdown renders the large days/hours/minutes clock, which does not fit the
+// 68/92 px reset column and was clipped to "00 Days :" (#396).
+function resetDisplay(w, s, t) {
+  if (w.stale) {
+    return ui.text(t('已重置', 'Reset'), { variant: 'caption', color: 'muted', width: s.resetWidth, align: 'end', truncate: true });
+  }
+  return ui.text(w.resetsAt ? untilText(w.resetsAt, s, t) : '', { variant: 'caption', color: 'muted', width: s.resetWidth, align: 'end', truncate: true });
+}
+
 /**
- * One window on one line: name, bar, percentage (in the warning colors past 75% and 90%), when it resets. The tooltip
- * has the rest (how much of the window has passed, the reset's date). When the current pace runs the window out
- * before it resets, a second line says when.
+ * One window on one line: name, bar (or ring for the primary window in comfortable mode), percentage (in the warning
+ * colors past 75% and 90%), when it resets. The tooltip has the rest (how much of the window has passed, the reset's
+ * date). When the current pace runs the window out before it resets, a second line says when.
  */
-function windowRows(w, s, t) {
+function windowRows(w, s, t, isPrimary = false) {
   const p = Math.round(w.usedPercent);
+  const level = p >= 90 ? 'danger' : p >= 75 ? 'warning' : undefined;
   const pace = paceOf(w);
-  const rows = [ui.row({ gap: s.cellGap, align: 'center', key: w.id, tooltip: windowTooltip(w, pace, t) }, [
+  const tooltip = windowTooltip(w, pace, t);
+
+  if (isPrimary) {
+    const info = [
+      ui.row({ gap: s.cellGap, align: 'center' }, [
+        ui.text(w.label, { variant: 'body', grow: 1, truncate: true }),
+        resetDisplay(w, s, t),
+      ]),
+    ];
+    if (pace?.runsOutAt) {
+      info.push(
+        ui.text(
+          t(`按当前速度约 ${untilText(pace.runsOutAt, s, t)}后用完，早于重置`, `At this pace it runs out in ${untilText(pace.runsOutAt, s, t)}, before it resets`),
+          { variant: 'caption', color: 'warning' }
+        )
+      );
+    } else if (pace) {
+      info.push(
+        ui.text(
+          t(`时间已过 ${Math.round(pace.share * 100)}%`, `${Math.round(pace.share * 100)}% of the window elapsed`),
+          { variant: 'caption', color: 'muted' }
+        )
+      );
+    }
+    return [
+      ui.row({ gap: 2, align: 'center', key: w.id, tooltip }, [
+        ui.ring({ value: Math.max(0, Math.min(100, p)), max: 100, label: `${p}%`, level: level ?? 'accent', size: 52 }),
+        ui.column({ gap: 0.5, grow: 1 }, info),
+      ]),
+    ];
+  }
+
+  const rows = [ui.row({ gap: s.cellGap, align: 'center', key: w.id, tooltip }, [
     ui.text(s.compact ? shortLabel(w) : w.label, { variant: 'caption', color: 'secondary', width: s.labelWidth, truncate: true }),
-    ui.progress({ value: Math.min(1, w.usedPercent / 100), grow: 1, height: s.barHeight }),
+    ui.progress({ value: Math.min(1, w.usedPercent / 100), grow: 1, height: s.barHeight, level }),
     ui.text(`${p}%`, { width: s.percentWidth, align: 'end', color: p >= 90 ? 'danger' : p >= 75 ? 'warning' : 'default' }),
-    ui.text(w.stale ? t('已重置', 'Reset') : w.resetsAt ? untilText(w.resetsAt, s, t) : '', { variant: 'caption', color: 'muted', width: s.resetWidth, align: 'end', truncate: true }),
+    resetDisplay(w, s, t),
   ])];
   if (pace?.runsOutAt) {
     rows.push(ui.row({ gap: s.cellGap, key: `${w.id}:pace` }, [
@@ -232,7 +294,8 @@ function providerBlock(p, api, s, t) {
     tagColor: 'warning',
     updatedAt, busy, trailing: menu,
   }, s)];
-  for (const w of snapshot?.windows ?? []) children.push(...windowRows(w, s, t));
+  const windows = snapshot?.windows ?? [];
+  windows.forEach((w, index) => children.push(...windowRows(w, s, t, !s.compact && index === 0)));
   for (const b of snapshot?.balances ?? []) {
     children.push(factRow(b.label, money(b.amount, b.currency), b.detail, s, b.amount !== undefined && b.amount <= 0 ? 'danger' : 'default'));
   }

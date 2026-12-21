@@ -2,7 +2,9 @@ using System.Security.Cryptography;
 using System.Text;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
+using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
+using Octopus.Storage;
 using Octopus.App.Remote;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
@@ -328,6 +330,34 @@ public sealed partial class HeadlessHostWorkspace
         await _conversations.CloseAsync(chatId).ConfigureAwait(false);
     }
 
+    public Task<BotChatMessage> ContinueBotChatInTerminalAsync(string botId, string chatId)
+    {
+        var bots = RequireBots();
+        var bot = FindBot(bots, botId);
+        var chat = bot.Chats.FirstOrDefault(c => c.Id == chatId)
+            ?? throw new RemoteException(RemoteMethods.NotFound, "The bot chat does not exist on the host.");
+        var agentId = string.IsNullOrWhiteSpace(chat.AgentId) ? bot.AgentId : chat.AgentId;
+        var definition = _catalog.Find(agentId);
+        var resumeSupported = definition?.Capabilities.Resume?.ById is { Count: > 0 }
+            || definition?.Capabilities.Resume?.ContinueLatest is { Count: > 0 };
+        var sessionId = definition?.Capabilities.Resume?.ById is { Count: > 0 } ? chat.AcpSessionId : null;
+        var launch = new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Terminal,
+            Model = chat.Model ?? bot.Model,
+            Effort = chat.Effort,
+            Permission = chat.Permission,
+            Fast = chat.Fast,
+            BackendRef = chat.BackendRef ?? bot.BackendRef,
+            AccountId = chat.AccountId,
+            SessionId = sessionId,
+            Resume = resumeSupported && sessionId is null && definition?.Capabilities.Resume?.ContinueLatest is { Count: > 0 },
+        };
+        var created = bots.CreateChat(bot.Id, agentId, title: null, activate: false, launch: launch)
+            ?? throw new RemoteException(RemoteMethods.NotFound, "The bot does not exist on the host.");
+        return Task.FromResult(ToBotChatMessage(FindBot(bots, bot.Id), created));
+    }
+
     public Task<BotWorkItemMessage> CreateBotItemAsync(CreateBotItemMessage request)
     {
         var bots = RequireBots();
@@ -403,12 +433,6 @@ public sealed partial class HeadlessHostWorkspace
     public async Task<BotMessage> ConfigureBotConnectorAsync(ConfigureBotConnectorMessage request)
     {
         var bots = RequireBots();
-        var app = BotCatalog.FindConnectorApp(request.AppId)
-            ?? throw new RemoteException(RemoteProtocol.InvalidParams, "Unknown connector.");
-        if (string.Equals(app.AuthMode, "oauth", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new RemoteException(RemoteProtocol.InvalidParams, "This connector needs a sign-in on the computer.");
-        }
         var token = request.BearerToken?.Trim();
         if (token is { Length: > 4096 })
         {
@@ -419,11 +443,149 @@ public sealed partial class HeadlessHostWorkspace
         {
             throw new RemoteException(RemoteProtocol.InvalidParams, "The value is too long.");
         }
+        var url = request.Url?.Trim();
+        if (url is { Length: > 2048 })
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The URL is too long.");
+        }
+        var transport = string.IsNullOrWhiteSpace(request.Transport) ? "http" : request.Transport.Trim();
         FindBot(bots, request.BotId);
-        _ = await bots.AddConnectorWithConfigAsync(request.BotId, app.Id, variable, string.IsNullOrEmpty(token) ? null : token).ConfigureAwait(false)
+
+        if (!string.IsNullOrWhiteSpace(request.ConnectorId))
+        {
+            _ = await bots.ConfigureConnectorAsync(
+                request.BotId,
+                request.ConnectorId.Trim(),
+                string.IsNullOrEmpty(url) ? null : url,
+                transport,
+                variable,
+                string.IsNullOrEmpty(token) ? null : token,
+                request.ClearToken).ConfigureAwait(false)
+                ?? throw new RemoteException(RemoteMethods.NotFound, "The connector does not exist on the host.");
+            return ToBotMessage(FindBot(bots, request.BotId));
+        }
+
+        if (string.Equals(request.AppId, "custom-url", StringComparison.OrdinalIgnoreCase)
+            || (string.IsNullOrWhiteSpace(request.AppId) && !string.IsNullOrWhiteSpace(url)))
+        {
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                throw new RemoteException(RemoteProtocol.InvalidParams, "A connector URL is required.");
+            }
+            var displayName = string.IsNullOrWhiteSpace(request.DisplayName) ? url : request.DisplayName.Trim();
+            _ = await bots.AddCustomUrlConnectorAsync(
+                request.BotId,
+                displayName,
+                url,
+                transport,
+                string.IsNullOrEmpty(token) ? null : token).ConfigureAwait(false)
+                ?? throw new RemoteException(RemoteProtocol.InvalidParams, "The connector could not be set up.");
+            return ToBotMessage(FindBot(bots, request.BotId));
+        }
+
+        var app = BotCatalog.FindConnectorApp(request.AppId)
+            ?? throw new RemoteException(RemoteProtocol.InvalidParams, "Unknown connector.");
+        if (string.Equals(app.AuthMode, "oauth", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(token))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "This connector needs a sign-in on the host or a manual Bearer token.");
+        }
+        _ = await bots.AddConnectorWithConfigAsync(
+            request.BotId,
+            app.Id,
+            variable,
+            string.IsNullOrEmpty(token) ? null : token,
+            string.IsNullOrEmpty(url) ? null : url).ConfigureAwait(false)
             ?? throw new RemoteException(RemoteProtocol.InvalidParams, "The connector could not be set up.");
         return ToBotMessage(FindBot(bots, request.BotId));
     }
+
+    public Task<BotMessage> RemoveBotConnectorAsync(RemoveBotConnectorMessage request)
+    {
+        var bots = RequireBots();
+        var bot = FindBot(bots, request.BotId);
+        if (bot.Connectors.All(c => !string.Equals(c.Id, request.ConnectorId, StringComparison.Ordinal)))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, "The connector does not exist on the host.");
+        }
+        bots.RemoveConnector(request.BotId, request.ConnectorId);
+        return Task.FromResult(ToBotMessage(FindBot(bots, request.BotId)));
+    }
+
+    public async Task<ProbeBotConnectorResultMessage> ProbeBotConnectorAsync(ProbeBotConnectorMessage request, CancellationToken cancellationToken = default)
+    {
+        var bots = RequireBots();
+        var bot = FindBot(bots, request.BotId);
+        var connector = bot.Connectors.FirstOrDefault(c => string.Equals(c.Id, request.ConnectorId, StringComparison.Ordinal))
+            ?? throw new RemoteException(RemoteMethods.NotFound, "The connector does not exist on the host.");
+        var url = string.IsNullOrWhiteSpace(request.UrlOverride) ? connector.Url : request.UrlOverride.Trim();
+        var transport = string.IsNullOrWhiteSpace(request.TransportOverride) ? connector.Transport : request.TransportOverride.Trim();
+        var token = !string.IsNullOrWhiteSpace(request.BearerTokenOverride)
+            ? request.BearerTokenOverride.Trim()
+            : await bots.ConnectorRuntime.GetTokenAsync(request.BotId, connector.Id, cancellationToken).ConfigureAwait(false);
+        var result = await bots.ConnectorRuntime.ProbeAsync(url, transport, token, cancellationToken).ConfigureAwait(false);
+        return new ProbeBotConnectorResultMessage
+        {
+            Ok = result.Status == ConnectorProbeStatus.Reachable,
+            Status = result.Status switch
+            {
+                ConnectorProbeStatus.Reachable => "reachable",
+                ConnectorProbeStatus.AuthRequired => "authRequired",
+                ConnectorProbeStatus.InvalidUrl => "invalidUrl",
+                _ => "failed",
+            },
+            HttpStatusCode = result.HttpStatusCode,
+            Message = result.Message,
+            SupportsOAuth = result.SupportsOAuth,
+        };
+    }
+
+    public Task<BotChannelProviderListMessage> ListBotChannelProvidersAsync(CancellationToken cancellationToken = default)
+    {
+        _ = RequireBots();
+        return Task.FromResult(BotChannelHostOperations.ListProviders(RequireChannels()));
+    }
+
+    public Task<VerifyBotChannelResultMessage> VerifyBotChannelAsync(VerifyBotChannelMessage request, CancellationToken cancellationToken = default)
+    {
+        _ = RequireBots();
+        return BotChannelHostOperations.VerifyAsync(RequireChannels(), request, cancellationToken);
+    }
+
+    public Task<BotChannelQrStartResultMessage> StartBotChannelQrAsync(StartBotChannelQrMessage request, CancellationToken cancellationToken = default)
+    {
+        _ = RequireBots();
+        return BotChannelHostOperations.StartQrAsync(RequireChannels(), request, cancellationToken);
+    }
+
+    public Task<BotChannelQrPollResultMessage> PollBotChannelQrAsync(PollBotChannelQrMessage request, CancellationToken cancellationToken = default)
+    {
+        _ = RequireBots();
+        return BotChannelHostOperations.PollQrAsync(RequireChannels(), request, cancellationToken);
+    }
+
+    public Task<CreateBotChannelResultMessage> CreateBotChannelAsync(CreateBotChannelMessage request, CancellationToken cancellationToken = default) =>
+        BotChannelHostOperations.CreateAsync(RequireBots(), RequireChannels(), request, ToBotMessage, cancellationToken);
+
+    public Task<BotMessage> UpdateBotChannelAsync(UpdateBotChannelMessage request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(BotChannelHostOperations.Update(RequireBots(), request, ToBotMessage));
+
+    public Task ReconnectBotChannelAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        BotChannelHostOperations.ReconnectAsync(RequireBots(), RequireChannels(), request, cancellationToken);
+
+    public Task<BotMessage> RemoveBotChannelAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        BotChannelHostOperations.RemoveAsync(RequireBots(), RequireChannels(), request, ToBotMessage, cancellationToken);
+
+    public Task<BotMessage> DecideBotChannelPairingAsync(DecideBotChannelPairingMessage request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(BotChannelHostOperations.DecidePairing(RequireBots(), RequireChannels(), request, ToBotMessage));
+
+    public Task<BotChannelDetailMessage> GetBotChannelDetailAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(BotChannelHostOperations.GetDetail(RequireBots(), RequireChannels(), RequireChannelStore(), request));
+
+    private BotChannelRuntime RequireChannels() =>
+        _channels ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Bot channels are not supported by this host.");
+
+    private IBotChannelStore RequireChannelStore() =>
+        _channelStore ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Bot channel state is not available on this host.");
 
     // ------------------------------------------------------------------ Bot Groups & Cross-Host Bot Groups
 
@@ -639,6 +801,12 @@ public sealed partial class HeadlessHostWorkspace
                         continue;
                     }
 
+                    // Passive lookups (attach, prompts, file or terminal operations still racing after a close)
+                    // must never resurrect a chat the user deliberately closed: opening is an explicit RPC (#391).
+                    if (!chat.IsOpen || chat.Status == BotChatStatus.Closed)
+                    {
+                        continue;
+                    }
                     var ensured = _bots.EnsureChatOpenInBackground(bot.Id, chat.Id);
                     if (ensured is not null)
                     {
@@ -740,6 +908,9 @@ public sealed partial class HeadlessHostWorkspace
         Options = [.. item.Options],
         ChatId = item.ChatId,
         Meta = item.Meta,
+        StartAt = item.StartAt,
+        DueAt = item.DueAt,
+        Progress = item.Progress,
     };
 
     private BotMessage ToBotMessage(BotDefinition bot)
@@ -794,8 +965,11 @@ public sealed partial class HeadlessHostWorkspace
                 AuthMode = c.AuthMode,
                 HasSecret = c.HasSecret,
                 Enabled = c.Enabled,
+                VariableValue = c.VariableValue,
+                Description = c.Description,
             })],
             Items = [.. bot.Items.Select(ToBotWorkItemMessage)],
+            Channels = BotChannelHostOperations.BuildBotChannelMessages(bot, _channels),
         };
     }
 

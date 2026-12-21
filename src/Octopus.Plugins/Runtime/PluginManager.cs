@@ -35,9 +35,13 @@ public sealed class DenyingPluginConsent : IPluginConsent
         Task.FromResult(false);
 }
 
+/// <summary>Metadata for a host built-in <c>octopus.*</c> command surfaced by <c>commands.list()</c>.</summary>
+public sealed record AppCommandInfo(string Id, string Title, string Category);
+
 /// <summary>Runs Octopus's own commands (<c>octopus.*</c>) for plugins; set by the app.</summary>
 public interface IAppCommandExecutor
 {
+    IReadOnlyList<AppCommandInfo> BuiltinCommands => [];
     bool CanExecute(string commandId);
     Task<JsonNode?> ExecuteAsync(string commandId, JsonArray args, CancellationToken cancellationToken);
 }
@@ -55,6 +59,8 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
     private readonly ConcurrentDictionary<string, PluginHost> _hosts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, List<DateTimeOffset>> _crashes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, List<DateTimeOffset>> _engineFaults = new(StringComparer.Ordinal);
+    private readonly Lock _interopGate = new();
+    private readonly List<(string CallerId, string TargetId)> _activeExportEdges = [];
     private readonly CancellationTokenSource _shutdown = new();
     private string? _currentProjectPath;
     private volatile bool _appVisible = true;
@@ -266,15 +272,42 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
         EnsureActiveAsync(id, waitForActivation: false, cancellationToken);
 
     /// <summary>Optionally waits for <c>activate()</c> to finish. Reentrant callers use the overload that only waits for the runtime.</summary>
-    public async Task<PluginHost?> EnsureActiveAsync(string id, bool waitForActivation, CancellationToken cancellationToken = default)
+    public Task<PluginHost?> EnsureActiveAsync(string id, bool waitForActivation, CancellationToken cancellationToken = default) =>
+        EnsureActiveCoreAsync(id, waitForActivation, new HashSet<string>(StringComparer.Ordinal), cancellationToken);
+
+    private async Task<PluginHost?> EnsureActiveCoreAsync(string id, bool waitForActivation, HashSet<string> chain, CancellationToken cancellationToken)
     {
         if (!_hosts.TryGetValue(id, out var host)) return null;
         if (host.State is PluginHostState.Stopped or PluginHostState.Failed) return null;
-        if (waitForActivation || host.State != PluginHostState.Running)
+        if (!chain.Add(id))
         {
-            await host.ActivateAsync(cancellationToken, onlyIfAvailable: waitForActivation).ConfigureAwait(false);
+            host.Write(PluginLogLevel.Warn, $"Circular extensionDependencies detected while activating \"{id}\"; breaking cycle.");
+            return host.State == PluginHostState.Running ? host : null;
         }
-        return host.State == PluginHostState.Running ? host : null;
+        try
+        {
+            if (host.State == PluginHostState.Inactive && host.Manifest.ExtensionDependencies.Count > 0)
+            {
+                foreach (var depId in host.Manifest.ExtensionDependencies)
+                {
+                    if (!_hosts.ContainsKey(depId))
+                    {
+                        host.Write(PluginLogLevel.Warn, $"extensionDependency \"{depId}\" is not installed or enabled.");
+                        continue;
+                    }
+                    await EnsureActiveCoreAsync(depId, waitForActivation: true, chain, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            if (waitForActivation || host.State != PluginHostState.Running)
+            {
+                await host.ActivateAsync(cancellationToken, onlyIfAvailable: waitForActivation).ConfigureAwait(false);
+            }
+            return host.State == PluginHostState.Running ? host : null;
+        }
+        finally
+        {
+            chain.Remove(id);
+        }
     }
 
     /// <summary>
@@ -333,7 +366,7 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
     {
         try
         {
-            await host.ActivateAsync(_shutdown.Token).ConfigureAwait(false);
+            await EnsureActiveCoreAsync(host.Id, waitForActivation: false, new HashSet<string>(StringComparer.Ordinal), _shutdown.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -449,6 +482,50 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
 
     void IPluginHostOwner.OnStateChanged(PluginHost host) => HostChanged?.Invoke(this, host);
 
+    private bool WouldFormExportCycleLocked(string callerId, string targetId)
+    {
+        // BFS from targetId along active call edges; if callerId is reachable, adding callerId -> targetId closes a cycle.
+        var visited = new HashSet<string>(StringComparer.Ordinal) { targetId };
+        var queue = new Queue<string>();
+        queue.Enqueue(targetId);
+        while (queue.Count > 0)
+        {
+            var curr = queue.Dequeue();
+            if (string.Equals(curr, callerId, StringComparison.Ordinal)) return true;
+            foreach (var (from, to) in _activeExportEdges)
+            {
+                if (string.Equals(from, curr, StringComparison.Ordinal) && visited.Add(to))
+                {
+                    queue.Enqueue(to);
+                }
+            }
+        }
+        return false;
+    }
+
+    private int ComputeCallDepthLocked(string callerId)
+    {
+        var depth = 0;
+        var current = callerId;
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (visited.Add(current))
+        {
+            var found = false;
+            foreach (var (from, to) in _activeExportEdges)
+            {
+                if (string.Equals(to, current, StringComparison.Ordinal))
+                {
+                    depth++;
+                    current = from;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) break;
+        }
+        return depth;
+    }
+
     // ---------------------------------------------------------------- the manager's own API
 
     private sealed class ManagerModule(PluginManager manager) : IPluginApiModule
@@ -469,9 +546,138 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
                 {
                     list.Add((JsonNode)new JsonObject { ["id"] = command.Id, ["title"] = command.Title, ["category"] = command.Category, ["plugin"] = host.Id });
                 }
+                if (manager.AppCommands is { } app)
+                {
+                    foreach (var builtin in app.BuiltinCommands)
+                    {
+                        list.Add((JsonNode)new JsonObject { ["id"] = builtin.Id, ["title"] = builtin.Title, ["category"] = builtin.Category, ["plugin"] = "octopus" });
+                    }
+                }
                 return Task.FromResult(PluginReply.Of(list));
             });
             router.Sync("permissions.has", call => call.Plugin.Grants.Has(call.RequiredString("permission")) ? "true" : "false");
+            router.Notify("plugins.exports.publish", call =>
+            {
+                if (call["methods"] is JsonArray arr)
+                {
+                    var methods = new List<string>(arr.Count);
+                    foreach (var item in arr)
+                    {
+                        if (item is JsonValue v && v.TryGetValue<string>(out var name) && !string.IsNullOrWhiteSpace(name))
+                        {
+                            methods.Add(name);
+                        }
+                    }
+                    call.Plugin.SetExportedMethods(methods);
+                }
+            });
+            router.Request("plugins.list", (_, _) =>
+            {
+                var list = new JsonArray();
+                foreach (var host in manager.Hosts)
+                {
+                    var methods = new JsonArray();
+                    foreach (var m in host.ExportedMethods) methods.Add((JsonNode?)JsonValue.Create(m));
+                    list.Add((JsonNode)new JsonObject
+                    {
+                        ["id"] = host.Id,
+                        ["name"] = host.Manifest.Name,
+                        ["version"] = host.Manifest.Version,
+                        ["active"] = host.State == PluginHostState.Running,
+                        ["exportMethods"] = methods,
+                    });
+                }
+                return Task.FromResult(PluginReply.Of(list));
+            });
+            router.Request("plugins.exports.describe", async (call, ct) =>
+            {
+                var targetId = call.RequiredString("targetId").Trim();
+                if (string.Equals(targetId, call.Plugin.Id, StringComparison.Ordinal))
+                {
+                    throw PluginApiException.Invalid("A plugin cannot call plugins.getExports on itself.");
+                }
+                var target = manager.Find(targetId);
+                if (target is null || target.State is PluginHostState.Stopped or PluginHostState.Failed)
+                {
+                    return PluginReply.Of((JsonNode?)null);
+                }
+                if (call.Plugin.IsActivatingLifecycle && target.IsActivatingLifecycle)
+                {
+                    throw new PluginApiException("CycleDetected", $"Circular activation between \"{call.Plugin.Id}\" and \"{targetId}\".");
+                }
+                var active = await manager.EnsureActiveAsync(targetId, waitForActivation: true, ct).ConfigureAwait(false);
+                if (active is null) return PluginReply.Of((JsonNode?)null);
+
+                var methods = new JsonArray();
+                foreach (var m in active.ExportedMethods) methods.Add((JsonNode?)JsonValue.Create(m));
+                return PluginReply.Of(new JsonObject
+                {
+                    ["id"] = active.Id,
+                    ["active"] = true,
+                    ["methods"] = methods,
+                });
+            });
+            router.Request("plugins.exports.call", async (call, ct) =>
+            {
+                const int maxExportCallDepth = 4;
+                var targetId = call.RequiredString("targetId").Trim();
+                var method = call.RequiredString("method").Trim();
+                var args = call["args"] as JsonArray ?? [];
+                if (string.Equals(targetId, call.Plugin.Id, StringComparison.Ordinal))
+                {
+                    throw PluginApiException.Invalid("A plugin cannot invoke its own exported methods via IPC.");
+                }
+                var target = manager.Find(targetId)
+                    ?? throw new PluginApiException("NotFound", $"Plugin \"{targetId}\" is not enabled.");
+                if (target.State != PluginHostState.Running)
+                {
+                    target = await manager.EnsureActiveAsync(targetId, waitForActivation: true, ct).ConfigureAwait(false)
+                        ?? throw new PluginApiException("Unavailable", $"Plugin \"{targetId}\" is not running.");
+                }
+                if (!target.ExportedMethods.Contains(method, StringComparer.Ordinal))
+                {
+                    throw new PluginApiException("NotFound", $"Plugin \"{targetId}\" does not export method \"{method}\".");
+                }
+
+                var edge = (call.Plugin.Id, targetId);
+                lock (manager._interopGate)
+                {
+                    if (manager.WouldFormExportCycleLocked(call.Plugin.Id, targetId))
+                    {
+                        throw new PluginApiException("CycleDetected", $"Circular cross-plugin export call detected ({call.Plugin.Id} -> {targetId}).");
+                    }
+                    if (manager._activeExportEdges.Count(e => string.Equals(e.CallerId, call.Plugin.Id, StringComparison.Ordinal)) >= maxExportCallDepth
+                        || manager.ComputeCallDepthLocked(call.Plugin.Id) >= maxExportCallDepth)
+                    {
+                        throw new PluginApiException("LimitExceeded", $"Cross-plugin export call depth exceeded limit ({maxExportCallDepth}).");
+                    }
+                    manager._activeExportEdges.Add(edge);
+                }
+                try
+                {
+                    var resultJson = await target.InvokeAsync(
+                        "plugins.export.call",
+                        new JsonArray(JsonValue.Create(method), args.DeepClone()),
+                        TimeSpan.FromSeconds(5),
+                        ct).ConfigureAwait(false);
+                    return PluginReply.Of(string.IsNullOrWhiteSpace(resultJson) ? null : JsonNode.Parse(resultJson));
+                }
+                catch (PluginInvokeException ex)
+                {
+                    throw new PluginApiException(ex.Code, ex.Message);
+                }
+                catch (TimeoutException ex)
+                {
+                    throw new PluginApiException("Timeout", ex.Message);
+                }
+                finally
+                {
+                    lock (manager._interopGate)
+                    {
+                        manager._activeExportEdges.Remove(edge);
+                    }
+                }
+            });
             router.Request("permissions.request", async (call, ct) =>
             {
                 var key = call.RequiredString("permission");
